@@ -7,6 +7,7 @@
  */
 import { StackCanvas, StackModel } from '../render/stack';
 import { Noise2D, Noise3D, mulberry32 } from '../core/noise';
+import { RACES } from './races';
 
 export const ROCK_ROCK = 0, ROCK_IRON = 1, ROCK_ICE = 2, ROCK_CRYSTAL = 3;
 
@@ -26,6 +27,9 @@ export interface Models {
   ore: StackModel;
   station: StackModel;
   den: StackModel;
+  /** Refinery and mining platform (no model in the original): built per owning race. */
+  refinery(race: number): StackModel;
+  mining(race: number): StackModel;
   /** Asteroids by size class (0 small, 1 medium, 2 large). */
   rocks: RockModel[][];
 }
@@ -405,6 +409,111 @@ function buildStation(): StackModel {
   });
 }
 
+const TAU = Math.PI * 2;
+
+/**
+ * Refinery, after the original's blockout (it has no model there either): a banded
+ * cracking tower ringed by storage tanks, pipe runs, a flare stack burning off gas, and
+ * a loading dock, trimmed in the owning race's color. Pivot at the centre, like the
+ * voxelized stations.
+ */
+function buildRefinery(trim: number): StackModel {
+  const S = 140, H = 64;
+  const c = new StackCanvas(S, S, H);
+  const m = (S - 1) / 2;
+  const HULL = 0, HULL2 = 1, DARK = 2, RUST = 3, RUST2 = 4, TRIM = 5, WIN = 6, FLARE = 7, FLARE2 = 8, PIPE = 9, LIGHT = 10;
+  // Deck: an octagonal platform.
+  for (let y = 0; y < S; y++)
+    for (let x = 0; x < S; x++) {
+      const dx = Math.abs(x - m), dy = Math.abs(y - m);
+      if (Math.max(dx, dy, (dx + dy) * 0.72) > 56) continue;
+      c.set(x, y, 0, DARK);
+      c.set(x, y, 1, (x * 3 + y) % 23 === 0 ? TRIM : (x + y) % 2 ? HULL2 : HULL);
+    }
+  // Cracking tower.
+  c.cone(m, m, 2, 46, 13, 10, (x, y, z) => (z % 8 === 0 ? TRIM : z % 8 === 4 && (x + y) % 3 === 0 ? WIN : (x + z) % 7 === 0 ? HULL2 : HULL));
+  c.cone(m, m, 47, 50, 10, 5, DARK);
+  // Storage tanks with domed tops, and the pipe runs feeding the tower.
+  for (let k = 0; k < 3; k++) {
+    const a = (k / 3) * TAU + 0.5;
+    const tx = m + Math.cos(a) * 38, ty = m + Math.sin(a) * 38;
+    c.cone(tx, ty, 2, 24, 14, 14, (x, y, z) => (z % 6 === 0 ? DARK : (x + y) % 5 === 0 ? RUST2 : RUST));
+    c.ellipsoid(tx, ty, 24, 14, 14, 5, (_x, _y, z) => (z > 26 ? HULL2 : RUST));
+    c.set(tx, ty, 29, LIGHT);
+    for (let t = 12; t <= 25; t += 0.5) {
+      const px = m + Math.cos(a) * t, py = m + Math.sin(a) * t;
+      c.box(px - 1, py - 1, 11, px + 1, py + 1, 13, PIPE);
+      c.box(px - 0.5, py - 0.5, 17, px + 0.5, py + 0.5, 18, PIPE);
+    }
+  }
+  // Flare stack burning off gas.
+  const fx = m + 20, fy = m - 16;
+  c.cone(fx, fy, 2, 55, 3, 2, (_x, _y, z) => (z % 10 === 0 ? TRIM : DARK));
+  c.ellipsoid(fx, fy, 59, 3.5, 3.5, 3.5, (_x, _y, z) => (z > 59 ? FLARE2 : FLARE));
+  // Loading dock with landing lights.
+  c.box(m - 11, m + 50, 2, m + 11, m + 66, 6, HULL2);
+  c.box(m - 9, m + 52, 7, m + 9, m + 64, 7, DARK);
+  for (let k = -8; k <= 8; k += 4) { c.set(m + k, m + 66, 7, LIGHT); c.set(m + k, m + 50, 7, LIGHT); }
+  return new StackModel('refinery', c, {
+    colors: [0x8a8f98, 0xb0b4bc, 0x3a3e48, 0x9a5a34, 0xb8743e, trim, 0xffd890, 0xff7a2a, 0xfff0a0, 0x5a5048, 0xff4a3a],
+    emissive: [WIN, FLARE, FLARE2, LIGHT],
+    pivot: [S / 2, S / 2, H / 2],
+  });
+}
+
+/**
+ * Mining platform, after the original's blockout: a gantry straddling a cluster of
+ * captured rocks, a drill bored into the biggest, and ore hoppers on legs fed by a
+ * conveyor, trimmed in the owning race's color.
+ */
+function buildMiningPlatform(trim: number, seed: number): StackModel {
+  const S = 140, H = 60;
+  const c = new StackCanvas(S, S, H);
+  const m = (S - 1) / 2;
+  const ROCK = 0, ROCK2 = 1, ORE = 2, HULL = 3, HULL2 = 4, DARK = 5, TRIM = 6, DRILL = 7, HOT = 8, LIGHT = 9, BELT = 10;
+  const n = new Noise3D(seed);
+  // Captured rocks: noise-deformed lumps with ore seams.
+  const rocks = [[m, m, 14, 30, 24, 15], [m + 30, m - 22, 10, 18, 16, 11], [m - 34, m + 18, 9, 20, 15, 10]];
+  for (const [rx, ry, rz, ax, ay, az] of rocks)
+    for (let z = Math.max(0, Math.floor(rz - az - 3)); z <= rz + az + 3; z++)
+      for (let y = Math.floor(ry - ay - 4); y <= ry + ay + 4; y++)
+        for (let x = Math.floor(rx - ax - 4); x <= rx + ax + 4; x++) {
+          const dx = (x - rx) / ax, dy = (y - ry) / ay, dz = (z - rz) / az;
+          const d = Math.sqrt(dx * dx + dy * dy + dz * dz) + n.fbm(x * 0.09, y * 0.09, z * 0.09, 3) * 0.32;
+          if (d > 1) continue;
+          const seam = n.value(x * 0.21 + 7, y * 0.21, z * 0.21) > 0.55;
+          c.set(x, y, z, seam ? ORE : (x + y + z) % 4 === 0 ? ROCK2 : ROCK);
+        }
+  // Gantry: two A-frame legs and a top beam over the main rock.
+  for (const side of [-1, 1]) {
+    for (let z = 0; z <= 44; z++) {
+      const spread = (44 - z) * 0.35;
+      for (const leg of [-1, 1]) c.box(m + side * 40 - 1, m + leg * (6 + spread) - 1, z, m + side * 40 + 1, m + leg * (6 + spread) + 1, z, z % 8 === 0 ? TRIM : HULL);
+    }
+  }
+  c.box(m - 42, m - 5, 44, m + 42, m + 5, 48, HULL2);
+  c.box(m - 42, m - 5, 49, m + 42, m - 4, 49, TRIM);
+  // Drill mount and bit, bored into the big rock.
+  c.cone(m, m, 36, 52, 7, 7, (_x, _y, z) => (z % 4 === 0 ? DARK : HULL));
+  c.cone(m, m, 26, 35, 2, 5, DRILL);
+  c.set(m, m, 25, HOT);
+  c.set(m + 1, m, 26, HOT);
+  // Ore hoppers on legs, fed by a conveyor.
+  for (const side of [-1, 1]) {
+    const hx = m + side * 56;
+    for (const lx of [-6, 6]) for (const ly of [-6, 6]) c.box(hx + lx, m + ly, 0, hx + lx, m + ly, 26, DARK);
+    c.box(hx - 8, m - 8, 26, hx + 8, m + 8, 38, (side > 0 ? HULL : HULL2));
+    c.box(hx - 6, m - 6, 39, hx + 6, m + 6, 39, ORE);
+    c.set(hx, m - 8, 34, LIGHT);
+    for (let t = 8; t <= 48; t++) c.box(m + side * t, m - 2, 40, m + side * t, m + 2, 41, BELT);
+  }
+  return new StackModel('mining', c, {
+    colors: [0x7a6a58, 0x5a4c40, 0x6fd8ff, 0x9aa0aa, 0xc0c4cc, 0x3a3e48, trim, 0x6a6e78, 0xffb040, 0xffe08a, 0x4a4040],
+    emissive: [ORE, HOT, LIGHT],
+    pivot: [S / 2, S / 2, H / 2],
+  });
+}
+
 /** Sunbreaker Den: a pirate hideout bolted onto a hollowed asteroid. */
 function buildDen(): StackModel {
   const S = 64, Hh = 40;
@@ -449,6 +558,9 @@ function buildDen(): StackModel {
   });
 }
 
+const refineries = new Map<number, StackModel>();
+const mines = new Map<number, StackModel>();
+
 export function buildModels(): Models {
   const rocks: RockModel[][] = [[], [], []];
   const radii = [6.5, 11, 17];
@@ -467,6 +579,16 @@ export function buildModels(): Models {
     ore: buildOre(),
     station: buildStation(),
     den: buildDen(),
+    refinery: (race: number) => {
+      let m = refineries.get(race);
+      if (!m) refineries.set(race, (m = buildRefinery(RACES[race].color)));
+      return m;
+    },
+    mining: (race: number) => {
+      let m = mines.get(race);
+      if (!m) mines.set(race, (m = buildMiningPlatform(RACES[race].color, 900 + race)));
+      return m;
+    },
     rocks,
   };
 }

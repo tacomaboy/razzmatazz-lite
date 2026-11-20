@@ -33,23 +33,27 @@ const OUT = join(here, '../public/models');
 
 export const RACES = ['helios', 'nadir', 'vex', 'ossar', 'thyren', 'kaelos', 'morvak', 'dreyne', 'ixara'];
 export const CLASSES = ['fighter', 'shuttle', 'transport', 'freighter', 'frigate', 'destroyer', 'cruiser', 'battlecruiser', 'carrier', 'dreadnought'];
-// Hull length in texels (= world units) per class: the original's 48x size ladder
-// compressed to ~8x so capital ships stay drawable as sprite stacks.
-const LENGTH = { fighter: 20, shuttle: 22, transport: 30, freighter: 40, frigate: 48, destroyer: 64, cruiser: 84, battlecruiser: 106, carrier: 128, dreadnought: 152 };
+// Hull length in TEXELS per class (model resolution). World size comes from races.ts
+// (ClassDef.length): capitals are drawn at ~2 world units per texel so they can reach the
+// original's size ladder without becoming enormous voxel models.
+const LENGTH = { fighter: 20, shuttle: 22, transport: 30, freighter: 52, frigate: 72, destroyer: 84, cruiser: 120, battlecruiser: 180, carrier: 260, dreadnought: 340 };
 
 const cap = (s) => s[0].toUpperCase() + s.slice(1);
 const JOBS = [];
 for (const race of RACES)
   for (const cls of CLASSES)
     JOBS.push({ id: `${race}_${cls}`, file: `Razzmatazz/Art/Ships3D/FullSet/${cap(race)}/Ships/${race}_${cls}.glb`, length: LENGTH[cls], kind: 'ship' });
-for (const race of ['helios', 'nadir', 'vex', 'ossar', 'thyren', 'kaelos'])
-  for (const size of ['small', 'large'])
-    JOBS.push({ id: `starbase_${race}_${size}`, file: `Razzmatazz/Art/Ships3D/FullSet/${cap(race)}/Starbases/${race}_starbase_${size}.glb`, length: size === 'large' ? 140 : 100, kind: 'station' });
-JOBS.push({ id: 'station_military', file: 'Resources/Stations/Station_MilitaryOutpost.glb', length: 120, kind: 'station' });
-JOBS.push({ id: 'station_research', file: 'Resources/Stations/Station_ResearchStation.glb', length: 110, kind: 'station' });
-JOBS.push({ id: 'station_shipyard', file: 'Razzmatazz/Art/Generated/Station_Shipyard.glb', length: 150, kind: 'station' });
+// Stations: one model per station TYPE, as the original loads them (Resources/Stations/
+// "Station_" + type). The FullSet "starbase" GLBs are capital-ship-like hulls and are not
+// used. Refinery and mining platform have no model in the original either; the game builds
+// them procedurally (models.ts), after the original's blockouts.
+JOBS.push({ id: 'station_trading', file: 'Resources/Stations/Station_TradingPost.glb', length: 250, kind: 'station' });
+JOBS.push({ id: 'station_military', file: 'Resources/Stations/Station_MilitaryOutpost.glb', length: 212, kind: 'station' });
+JOBS.push({ id: 'station_research', file: 'Resources/Stations/Station_ResearchStation.glb', length: 200, kind: 'station' });
+JOBS.push({ id: 'station_shipyard', file: 'Resources/Stations/Station_Shipyard.glb', length: 262, kind: 'station' });
+JOBS.push({ id: 'station_sensor', file: 'Resources/Stations/Station_SensorArray.glb', length: 212, kind: 'station' });
 // The jump gate stands upright: its ring spans glTF X (diameter) and Y (height).
-JOBS.push({ id: 'jump_gate', file: 'Razzmatazz/Art/Generated/JumpGateRing.glb', length: 120, kind: 'gate' });
+JOBS.push({ id: 'jump_gate', file: 'Razzmatazz/Art/Generated/JumpGateRing.glb', length: 280, kind: 'gate' });
 
 // ------------------------------------------------------------------------------------------
 // glTF / GLB parsing

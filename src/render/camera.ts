@@ -85,6 +85,10 @@ export class Camera implements CamParams {
   cy = 0;
   W = 1;
   H = 1;
+  private lastZoom = 0;
+  private lastFov = -1;
+  private lastYaw = 0;
+  private lastPitch = 0;
   /** Effective eye position (only meaningful when k > 0). */
   eyeX = 0;
   eyeY = 0;
@@ -120,12 +124,26 @@ export class Camera implements CamParams {
       this.eyeY = this.ty - this.fy * 1e6;
       this.eyeZ = this.tz - this.fz * 1e6;
     }
-    // Snap the target plane to whole pixels so static scenery doesn't shimmer
-    // while the camera pans (classic pixel-art camera snapping).
-    const px = this.zoom * (this.tx * this.rx + this.ty * this.ry);
-    const py = -this.zoom * (this.tx * this.ux + this.ty * this.uy + this.tz * this.uz);
-    this.cx = W / 2 - (px - Math.round(px));
-    this.cy = H / 2 - (py - Math.round(py));
+    // Snap the target plane to whole pixels so static scenery doesn't shimmer while the
+    // camera pans (classic pixel-art camera snapping), but only while the view itself holds
+    // still: during a zoom, turn or view change the snap offset jumps by up to a pixel every
+    // frame and the whole picture shakes.
+    const steady =
+      Math.abs(this.zoom - this.lastZoom) <= this.zoom * 1e-5 && this.fov === this.lastFov &&
+      Math.abs(this.yaw - this.lastYaw) < 1e-6 && Math.abs(this.pitch - this.lastPitch) < 1e-6;
+    this.lastZoom = this.zoom;
+    this.lastFov = this.fov;
+    this.lastYaw = this.yaw;
+    this.lastPitch = this.pitch;
+    if (steady) {
+      const px = this.zoom * (this.tx * this.rx + this.ty * this.ry);
+      const py = -this.zoom * (this.tx * this.ux + this.ty * this.uy + this.tz * this.uz);
+      this.cx = W / 2 - (px - Math.round(px));
+      this.cy = H / 2 - (py - Math.round(py));
+    } else {
+      this.cx = W / 2;
+      this.cy = H / 2;
+    }
   }
 
   /** Eye distance for a camera-space depth (large in orthographic views). */

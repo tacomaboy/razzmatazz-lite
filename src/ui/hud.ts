@@ -31,6 +31,8 @@ export interface HudState {
   transition: number;
   hull: number; hullMax: number;
   shield: number; shieldMax: number;
+  /** Warp fuel in the tank. */
+  fuel: number; fuelMax: number;
   boost: number;
   credits: number; kills: number; wave: number;
   speed: number;
@@ -40,6 +42,8 @@ export interface HudState {
   messages: HudMessage[];
   docked: boolean;
   jammed: boolean;
+  /** First-person: the cockpit's own instruments replace the ship panel. */
+  cockpit: boolean;
   /** Current sector name and threat level (0-4), shown above the minimap. */
   sector: string;
   threat: number;
@@ -48,6 +52,10 @@ export interface HudState {
   time: number;
   mouseX: number; mouseY: number;
   locked: boolean; lockX: number; lockY: number;
+  /** 0..1 while the missile lock builds; 1 = locked. */
+  lockProgress: number;
+  /** Lowest line of the event feed (it moves up above the comms panel). */
+  feedBottom: number;
   minimap: {
     img: Uint32Array; size: number;
     px: number; py: number; heading: number;
@@ -94,8 +102,8 @@ export function drawHud(fb: FrameBuffer, s: HudState): void {
 
   // 1. Title + view tabs.
   textShadow(fb, 'RAZZMATAZZ LITE', 4, 4, GOLD);
-  const tabs = ['TOP', 'ISO', '3RD'];
-  for (let i = 0; i < 3; i++) {
+  const tabs = ['TOP', 'ISO', '3RD', '1ST'];
+  for (let i = 0; i < tabs.length; i++) {
     const x = 4 + i * 18;
     if (i === s.viewIndex) {
       fillRect(fb, x - 2, 10, 15, 9, PANEL);
@@ -104,7 +112,7 @@ export function drawHud(fb: FrameBuffer, s: HudState): void {
       drawText(fb, tabs[i], x, 12, DIM);
     }
   }
-  if (s.transition < 0.995) fillRect(fb, 2, 20, Math.round(53 * s.transition), 1, CYAN);
+  if (s.transition < 0.995) fillRect(fb, 2, 20, Math.round(71 * s.transition), 1, CYAN);
   textShadow(fb, s.viewNames[s.viewIndex], 4, 23, CYAN);
 
   // 2. Top-right stats.
@@ -113,19 +121,26 @@ export function drawHud(fb: FrameBuffer, s: HudState): void {
   right(`KILLS ${s.kills}`, 11, WHITE);
   right(`WAVE ${s.wave}`, 18, WHITE);
 
-  // 3. Ship status panel.
-  shadeRect(fb, 2, H - 45, 98, 43, PANEL);
-  drawText(fb, s.shipLabel, 6, H - 41, GOLD);
+  // 3. Ship status panel (the cockpit has its own instruments).
+  if (!s.cockpit) {
+  shadeRect(fb, 2, H - 53, 98, 51, PANEL);
+  drawText(fb, s.shipLabel, 6, H - 49, GOLD);
   const hullLow = s.hull < s.hullMax * 0.3;
-  drawText(fb, 'HULL', 6, H - 32, hullLow && blink ? ALERT : WHITE);
-  bar(fb, 26, H - 31, 64, s.hull / s.hullMax, HULL);
-  drawText(fb, 'SHLD', 6, H - 24, WHITE);
-  bar(fb, 26, H - 23, 64, s.shieldMax > 0 ? s.shield / s.shieldMax : 0, CYAN);
-  drawText(fb, 'BST', 6, H - 16, WHITE);
-  bar(fb, 26, H - 15, 64, s.boost, BOOST);
+  drawText(fb, 'HULL', 6, H - 40, hullLow && blink ? ALERT : WHITE);
+  bar(fb, 26, H - 39, 64, s.hull / s.hullMax, HULL);
+  drawText(fb, 'SHLD', 6, H - 32, WHITE);
+  bar(fb, 26, H - 31, 64, s.shieldMax > 0 ? s.shield / s.shieldMax : 0, CYAN);
+  drawText(fb, 'BST', 6, H - 24, WHITE);
+  bar(fb, 26, H - 23, 64, s.boost, BOOST);
+  // Warp fuel: one notch per unit.
+  drawText(fb, 'FUEL', 6, H - 16, s.fuel <= 0 && blink ? ALERT : WHITE);
+  bar(fb, 26, H - 15, 64, s.fuelMax > 0 ? s.fuel / s.fuelMax : 0, hex(0xc890ff));
+  for (let i = 1; i < s.fuelMax; i++) fillRect(fb, 26 + Math.round((64 * i) / s.fuelMax), H - 15, 1, 3, INK);
   drawText(fb, `SPD ${Math.round(s.speed)}  HOLD ${s.hold}`, 6, H - 8, DIM);
+  }
 
-  // 4. Minimap.
+  // 4. Minimap (in the cockpit it is on the nav screen instead).
+  if (!s.cockpit) {
   const mm = s.minimap, m = mm.size;
   const ox = W - m - 4, oy = H - m - 4;
   fillRect(fb, ox - 1, oy - 1, m + 2, m + 2, INK);
@@ -158,9 +173,10 @@ export function drawHud(fb: FrameBuffer, s: HudState): void {
   const sectorCol = [0x8fe08a, 0xc8e070, 0xf2d36b, 0xff9a4a, 0xff5d5d][Math.max(0, Math.min(4, s.threat))];
   textShadow(fb, s.sector, ox + m - textWidth(s.sector), oy - 8, hex(sectorCol));
   if (s.jammed && blink) textShadow(fb, 'JAMMED', ox, oy - 15, NEB);
+  }
 
   // 5. Event feed (newest at the bottom).
-  let my = H - 46;
+  let my = s.feedBottom;
   for (let i = s.messages.length - 1; i >= 0; i--) {
     const msg = s.messages[i];
     if (msg.age > 3.5) continue;
@@ -182,13 +198,19 @@ export function drawHud(fb: FrameBuffer, s: HudState): void {
 
   // 7. Missile lock brackets (13x13 box corners).
   if (s.locked) {
-    const x0 = Math.round(s.lockX) - 6, y0 = Math.round(s.lockY) - 6, x1 = x0 + 12, y1 = y0 + 12;
+    // Brackets close in while the lock builds; solid red once it holds.
+    const done = s.lockProgress >= 1;
+    const r = Math.round(6 + (1 - s.lockProgress) * 12);
+    const c = done ? ALERT : blink ? GOLD : hex(0x8a6a2a);
+    const x0 = Math.round(s.lockX) - r, y0 = Math.round(s.lockY) - r, x1 = x0 + r * 2, y1 = y0 + r * 2;
     for (let i = 0; i < 3; i++) {
-      put(fb, x0 + i, y0, ALERT); put(fb, x0, y0 + i, ALERT);
-      put(fb, x1 - i, y0, ALERT); put(fb, x1, y0 + i, ALERT);
-      put(fb, x0 + i, y1, ALERT); put(fb, x0, y1 - i, ALERT);
-      put(fb, x1 - i, y1, ALERT); put(fb, x1, y1 - i, ALERT);
+      put(fb, x0 + i, y0, c); put(fb, x0, y0 + i, c);
+      put(fb, x1 - i, y0, c); put(fb, x1, y0 + i, c);
+      put(fb, x0 + i, y1, c); put(fb, x0, y1 - i, c);
+      put(fb, x1 - i, y1, c); put(fb, x1, y1 - i, c);
     }
+    const t = done ? 'LOCK' : `${Math.round(s.lockProgress * 100)}%`;
+    textShadow(fb, t, Math.round(s.lockX) - textWidth(t) / 2, y1 + 3, c);
   }
 
   // 8. Crosshair: four 3px arms with a 2px gap, ink-capped, gold centre.
@@ -207,17 +229,23 @@ export function drawHud(fb: FrameBuffer, s: HudState): void {
     const lines = [
       'W/S  THRUST   A/D  TURN',
       'SHIFT  BOOST',
-      'MOUSE  AIM   LMB/SPACE  LASERS',
-      'RMB/F  MISSILE (LOCK NEAR CURSOR)',
-      '1 2 3  TOP / ISO / 3RD VIEW',
+      'MOUSE  AIM   LMB/SPACE  LASERS (INSIDE THE GUN ARC)',
+      'RMB  SELECT TARGET (DETAILS)',
+      'MMB/F  MISSILE (NEEDS A LOCK; LOCKING TAKES TIME)',
+      '1 2 3 4  TOP / ISO / 3RD / COCKPIT VIEW',
+      'WHEEL  ZOOM (PAST 3RD VIEW: INTO THE COCKPIT)',
       'C  CYCLE VIEW   Q/E  ROTATE VIEW',
-      'WHEEL  ZOOM   O  OUTLINES',
+      'O  OUTLINES',
       'F3  DEBUG   P  PAUSE   H  HELP',
       'ENTER  TALK / DOCK (SLOW DOWN NEAR A STATION)',
+      'ENTER  LAND (SLOW, OVER A PLANET WITH A PORT)',
       'ENTER  JUMP (CRUISE SLOWLY INTO A GATE RING)',
-      'DOCKED: Q/E TABS, W/S SELECT, ESC UNDOCK',
+      'ENTER  BOARD (WARSHIP, SHIELDS DOWN, CLOSE + SLOW)',
+      'M  NAV COMPUTER - WARP (BURNS FUEL, NEEDS TO COOL)',
+      'J  JOURNAL: STORY, CONTRACTS, SIDE JOBS, TRACKING',
+      'IN PORT: CLICK A DOOR OR 1-6, ESC BACK / LAUNCH',
+      'ABOARD: WASD MOVE, MOUSE AIM, LMB FIRE, E USE',
       'TRADE GOODS, TAKE CONTRACTS, BUY BIGGER HULLS',
-      'MINE ASTEROIDS FOR MINERALS TO SELL',
     ];
     const pw = 196, ph = 22 + lines.length * 7;
     const px = Math.floor((W - pw) / 2), py = Math.floor((H - ph) / 2);

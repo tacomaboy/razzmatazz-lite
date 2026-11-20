@@ -22,19 +22,26 @@ import { NebulaGas } from './render/nebula';
 import { outlinePass } from './render/post';
 import { drawBeam, projectPoint } from './render/particles';
 import { drawWarp } from './render/warp';
-import { Sector, SECTOR, SECTORS, NEBULA_PALETTES, NEB_W, type PlanetKind } from './world/sector';
+import { SunFx } from './render/sun';
+import { SECTOR, SECTORS, STATION_MODEL } from './world/sector';
+import { buildSectorImage } from './render/sectorImage';
 import { buildModels } from './game/models';
 import { ROLE_MERCHANT, ROLE_PATROL, World } from './game/world';
-import { CameraRig, VIEW_NAMES, VIEW_THIRD } from './game/cameraRig';
-import { CLASSES, RACES } from './game/races';
+import { CameraRig, VIEW_FIRST, VIEW_NAMES, VIEW_THIRD } from './game/cameraRig';
+import { drawCockpit, type CockpitView } from './ui/cockpit';
+import { CLASSES, RACES, topSpeed } from './game/races';
 import { loadVoxelModels } from './game/shipModels';
 import { Input } from './core/input';
 import { drawHud, type HudState } from './ui/hud';
 import {
-  DockMenu, drawComms, drawJumpCharge, drawJumpMenu, drawObjective, drawPrompt, drawSectorTitle, drawTarget,
+  DockMenu, beginUi, drawComms, drawCursor, drawJumpCharge, drawJumpMenu, drawObjective, drawPrompt,
+  drawSectorTitle, drawShipBars, drawTarget, drawWarpStatus, hitAt, commsRect, type Pointer,
 } from './ui/menus';
 import { PAL, hex, mix } from './render/color';
-import { lerp } from './core/math';
+import { BAYER4, lerp } from './core/math';
+import { Journal } from './ui/journal';
+import { SectorMap } from './ui/map';
+import { jobPos } from './game/quests';
 
 const canvas = document.getElementById('screen') as HTMLCanvasElement;
 const ctx = canvas.getContext('2d', { alpha: false })!;
@@ -59,42 +66,12 @@ function resize(): void {
   fb.resize(W, H);
 }
 
-const PLANET_MAP_COLOR: Record<PlanetKind, number> = {
-  gas: 0xc8925a, ocean: 0x3a8cc0, lava: 0xb03a24, ice: 0xd8eef6, rock: 0x8e877e,
-  desert: 0xd8a860, toxic: 0x9ad040, crystal: 0xb0a0ff, industrial: 0x8a8a96, inhabited: 0x4aa070, blackhole: 0xff9a40,
-};
-
-function buildMinimap(sector: Sector, size: number): Uint32Array {
-  const img = new Uint32Array(size * size);
-  const voidC = hex(0x070914);
-  const pal = NEBULA_PALETTES.map((p) => hex(p[2]));
-  const step = NEB_W / size;
-  for (let py = 0; py < size; py++)
-    for (let px = 0; px < size; px++) {
-      const u = Math.floor((px + 0.5) * step), v = Math.floor((size - 1 - py + 0.5) * step);
-      const d = sector.nebDensity[v * NEB_W + u];
-      img[py * size + px] = d > 20 ? mix(voidC, pal[sector.nebPal[v * NEB_W + u]], Math.min(1, d / 200)) : voidC;
-    }
-  const mm = size / SECTOR;
-  for (const p of sector.planets) {
-    const cx = p.x * mm, cy = size - p.y * mm, r = Math.max(1.5, p.r * mm);
-    const c = hex(PLANET_MAP_COLOR[p.kind]);
-    // A black hole is a dark disc inside its accretion glow; planets are dithered discs.
-    const dark = p.kind === 'blackhole' ? hex(0x000000) : mix(c, voidC, 0.55);
-    for (let y = Math.floor(cy - r); y <= cy + r; y++)
-      for (let x = Math.floor(cx - r); x <= cx + r; x++) {
-        if (x < 0 || y < 0 || x >= size || y >= size) continue;
-        const d = Math.hypot(x + 0.5 - cx, y + 0.5 - cy);
-        if (d <= r) img[y * size + x] = d > r - 1 || (p.kind !== 'blackhole' && (x + y) % 2) ? c : dark;
-      }
-  }
-  return img;
-}
-
 /** Render resources that belong to one sector. */
 interface SectorGfx {
   backdrop: Backdrop;
   planets: PlanetRenderer;
+  /** The sector's star (or The Maw's black hole): its body in the sky and its glare over the picture. */
+  sun: SunFx;
   nebula: NebulaGas;
   minimap: Uint32Array;
 }
@@ -107,7 +84,7 @@ async function boot(): Promise<void> {
   // The original game's ships, stations and jump gate, voxelized into sprite stacks (tools/voxelize.mjs).
   const ids = new Set<string>();
   for (const r of RACES) for (const c of CLASSES) ids.add(`${r.key}_${c.key}`);
-  for (const def of SECTORS) for (const st of def.stations) if (st.model !== 'den') ids.add(st.model);
+  for (const id of STATION_MODEL) if (id) ids.add(id);
   ids.add('jump_gate');
   await loadVoxelModels([...ids], (done, total) => {
     if (bootEl) bootEl.textContent = `RAZZMATAZZ LITE\nLOADING FLEET ${done}/${total}`;
@@ -125,21 +102,26 @@ async function boot(): Promise<void> {
     if (!g) {
       const def = SECTORS[i];
       const sector = world.sectorAt(i);
+      const backdrop = new Backdrop(def.sky.seed, def.sun, def.sky.hues);
       g = {
-        backdrop: new Backdrop(def.sky.seed, def.sun, def.sky.hues),
+        backdrop,
+        sun: new SunFx(i, backdrop),
         planets: new PlanetRenderer(def.planets, def.sun.travel),
         nebula: new NebulaGas(sector),
-        minimap: buildMinimap(sector, MINI),
+        minimap: buildSectorImage(sector, MINI),
       };
       gfxCache.set(i, g);
     }
     return g;
   }
   sectorGfx(world.sectorIndex);
-  const dust = new SpaceDust(77);
+  // Sparse drifting dust (a fifth of the original 420 motes) for a sense of speed.
+  const dust = new SpaceDust(77, 84);
   const rig = new CameraRig(world.player);
   const input = new Input(canvas);
   const menu = new DockMenu();
+  const journal = new Journal();
+  const map = new SectorMap();
   const bootMs = performance.now() - t0;
 
   bootEl?.remove();
@@ -149,70 +131,151 @@ async function boot(): Promise<void> {
   let showHelp = false, outlines = true, debug = false, paused = false;
   let last = performance.now(), fpsSmooth = 60, msSmooth = 16;
   let shownSector = world.sectorIndex, titleLeft = 0;
+  /** 1 -> 0 after launching from a station: the dissolve back to space. */
+  let cutFade = 0;
   const ray: Ray = { ox: 0, oy: 0, oz: 0, dx: 0, dy: 0, dz: 0 };
   const proj = { sx: 0, sy: 0, zc: 0, scale: 0 };
   const instances: StackInstance[] = [];
+  const tethers: number[] = [];
   const blipColor = {
     merchant: hex(0xc8ccd8), patrol: hex(0x5aa0ff), pirate: hex(0xff4a4a), loot: hex(0x6ff3ff), rock: hex(0x4c4a52), objective: hex(0xf2d36b),
-    gate: hex(0xe0a8ff), gateDim: hex(0x8a5ab0),
+    gate: hex(0xe0a8ff), gateDim: hex(0x8a5ab0), wreck: hex(0x8a7ac8), job: hex(0x6ff3ff),
   };
 
   // Expose for debugging from the console.
-  (window as unknown as Record<string, unknown>).razz = { world, rig, cam, fb, menu, gfx: gfxCache };
+  (window as unknown as Record<string, unknown>).razz = { world, rig, cam, fb, menu, journal, input, gfx: gfxCache };
+
+  /** What the cockpit or bridge instruments show this frame. */
+  function cockpitView(time: number): CockpitView {
+    const pl = world.player;
+    const range = pl.length >= 120 ? 6000 : 3000;
+    const hs = Math.sin(pl.heading), hc = Math.cos(pl.heading);
+    const blips: CockpitView['blips'] = [];
+    const add = (x: number, y: number, c: number) => {
+      const dx = x - pl.x, dy = y - pl.y;
+      if (Math.abs(dx) > range || Math.abs(dy) > range) return;
+      blips.push({ r: dx * hc - dy * hs, f: dx * hs + dy * hc, c });
+    };
+    for (const st of world.stations) add(st.x, st.y, st.lawful ? hex(RACES[st.def.race].color) : blipColor.pirate);
+    add(world.gate.x, world.gate.y, blipColor.gate);
+    for (const w of world.wrecks) if (world.wreckKnown(w)) add(w.x, w.y, blipColor.wreck);
+    for (const s of world.ships) {
+      if (s === pl || !s.alive) continue;
+      const c = s.tag ? blipColor.objective : s.mother === pl ? hex(0x6ff3ff) : s.role === ROLE_MERCHANT ? blipColor.merchant : s.role === ROLE_PATROL ? blipColor.patrol : blipColor.pirate;
+      add(s.x, s.y, c);
+    }
+    const lk = world.lock && world.lock.alive ? world.lock : null;
+    return {
+      race: pl.race, cls: pl.cls,
+      speed: pl.speed, top: topSpeed(pl.def),
+      hull: Math.max(0, pl.hull), hullMax: pl.hullMax, shield: pl.shield, shieldMax: pl.shieldMax, boost: pl.boost,
+      time,
+      target: lk ? { label: lk.label, dist: Math.hypot(lk.x - pl.x, lk.y - pl.y), hull: Math.max(0, lk.hull / lk.hullMax), shield: lk.shieldMax ? lk.shield / lk.shieldMax : 0 } : null,
+      blips, range,
+      map: cockpitMap,
+      // How she is being flown: the interior's layers shift against each other with it.
+      turn: Math.max(-1, Math.min(1, pl.angVel / Math.max(0.01, pl.def.turn))),
+      thrust: Math.min(1, pl.throttle),
+      roll: pl.inst.roll,
+    };
+  }
+  let cockpitMap: CockpitView['map'] = null;
 
   function tick(now: number): void {
-    const dtRaw = Math.min(0.05, (now - last) / 1000);
+    const dtRaw = Math.max(0, Math.min(0.05, (now - last) / 1000));
     last = now;
     const tFrame = performance.now();
     resize(); // cheap no-op unless the window (or its DPR) changed
     const p = world.player;
     const jump = world.jump;
+    const warp = world.warp;
+    const story = world.story;
 
-    // ---- input ---------------------------------------------------------------------------
-    if (world.docked) {
-      if (menu.handle(input, world, world.docked)) world.undock();
-    } else if (jump.menu) {
-      // Route menu at a hub gate.
-      const links = world.gate.links;
-      if (input.pressed('KeyW') || input.pressed('ArrowUp')) jump.sel = (jump.sel + links.length - 1) % links.length;
-      if (input.pressed('KeyS') || input.pressed('ArrowDown')) jump.sel = (jump.sel + 1) % links.length;
-      for (let i = 0; i < links.length && i < 9; i++) if (input.pressed(`Digit${i + 1}`)) jump.sel = i;
-      if (input.pressed('Enter') || input.pressed('Space')) world.startJump(links[jump.sel]);
-      else if (input.pressed('Escape') || input.pressed('Backspace')) jump.menu = false;
-    } else {
-      if (input.pressed('Digit1')) rig.setMode(0);
-      if (input.pressed('Digit2')) rig.setMode(1);
-      if (input.pressed('Digit3')) rig.setMode(2);
-      if (input.pressed('KeyC') || input.pressed('KeyV')) rig.cycle();
-      if (input.pressed('KeyQ')) rig.rotate(-1);
-      if (input.pressed('KeyE')) rig.rotate(1);
-      if (input.pressed('Enter')) {
-        if (world.story.talking) world.story.advance();
-        else if (world.gatePrompt) world.requestJump();
-        else if (world.dockPrompt && p.alive) {
-          const st = world.dockPrompt;
-          world.dock(st);
-          menu.open(world, st);
-        }
-      }
-      if (input.pressed('Escape')) paused = !paused;
-    }
-    if (input.pressed('KeyH')) showHelp = !showHelp;
-    if (input.pressed('KeyO')) outlines = !outlines;
-    if (input.pressed('F3')) debug = !debug;
-    if (input.pressed('KeyP')) paused = !paused;
-    if (input.wheel !== 0) rig.zoomBy(Math.exp(-input.wheel * 0.0012));
-
+    // Pointer in framebuffer pixels (every menu is clickable).
     const dpr = window.devicePixelRatio || 1;
     const mouseOn = input.mouseInside;
     const mx = mouseOn ? (input.mouseX * dpr) / pixelScale : -100;
     const my = mouseOn ? (input.mouseY * dpr) / pixelScale : -100;
+    const ptr: Pointer = { x: mx, y: my, click: mouseOn && input.mousePressed(0) };
+    const clicked = ptr.click ? hitAt(mx, my) : null;
+    /** List navigation shared by the route menu, nav menu and dialogue choices. */
+    const pickFrom = (count: number, sel: number, prefix: string): { sel: number; go: boolean } => {
+      if (input.pressed('KeyW') || input.pressed('ArrowUp')) sel = (sel + count - 1) % count;
+      if (input.pressed('KeyS') || input.pressed('ArrowDown')) sel = (sel + 1) % count;
+      let go = input.pressed('Enter') || input.pressed('Space');
+      for (let i = 0; i < count && i < 9; i++) if (input.pressed(`Digit${i + 1}`)) { sel = i; go = true; }
+      if (clicked && clicked.startsWith(prefix)) { sel = +clicked.slice(prefix.length); go = true; }
+      return { sel, go };
+    };
+
+    // ---- input ---------------------------------------------------------------------------
+    const journalWasOpen = journal.open;
+    if (world.boarding) {
+      // Aboard a warship: the interior reads the controls itself (below).
+    } else if (journal.open) {
+      journal.handle(input, world, clicked);
+    } else if (world.docked) {
+      const base = world.docked;
+      if (story.choosing) {
+        // A contact reached the pilot in port: the conversation plays out over the scene.
+        const r = pickFrom(story.choices.length, story.choiceSel, 'choice:');
+        story.choiceSel = r.sel;
+        if (r.go) world.chooseReply(r.sel);
+      } else if (story.talking) {
+        if (input.pressed('Enter') || input.pressed('Space') || clicked === 'comms') story.advance();
+      } else if (menu.handle(input, world, base, ptr, clicked)) {
+        world.undock();
+        // Leaving a station cuts back to space through a quick dissolve (a planet has its clouds).
+        if (!base.planet) cutFade = 1;
+      }
+    } else if (story.choosing) {
+      // Answer the contact: W/S or 1-3 or a click, ENTER to say it.
+      const r = pickFrom(story.choices.length, story.choiceSel, 'choice:');
+      story.choiceSel = r.sel;
+      if (r.go) world.chooseReply(r.sel);
+    } else if (jump.menu) {
+      // Route menu at a hub gate.
+      const links = world.gate.links;
+      const r = pickFrom(links.length, jump.sel, 'jump:');
+      jump.sel = r.sel;
+      if (r.go) world.startJump(links[jump.sel]);
+      else if (input.pressed('Escape') || input.pressed('Backspace') || clicked === 'jump:close') jump.menu = false;
+    } else if (warp.menu) {
+      // The sector map is the nav computer: it reads the keys and the clicks itself.
+      map.handle(input, world, ptr, clicked);
+    } else {
+      if (input.pressed('Digit1')) rig.setMode(0);
+      if (input.pressed('Digit2')) rig.setMode(1);
+      if (input.pressed('Digit3')) rig.setMode(2);
+      if (input.pressed('Digit4')) rig.setMode(VIEW_FIRST);
+      if (input.pressed('KeyC') || input.pressed('KeyV')) rig.cycle();
+      if (input.pressed('KeyQ')) rig.rotate(-1);
+      if (input.pressed('KeyE')) rig.rotate(1);
+      if (input.pressed('KeyM')) world.toggleNav();
+      if (input.pressed('Enter') || clicked === 'comms') {
+        if (world.story.talking) world.story.advance();
+        else if (world.gatePrompt) world.requestJump();
+        else if (world.boardPrompt && p.alive) world.beginBoard(world.boardPrompt);
+        else if (world.dockPrompt && p.alive) world.beginDock(world.dockPrompt);
+      }
+      if (input.pressed('Escape')) paused = !paused;
+    }
+    if (!journalWasOpen && !world.boarding && !story.choosing && input.pressed('KeyJ')) journal.open = true;
+    if (input.pressed('KeyH')) showHelp = !showHelp;
+    if (input.pressed('KeyO')) outlines = !outlines;
+    if (input.pressed('F3')) debug = !debug;
+    if (input.pressed('KeyP')) paused = !paused;
+    if (input.wheel !== 0 && !world.boarding) rig.zoomBy(Math.exp(-input.wheel * 0.0012));
 
     // Aim: cast the cursor ray onto the flight plane (one function for HUD + weapons).
     // Without a cursor over the game, guns fire straight ahead.
     cam.rayAt(mx, my, ray);
     let aimX = 0, aimY = 0, aimValid = false;
-    if (mouseOn && Math.abs(ray.dz) > 1e-6) {
+    const fpw = rig.weight[VIEW_FIRST];
+    if (mouseOn && fpw > 0.5) {
+      const l = Math.hypot(ray.dx, ray.dy);
+      if (l > 1e-6) { aimX = p.x + (ray.dx / l) * 900; aimY = p.y + (ray.dy / l) * 900; aimValid = true; }
+    } else if (mouseOn && Math.abs(ray.dz) > 1e-6) {
       const t = (p.z - ray.oz) / ray.dz;
       if (1 + cam.k * t > cam.nearW) {
         aimX = ray.ox + ray.dx * t;
@@ -221,18 +284,31 @@ async function boot(): Promise<void> {
       }
     }
 
-    const dt = paused ? 0 : dtRaw;
-    if (!paused) {
-      const flying = !world.docked && !jump.menu;
+    // Space stands still while the journal or the sector map is open.
+    const dt = paused || journal.open || warp.menu ? 0 : dtRaw;
+    if (world.boarding) {
+      // Space stands still while the pilot is aboard.
+      if (!paused) world.boarding.update(dtRaw, input, mx, my);
+    } else if (!paused && !journal.open && !warp.menu) {
+      const menuOpen = jump.menu || warp.menu || story.choosing;
+      const flying = !world.berthed && !menuOpen;
       const steer = flying ? (input.down('KeyD') || input.down('ArrowRight') ? 1 : 0) - (input.down('KeyA') || input.down('ArrowLeft') ? 1 : 0) : 0;
       const thrust = flying ? (input.down('KeyW') || input.down('ArrowUp') ? 1 : 0) - (input.down('KeyS') || input.down('ArrowDown') ? 0.6 : 0) : 0;
-      const fire = flying && (input.mouseDown(0) || input.down('Space'));
-      const missile = flying && (input.mousePressed(2) || input.pressed('KeyF'));
+      // A click that landed on a menu or the comms panel is not a trigger pull.
+      const fire = flying && ((input.mouseDown(0) && !hitAt(mx, my)) || input.down('Space'));
+      // Middle mouse (or F) fires missiles at a completed lock; the right button selects a target.
+      const missile = flying && (input.mousePressed(1) || input.pressed('KeyF'));
+      if (flying && input.mousePressed(2) && aimValid) world.selectAt(aimX, aimY);
       world.control(steer, thrust, input.down('ShiftLeft') || input.down('ShiftRight'), fire, missile, aimX, aimY, aimValid);
       // Build the destination's sky and planets while the screen is white (one-off per sector).
       if (jump.phase === 2 && jump.t > 0.48) sectorGfx(jump.dest);
       const steps = Math.max(1, Math.ceil(dt / (1 / 120)));
       for (let i = 0; i < steps; i++) world.update(dt / steps);
+      // The docking or landing autopilot has finished: open the base.
+      if (world.dockedEvent) {
+        menu.open(world, world.dockedEvent);
+        world.dockedEvent = null;
+      }
     }
     const gfx = sectorGfx(world.sectorIndex);
     if (!paused) gfx.planets.update(dt);
@@ -243,57 +319,164 @@ async function boot(): Promise<void> {
     titleLeft = Math.max(0, titleLeft - dtRaw);
 
     // ---- camera --------------------------------------------------------------------------
-    const params = rig.update(dtRaw, world.player);
+    const params = rig.update(dtRaw, world.player, fb.height);
     cam.set(params);
     cam.update(fb.width, fb.height);
     const thirdWeight = rig.weight[VIEW_THIRD];
 
+    /** Pause veil, present, and per-frame bookkeeping (shared by every screen). */
+    const finish = (): void => {
+      if (paused) {
+        const W = fb.width, ink = hex(PAL.ink);
+        for (let y = 0; y < fb.height; y += 2) for (let x = (y >> 1) & 1; x < W; x += 2) fb.color[y * W + x] = mix(fb.color[y * W + x], ink, 0.6);
+      }
+      ctx.putImageData(fb.image, 0, 0);
+      input.endFrame();
+      const ms = performance.now() - tFrame;
+      msSmooth = msSmooth * 0.95 + ms * 0.05;
+      if (dtRaw > 0) fpsSmooth = fpsSmooth * 0.95 + (1 / dtRaw) * 0.05;
+    };
+
     // ---- render --------------------------------------------------------------------------
     fb.beginFrame();
+    // Aboard a boarded warship: the interior is the whole picture.
+    if (world.boarding) {
+      world.boarding.draw(fb, stacks, performance.now() / 1000);
+      if (world.boarding.done) {
+        world.endBoarding();
+        cutFade = 1;
+      }
+      finish();
+      return;
+    }
+    // Inside a base the scene covers everything: space is not drawn under it.
+    if (world.docked && menu.covers) {
+      beginUi(ptr);
+      menu.draw(fb, world, world.docked, stacks, dtRaw, story.talking);
+      drawComms(fb, world, performance.now() / 1000, dtRaw);
+      if (journal.open) journal.draw(fb, world, dtRaw);
+      drawCursor(fb, ptr);
+      finish();
+      return;
+    }
     stackStats.instances = 0;
     stackStats.splats = 0;
     gfx.backdrop.begin(cam);
 
+    const pl0 = world.player;
+    // Only when the eye is really inside: every seat is within half a hull length of the centre.
+    const eyeInHull = cam.k > 0 && Math.hypot(cam.eyeX - pl0.x, cam.eyeY - pl0.y) < pl0.half + 2 && Math.abs(cam.eyeZ - pl0.z) < pl0.length * 0.2 + 20;
     instances.length = 0;
-    for (const st of world.stations) instances.push(st.inst);
+    for (const st of world.stations) if (!st.hidden) instances.push(st.inst);
     instances.push(world.gate.inst);
     for (const r of world.rocks) instances.push(r.inst);
-    for (const s of world.ships) if (s.alive) instances.push(s.inst);
+    for (const s of world.ships) {
+      if (!s.alive || (s === pl0 && (eyeInHull || world.landed))) continue;
+      instances.push(s.inst);
+      for (const m of s.mounts) if (m.inst) instances.push(m.inst);
+    }
+    for (const w of world.wrecks) {
+      instances.push(w.inst);
+      for (const m of w.mounts) if (m.inst) instances.push(m.inst);
+    }
     for (const c of world.pickups) instances.push(c.inst);
     for (const b of world.bolts) if (b.missile) instances.push(b.missile);
-    const maxDepth = lerp(4000, 1700, thirdWeight);
+    const maxDepth = lerp(12000, 7000, thirdWeight);
     for (const inst of instances) {
       const zc = (inst.x - cam.tx) * cam.fx + (inst.y - cam.ty) * cam.fy + (inst.z - cam.tz) * cam.fz;
-      if (zc > maxDepth) continue;
+      if (zc - inst.model.radius * inst.scale > maxDepth) continue;
       if (stacks.visible(inst)) stacks.draw(inst);
     }
 
     gfx.planets.draw(fb, cam);
     // Keep a clear window in the gas around the player's ship.
     const pl = world.player;
-    let hx = fb.width / 2, hy = fb.height / 2;
-    if (pl.alive && projectPoint(cam, pl.x, pl.y, pl.z, proj)) { hx = proj.sx; hy = proj.sy; }
-    gfx.nebula.draw(fb, cam, lerp(0.62, 0.7, thirdWeight), lerp(50, 44, thirdWeight) * Math.max(1, pl.length / 46) ** 0.5, hx, hy);
+    let hx = fb.width / 2, hy = fb.height / 2, shipPx = 40;
+    if (pl.alive && projectPoint(cam, pl.x, pl.y, pl.z, proj)) { hx = proj.sx; hy = proj.sy; shipPx = pl.length * proj.scale; }
+    gfx.nebula.draw(fb, cam, lerp(0.62, 0.7, thirdWeight), fpw > 0.5 ? 0 : Math.min(200, Math.max(40, shipPx * 0.7)), hx, hy);
     dust.draw(fb, cam);
     if (outlines) outlinePass(fb, cam);
 
     world.particles.draw(fb, cam);
     for (const b of world.bolts) {
       if (b.missile) continue;
-      const l = 0.028;
-      drawBeam(fb, cam, b.x, b.y, b.z, b.x - b.vx * l, b.y - b.vy * l, b.z - b.vz * l, b.core, b.glow, true);
+      const l = b.len;
+      drawBeam(fb, cam, b.x, b.y, b.z, b.x - b.vx * l, b.y - b.vy * l, b.z - b.vz * l, b.core, b.glow, b.thick);
     }
+
+    // Docking tethers between a berthed capital ship and the station.
+    world.dockTethers(tethers);
+    world.boardTube(tethers);
+    for (let i = 0; i < tethers.length; i += 6)
+      drawBeam(fb, cam, tethers[i], tethers[i + 1], tethers[i + 2], tethers[i + 3], tethers[i + 4], tethers[i + 5], hex(0xd8f4ff), hex(0x3a9aff), false);
 
     gfx.backdrop.drawSky(fb, cam);
     gfx.backdrop.drawStars(fb, cam, performance.now() / 1000);
+    // The star's disc where the sky is still open, then its glare over whatever is in front.
+    gfx.sun.drawBody(fb, cam, performance.now() / 1000);
+    gfx.sun.drawGlare(fb, cam, performance.now() / 1000);
+    // The arc the pilot's fixed guns can bear on: a dotted line either side of the nose, out where the shots go.
+    const arc = world.gunArc;
+    if (arc > 0 && pl.alive && !world.berthed && fpw < 0.5 && mouseOn) {
+      const c = hex(world.aimInArc ? 0x3a6a8a : 0xff7a3a);
+      for (const side of [-1, 1]) {
+        const a = pl.heading + side * arc;
+        for (let r = pl.half + 26; r <= pl.half + 150; r += 9)
+          if (projectPoint(cam, pl.x + Math.sin(a) * r, pl.y + Math.cos(a) * r, pl.z, proj)) {
+            const x = Math.round(proj.sx), y = Math.round(proj.sy);
+            if (x >= 0 && y >= 0 && x < fb.width && y < fb.height) fb.color[y * fb.width + x] = c;
+          }
+      }
+    }
     const t = performance.now() / 1000;
-    drawWarp(fb, jump.phase, jump.t, hx, hy, t);
+    // Gate jumps and the in-sector warp drive share one effect.
+    if (jump.phase > 0) drawWarp(fb, jump.phase, jump.t / [0, 2.2, 0.55, 1.1][jump.phase], hx, hy, t);
+    else if (warp.phase >= 2) {
+      // Her course on screen: from above the stars stream along it, from behind they open out of the point ahead.
+      const hd = pl.heading, fwdX = Math.sin(hd), fwdY = Math.cos(hd);
+      const fromAbove = thirdWeight + fpw < 0.5;
+      let ux = 0, uy = -1, vx = hx, vy = hy;
+      if (projectPoint(cam, pl.x + fwdX * 300, pl.y + fwdY * 300, pl.z, proj)) {
+        const l = Math.hypot(proj.sx - hx, proj.sy - hy) || 1;
+        ux = (proj.sx - hx) / l;
+        uy = (proj.sy - hy) / l;
+      }
+      if (!fromAbove && projectPoint(cam, pl.x + fwdX * 30000, pl.y + fwdY * 30000, pl.z, proj)) { vx = proj.sx; vy = proj.sy; }
+      drawWarp(fb, warp.phase - 1, warp.t / Math.max(0.01, warp.dur), vx, vy, t, ux, uy, !fromAbove);
+    }
+
+    // Landing and lift-off: the view is lost in the planet's air (or its dust).
+    const landFade = world.landFade;
+    if (landFade > 0) {
+      const pd = world.dockSeq.st?.planet ?? world.docked?.planet;
+      const air = hex(pd && pd.atmo >= 0 ? pd.atmo : 0x8a8478);
+      const W = fb.width;
+      for (let y = 0; y < fb.height; y++)
+        for (let x = 0; x < W; x++) {
+          // Dithered, thickening from the edges inward.
+          const i = y * W + x;
+          const edge = Math.hypot((x - hx) / W, (y - hy) / W) * 0.9;
+          if (landFade * (1.2 + edge) > BAYER4[((y & 3) << 2) | (x & 3)] + 0.03) fb.color[i] = air;
+        }
+    }
+
+    // Just launched from a station: the view dissolves in from black.
+    if (cutFade > 0) {
+      const W = fb.width, ink = hex(PAL.ink);
+      for (let y = 0; y < fb.height; y++)
+        for (let x = 0; x < W; x++) if (BAYER4[((y & 3) << 2) | (x & 3)] < cutFade) fb.color[y * W + x] = ink;
+      cutFade = Math.max(0, cutFade - dtRaw * 2.4);
+    }
 
     // ---- HUD -----------------------------------------------------------------------------
     let lockX = 0, lockY = 0, locked = false;
-    if (world.lock && world.lock.alive && projectPoint(cam, world.lock.x, world.lock.y, world.lock.z, proj)) {
+    const lockShip = world.lockOn;
+    if (lockShip && lockShip.alive && projectPoint(cam, lockShip.x, lockShip.y, lockShip.z, proj)) {
       lockX = proj.sx; lockY = proj.sy; locked = true;
     }
+    const comms = commsRect(fb, world);
+    // One prompt line sits just above the comms panel (or the bottom HUD); the feed stacks above it.
+    const promptY = comms ? comms.y - 9 : fb.height - 54;
     const mm = MINI / SECTOR;
     const frustum: number[] = [];
     for (const [sx, sy] of [[0, 0], [fb.width, 0], [fb.width, fb.height], [0, fb.height]]) {
@@ -318,6 +501,11 @@ async function boot(): Promise<void> {
       blips.push({ x: s.x * mm, y: MINI - s.y * mm, color: c });
     }
     for (const c of world.pickups) blips.push({ x: c.x * mm, y: MINI - c.y * mm, color: blipColor.loot });
+    for (const w of world.wrecks) if (world.wreckKnown(w)) blips.push({ x: w.x * mm, y: MINI - w.y * mm, color: blipColor.wreck });
+    // The tracked job: a blinking cyan mark.
+    const jobAt = world.tracked ? jobPos(world, world.tracked) : null;
+    if (jobAt && Math.floor(performance.now() / 300) % 2 === 1)
+      for (const [ox, oy] of [[0, -1], [-1, 0], [0, 0], [1, 0], [0, 1]]) blips.push({ x: Math.floor(jobAt.x * mm) + ox, y: Math.floor(MINI - jobAt.y * mm) + oy, color: blipColor.job });
     const obj = world.objectivePos();
     if (obj && Math.floor(performance.now() / 300) % 2 === 0) blips.push({ x: obj.x * mm - 0.5, y: MINI - obj.y * mm - 0.5, color: blipColor.objective });
 
@@ -327,6 +515,7 @@ async function boot(): Promise<void> {
       transition: rig.progress,
       hull: Math.max(0, p.hull), hullMax: p.hullMax,
       shield: p.shield, shieldMax: p.shieldMax,
+      fuel: world.fuel, fuelMax: world.fuelMax,
       boost: p.boost,
       credits: world.credits, kills: world.kills, wave: world.wave,
       speed: p.speed,
@@ -335,13 +524,16 @@ async function boot(): Promise<void> {
       messages: world.messages,
       docked: false,
       jammed: world.jammed && p.alive,
+      cockpit: fpw > 0.9 && p.alive && !world.docked,
       sector: world.sector.name,
       threat: world.sector.def.threat,
       dead: !p.alive, respawnIn: world.deadTimer,
       showHelp,
       time: t,
-      mouseX: world.docked ? -100 : mx, mouseY: world.docked ? -100 : my,
-      locked, lockX, lockY,
+      mouseX: world.docked || jump.menu || warp.menu || story.choosing || journal.open ? -100 : mx,
+      mouseY: world.docked || jump.menu || warp.menu || story.choosing || journal.open ? -100 : my,
+      locked, lockX, lockY, lockProgress: world.lockT,
+      feedBottom: promptY - 8,
       minimap: { img: gfx.minimap, size: MINI, px: p.x * mm, py: MINI - p.y * mm, heading: p.heading, blips, frustum },
       debug: debug
         ? [
@@ -349,39 +541,55 @@ async function boot(): Promise<void> {
             `STACKS ${stackStats.instances}  SPLATS ${stackStats.splats}  PLANET PX ${gfx.planets.stats}`,
             `SHIPS ${world.ships.length}  PARTICLES ${world.particles.count}  ROCKS ${world.rocks.length}  BOOT ${bootMs.toFixed(0)}MS`,
             `YAW ${(params.yaw * 57.3).toFixed(0)} PITCH ${(params.pitch * 57.3).toFixed(0)} FOV ${(params.fov * 57.3).toFixed(0)} ZOOM ${params.zoom.toFixed(2)}`,
-            `SECTOR ${world.sectorIndex} ${world.sector.name}  JUMP ${jump.phase} ${jump.t.toFixed(2)}`,
+            `SECTOR ${world.sectorIndex} ${world.sector.name}  JUMP ${jump.phase} ${jump.t.toFixed(2)}  WARP ${warp.phase} ${warp.t.toFixed(2)}`,
           ]
         : null,
     };
+    if (!world.docked) drawShipBars(fb, cam, world);
+    // The interior goes over the view (and the bars of ships behind its frame), under the HUD.
+    if (fpw > 0.55 && pl.alive && !world.docked) {
+      cockpitMap = { img: gfx.minimap, size: MINI, px: p.x * mm, py: MINI - p.y * mm, blips };
+      drawCockpit(fb, cockpitView(t), Math.min(1, (fpw - 0.55) / 0.35));
+    }
     drawHud(fb, hud);
     drawTarget(fb, world);
+    beginUi(ptr);
     if (!world.docked) {
       drawObjective(fb, world, cam, t);
       drawComms(fb, world, t, dtRaw);
       drawJumpMenu(fb, world);
+      if (warp.menu) map.draw(fb, world, t);
       drawJumpCharge(fb, world, t);
-      drawSectorTitle(fb, world.sectorIndex, titleLeft);
-      if (p.alive && !world.story.talking && !jump.menu && jump.phase === 0) {
+      drawWarpStatus(fb, world, t);
+      drawSectorTitle(fb, world.sectorIndex, titleLeft, story.talking);
+      if (p.alive && !world.story.talking && !jump.menu && !warp.menu && jump.phase === 0 && warp.phase === 0) {
         if (world.gatePrompt) {
           const links = world.gate.links;
-          drawPrompt(fb, links.length > 1 ? 'ENTER - OPEN JUMP ROUTES' : `ENTER - JUMP TO ${SECTORS[links[0]].name}`, hex(0xc890ff));
-        } else if (world.gateTooFast) drawPrompt(fb, 'SLOW DOWN TO JUMP', hex(0xc890ff));
-        else if (world.dockPrompt) drawPrompt(fb, `ENTER - DOCK AT ${world.dockPrompt.def.name}`);
+          drawPrompt(fb, links.length > 1 ? 'ENTER - OPEN JUMP ROUTES' : `ENTER - JUMP TO ${SECTORS[links[0]].name}`, hex(0xc890ff), promptY);
+        } else if (world.gateTooFast) drawPrompt(fb, 'SLOW DOWN TO JUMP', hex(0xc890ff), promptY);
+        else if (world.boardPrompt) drawPrompt(fb, world.boardPrompt.derelict ? `ENTER - BOARD THE ${world.boardPrompt.label}` : `ENTER - BOARD ${world.boardPrompt.label}`, hex(0xff9a4a), promptY);
+        else if (world.scanning > 0) drawPrompt(fb, `SCANNING ${Math.round(world.scanning * 100)}% - HOLD STILL`, hex(0x6ff3ff), promptY);
+        else if (world.dockPrompt) drawPrompt(fb, world.dockPrompt.planet ? `ENTER - LAND ON ${world.dockPrompt.def.name}` : `ENTER - DOCK AT ${world.dockPrompt.def.name}`, undefined, promptY);
+      }
+      const bq = world.boardSeq;
+      if (bq.phase !== 0 && p.alive) drawPrompt(fb, `AUTOPILOT - ${bq.phase === 1 ? 'COMING ALONGSIDE' : bq.phase === 2 ? 'CUTTING IN' : 'CASTING OFF'}`, hex(0xff9a4a), promptY);
+      // The docking autopilot says what it is doing.
+      const dq = world.dockSeq;
+      if (dq.phase !== 0 && p.alive) {
+        const onPlanet = dq.mode === 'planet';
+        const what = dq.phase === 1 ? (onPlanet ? 'LANDING APPROACH' : dq.mode === 'berth' ? 'COMING ALONGSIDE' : 'DOCKING APPROACH')
+          : dq.phase === 2 ? (onPlanet ? 'ENTERING ATMOSPHERE' : dq.mode === 'berth' ? 'MOORING' : 'TOUCHING DOWN')
+          : dq.phase === 3 ? (onPlanet ? 'TOUCHDOWN' : 'CLAMPS ENGAGED')
+          : dq.phase === -1 ? (onPlanet ? 'LIFTING OFF' : dq.mode === 'berth' ? 'CASTING OFF' : 'LIFTING OFF') : 'DEPARTING';
+        drawPrompt(fb, `AUTOPILOT - ${what}`, undefined, promptY);
       }
     } else {
-      menu.draw(fb, world, world.docked, stacks, dtRaw);
+      menu.draw(fb, world, world.docked, stacks, dtRaw, story.talking);
+      drawComms(fb, world, t, dtRaw);
     }
-    if (paused) {
-      const W = fb.width, ink = hex(PAL.ink);
-      for (let y = 0; y < fb.height; y += 2) for (let x = (y >> 1) & 1; x < W; x += 2) fb.color[y * W + x] = mix(fb.color[y * W + x], ink, 0.6);
-    }
-
-    ctx.putImageData(fb.image, 0, 0);
-    input.endFrame();
-
-    const ms = performance.now() - tFrame;
-    msSmooth = msSmooth * 0.95 + ms * 0.05;
-    if (dtRaw > 0) fpsSmooth = fpsSmooth * 0.95 + (1 / dtRaw) * 0.05;
+    if (journal.open) journal.draw(fb, world, dtRaw);
+    if (world.docked || jump.menu || warp.menu || story.choosing || journal.open) drawCursor(fb, ptr);
+    finish();
   }
 
   let frozen = false;

@@ -1,15 +1,19 @@
 /**
- * Camera rig: three live view presets blended by spring-driven weights.
+ * Camera rig: four live view presets blended by spring-driven weights.
  *
- * Each preset (top-down, isometric, third-person) is recomputed every frame from
- * the ship, so the camera always lands on a moving target. The rendered camera is
- * a convex combination of the three presets; the weights are critically damped
+ * Each preset (top-down, isometric, third-person, first-person) is recomputed every
+ * frame from the ship, so the camera always lands on a moving target. The rendered
+ * camera is a convex combination of the presets; the weights are critically damped
  * springs toward one-hot (1 for the selected view, 0 for the others). Because the
  * weights carry velocity, switching views mid-transition never stops or snaps the
  * camera: it bends smoothly toward the new view. Pitch, field of view (ortho <->
  * perspective via the dolly-zoom projection), zoom (log space), target and yaw
  * (each preset's yaw is unwrapped continuously, so blends never spin the long
  * way) are all mixed together. No cuts, ever.
+ *
+ * Zooming the third-person view in as far as it goes keeps going: the camera glides
+ * forward into the pilot's seat (first-person, in the cockpit or on the bridge), and
+ * zooming out climbs back out.
  */
 import { makeParams, type CamParams } from '../render/camera';
 import { DEG, clamp, damp, dampAngle, wrapAngle } from '../core/math';
@@ -17,7 +21,13 @@ import { DEG, clamp, damp, dampAngle, wrapAngle } from '../core/math';
 export const VIEW_TOP = 0;
 export const VIEW_ISO = 1;
 export const VIEW_THIRD = 2;
-export const VIEW_NAMES = ['TOP-DOWN', 'ISOMETRIC', 'THIRD-PERSON'];
+export const VIEW_FIRST = 3;
+export const VIEW_NAMES = ['TOP-DOWN', 'ISOMETRIC', 'THIRD-PERSON', 'FIRST-PERSON'];
+const VIEWS = 4;
+const ZOOM_MAX = 3;
+
+/** Hulls at least this long fly from a bridge rather than a cockpit. */
+export const BRIDGE_LEN = 120;
 
 export interface Followed {
   x: number;
@@ -28,16 +38,27 @@ export interface Followed {
   heading: number;
   /** Hull length in world units (frames the shot). */
   length: number;
+  /** The hull's attitude, if it has one: in a dive the chase and cockpit views tip down with the nose. */
+  inst?: { pitch: number };
 }
 
 /** Spring stiffness (rad/s): ~95% of a view change in about a second. */
 const OMEGA = 4.6;
 
+/**
+ * Where the pilot sits, relative to the hull's centre: forward along the keel and up.
+ * A small craft's cockpit sits toward the bow; a capital ship's bridge sits high on
+ * its superstructure, so small ships pass below it.
+ */
+export function seatOffset(length: number): { fwd: number; up: number } {
+  return length >= BRIDGE_LEN ? { fwd: length * 0.18, up: 6 + length * 0.07 } : { fwd: length * 0.3, up: 3 + length * 0.08 };
+}
+
 export class CameraRig {
   mode = VIEW_ISO;
   /** Blend weights and their velocities, one per view. */
-  readonly weight = [0, 1, 0];
-  private wvel = [0, 0, 0];
+  readonly weight = [0, 1, 0, 0];
+  private wvel = [0, 0, 0, 0];
   /** User zoom multiplier (mouse wheel) and its target. */
   zoomMul = 1;
   zoomTarget = 1;
@@ -49,11 +70,15 @@ export class CameraRig {
   /** Velocity look-ahead (top/iso), smoothed once. */
   private leadX = 0;
   private leadY = 0;
+  /** Framebuffer height: the first-person view needs it to put the eye on the seat. */
+  private viewH = 270;
+  /** The closest third-person zoom that keeps the eye behind the hull (depends on the hull). */
+  private thirdCap = ZOOM_MAX;
 
-  private presets = [makeParams(), makeParams(), makeParams()];
+  private presets = [makeParams(), makeParams(), makeParams(), makeParams()];
   /** Continuously unwrapped yaw of each preset (no 2*PI jumps). */
-  private yawU = [0, 0, 0];
-  private yawPrev = [NaN, NaN, NaN];
+  private yawU = [0, 0, 0, 0];
+  private yawPrev = [NaN, NaN, NaN, NaN];
   readonly out = makeParams();
 
   constructor(start: Followed) {
@@ -75,7 +100,7 @@ export class CameraRig {
   }
 
   cycle(): void {
-    this.setMode((this.mode + 1) % 3);
+    this.setMode((this.mode + 1) % VIEWS);
   }
 
   rotate(dir: number): void {
@@ -83,7 +108,21 @@ export class CameraRig {
   }
 
   zoomBy(factor: number): void {
-    this.zoomTarget = clamp(this.zoomTarget * factor, 0.5, 3);
+    if (this.mode === VIEW_FIRST) {
+      // Zooming out of the cockpit climbs back out to the closest third-person shot.
+      if (factor < 1) {
+        this.setMode(VIEW_THIRD);
+        this.zoomTarget = this.thirdCap;
+      }
+      return;
+    }
+    // Zooming third-person in past its limit goes into the cockpit.
+    const max = this.mode === VIEW_THIRD ? this.thirdCap : ZOOM_MAX;
+    if (this.mode === VIEW_THIRD && factor > 1 && this.zoomTarget >= max * 0.999) {
+      this.setMode(VIEW_FIRST);
+      return;
+    }
+    this.zoomTarget = clamp(this.zoomTarget * factor, 0.3, max);
   }
 
   private preset(mode: number, s: Followed, p: CamParams): void {
@@ -91,16 +130,37 @@ export class CameraRig {
     // Bigger hulls pull the camera back: framing scales with hull length.
     const size = Math.max(20, s.length);
     const fit = Math.pow(46 / size, 0.62);
-    if (mode === VIEW_THIRD) {
+    if (mode === VIEW_FIRST) {
+      // Bolted to the hull at the pilot's seat, looking down the nose.
+      const capital = s.length >= BRIDGE_LEN;
+      const yaw = s.heading;
+      const pitch = (capital ? 6 : 3) * DEG + (s.inst ? clamp(-s.inst.pitch, -0.3, 1.2) * 0.8 : 0);
+      const fov = (capital ? 72 : 80) * DEG;
+      const seat = seatOffset(s.length);
+      // The eye sits E units behind the target plane; choose the zoom that puts it on the seat.
+      const E = 60;
+      const fx = Math.cos(pitch) * Math.sin(yaw), fy = Math.cos(pitch) * Math.cos(yaw), fz = -Math.sin(pitch);
+      p.tx = s.x + Math.sin(yaw) * seat.fwd + fx * E;
+      p.ty = s.y + Math.cos(yaw) * seat.fwd + fy * E;
+      p.tz = s.z + seat.up + fz * E;
+      p.yaw = yaw;
+      p.pitch = pitch;
+      p.fov = fov;
+      p.zoom = this.viewH / (2 * E * Math.tan(fov / 2));
+    } else if (mode === VIEW_THIRD) {
       const yaw = this.followYaw + rot;
       const ahead = 14 + size * 0.45;
       p.tx = s.x + Math.sin(yaw) * ahead;
       p.ty = s.y + Math.cos(yaw) * ahead;
       p.tz = s.z + 2 + size * 0.09;
       p.yaw = yaw;
-      p.pitch = 15 * DEG;
+      // In a dive (landing on a planet) the camera tips down with the nose, to look where she is going.
+      p.pitch = 15 * DEG + (s.inst ? clamp(-s.inst.pitch, -0.15, 1.2) * 0.5 : 0);
       p.fov = 68 * DEG;
-      p.zoom = 1.7 * fit * this.zoomMul;
+      // Never closer than just behind the hull: past that, the next step is the cockpit.
+      const minEye = ahead + size * 0.7 + 12;
+      this.thirdCap = clamp(this.viewH / (2 * Math.tan(34 * DEG) * minEye * 1.7 * fit), 1, ZOOM_MAX);
+      p.zoom = 1.7 * fit * Math.min(this.zoomMul, this.thirdCap);
     } else {
       p.tx = s.x + this.leadX;
       p.ty = s.y + this.leadY;
@@ -109,17 +169,18 @@ export class CameraRig {
         p.yaw = rot;
         p.pitch = 90 * DEG;
         p.fov = 34 * DEG;
-        p.zoom = clamp(1.15 * Math.pow(fit, 0.75), 0.45, 1.6) * this.zoomMul;
+        p.zoom = clamp(1.15 * Math.pow(fit, 0.75), 0.14, 1.4) * this.zoomMul;
       } else {
         p.yaw = 45 * DEG + rot;
         p.pitch = 30 * DEG;
         p.fov = 0;
-        p.zoom = clamp(1.15 * Math.pow(fit, 0.75), 0.45, 1.6) * this.zoomMul;
+        p.zoom = clamp(1.15 * Math.pow(fit, 0.75), 0.14, 1.4) * this.zoomMul;
       }
     }
   }
 
-  update(dt: number, s: Followed): CamParams {
+  update(dt: number, s: Followed, viewH?: number): CamParams {
+    if (viewH) this.viewH = viewH;
     this.rot = damp(this.rot, this.rotSteps * 90 * DEG, 6, dt);
     this.followYaw = dampAngle(this.followYaw, s.heading, 4.5, dt);
     this.zoomMul = Math.exp(damp(Math.log(this.zoomMul), Math.log(this.zoomTarget), 8, dt));
@@ -129,7 +190,7 @@ export class CameraRig {
     // Spring the blend weights toward the selected view (exact critically damped step).
     const w = this.weight, v = this.wvel;
     const e = Math.exp(-OMEGA * dt);
-    for (let i = 0; i < 3; i++) {
+    for (let i = 0; i < VIEWS; i++) {
       const target = i === this.mode ? 1 : 0;
       const x0 = w[i] - target;
       const c = v[i] + OMEGA * x0;
@@ -138,15 +199,15 @@ export class CameraRig {
     }
     // Keep a proper convex combination.
     let sum = 0;
-    for (let i = 0; i < 3; i++) { if (w[i] < 0) w[i] = 0; sum += w[i]; }
-    for (let i = 0; i < 3; i++) w[i] /= sum;
+    for (let i = 0; i < VIEWS; i++) { if (w[i] < 0) w[i] = 0; sum += w[i]; }
+    for (let i = 0; i < VIEWS; i++) w[i] /= sum;
     if (w[this.mode] > 0.9995 && Math.abs(v[this.mode]) < 1e-3) {
-      for (let i = 0; i < 3; i++) { w[i] = i === this.mode ? 1 : 0; v[i] = 0; }
+      for (let i = 0; i < VIEWS; i++) { w[i] = i === this.mode ? 1 : 0; v[i] = 0; }
     }
 
     // Live presets + continuous (unwrapped) yaw per preset.
     const out = this.out;
-    for (let i = 0; i < 3; i++) {
+    for (let i = 0; i < VIEWS; i++) {
       const p = this.presets[i];
       this.preset(i, s, p);
       if (this.yawPrev[i] !== this.yawPrev[i] || w[i] === 0) {
@@ -159,7 +220,7 @@ export class CameraRig {
     }
 
     let tx = 0, ty = 0, tz = 0, yaw = 0, pitch = 0, fov = 0, logZoom = 0, wmax = 0;
-    for (let i = 0; i < 3; i++) {
+    for (let i = 0; i < VIEWS; i++) {
       const wi = w[i];
       if (wi === 0) continue;
       const p = this.presets[i];
@@ -172,8 +233,9 @@ export class CameraRig {
       logZoom += Math.log(p.zoom) * wi;
       if (wi > wmax) wmax = wi;
     }
-    // A gentle pull-back while views are mixed, like a crane move.
-    const mixed = 1 - wmax;
+    // A gentle pull-back while views are mixed, like a crane move (not on the way into
+    // the cockpit, where it would yank the eye back out through the hull).
+    const mixed = (1 - wmax) * (1 - w[VIEW_FIRST]);
     out.tx = tx;
     out.ty = ty;
     out.tz = tz;

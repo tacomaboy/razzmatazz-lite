@@ -40,12 +40,7 @@ export function hasVoxelModel(id: string): boolean {
   return files.has(id);
 }
 
-/** The sprite stack for a voxelized model, built on first use (null if not loaded). */
-export function voxelModel(id: string): StackModel | null {
-  const cached = models.get(id);
-  if (cached) return cached;
-  const f = files.get(id);
-  if (!f) return null;
+function decode(f: VoxelFile): StackCanvas {
   const canvas = new StackCanvas(f.sx, f.sy, f.sz);
   const bin = atob(f.rle);
   let p = 0;
@@ -54,8 +49,58 @@ export function voxelModel(id: string): StackModel | null {
     canvas.data.fill(v, p, p + n);
     p += n;
   }
-  const m = new StackModel(f.id, canvas, { colors: f.palette, emissive: f.emissive, pivot: [f.sx / 2, f.sy / 2, f.sz / 2] });
+  return canvas;
+}
+
+/** The sprite stack for a voxelized model, built on first use (null if not loaded). */
+export function voxelModel(id: string): StackModel | null {
+  const cached = models.get(id);
+  if (cached) return cached;
+  const f = files.get(id);
+  if (!f) return null;
+  const m = new StackModel(f.id, decode(f), { colors: f.palette, emissive: f.emissive, pivot: [f.sx / 2, f.sy / 2, f.sz / 2] });
   models.set(id, m);
+  return m;
+}
+
+/**
+ * The same model with its (non-glowing) colors pulled a little toward `tint` (0xRRGGBB):
+ * one station model per type, dressed in the colors of the race that owns it.
+ */
+export function voxelModelTinted(id: string, tint: number, amount = 0.22): StackModel | null {
+  const key = `${id}#${tint.toString(16)}`;
+  const cached = models.get(key);
+  if (cached) return cached;
+  const f = files.get(id);
+  if (!f) return null;
+  const tr = (tint >> 16) & 255, tg = (tint >> 8) & 255, tb = tint & 255;
+  const colors = f.palette.map((c, i) => {
+    if (f.emissive.includes(i)) return c;
+    const r = (c >> 16) & 255, g = (c >> 8) & 255, b = c & 255;
+    return (Math.round(r + (tr - r) * amount) << 16) | (Math.round(g + (tg - g) * amount) << 8) | Math.round(b + (tb - b) * amount);
+  });
+  const m = new StackModel(key, decode(f), { colors, emissive: f.emissive, pivot: [f.sx / 2, f.sy / 2, f.sz / 2] });
+  models.set(key, m);
+  return m;
+}
+
+/** A dead hull: the same model charred and rusted, with every light out. */
+export function voxelModelWreck(id: string): StackModel | null {
+  const key = `${id}#wreck`;
+  const cached = models.get(key);
+  if (cached) return cached;
+  const f = files.get(id);
+  if (!f) return null;
+  const colors = f.palette.map((c, i) => {
+    // Lights and engine glow go dark; hull plates lose most of their colour to soot, some to rust.
+    if (f.emissive.includes(i)) return 0x16161c;
+    const r = (c >> 16) & 255, g = (c >> 8) & 255, b = c & 255;
+    const grey = (r * 0.3 + g * 0.5 + b * 0.2) * 0.62;
+    const rust = (i * 7) % 5 === 0 ? 16 : 0;
+    return (Math.round(Math.min(255, grey * 0.8 + r * 0.14 + rust)) << 16) | (Math.round(grey * 0.78 + g * 0.1) << 8) | Math.round(grey * 0.8 + b * 0.1);
+  });
+  const m = new StackModel(key, decode(f), { colors, emissive: [], pivot: [f.sx / 2, f.sy / 2, f.sz / 2] });
+  models.set(key, m);
   return m;
 }
 

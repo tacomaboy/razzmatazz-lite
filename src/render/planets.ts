@@ -10,6 +10,8 @@
  * the disc, ocean worlds show city lights on the night side, lava worlds glow,
  * and ringed planets get a dithered ring disc that the planet shadows.
  * Results are depth-tested against the sprite stacks, so ships pass in front.
+ * A planet of kind 'blackhole' is not drawn: The Maw's black hole is the sector's
+ * star, drawn in the sky by sun.ts.
  */
 import type { Camera } from './camera';
 import type { FrameBuffer } from './framebuffer';
@@ -52,7 +54,7 @@ export class PlanetRenderer {
     this.lx = -sun[0] / l;
     this.ly = -sun[1] / l;
     this.lz = -sun[2] / l;
-    for (const d of defs) this.planets.push(this.build(d));
+    for (const d of defs) if (d.kind !== 'blackhole') this.planets.push(this.build(d));
   }
 
   private build(def: PlanetDef): Planet {
@@ -100,9 +102,6 @@ export class PlanetRenderer {
       case 'inhabited':
         field = (x, y, z) => n.fbm(x * 1.9, y * 1.9, z * 1.9, 6) * 0.62 + 0.52;
         break;
-      case 'blackhole':
-        field = () => 0;
-        break;
       default: {
         // Cratered rock.
         const rnd = mulberry32(def.seed);
@@ -124,7 +123,8 @@ export class PlanetRenderer {
         };
       }
     }
-    const tex = new CubeMap(128, field);
+    // Big bodies get a finer map: the pilot flies low over them and lands on some.
+    const tex = new CubeMap(def.r >= 500 ? 256 : 128, field);
 
     // Palette table: base color per (latitude, value), then shaded per light level.
     const base = new Uint32Array(LAT * VAL);
@@ -198,9 +198,6 @@ export class PlanetRenderer {
             if (!polar && v >= sea && (va * 5 + la * 7) % 3 === 0) e = 2; // city lights on the night side
             break;
           }
-          case 'blackhole':
-            c = hex(0x020204);
-            break;
           default:
             c = hex(v < 0.3 ? 0x4a4644 : v < 0.45 ? 0x6e6862 : v < 0.62 ? 0x8e877e : 0xb0a89c);
         }
@@ -221,17 +218,7 @@ export class PlanetRenderer {
       }
 
     let ringLut: Uint32Array | null = null, ringAlpha: Float32Array | null = null;
-    if (def.ring && def.kind === 'blackhole') {
-      // Accretion disc: white-hot at the inner edge, cooling to deep red.
-      ringLut = new Uint32Array(96);
-      ringAlpha = new Float32Array(96);
-      const hot = [0xfff8e8, 0xffe8b0, 0xffc070, 0xff9040, 0xe0602a, 0xa83a22, 0x5a1a18].map(hex);
-      for (let i = 0; i < 96; i++) {
-        const q = i / 95;
-        ringLut[i] = hot[Math.min(6, Math.floor(q * 7))];
-        ringAlpha[i] = 0.97 - q * 0.62;
-      }
-    } else if (def.ring) {
+    if (def.ring) {
       ringLut = new Uint32Array(96);
       ringAlpha = new Float32Array(96);
       const rnd = mulberry32(def.seed + 5);
@@ -325,17 +312,35 @@ export class PlanetRenderer {
     const oDotN = ox * ax + oy * ay + oz * az;
     const atmo = p.atmo;
     const haloC = atmo !== -1 ? mix(atmo, 0xff100818, 0.3) : 0;
-    const bh = d.kind === 'blackhole';
-    const bhCore = hex(0x030305), bhRim = hex(0xffd8a0);
-    const bhHalo = [hex(0xfff6e0), hex(0xffd890), hex(0xff9a48), hex(0xc04a2a), hex(0x5a1a1a)];
-    const spinPhase = p.angle * 9;
     let shaded = 0;
+    // Everything the body draws (disc, halo, ring) lies inside one sphere. Along a row
+    // the ray-sphere discriminant is a quadratic in x, so its roots give the only pixels worth
+    // tracing: rows that miss cost nothing, and a body off to one side no longer scans the frame.
+    const reach = Math.max(halo, rOut);
+    const reach2 = reach * reach;
+    const Cr = ox * ox + oy * oy + oz * oz - reach2;
+    const sxv = (kb * cam.rx) / zoom, syv = (kb * cam.ry) / zoom;
+    const A2 = sxv * sxv + syv * syv, B1 = sxv * ox + syv * oy;
+    const qa = B1 * B1 - Cr * A2;
+    const clip = Cr > 0 && qa < 0;
 
     for (let py = py0; py <= py1; py++) {
       const b = -(py + 0.5 - cam.cy) / zoom;
       const drx = cam.fx + kb * b * cam.ux, dry = cam.fy + kb * b * cam.uy, drz = cam.fz + kb * b * cam.uz;
       const brow = (py & 3) << 2;
-      for (let px = px0; px <= px1; px++) {
+      let xa = px0, xb = px1;
+      if (clip) {
+        const B0 = drx * ox + dry * oy + drz * oz;
+        const qb = B0 * B1 - Cr * (drx * sxv + dry * syv), qc = B0 * B0 - Cr * (drx * drx + dry * dry + drz * drz);
+        const q = qb * qb - qa * qc;
+        if (q < 0) continue;
+        const sq = Math.sqrt(q);
+        // Offsets from the screen centre, in pixels (qa < 0: the hits lie between the roots).
+        const lo = Math.floor(cam.cx + (-qb + sq) / qa - 1.5), hi = Math.ceil(cam.cx + (-qb - sq) / qa + 0.5);
+        if (lo > xa) xa = lo;
+        if (hi < xb) xb = hi;
+      }
+      for (let px = xa; px <= xb; px++) {
         const a = (px + 0.5 - cam.cx) / zoom;
         const Dx = drx + kb * a * cam.rx, Dy = dry + kb * a * cam.ry, Dz = drz;
         const A = Dx * Dx + Dy * Dy + Dz * Dz;
@@ -361,12 +366,7 @@ export class PlanetRenderer {
             const ndl = nx * lx + ny * ly + nz * lz;
             let lv = ((ndl * 0.62 + 0.42) * LEVELS + (th - 0.5) * 0.9) | 0;
             if (lv < 0) lv = 0; else if (lv >= LEVELS) lv = LEVELS - 1;
-            let c = bh ? bhCore : lut[(lv * LAT + la) * VAL + va];
-            if (bh) {
-              // Photon rim hugging the event horizon.
-              const vdn = -(Dx * nx + Dy * ny + Dz * nz) / Math.sqrt(A);
-              if (vdn < 0.18 && (0.18 - vdn) * 7 > th) c = bhRim;
-            }
+            let c = lut[(lv * LAT + la) * VAL + va];
             if (atmo !== -1) {
               // Limb: how grazing the view ray is.
               const vdn = -(Dx * nx + Dy * ny + Dz * nz) / Math.sqrt(A);
@@ -378,20 +378,6 @@ export class PlanetRenderer {
             color[idx] = c;
             depth[idx] = BG + t;
             shaded++;
-          }
-        } else if (bh) {
-          // Gravitational lensing: the far side of the disc arcs over and under the horizon.
-          const tc = -B / A;
-          if (tc > 0) {
-            const cxp = ox + Dx * tc, cyp = oy + Dy * tc, czp = oz + Dz * tc;
-            const dmin = Math.sqrt(cxp * cxp + cyp * cyp + czp * czp);
-            if (dmin < R * 1.9 && BG + tc < depth[idx]) {
-              const f = 1 - (dmin - R) / (R * 0.9);
-              if (f * f * 1.3 > th) {
-                color[idx] = bhHalo[dmin < R * 1.06 ? 0 : f > 0.75 ? 1 : f > 0.5 ? 2 : f > 0.25 ? 3 : 4];
-                depth[idx] = BG + tc;
-              }
-            }
           }
         } else if (atmo !== -1) {
           // Thin atmospheric halo just outside the disc (lit side).
@@ -420,17 +406,11 @@ export class PlanetRenderer {
                 const qi = q | 0;
                 if (ringAlpha![qi] > th) {
                   let c = ringLut![qi];
-                  if (bh) {
-                    // Swirling accretion streaks: emissive, never shadowed.
-                    const theta = Math.atan2(qy * ct + qz * st, qx);
-                    if (Math.sin(theta * 5 + q * 0.35 - spinPhase) > 0.55) c = shade(c, 1.12);
-                  } else {
-                    // Planet shadow on the ring.
-                    const bb = qx * lx + qy * ly + qz * lz;
-                    const cc = r2 - R2;
-                    if (bb < 0 && bb * bb - cc > 0) c = shade(c, 0.32);
-                    else if (hash3i(qi, 0, 0, d.seed) > 0.5) c = shade(c, 0.9);
-                  }
+                  // Planet shadow on the ring.
+                  const bb = qx * lx + qy * ly + qz * lz;
+                  const cc = r2 - R2;
+                  if (bb < 0 && bb * bb - cc > 0) c = shade(c, 0.32);
+                  else if (hash3i(qi, 0, 0, d.seed) > 0.5) c = shade(c, 0.9);
                   color[idx] = c;
                   depth[idx] = BG + t;
                   shaded++;

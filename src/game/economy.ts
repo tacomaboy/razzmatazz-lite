@@ -67,7 +67,8 @@ export class Market {
 // Missions
 // --------------------------------------------------------------------------------------------
 
-export type MissionKind = 'deliver' | 'bounty' | 'escort';
+/** Station contracts (deliver, bounty, escort) and side jobs (the rest: see quests.ts). */
+export type MissionKind = 'deliver' | 'bounty' | 'escort' | 'salvage' | 'hunt' | 'survey' | 'recover' | 'distress';
 
 export interface Mission {
   kind: MissionKind;
@@ -87,6 +88,28 @@ export interface Mission {
   standing: number;
   done: boolean;
   failed: boolean;
+  /** Race whose standing the job moves (the giver's). */
+  race?: number;
+  /** A side job (from a barkeep or a distress call) rather than a station contract. */
+  side?: boolean;
+  /** What the giver said: shown in the journal. */
+  brief?: string;
+  /** Side jobs: where the job is, in `sector`. */
+  x?: number;
+  y?: number;
+  /** Two-step side jobs: 0 = go and do it, 1 = bring it back to the giver. */
+  stage?: number;
+  /** Hunt: the captain's name. Salvage: the wreck's. */
+  name?: string;
+  /** Salvage: which wreck ('sector:index'). */
+  key?: string;
+  /** Hunt: the quarry's [race, class]. */
+  hull?: [number, number];
+  /** Survey: the points to scan, and seconds scanned at the current one. */
+  points?: { x: number; y: number; done: boolean }[];
+  scan?: number;
+  /** Distress: seconds until the call goes quiet. */
+  timer?: number;
 }
 
 export interface MissionStation {
@@ -114,7 +137,7 @@ export function generateMissions(giver: number, stations: MissionStation[], seed
     if (kind === 'deliver') {
       m.good = [G_MEDICINE, G_TECH, G_FUEL, G_WEAPONS][Math.floor(rnd() * 4)];
       m.qty = 4 + Math.floor(rnd() * 8);
-      m.reward = Math.round((dist * 0.35 + m.qty * 40) / 10) * 10;
+      m.reward = Math.round((dist * 0.1 + m.qty * 40) / 10) * 10;
       m.title = `DELIVER ${m.qty} ${GOODS[m.good]} TO ${stations[target].name}`;
     } else if (kind === 'bounty') {
       m.count = 2 + Math.floor(rnd() * 4);
@@ -123,7 +146,7 @@ export function generateMissions(giver: number, stations: MissionStation[], seed
       m.target = giver;
       m.title = `BOUNTY: DESTROY ${m.count} PIRATES`;
     } else {
-      m.reward = Math.round((dist * 0.6 + 300) / 10) * 10;
+      m.reward = Math.round((dist * 0.16 + 300) / 10) * 10;
       m.standing = 10;
       m.title = `ESCORT FREIGHTER TO ${stations[target].name}`;
     }

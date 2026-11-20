@@ -6,6 +6,11 @@
  * the inheritance is an encrypted data shard. Twelve beats over five chapters,
  * each driven by a contact on the comms channel. The original generated the
  * contacts' lines with a local LLM from each beat's brief; here they are scripted.
+ *
+ * After a contact has spoken, the pilot can answer with one of a few optional
+ * replies. Each draws its own response, and a few carry small consequences
+ * (an advance on credits, standing with the Hegemony); the story moves on
+ * whichever is chosen.
  */
 
 export type Trigger = 'talk' | 'station' | 'pirates' | 'planet' | 'boss';
@@ -37,6 +42,17 @@ export interface Beat {
   /** Who appears when the beat starts. */
   spawn?: 'tail' | 'enforcers' | 'boss';
   lines: string[];
+  /** Optional replies offered once the contact has finished speaking. */
+  choices?: Choice[];
+}
+
+/** Something the pilot can say back, and how the contact answers. */
+export interface Choice {
+  text: string;
+  reply: string[];
+  credits?: number;
+  /** [race id, standing change]. */
+  standing?: [number, number];
 }
 
 export const BOSS_NAME = 'ASHGRAVE';
@@ -145,6 +161,65 @@ export const BEATS: Beat[] = [
   },
 ];
 
+const R_HELIOS = 0;
+
+const CHOICES: Record<string, Choice[]> = {
+  'A VOICE FROM THE ESTATE': [
+    { text: 'WHO ARE YOU TO CORWIN?', reply: ['His niece, and executor of an estate that was mostly debts and secrets.', 'He trusted me with the secrets. Now I am trusting you.'] },
+    { text: "WHAT'S ON THE SHARD?", reply: ["I don't know, and that scares me. It's locked with an old smuggler's cipher.", 'Corwin flew cargo with a man called Deacon. If anyone can read it, he can.'] },
+    { text: "I'M JUST A COURIER. FIND SOMEONE ELSE.", reply: ["Whoever killed Corwin won't care what you are. The shard is on your ship.", "You're in this whether you like it or not. I'm sorry."] },
+  ],
+  "THE ONLY MAN WHO'LL TALK": [
+    { text: 'WHY WOULD DEACON HELP ME?', reply: ['He owes Corwin his life. Twice. Remind him of the Korrex run if he gets cagey.'] },
+    { text: 'ANY ADVICE?', reply: ["Don't say the word 'shard' on an open channel. And don't let him sell you anything."] },
+  ],
+  "DEACON'S PRICE": [
+    { text: 'I CAN HANDLE MYSELF.', reply: ["Words are cheap. Ships aren't. We'll see."] },
+    { text: 'WHAT WAS CORWIN HAULING?', reply: ['Sealed crates under Combine seals. He never opened them and neither did I. Smart men don\'t.'] },
+    { text: 'NAME YOUR PRICE.', reply: ["Ha. Corwin's kin after all. Here's an advance on the trouble. Don't drink it."], credits: 300 },
+  ],
+  'SHAKE THE TAIL': [
+    { text: "WHO'S FLYING IT?", reply: ['No transponder, no colors. That means money, not pirates.'] },
+    { text: 'CONSIDER IT DONE.', reply: ["Good. Don't let it reach a station. Burn it in open space."] },
+  ],
+  'THE IMPOUNDED MANIFEST': [
+    { text: 'WILL REYES ARREST ME?', reply: ["Not if you're polite and your hold is clean. Dump anything you wouldn't want scanned."] },
+    { text: 'YOU COMING WITH ME?', reply: ["To a Navy outpost? I'd rather kiss a reactor. You're on your own, kid."] },
+  ],
+  "REYES' TERMS": [
+    { text: 'I WANT JUSTICE FOR CORWIN.', reply: ["Justice is what I'm paid for. Bring me proof and I'll see it done."], standing: [R_HELIOS, 5] },
+    { text: 'I CAN PAY FOR THE FILE.', reply: ['Careful. Bribing a Hegemony officer is a crime. ...I will forget you said that.'], standing: [R_HELIOS, -3] },
+    { text: 'WHO CLASSIFIED IT?', reply: ['The order came through Combine liaisons. Brightline money, Navy seals. Make of that what you will.'] },
+  ],
+  'THE ARCHIVIST': [
+    { text: 'HOW DO YOU KNOW ABOUT THE FRAGMENT?', reply: ['I archive deep-space signals. Corwin pinged my array three weeks ago. Then he stopped.'] },
+    { text: 'CAN I TRUST YOU?', reply: ['You can trust that the Combine wants this buried, and I want it understood. Those are not the same.'] },
+  ],
+  'GHOST SIGNAL': [
+    { text: 'WHAT KIND OF CACHE?', reply: ['Pre-collapse. Old enough that nobody owns it, valuable enough that someone will kill for it.'] },
+    { text: 'ON MY WAY.', reply: ['Watch the cloud tops. The sensors there lie when the storms are up.'] },
+  ],
+  'THE BROKER': [
+    { text: 'NAME A NUMBER.', reply: ['Fifty thousand credits, a clean record, and you forget the name Corwin Vann.', "...You're stalling. I don't care for stalling."] },
+    { text: 'YOU KILLED HIM.', reply: ['I offered him a fortune. He chose a docking clamp instead. Choices have weight, pilot.'] },
+    { text: 'GO TO HELL, HALVARN.', reply: ["Then I'll meet you there. I've arranged transport for both of us."] },
+  ],
+  'NO CLEAN EXIT': [
+    { text: 'SEND MORE.', reply: ['Oh, I intend to.'] },
+    { text: 'CALL THEM OFF AND WALK AWAY.', reply: ['Generous. Foolish, but generous. No.'] },
+  ],
+  ASHGRAVE: [
+    { text: "YOU'RE OUT OF PEOPLE.", reply: ['I was never short of people, pilot. Only of patience.'] },
+    { text: 'THIS ENDS NOW.', reply: ['Yes. It does.'] },
+  ],
+  "CORWIN'S LEGACY": [
+    { text: 'WHAT DO WE DO WITH THE CACHE?', reply: ['Study it, carefully. Dr. Locke has ideas. Corwin would have wanted it shared.'] },
+    { text: 'I COULD SELL IT.', reply: ['You could. Halvarn would have. Think about who you want to be, pilot.'] },
+    { text: "HE'D BE PROUD OF YOU TOO.", reply: ["...Thank you. Find me at Kestrel Haven sometime. I'm buying."], standing: [R_HELIOS, 3] },
+  ],
+};
+for (const b of BEATS) b.choices = CHOICES[b.title];
+
 /** What the story needs from the world. */
 export interface StoryHost {
   spawnStoryShips(kind: 'tail' | 'enforcers' | 'boss'): void;
@@ -157,6 +232,13 @@ export class Story {
   beat = 0;
   /** Index of the comms line being shown; -1 when the channel is closed. */
   line = -1;
+  /** Who is speaking and what: the beat's own lines, or the contact's answer to a reply. */
+  private script: string[] = [];
+  private stage: 'lines' | 'choice' | 'reply' = 'lines';
+  /** Highlighted reply while choosing, and the reply the pilot gave (shown above the answer). */
+  choiceSel = 0;
+  said = '';
+  private pendingSpawn: 'tail' | 'enforcers' | 'boss' | null = null;
   /** Typewriter progress (characters shown). */
   chars = 0;
   kills = 0;
@@ -174,6 +256,25 @@ export class Story {
     return this.line >= 0;
   }
 
+  /** The pilot is picking a reply. */
+  get choosing(): boolean {
+    return this.stage === 'choice';
+  }
+
+  get choices(): Choice[] {
+    return this.current?.choices ?? [];
+  }
+
+  /** The line on the channel right now ('' when closed). */
+  get text(): string {
+    return this.line >= 0 ? this.script[this.line] ?? '' : '';
+  }
+
+  /** True while the contact is answering one of the pilot's replies. */
+  get replying(): boolean {
+    return this.stage === 'reply';
+  }
+
   start(): void {
     this.enter(0);
   }
@@ -183,25 +284,50 @@ export class Story {
     this.kills = 0;
     this.chars = 0;
     const b = BEATS[i];
+    this.script = b.lines;
+    this.stage = 'lines';
+    this.said = '';
     this.line = b.lines.length ? 0 : -1;
-    if (b.spawn) this.host.spawnStoryShips(b.spawn);
+    // Whoever the beat sends in arrives once the contact has finished talking.
+    this.pendingSpawn = b.spawn ?? null;
   }
 
   /** Player pressed the talk key: finish the typewriter, or move to the next line. */
   advance(): void {
     const b = this.current;
-    if (!b || this.line < 0) return;
-    const text = b.lines[this.line];
+    if (!b || this.line < 0 || this.stage === 'choice') return;
+    const text = this.script[this.line];
     if (this.chars < text.length) {
       this.chars = text.length;
       return;
     }
-    this.line++;
-    this.chars = 0;
-    if (this.line >= b.lines.length) {
-      this.line = -1;
-      if (b.trigger === 'talk') this.finish();
+    if (this.line + 1 < this.script.length) {
+      this.line++;
+      this.chars = 0;
+      return;
     }
+    // The contact has finished: offer replies once, then close the channel.
+    if (this.stage === 'lines' && b.choices?.length) {
+      this.stage = 'choice';
+      this.choiceSel = 0;
+      return;
+    }
+    this.line = -1;
+    this.stage = 'lines';
+    if (b.trigger === 'talk') this.finish();
+  }
+
+  /** The pilot answers; returns the choice so the world can apply its consequences. */
+  choose(i: number): Choice | null {
+    const b = this.current;
+    if (!b || this.stage !== 'choice' || !b.choices?.[i]) return null;
+    const c = b.choices[i];
+    this.stage = 'reply';
+    this.said = c.text;
+    this.script = c.reply;
+    this.line = 0;
+    this.chars = 0;
+    return c;
   }
 
   onKill(hostile: boolean, isBoss: boolean, isEnforcer: boolean): void {
@@ -213,9 +339,13 @@ export class Story {
 
   update(dt: number): void {
     this.flash = Math.max(0, this.flash - dt);
+    if (this.pendingSpawn && this.line < 0) {
+      this.host.spawnStoryShips(this.pendingSpawn);
+      this.pendingSpawn = null;
+    }
     const b = this.current;
     if (!b) return;
-    if (this.line >= 0) this.chars = Math.min(b.lines[this.line].length, this.chars + dt * 55);
+    if (this.line >= 0) this.chars = Math.min(this.script[this.line].length, this.chars + dt * 55);
     if (b.trigger === 'station' && this.host.distanceTo(b.target!, 'station') < 160) this.finish();
     else if (b.trigger === 'planet' && this.host.distanceTo(b.target!, 'planet') < 0) this.finish();
     else if (b.trigger === 'pirates' && this.kills >= (b.amount ?? 1)) this.finish();

@@ -1,30 +1,139 @@
 /**
- * Station dock menu (quartermaster on the comms screen, market, shipyard with a
- * turntable preview, contracts, standing), the story comms channel with animated
- * portraits, the jump-gate route menu and sector title card, the objective
- * tracker with its waypoint, and small prompts. All drawn into the framebuffer
- * with the 3x5 pixel font and driven by the keyboard.
+ * The base screen shown while docked or landed: a Privateer-style scene (baseScene.ts)
+ * whose doors open the service panels (quartermaster on the comms screen, market,
+ * shipyard with a turntable preview, contracts, repairs, standing) and the bar, where
+ * the barkeep trades gossip; then the story comms channel with animated
+ * portraits and reply choices, the jump-gate route menu, the nav computer for the
+ * warp drive, the sector title card, health bars over ships, the objective tracker
+ * with its waypoint, and small prompts. All drawn into the framebuffer with the
+ * 3x5 pixel font.
+ *
+ * Every menu works with the keyboard and the mouse: while drawing, each button and
+ * row registers a click region; the next frame's input resolves a click against
+ * them (hitAt), so layout lives in one place.
  */
 import type { FrameBuffer } from '../render/framebuffer';
 import { Camera } from '../render/camera';
 import { StackRenderer, makeInstance } from '../render/stack';
+import { projectPoint } from '../render/particles';
+import { outlinePass } from '../render/post';
 import { hex, PAL } from '../render/color';
 import { drawText, drawTextScaled, textWidth, fillRect, shadeRect } from './font';
 import type { Input } from '../core/input';
 import type { Station, World } from '../game/world';
-import { GOODS, STATION_TYPE_NAMES } from '../game/economy';
-import { CLASSES, RACES, modelId } from '../game/races';
-import { voxelModel } from '../game/shipModels';
+import { GOODS, STATION_TYPE_NAMES, ST_MILITARY } from '../game/economy';
+import { CLASSES, RACES, modelId, topSpeed } from '../game/races';
+import { mountCount } from '../game/weapons';
+import { voxelModel, voxelSize } from '../game/shipModels';
 import { BEATS, CONTACTS } from '../game/story';
 import { SECTORS } from '../world/sector';
 import { CONTACT_LOOKS, Portrait, PH, PW, RACE_LOOKS } from './portraits';
 import { TRADER_VOICES, pickLine } from './traderLines';
+import { BaseScene, type SceneContext, type ServiceId } from './baseScene';
+import { RoomScene, type RoomId } from './roomScene';
+import { BAR_VOICES, ROUND_COST, barLook, rumour, tradeTip, troubleReport } from './barTalk';
+import { BAYER4 } from '../core/math';
+import { jobPos, jobRisk, jobStatus } from '../game/quests';
+import type { Mission } from '../game/economy';
 
 const INK = hex(PAL.ink), GOLD = hex(PAL.gold), WHITE = hex(PAL.white), CYAN = hex(PAL.cyan), ALERT = hex(PAL.alert), PANEL = hex(PAL.panel);
-const DIM = hex(0x6b7288), SEL = hex(0x2a3150), GREEN = hex(0x8fe08a);
-const TABS = ['MARKET', 'SHIPYARD', 'CONTRACTS', 'INFO'];
+const DIM = hex(0x6b7288), SEL = hex(0x2a3150), HOVER = hex(0x222842), GREEN = hex(0x8fe08a);
+const TABS = ['MARKET', 'SHIPYARD', 'CONTRACTS', 'REPAIR', 'INFO'];
+const TAB_MARKET = 0, TAB_YARD = 1, TAB_CONTRACTS = 2, TAB_REPAIR = 3;
+/** Seconds the base scene takes to dissolve in after docking. */
+const FADE_IN = 0.45;
+/** Seconds a walk through a door takes (the picture dissolves from one place to the other). */
+const DOOR = 0.28;
+const ROOM_TAB: Record<RoomId, number> = { market: TAB_MARKET, shipyard: TAB_YARD, contracts: TAB_CONTRACTS, repair: TAB_REPAIR, bar: TAB_MARKET };
+const ROOM_NAME: Record<RoomId, string> = { market: 'THE MARKET', shipyard: 'THE SHIPYARD OFFICE', contracts: 'THE MISSION ROOM', repair: 'THE REPAIR BAY', bar: 'THE BAR' };
+const ROOM_USE: Record<RoomId, string> = { market: 'TRADE', shipyard: 'SEE THE HULLS', contracts: 'SEE THE CONTRACTS', repair: 'REPAIRS AND FUEL', bar: 'TALK' };
 const THREAT_COLORS = [0x8fe08a, 0xc8e070, 0xf2d36b, 0xff9a4a, 0xff5d5d];
 const GATE = hex(0xc890ff);
+/** Risk colours, low to severe. */
+const RISK = [hex(0x8fe08a), hex(0xf2d36b), hex(0xff9a4a), hex(0xff5d5d)];
+/** Ship systems as the target panel lists them once boarders have knocked them out. */
+const SYSTEM_SHORT: Record<string, string> = { engines: 'ENG', shields: 'SHD', weapons: 'WPN', reactor: 'RCT', bridge: 'BRG' };
+
+// --------------------------------------------------------------------------------------------
+// Pointer and click regions
+// --------------------------------------------------------------------------------------------
+
+/** The mouse in framebuffer pixels, and whether the left button was just pressed. */
+export interface Pointer {
+  x: number;
+  y: number;
+  click: boolean;
+}
+
+interface Hit { x: number; y: number; w: number; h: number; id: string }
+const hits: Hit[] = [];
+let pointer: Pointer = { x: -100, y: -100, click: false };
+
+/** Start a frame of UI: forget last frame's click regions and note the pointer for hover. */
+export function beginUi(ptr: Pointer): void {
+  hits.length = 0;
+  pointer = ptr;
+}
+
+export function over(x: number, y: number, w: number, h: number): boolean {
+  return pointer.x >= x && pointer.x < x + w && pointer.y >= y && pointer.y < y + h;
+}
+
+/** Register a click region; returns whether the pointer is over it. */
+export function region(x: number, y: number, w: number, h: number, id: string): boolean {
+  hits.push({ x, y, w, h, id });
+  return over(x, y, w, h);
+}
+
+/** The click region under (x, y) from the last drawn frame (topmost wins), or null. */
+export function hitAt(x: number, y: number): string | null {
+  for (let i = hits.length - 1; i >= 0; i--) {
+    const h = hits[i];
+    if (x >= h.x && x < h.x + h.w && y >= h.y && y < h.y + h.h) return h.id;
+  }
+  return null;
+}
+
+/** A small framed text button; returns its width. */
+export function button(fb: FrameBuffer, label: string, x: number, y: number, id: string, color = CYAN, enabled = true): number {
+  const w = textWidth(label) + 6, h = 9;
+  const hot = region(x, y, w, h, id) && enabled;
+  fillRect(fb, x, y, w, h, hot ? hex(0x3a4470) : hex(0x161a2c));
+  border(fb, x, y, w, h, enabled ? color : DIM);
+  drawText(fb, label, x + 3, y + 2, enabled ? (hot ? WHITE : color) : DIM);
+  return w;
+}
+
+const CURSOR = [
+  'X.......',
+  'XX......',
+  'XWX.....',
+  'XWWX....',
+  'XWWWX...',
+  'XWWWWX..',
+  'XWWWWWX.',
+  'XWWWXXXX',
+  'XWXWX...',
+  'XX.XWX..',
+  '....XX..',
+];
+
+/** Pixel arrow pointer, drawn over menus. */
+export function drawCursor(fb: FrameBuffer, ptr: Pointer): void {
+  const x0 = Math.round(ptr.x), y0 = Math.round(ptr.y);
+  if (x0 < -8 || y0 < -11) return;
+  for (let j = 0; j < CURSOR.length; j++)
+    for (let i = 0; i < 8; i++) {
+      const ch = CURSOR[j][i];
+      if (ch === '.') continue;
+      const x = x0 + i, y = y0 + j;
+      if (x >= 0 && y >= 0 && x < fb.width && y < fb.height) fb.color[y * fb.width + x] = ch === 'W' ? WHITE : INK;
+    }
+}
+
+// --------------------------------------------------------------------------------------------
+// Shared helpers
+// --------------------------------------------------------------------------------------------
 
 /** Story contacts' portraits, built on first use. */
 const contactPortraits = new Map<string, Portrait>();
@@ -37,11 +146,12 @@ function contactPortrait(key: string): Portrait {
   return p;
 }
 
-function text(fb: FrameBuffer, t: string, x: number, y: number, c: number): void {
+/** Text with a one-pixel ink shadow (every menu's body text). */
+export function text(fb: FrameBuffer, t: string, x: number, y: number, c: number): void {
   drawText(fb, t, x, y, c, INK);
 }
 
-function border(fb: FrameBuffer, x: number, y: number, w: number, h: number, c: number): void {
+export function border(fb: FrameBuffer, x: number, y: number, w: number, h: number, c: number): void {
   fillRect(fb, x, y, w, 1, c);
   fillRect(fb, x, y + h - 1, w, 1, c);
   fillRect(fb, x, y, 1, h, c);
@@ -67,7 +177,18 @@ export function standingWord(v: number): string {
   return v <= -50 ? 'HOSTILE' : v < -15 ? 'UNFRIENDLY' : v < 15 ? 'NEUTRAL' : v < 50 ? 'FRIENDLY' : 'ALLIED';
 }
 
+// --------------------------------------------------------------------------------------------
+// Dock menu
+// --------------------------------------------------------------------------------------------
+
 export class DockMenu {
+  /**
+   * 'scene': the concourse or landing field, with its doors to click;
+   * 'room': inside one of those doors (the market, the mission room, the repair bay, the yard office);
+   * 'panel': a service screen (market, shipyard, contracts, repairs, info) over the room;
+   * 'bar': in the bar, talking to the barkeep.
+   */
+  view: 'scene' | 'room' | 'panel' | 'bar' = 'scene';
   tab = 0;
   sel = 0;
   yardRace = 0;
@@ -81,16 +202,61 @@ export class DockMenu {
   private say = '';
   private sayChars = 0;
   private quip = 0;
+  /** The base scene for the station or port the pilot is at. */
+  private scene: BaseScene | null = null;
+  private sceneOf: Station | null = null;
+  /** The room the pilot has walked into (null out on the concourse), and the rooms seen at this port. */
+  private room: RoomId | null = null;
+  private rooms = new Map<RoomId, RoomScene>();
+  private ctx: SceneContext | null = null;
+  /** Walking through a door: seconds of dissolve left, from the last picture of the place just left. */
+  private door = 0;
+  private last = new Uint32Array(0);
+  /** Seconds since the base opened (the scene dissolves in). */
+  private shown = 0;
+  private under = new Uint32Array(0);
+  /** Door picked with the keyboard (-1 until a key is used). */
+  private spot = -1;
+  /** The barkeep (one portrait per race), their line, and the pilot's choice. */
+  private keepers = new Map<number, Portrait>();
+  private barLine = '';
+  private barChars = 0;
+  private barSel = 0;
+  private barAsked = 0;
+  private barTips = 0;
+  private barRound = false;
+  private barLeave = 0;
+  /** The side job the barkeep is pitching right now (the pilot answers yes or no), and how many were turned down. */
+  private barOffer: Mission | null = null;
+  private barRisk = '';
+  private barPassed = 0;
 
   open(world: World, st: Station): void {
+    this.view = 'scene';
     this.tab = 0;
     this.sel = 0;
     this.yardRace = 0;
     this.msg = '';
+    this.scene = null;
+    this.sceneOf = null;
+    this.room = null;
+    this.rooms.clear();
+    this.door = 0;
+    this.shown = 0;
+    this.spot = -1;
+    this.barRound = false;
+    this.barLeave = 0;
+    this.barOffer = null;
+    this.barPassed = 0;
     const v = TRADER_VOICES[st.def.race];
     const standing = world.standing[st.def.race];
     this.quip = Math.floor(world.time * 7) + st.index * 3;
     this.speak(pickLine(standing >= 15 ? v.friend : standing < -15 ? v.cold : v.greet, this.quip));
+  }
+
+  /** True once the base scene hides the whole view (space need not be drawn under it). */
+  get covers(): boolean {
+    return this.shown >= FADE_IN;
   }
 
   private speak(line: string): void {
@@ -113,56 +279,434 @@ export class DockMenu {
     return p;
   }
 
+  private keeper(race: number): Portrait {
+    let p = this.keepers.get(race);
+    if (!p) {
+      p = new Portrait(barLook(race));
+      this.keepers.set(race, p);
+    }
+    return p;
+  }
+
   private flash(m: string): void {
     if (!m) return;
     this.msg = m;
     this.msgT = 3;
   }
 
-  /** Returns true when the player undocks. */
-  handle(input: Input, world: World, st: Station): boolean {
-    if (input.pressed('Escape') || input.pressed('Backspace')) return true;
-    if (input.pressed('KeyQ')) { this.tab = (this.tab + TABS.length - 1) % TABS.length; this.sel = 0; }
-    if (input.pressed('KeyE') || input.pressed('Tab')) { this.tab = (this.tab + 1) % TABS.length; this.sel = 0; }
-    for (let i = 0; i < 4; i++) if (input.pressed(`Digit${i + 1}`)) { this.tab = i; this.sel = 0; }
+  /** What this base offers: every port trades, hires and repairs; only some build ships. */
+  private services(st: Station): ServiceId[] {
+    const s: ServiceId[] = ['market'];
+    if (st.def.yard.length) s.push('shipyard');
+    s.push('contracts', 'repair', 'bar');
+    return s;
+  }
+
+  /**
+   * Keyboard, or a click on one of last frame's buttons (`clicked` is its id).
+   * Returns true when the pilot launches.
+   */
+  handle(input: Input, world: World, st: Station, _ptr: Pointer, clicked: string | null): boolean {
+    const esc = input.pressed('Escape') || input.pressed('Backspace');
+    if (this.view === 'scene') return this.handleScene(input, st, clicked, esc);
+    if (this.view === 'bar') {
+      this.handleBar(input, world, st, clicked, esc);
+      return false;
+    }
+    if (this.view === 'room') {
+      // In a room: the keeper (ENTER, or a click) opens the service; the door (ESC) leads back out.
+      if (esc || clicked === 'room:exit') this.leave();
+      else if (this.room && (input.pressed('Enter') || input.pressed('Space') || input.pressed('KeyE') || clicked === 'room:use')) {
+        this.view = 'panel';
+        this.tab = ROOM_TAB[this.room];
+        this.sel = 0;
+      }
+      return false;
+    }
+    if (esc || clicked === 'back') {
+      // Step back from the counter; the pilot is still in the room.
+      if (this.room) this.view = 'room';
+      else this.leave();
+      return false;
+    }
+    const setTab = (t: number) => {
+      this.tab = t;
+      this.sel = 0;
+      // The other desks are a few steps away: the room follows the tab.
+      const r = ([['market', TAB_MARKET], ['shipyard', TAB_YARD], ['contracts', TAB_CONTRACTS], ['repair', TAB_REPAIR]] as [RoomId, number][]).find((q) => q[1] === t);
+      if (this.room && r && this.services(st).includes(r[0])) this.room = r[0];
+    };
+    if (input.pressed('KeyQ')) setTab((this.tab + TABS.length - 1) % TABS.length);
+    if (input.pressed('KeyE') || input.pressed('Tab')) setTab((this.tab + 1) % TABS.length);
+    for (let i = 0; i < TABS.length; i++) if (input.pressed(`Digit${i + 1}`)) setTab(i);
+    const [kind, arg] = clicked ? clicked.split(':') : ['', ''];
+    if (kind === 'tab') setTab(+arg);
     const up = input.pressed('KeyW') || input.pressed('ArrowUp');
     const down = input.pressed('KeyS') || input.pressed('ArrowDown');
     const left = input.pressed('KeyA') || input.pressed('ArrowLeft');
     const right = input.pressed('KeyD') || input.pressed('ArrowRight');
     const enter = input.pressed('Enter') || input.pressed('Space');
     const many = input.down('ShiftLeft') || input.down('ShiftRight') ? 10 : 1;
-    const rows = this.tab === 0 ? GOODS.length : this.tab === 1 ? CLASSES.length : this.tab === 2 ? st.missions.length : 0;
+    const rows = this.tab === TAB_MARKET ? GOODS.length : this.tab === TAB_YARD ? CLASSES.length : this.tab === TAB_CONTRACTS ? st.missions.length : 0;
     if (rows > 0) {
       if (up) this.sel = (this.sel + rows - 1) % rows;
       if (down) this.sel = (this.sel + 1) % rows;
+      if (kind === 'row' || kind === 'buy' || kind === 'sell' || kind === 'accept') this.sel = +arg;
       if (this.sel >= rows) this.sel = rows - 1;
     }
     const credits = world.credits, active = world.missions.length;
     let acted = false;
-    if (this.tab === 0) {
-      if (right || enter) { this.flash(world.buy(this.sel, many)); acted = true; }
-      if (left) { this.flash(world.sell(this.sel, many)); acted = true; }
-    } else if (this.tab === 1 && st.def.yard.length) {
-      if (left) this.yardRace = (this.yardRace + st.def.yard.length - 1) % st.def.yard.length;
-      if (right) this.yardRace = (this.yardRace + 1) % st.def.yard.length;
-      if (enter) { this.flash(world.buyShip(st.def.yard[this.yardRace % st.def.yard.length], this.sel)); acted = true; }
-    } else if (this.tab === 2 && enter) {
+    if (this.tab === TAB_MARKET) {
+      if (right || enter || kind === 'buy') { this.flash(world.buy(this.sel, many)); acted = true; }
+      if (left || kind === 'sell') { this.flash(world.sell(this.sel, many)); acted = true; }
+    } else if (this.tab === TAB_YARD && st.def.yard.length) {
+      const n = st.def.yard.length;
+      if (left || clicked === 'maker:-1') this.yardRace = (this.yardRace + n - 1) % n;
+      if (right || clicked === 'maker:1') this.yardRace = (this.yardRace + 1) % n;
+      if (enter || clicked === 'buyship') { this.flash(world.buyShip(st.def.yard[this.yardRace % n], this.sel)); acted = true; }
+    } else if (this.tab === TAB_CONTRACTS && (enter || kind === 'accept')) {
       this.flash(world.acceptMission(st, this.sel));
+      acted = true;
+    } else if (this.tab === TAB_REPAIR && (enter || clicked === 'repair')) {
+      this.flash(world.repair());
+      acted = true;
+    } else if (this.tab === TAB_REPAIR && (input.pressed('KeyF') || clicked === 'refuel')) {
+      this.flash(world.refuel());
       acted = true;
     }
     if (acted) this.react(st.def.race, world.credits !== credits || world.missions.length !== active);
     return false;
   }
 
-  draw(fb: FrameBuffer, world: World, st: Station, stacks: StackRenderer, dt: number): void {
+  /** The scene: pick a door with the mouse, 1-6, or A/D and ENTER. */
+  private handleScene(input: Input, st: Station, clicked: string | null, esc: boolean): boolean {
+    if (esc) return true;
+    const spots = this.scene?.hotspots ?? [];
+    const n = spots.length;
+    let go: ServiceId | null = null;
+    for (let i = 0; i < n && i < 9; i++) if (input.pressed(`Digit${i + 1}`)) { this.spot = i; go = spots[i].id; }
+    if (n) {
+      if (input.pressed('KeyA') || input.pressed('ArrowLeft')) this.spot = this.spot < 0 ? 0 : (this.spot + n - 1) % n;
+      if (input.pressed('KeyD') || input.pressed('ArrowRight') || input.pressed('Tab')) this.spot = this.spot < 0 ? 0 : (this.spot + 1) % n;
+      if ((input.pressed('Enter') || input.pressed('Space')) && this.spot >= 0 && this.spot < n) go = spots[this.spot].id;
+    }
+    if (clicked && clicked.startsWith('spot:')) go = clicked.slice(5) as ServiceId;
+    if (!go) return false;
+    if (go === 'launch') return true;
+    // Through the door, into the room behind it.
+    this.room = go;
+    this.door = DOOR;
+    if (go === 'bar') {
+      // The barkeep looks up as you walk in.
+      this.view = 'bar';
+      this.barSel = 0;
+      this.barLeave = 0;
+      this.barSay(pickLine((BAR_VOICES[st.def.race] ?? BAR_VOICES[0]).greet, ++this.quip));
+      return false;
+    }
+    this.view = 'room';
+    this.tab = ROOM_TAB[go];
+    this.sel = 0;
+    return false;
+  }
+
+  /** Back out of the room onto the concourse. */
+  private leave(): void {
+    this.view = 'scene';
+    this.room = null;
+    this.barOffer = null;
+    this.door = DOOR;
+  }
+
+  private barSay(line: string): void {
+    this.barLine = line;
+    this.barChars = 0;
+  }
+
+  private barChoices(): string[] {
+    if (this.barOffer) return [`I WILL TAKE IT. (${this.barOffer.reward} CR, RISK ${this.barRisk})`, 'NOT THIS ONE.'];
+    return ['WHAT IS WORTH HAULING?', 'ANY TROUBLE OUT THERE?', 'HEARD ANYTHING GOOD?', 'ANY WORK GOING?', `A ROUND FOR THE HOUSE (${ROUND_COST} CR)`, 'THANKS. I AM OFF.'];
+  }
+
+  /** The bar: W/S or 1-5 or a click to pick what to say; ESC walks out. */
+  private handleBar(input: Input, world: World, st: Station, clicked: string | null, esc: boolean): void {
+    if (esc) { this.leave(); return; }
+    if (this.barLeave > 0) return;
+    const n = this.barChoices().length;
+    if (this.barSel >= n) this.barSel = 0;
+    if (input.pressed('KeyW') || input.pressed('ArrowUp')) this.barSel = (this.barSel + n - 1) % n;
+    if (input.pressed('KeyS') || input.pressed('ArrowDown')) this.barSel = (this.barSel + 1) % n;
+    let pick = -1;
+    for (let i = 0; i < n; i++) if (input.pressed(`Digit${i + 1}`)) pick = i;
+    if (clicked && clicked.startsWith('bar:')) pick = +clicked.slice(4);
+    const typing = this.barChars < this.barLine.length;
+    if (input.pressed('Enter') || input.pressed('Space')) {
+      // The first press lets the barkeep finish; the next one answers.
+      if (typing) this.barChars = this.barLine.length;
+      else pick = this.barSel;
+    }
+    if (clicked === 'barpanel' && typing) this.barChars = this.barLine.length;
+    if (pick < 0) return;
+    this.barSel = pick;
+    const race = st.def.race;
+    const v = BAR_VOICES[race] ?? BAR_VOICES[0];
+    if (this.barOffer) {
+      // A job is on the table: yes or no.
+      const offer = this.barOffer;
+      this.barOffer = null;
+      this.barSel = 0;
+      if (pick === 0) {
+        const msg = world.takeJob(st, offer);
+        if (msg.startsWith('JOB TAKEN')) {
+          this.barSay('DONE. IT IS IN YOUR JOURNAL: PRESS J. THE CYAN MARKER WILL TAKE YOU THERE.');
+          this.flash(msg);
+        } else this.barSay(`${msg}. FINISH SOMETHING FIRST.`);
+      } else {
+        this.barPassed++;
+        this.barSay('SUIT YOURSELF. SOMEONE ELSE WILL TAKE IT.');
+      }
+    } else if (pick === 0) this.barSay(`${v.trade} ${tradeTip(world, st, this.barTips++)}`);
+    else if (pick === 1) this.barSay(`${v.trouble} ${troubleReport(world, st)}`);
+    else if (pick === 2) this.barSay(rumour(race, this.barAsked++));
+    else if (pick === 3) {
+      const offer = st.jobs.length ? st.jobs[this.barPassed % st.jobs.length] : null;
+      if (offer) {
+        this.barOffer = offer;
+        this.barSel = 0;
+        const risk = jobRisk(world, offer);
+        this.barRisk = risk.word;
+        this.barSay(`${v.work} ${offer.brief ?? offer.title} (${risk.word} RISK IN YOUR ${world.player.def.name}: ${risk.why})`);
+      } else this.barSay(v.noWork);
+    } else if (pick === 4) {
+      if (this.barRound) this.barSay('ONE ROUND A VISIT. THEY HAVE WORK IN THE MORNING.');
+      else if (world.buyRound(ROUND_COST)) {
+        this.barRound = true;
+        this.barSay(v.round);
+        this.flash(`STANDING WITH ${RACES[race].name} +2`);
+      } else this.barSay(v.broke);
+    } else {
+      this.barSay(v.bye);
+      this.barLeave = 1.3;
+    }
+  }
+
+  /** `busy`: a story contact is talking over the scene, so the doors and the service row wait. */
+  draw(fb: FrameBuffer, world: World, st: Station, stacks: StackRenderer, dt: number, busy = false): void {
     this.spin += dt * 0.7;
     this.clock += dt;
+    this.shown += dt;
     this.msgT = Math.max(0, this.msgT - dt);
     this.sayChars = Math.min(this.say.length, this.sayChars + dt * 42);
+    this.barChars = Math.min(this.barLine.length, this.barChars + dt * 46);
+    if (this.barLeave > 0) {
+      this.barLeave -= dt;
+      if (this.barLeave <= 0) this.leave();
+    }
     const W = fb.width, H = fb.height;
-    const pw = Math.min(W - 12, 330), ph = Math.min(H - 34, 202);
+    // Keep what is on screen now: the scene dissolves in over it.
+    const fading = this.shown < FADE_IN;
+    if (fading) {
+      if (this.under.length !== fb.color.length) this.under = new Uint32Array(fb.color.length);
+      this.under.set(fb.color);
+    }
+    if (!this.scene || this.sceneOf !== st || !this.ctx) {
+      this.ctx = {
+        kind: st.planet ? 'planet' : 'station',
+        type: st.def.type,
+        race: st.def.race,
+        planetKind: st.planet?.kind,
+        atmo: st.planet?.atmo,
+        seed: 5 + st.index * 97 + world.sectorIndex * 1009,
+        name: st.def.name,
+        services: this.services(st),
+      };
+      this.scene = new BaseScene(this.ctx, W, H);
+      this.sceneOf = st;
+      this.rooms.clear();
+    }
+    // Inside a door: that room, in this port's own style (built the first time the pilot walks in).
+    let inside: RoomScene | null = null;
+    if (this.room && this.view !== 'scene') {
+      inside = this.rooms.get(this.room) ?? null;
+      if (!inside) {
+        inside = new RoomScene(this.ctx, this.room, W, H);
+        this.rooms.set(this.room, inside);
+      }
+    }
+    const scene = this.scene;
+    const spots = scene.hotspots;
+    // The bottom row of service buttons mirrors the doors (and lights the same door).
+    const labels = spots.map((h, i) => `${i + 1} ${h.id === 'launch' ? 'LAUNCH' : h.id === 'repair' ? 'REPAIR' : h.id.toUpperCase()}`);
+    const total = labels.reduce((a, l) => a + textWidth(l) + 6, 0) + (labels.length - 1) * 4;
+    const barY = H - 11;
+    let lit: ServiceId | null = null;
+    if (this.view === 'scene' && !busy) {
+      let bx = Math.floor((W - total) / 2);
+      for (let i = 0; i < spots.length; i++) {
+        const w = textWidth(labels[i]) + 6;
+        if (over(bx, barY, w, 9) || over(spots[i].x, spots[i].y, spots[i].w, spots[i].h)) { lit = spots[i].id; this.spot = i; }
+        bx += w + 4;
+      }
+      if (!lit && this.spot >= 0 && this.spot < spots.length) lit = spots[this.spot].id;
+    }
+    let roomLit: 'use' | 'exit' | null = null;
+    if (inside) {
+      if (this.view === 'room' && !busy)
+        for (const h of inside.hotspots) if (over(h.x, h.y, h.w, h.h)) roomLit = h.id;
+      inside.draw(fb, this.clock, dt, roomLit, busy || this.view !== 'room');
+      // The repair bay has the pilot's ship up on the lift.
+      if (inside.shipSpot) this.drawParked(fb, world, stacks, inside.shipSpot);
+    } else {
+      scene.draw(fb, this.clock, dt, lit);
+      this.drawParked(fb, world, stacks, scene.shipSpot);
+    }
+
+    if (this.view === 'panel') {
+      // The service screen, over the dimmed scene.
+      for (let y = 0; y < H; y++) for (let x = y & 1; x < W; x += 2) fb.color[y * W + x] = INK;
+      this.drawPanel(fb, world, st, stacks, dt);
+    } else {
+      this.drawHeader(fb, world, st);
+      if ((this.view === 'scene' || this.view === 'room') && busy) {
+        // (The comms panel has the bottom of the screen.)
+      } else if (this.view === 'room' && inside && this.room) {
+        for (const h of inside.hotspots) region(h.x, h.y, h.w, h.h, `room:${h.id}`);
+        fillRect(fb, 0, barY - 2, W, 13, hex(0x0c0e18));
+        fillRect(fb, 0, barY - 3, W, 1, hex(0x2a3150));
+        text(fb, ROOM_NAME[this.room], 5, barY + 2, hex(RACES[st.def.race].color));
+        const use = `ENTER ${ROOM_USE[this.room]}`, out = 'ESC BACK OUT';
+        const uw = textWidth(use) + 6, ow = textWidth(out) + 6;
+        let bx = Math.max(textWidth(ROOM_NAME[this.room]) + 14, Math.floor((W - uw - ow - 4) / 2));
+        const w1 = button(fb, use, bx, barY, 'room:use', roomLit === 'use' ? WHITE : GOLD);
+        if (roomLit === 'use') border(fb, bx, barY, w1, 9, WHITE);
+        bx += w1 + 4;
+        const w2 = button(fb, out, bx, barY, 'room:exit', CYAN);
+        if (roomLit === 'exit') border(fb, bx, barY, w2, 9, WHITE);
+      } else if (this.view === 'scene') {
+        for (const h of spots) region(h.x, h.y, h.w, h.h, `spot:${h.id}`);
+        fillRect(fb, 0, barY - 2, W, 13, hex(0x0c0e18));
+        fillRect(fb, 0, barY - 3, W, 1, hex(0x2a3150));
+        let bx = Math.floor((W - total) / 2);
+        for (let i = 0; i < spots.length; i++) {
+          const on = spots[i].id === lit;
+          const w = button(fb, labels[i], bx, barY, `spot:${spots[i].id}`, spots[i].id === 'launch' ? CYAN : on ? WHITE : GOLD);
+          if (on) border(fb, bx, barY, w, 9, WHITE);
+          bx += w + 4;
+        }
+      } else this.drawBar(fb, st, dt);
+    }
+    if (this.msgT > 0) {
+      // Under the service panel, or under the header strip of the scene.
+      const ph0 = Math.min(H - 34, 210), py0 = Math.floor((H - ph0) / 2) + 6;
+      const mw = textWidth(this.msg) + 8, mx = Math.floor((W - mw) / 2), my = this.view === 'panel' ? Math.min(H - 9, py0 + ph0 + 2) : 25;
+      fillRect(fb, mx, my, mw, 9, hex(0x0c0e18));
+      text(fb, this.msg, mx + 4, my + 2, GOLD);
+    }
+    // Walking through a door: dissolve from the last picture of where the pilot was.
+    if (this.last.length !== fb.color.length) { this.last = new Uint32Array(fb.color.length); this.door = 0; }
+    if (this.door > 0 && !fading) {
+      this.door -= dt;
+      const a = 1 - Math.max(0, this.door) / DOOR;
+      for (let y = 0; y < H; y++)
+        for (let x = 0; x < W; x++) if (BAYER4[((y & 3) << 2) | (x & 3)] >= a) fb.color[y * W + x] = this.last[y * W + x];
+    } else this.last.set(fb.color);
+    if (fading) {
+      // Ordered dissolve from the view outside to the scene.
+      const a = this.shown / FADE_IN;
+      for (let y = 0; y < H; y++)
+        for (let x = 0; x < W; x++) if (BAYER4[((y & 3) << 2) | (x & 3)] >= a) fb.color[y * W + x] = this.under[y * W + x];
+    }
+  }
+
+  /** Name, owner, standing and the pilot's purse along the top of the scene. */
+  private drawHeader(fb: FrameBuffer, world: World, st: Station): void {
+    const W = fb.width;
+    const race = RACES[st.def.race];
+    const standing = Math.round(world.standing[st.def.race]);
+    fillRect(fb, 0, 0, W, 21, hex(0x0c0e18));
+    fillRect(fb, 0, 21, W, 1, hex(race.color));
+    text(fb, st.def.name, 5, 4, GOLD);
+    const kind = st.planet ? `${race.name} SURFACE PORT` : `${race.name} ${STATION_TYPE_NAMES[st.def.type]}`;
+    text(fb, kind, 5 + textWidth(st.def.name) + 8, 4, hex(race.color));
+    text(fb, `STANDING ${standing >= 0 ? '+' : ''}${standing} ${standingWord(standing)}`, 5, 12, DIM);
+    const p = world.player;
+    const purse = `CR ${world.credits}  HOLD ${world.cargoUsed()}/${p.def.cargo}`;
+    text(fb, purse, W - 5 - textWidth(purse), 4, WHITE);
+    const hull = `HULL ${Math.max(0, Math.round(p.hull))}/${p.hullMax}`;
+    text(fb, hull, W - 5 - textWidth(hull), 12, p.hull >= p.hullMax ? GREEN : p.hull < p.hullMax * 0.4 ? ALERT : GOLD);
+  }
+
+  /** The pilot's own ship, parked in the bay or on the pad. */
+  private drawParked(fb: FrameBuffer, world: World, stacks: StackRenderer, spot: { x: number; y: number; w: number; h: number } | null): void {
+    if (!spot) return;
+    const p = world.player;
+    const id = modelId(p.race, p.cls);
+    const model = voxelModel(id);
+    if (!model) return;
+    const [wd, len, ht] = voxelSize(id) ?? [model.radius, model.radius * 2, 8];
+    // A fixed three-quarter view from the concourse; big hulls are fitted to the bay.
+    const yaw = 1.12, pitch = 0.36;
+    const across = len * Math.sin(yaw) + wd * Math.cos(yaw);
+    const tall = ht * Math.cos(pitch) + (len * Math.cos(yaw) + wd * Math.sin(yaw)) * Math.sin(pitch);
+    const zoom = Math.min(3, (spot.w * 0.92) / across, (spot.h * 1.7) / tall);
+    const cam = this.previewCam;
+    cam.set({ tx: 0, ty: 0, tz: 0, yaw, pitch, fov: 0, zoom });
+    cam.update(fb.width, fb.height);
+    cam.cx = Math.round(spot.x + spot.w / 2);
+    // Keel on the pad.
+    cam.cy = Math.round(spot.y + spot.h * 0.6 - (tall * zoom) / 2);
+    const inst = makeInstance(model, 65001);
+    inst.z = 0;
+    const saved = stacks.camera;
+    stacks.camera = cam;
+    stacks.draw(inst);
+    stacks.camera = saved;
+    // Inked like everything else in the game, so the hull stands out from the bay.
+    outlinePass(fb, cam);
+  }
+
+  /** Talking to the barkeep: their line, then what the pilot can say. */
+  private drawBar(fb: FrameBuffer, st: Station, dt: number): void {
+    const W = fb.width, H = fb.height;
+    const race = RACES[st.def.race];
+    const rc = hex(race.color);
+    const pw = Math.min(W - 8, 340);
+    const tx = PW + 10;
+    const lines = wrap(this.barLine, pw - tx - 6);
+    const opts = this.barChoices();
+    const ph = Math.max(PH + 8, 12 + lines.length * 7 + 5 + opts.length * 9 + 4);
+    const px = Math.floor((W - pw) / 2), py = H - ph - 3;
+    fillRect(fb, px, py, pw, ph, hex(0x0c0e18));
+    border(fb, px, py, pw, ph, rc);
+    region(px, py, pw, ph, 'barpanel');
+    this.keeper(st.def.race).draw(fb, px + 4, py + 4, rc, dt, this.clock, this.barLine, this.barChars);
+    text(fb, `${race.name} BARKEEP`, px + tx, py + 4, rc);
+    const hint = 'ESC LEAVE';
+    text(fb, hint, px + pw - 5 - textWidth(hint), py + 4, DIM);
+    let left = Math.floor(this.barChars);
+    lines.forEach((l, i) => {
+      const part = l.slice(0, Math.max(0, left));
+      left -= l.length + 1;
+      if (part) text(fb, part, px + tx, py + 12 + i * 7, hex(0xe8dcc0));
+    });
+    const oy = py + 12 + lines.length * 7 + 5;
+    opts.forEach((o, i) => {
+      const y = oy + i * 9;
+      const used = !this.barOffer && i === 4 && this.barRound;
+      const hot = region(px + tx - 2, y - 2, pw - tx - 4, 9, `bar:${i}`);
+      const sel = i === this.barSel;
+      if (sel || hot) fillRect(fb, px + tx - 2, y - 2, pw - tx - 4, 9, sel ? SEL : HOVER);
+      text(fb, `${i + 1}  ${o}`, px + tx + 1, y, used ? DIM : sel ? WHITE : hot ? hex(0xd8dcec) : hex(0xb8c0d8));
+    });
+  }
+
+  /** The service screen: quartermaster, tabs, and the tab's page. */
+  private drawPanel(fb: FrameBuffer, world: World, st: Station, stacks: StackRenderer, dt: number): void {
+    const W = fb.width, H = fb.height;
+    const pw = Math.min(W - 12, 330), ph = Math.min(H - 34, 210);
     const px = Math.floor((W - pw) / 2), py = Math.floor((H - ph) / 2) + 6;
     fillRect(fb, px, py, pw, ph, hex(0x0f111c));
+    region(px, py, pw, ph, 'panel'); // swallow clicks on the panel's empty space
     shadeRect(fb, px + 2, py + 2, pw - 4, 35, PANEL);
     border(fb, px, py, pw, ph, GOLD);
     const race = RACES[st.def.race];
@@ -171,122 +715,242 @@ export class DockMenu {
     this.trader(st.def.race).draw(fb, px + 4, py + 4, hex(race.color), dt, this.clock, this.say, this.sayChars);
     const lx = px + PW + 10;
     text(fb, st.def.name, lx, py + 5, GOLD);
-    const sub = `${race.name} ${STATION_TYPE_NAMES[st.def.type]}`;
+    const sub = st.planet ? `${race.name} SURFACE PORT` : `${race.name} ${STATION_TYPE_NAMES[st.def.type]}`;
     text(fb, sub, px + pw - 6 - textWidth(sub), py + 5, hex(race.color));
     text(fb, `STANDING ${standing >= 0 ? '+' : ''}${standing} ${standingWord(standing)}`, lx, py + 13, DIM);
     const hold = `CR ${world.credits}  HOLD ${world.cargoUsed()}/${world.player.def.cargo}`;
     text(fb, hold, px + pw - 6 - textWidth(hold), py + 13, WHITE);
     const said = this.say.slice(0, Math.floor(this.sayChars));
     if (said) text(fb, `"${said}${said.length < this.say.length ? '' : '"'}`, lx, py + 21, hex(0xe8dcc0));
-    // Tabs.
+    // Tabs (clickable).
     let tx = lx + 2;
     for (let i = 0; i < TABS.length; i++) {
       const w = textWidth(TABS[i]) + 6;
-      if (i === this.tab) fillRect(fb, tx - 2, py + 28, w, 9, SEL);
-      drawText(fb, `${TABS[i]}`, tx + 1, py + 30, i === this.tab ? WHITE : DIM);
+      const hot = region(tx - 2, py + 28, w, 9, `tab:${i}`);
+      if (i === this.tab || hot) fillRect(fb, tx - 2, py + 28, w, 9, i === this.tab ? SEL : HOVER);
+      drawText(fb, TABS[i], tx + 1, py + 30, i === this.tab ? WHITE : hot ? hex(0xb8c0d8) : DIM);
       tx += w + 4;
     }
     text(fb, 'Q/E', px + pw - 18, py + 30, DIM);
     fillRect(fb, px + 4, py + 38, pw - 8, 1, DIM);
     const cy = py + 42;
-    if (this.tab === 0) this.drawMarket(fb, world, st, px, cy, pw);
-    else if (this.tab === 1) this.drawYard(fb, world, st, px, cy, pw, ph, stacks);
-    else if (this.tab === 2) this.drawContracts(fb, world, st, px, cy, pw);
+    if (this.tab === TAB_MARKET) this.drawMarket(fb, world, st, px, cy, pw);
+    else if (this.tab === TAB_YARD) this.drawYard(fb, world, st, px, cy, pw, ph, stacks);
+    else if (this.tab === TAB_CONTRACTS) this.drawContracts(fb, world, st, px, cy, pw);
+    else if (this.tab === TAB_REPAIR) this.drawRepair(fb, world, st, px, cy, pw, ph, stacks);
     else this.drawInfo(fb, world, st, px, cy, pw);
     // Footer.
-    const foot = this.tab === 0 ? 'W/S SELECT  D BUY  A SELL  SHIFT X10' : this.tab === 1 ? 'W/S HULL  A/D MAKER  ENTER BUY' : this.tab === 2 ? 'W/S SELECT  ENTER ACCEPT' : '';
-    text(fb, foot, px + 6, py + ph - 9, DIM);
-    text(fb, 'ESC UNDOCK', px + pw - 6 - textWidth('ESC UNDOCK'), py + ph - 9, CYAN);
-    if (this.msgT > 0) text(fb, this.msg, Math.floor((W - textWidth(this.msg)) / 2), py + ph + 4, GOLD);
+    const foot = this.tab === TAB_MARKET ? 'CLICK OR W/S + D BUY / A SELL  SHIFT X10' : this.tab === TAB_YARD ? 'CLICK OR W/S HULL  A/D MAKER  ENTER BUY' : this.tab === TAB_CONTRACTS ? 'CLICK OR W/S + ENTER ACCEPT' : this.tab === TAB_REPAIR ? 'ENTER REPAIR   F REFUEL' : '';
+    text(fb, foot, px + 6, py + ph - 10, DIM);
+    const bl = 'BACK (ESC)';
+    button(fb, bl, px + pw - 10 - textWidth(bl), py + ph - 12, 'back', CYAN);
   }
 
+  /** A selectable list row: highlight for the selection or the pointer, and a click region. */
+  private row(fb: FrameBuffer, i: number, x: number, y: number, w: number, h: number): { sel: boolean; hot: boolean } {
+    const hot = region(x, y, w, h, `row:${i}`);
+    const sel = i === this.sel;
+    if (sel || hot) fillRect(fb, x, y, w, h, sel ? SEL : HOVER);
+    return { sel, hot };
+  }
+
+  /** A hull on a slowly turning table inside a framed box. */
+  private turntable(fb: FrameBuffer, stacks: StackRenderer, id: string, bx: number, by: number, bw: number, bh: number): void {
+    fillRect(fb, bx, by, bw, bh, hex(0x0b0d18));
+    border(fb, bx, by, bw, bh, DIM);
+    const model = voxelModel(id);
+    if (!model) return;
+    const cam = this.previewCam;
+    cam.set({ tx: 0, ty: 0, tz: 0, yaw: this.spin, pitch: 0.55, fov: 0, zoom: (Math.min(bw, bh) * 0.85) / Math.max(20, model.radius * 2) });
+    cam.update(fb.width, fb.height);
+    cam.cx = bx + bw / 2;
+    cam.cy = by + bh / 2;
+    // Clear depth inside the box so the hull draws on top of the menu.
+    for (let yy = by + 1; yy < by + bh - 1; yy++) fb.depth.fill(Infinity, yy * fb.width + bx + 1, yy * fb.width + bx + bw - 1);
+    const inst = makeInstance(model, 65000);
+    inst.z = 0;
+    const saved = stacks.camera;
+    stacks.camera = cam;
+    stacks.draw(inst);
+    stacks.camera = saved;
+  }
+
+  /**
+   * The market: prices here against what the good goes for around the sector (green is a
+   * good deal for the pilot, red a bad one), and under the table where the selected good
+   * is cheapest, who pays most, and what the units in the hold cost.
+   */
   private drawMarket(fb: FrameBuffer, world: World, st: Station, px: number, y: number, pw: number): void {
     const s = world.standing[st.def.race];
-    const cols = [px + 8, px + pw * 0.42, px + pw * 0.56, px + pw * 0.7, px + pw * 0.85];
-    const head = ['GOOD', 'BUY', 'SELL', 'STOCK', 'HOLD'];
+    const wide = pw >= 320;
+    const cols = [px + 8, px + pw * 0.3, px + pw * 0.46, px + pw * 0.62, px + pw * 0.7];
+    const head = ['GOOD', wide ? 'BUY  VS AVG' : 'BUY', wide ? 'SELL VS AVG' : 'SELL', 'STOCK', 'HOLD'];
     head.forEach((h, i) => text(fb, h, Math.floor(cols[i]), y, DIM));
+    const bx = Math.floor(px + pw * 0.75);
+    const BAD = hex(0xff7a6a);
+    const pct = (v: number) => `${v > 0 ? '+' : ''}${Math.round(v * 100)}%`;
     for (let i = 0; i < GOODS.length; i++) {
-      const ry = y + 9 + i * 9;
-      if (i === this.sel) fillRect(fb, px + 5, ry - 2, pw - 10, 9, SEL);
-      const c = i === this.sel ? WHITE : hex(0xb8c0d8);
+      const ry = y + 11 + i * 11;
+      const { sel } = this.row(fb, i, px + 5, ry - 2, bx - px - 8, 9);
+      const c = sel ? WHITE : hex(0xb8c0d8);
+      const ps = world.priceStats(i);
+      const buy = st.market.buyPrice(i, s), sell = st.market.sellPrice(i, s);
+      // Below the sector's average is a good price to buy at; above it, a good price to sell at.
+      const db = ps.avgBuy ? (buy - ps.avgBuy) / ps.avgBuy : 0;
+      const ds = ps.avgSell ? (sell - ps.avgSell) / ps.avgSell : 0;
+      const cb = db <= -0.07 ? GREEN : db >= 0.07 ? BAD : c;
+      const cs = ds >= 0.07 ? GREEN : ds <= -0.07 ? BAD : c;
       text(fb, GOODS[i], Math.floor(cols[0]), ry, i === 4 ? hex(0xff9a7a) : c);
-      text(fb, `${st.market.buyPrice(i, s)}`, Math.floor(cols[1]), ry, c);
-      text(fb, `${st.market.sellPrice(i, s)}`, Math.floor(cols[2]), ry, c);
+      text(fb, `${buy}`, Math.floor(cols[1]), ry, cb);
+      text(fb, `${sell}`, Math.floor(cols[2]), ry, cs);
+      if (wide) {
+        text(fb, pct(db), Math.floor(cols[1]) + 17, ry, cb === c ? DIM : cb);
+        text(fb, pct(ds), Math.floor(cols[2]) + 17, ry, cs === c ? DIM : cs);
+      }
       text(fb, `${st.market.stock[i]}`, Math.floor(cols[3]), ry, c);
       text(fb, `${world.cargo[i]}`, Math.floor(cols[4]), ry, world.cargo[i] ? GOLD : DIM);
+      const w = button(fb, 'BUY', bx, ry - 2, `buy:${i}`, GREEN, st.market.stock[i] > 0);
+      button(fb, 'SELL', bx + w + 3, ry - 2, `sell:${i}`, GOLD, world.cargo[i] > 0);
     }
-    text(fb, 'BUY LOW AT THE SOURCE, SELL WHERE IT IS SCARCE.', px + 8, y + 9 + GOODS.length * 9 + 4, DIM);
+    // The selected good, spelled out.
+    const g = Math.min(this.sel, GOODS.length - 1);
+    const ps = world.priceStats(g);
+    const buy = st.market.buyPrice(g, s), sell = st.market.sellPrice(g, s);
+    let ly = y + 11 + GOODS.length * 11 + 3;
+    const line = (t: string, c: number) => {
+      for (const l of wrap(t, pw - 16)) {
+        text(fb, l, px + 8, ly, c);
+        ly += 7;
+      }
+    };
+    line(`${GOODS[g]}: AROUND ${world.sector.name} IT AVERAGES ${Math.round(ps.avgBuy)} TO BUY AND ${Math.round(ps.avgSell)} TO SELL.`, DIM);
+    const where: string[] = [];
+    if (ps.cheapest) where.push(`CHEAPEST AT ${ps.cheapest.name} (${ps.cheapest.price}).`);
+    if (ps.best) where.push(`${ps.best.name} PAYS MOST (${ps.best.price}).`);
+    if (where.length) line(where.join(' '), DIM);
+    if (world.cargo[g] > 0) {
+      const paid = Math.round(world.paidFor(g));
+      const gain = sell - paid;
+      line(`IN YOUR HOLD: ${world.cargo[g]}, ${paid > 0 ? `BOUGHT AT ${paid} EACH` : 'WHICH COST YOU NOTHING'}. SELLING HERE ${gain >= 0 ? 'MAKES' : 'LOSES'} ${Math.abs(gain)} EACH.`, gain >= 0 ? GREEN : BAD);
+    } else if (ps.best && st.market.stock[g] > 0) {
+      const gain = ps.best.price - buy;
+      line(gain > 0 ? `BUY HERE, SELL AT ${ps.best.name}: +${gain} EACH.` : 'NO PROFIT IN BUYING THIS HERE.', gain > 0 ? GREEN : DIM);
+    }
   }
 
   private drawYard(fb: FrameBuffer, world: World, st: Station, px: number, y: number, pw: number, ph: number, stacks: StackRenderer): void {
     if (!st.def.yard.length) {
-      text(fb, 'NO SHIPYARD AT THIS STATION.', px + 8, y + 4, DIM);
+      text(fb, st.planet ? 'NO SHIPYARD AT THIS PORT.' : 'NO SHIPYARD AT THIS STATION.', px + 8, y + 4, DIM);
       const yards = world.stations.filter((s) => s.def.yard.length).map((s) => s.def.name);
       const hint = yards.length ? `IN ${world.sector.name}, TRY ${yards.join(', ')}.` : `NO SHIPYARDS IN ${world.sector.name}.`;
       wrap(hint, pw - 16).forEach((l, i) => text(fb, l, px + 8, y + 14 + i * 8, DIM));
       return;
     }
     const race = st.def.yard[this.yardRace % st.def.yard.length];
-    const rname = `< ${RACES[race].name} HULLS >`;
-    text(fb, rname, px + 8, y, hex(RACES[race].color));
+    // Maker selector: < RACE HULLS >, both arrows clickable.
+    const rname = `${RACES[race].name} HULLS`;
+    const lw = button(fb, '<', px + 6, y - 2, 'maker:-1', hex(RACES[race].color), st.def.yard.length > 1);
+    text(fb, rname, px + 6 + lw + 4, y, hex(RACES[race].color));
+    button(fb, '>', px + 6 + lw + 8 + textWidth(rname), y - 2, 'maker:1', hex(RACES[race].color), st.def.yard.length > 1);
     const listW = Math.floor(pw * 0.52);
     for (let i = 0; i < CLASSES.length; i++) {
       const c = CLASSES[i];
-      const ry = y + 9 + i * 8;
-      if (i === this.sel) fillRect(fb, px + 5, ry - 2, listW, 8, SEL);
+      const ry = y + 11 + i * 8;
+      const { sel } = this.row(fb, i, px + 5, ry - 2, listW, 8);
       const owned = world.player.race === race && world.player.cls === i;
       const cost = c.price - world.tradeIn();
-      const col = owned ? GREEN : cost > world.credits ? DIM : i === this.sel ? WHITE : hex(0xb8c0d8);
+      const col = owned ? GREEN : cost > world.credits ? DIM : sel ? WHITE : hex(0xb8c0d8);
       text(fb, c.name, px + 8, ry, col);
       const pr = owned ? 'OWNED' : `${c.price}`;
       text(fb, pr, px + listW - textWidth(pr), ry, col);
     }
     // Turntable preview + stats of the selected hull.
     const c = CLASSES[this.sel];
-    const bx = px + listW + 10, bw = pw - listW - 16, by = y, bh = Math.min(ph - 70, 84);
-    fillRect(fb, bx, by, bw, bh, hex(0x0b0d18));
-    border(fb, bx, by, bw, bh, DIM);
-    const model = voxelModel(modelId(race, this.sel));
-    if (model) {
-      const cam = this.previewCam;
-      cam.set({ tx: 0, ty: 0, tz: 0, yaw: this.spin, pitch: 0.55, fov: 0, zoom: (Math.min(bw, bh) * 0.85) / Math.max(20, model.radius * 2) });
-      cam.update(fb.width, fb.height);
-      cam.cx = bx + bw / 2;
-      cam.cy = by + bh / 2;
-      // Clear depth inside the box so the hull draws on top of the menu.
-      for (let yy = by + 1; yy < by + bh - 1; yy++) fb.depth.fill(Infinity, yy * fb.width + bx + 1, yy * fb.width + bx + bw - 1);
-      const inst = makeInstance(model, 65000);
-      inst.z = 0;
-      const saved = stacks.camera;
-      stacks.camera = cam;
-      stacks.draw(inst);
-      stacks.camera = saved;
-    }
-    let sy = by + bh + 4;
+    const bx = px + listW + 10, bw = pw - listW - 16, by = y, bh = Math.min(ph - 92, 76);
+    this.turntable(fb, stacks, modelId(race, this.sel), bx, by, bw, bh);
+    let sy = by + bh + 3;
     const stat = (k: string, v: string) => { text(fb, k, bx, sy, DIM); text(fb, v, bx + bw - textWidth(v), sy, WHITE); sy += 7; };
     stat('HULL/SHLD', `${c.hull}/${c.shield}`);
-    stat('GUNS/MSL', `${c.guns}/${c.missiles}`);
+    const turrets = mountCount(this.sel);
+    stat('ARMAMENT', turrets ? `${turrets} TURRETS${this.sel === 8 ? ' + WING' : ''}` : `${c.guns} GUNS ${c.missiles} MSL`);
+    stat('LENGTH/SPEED', `${c.length}/${Math.round(topSpeed(c))}`);
     stat('CARGO', `${c.cargo}`);
     stat('TRADE-IN', `${world.tradeIn()}`);
+    const owned = world.player.race === race && world.player.cls === this.sel;
+    button(fb, owned ? 'OWNED' : 'BUY HULL', bx, sy + 1, 'buyship', GOLD, !owned && c.price - world.tradeIn() <= world.credits);
   }
 
   private drawContracts(fb: FrameBuffer, world: World, st: Station, px: number, y: number, pw: number): void {
     text(fb, 'OFFERS', px + 8, y, DIM);
-    if (!st.missions.length) text(fb, 'NO OFFERS RIGHT NOW. CHECK BACK LATER.', px + 8, y + 9, DIM);
+    if (!st.missions.length) text(fb, 'NO OFFERS RIGHT NOW. CHECK BACK LATER.', px + 8, y + 11, DIM);
     for (let i = 0; i < st.missions.length; i++) {
       const m = st.missions[i];
-      const ry = y + 9 + i * 9;
-      if (i === this.sel) fillRect(fb, px + 5, ry - 2, pw - 10, 9, SEL);
-      text(fb, m.title, px + 8, ry, i === this.sel ? WHITE : hex(0xb8c0d8));
+      const ry = y + 11 + i * 11;
+      const bw = textWidth('ACCEPT') + 6;
+      const { sel } = this.row(fb, i, px + 5, ry - 2, pw - 16 - bw, 9);
       const r = `${m.reward} CR`;
-      text(fb, r, px + pw - 8 - textWidth(r), ry, GOLD);
+      const rx = px + pw - 14 - bw - textWidth(r);
+      text(fb, r, rx, ry, GOLD);
+      // How dangerous it is in the ship the pilot flies now, before signing.
+      const risk = jobRisk(world, m);
+      const tag = `RISK ${risk.word}`;
+      const tx2 = rx - 8 - textWidth(tag);
+      text(fb, tag, tx2, ry, RISK[risk.level]);
+      const room = Math.floor((tx2 - 6 - (px + 8)) / 4);
+      text(fb, m.title.length > room ? `${m.title.slice(0, Math.max(4, room - 2))}..` : m.title, px + 8, ry, sel ? WHITE : hex(0xb8c0d8));
+      button(fb, 'ACCEPT', px + pw - 8 - bw, ry - 2, `accept:${i}`, GREEN, world.contracts.length < 3);
     }
-    const ay = y + 9 + 3 * 9 + 6;
-    text(fb, `ACTIVE ${world.missions.length}/3`, px + 8, ay, DIM);
-    world.missions.forEach((m, i) => {
+    let ay = y + 11 + 3 * 11 + 2;
+    const pick = st.missions[this.sel];
+    if (pick) {
+      const risk = jobRisk(world, pick);
+      for (const l of wrap(`${risk.word} RISK IN YOUR ${world.player.def.name}: ${risk.why}`, pw - 16)) {
+        text(fb, l, px + 8, ay, RISK[risk.level]);
+        ay += 7;
+      }
+    }
+    ay += 4;
+    text(fb, `ACTIVE ${world.contracts.length}/3  (J - JOURNAL)`, px + 8, ay, DIM);
+    world.contracts.forEach((m, i) => {
       const prog = m.kind === 'bounty' ? ` (${m.progress}/${m.count})` : '';
       text(fb, `${m.title}${prog}`, px + 8, ay + 9 + i * 8, CYAN);
     });
+  }
+
+  /** The repair bay: the hull's condition, what the yard charges, and the ship on the stand. */
+  private drawRepair(fb: FrameBuffer, world: World, st: Station, px: number, y: number, pw: number, ph: number, stacks: StackRenderer): void {
+    const p = world.player;
+    const listW = Math.floor(pw * 0.52);
+    const bw = listW - 12;
+    const bar = (label: string, v: number, max: number, c: number, yy: number) => {
+      text(fb, label, px + 8, yy, DIM);
+      const n = `${Math.max(0, Math.round(v))}/${max}`;
+      text(fb, n, px + 8 + bw - textWidth(n), yy, WHITE);
+      fillRect(fb, px + 8, yy + 7, bw, 4, INK);
+      fillRect(fb, px + 8, yy + 7, Math.round(bw * Math.max(0, Math.min(1, max > 0 ? v / max : 0))), 4, c);
+    };
+    text(fb, p.label, px + 8, y, WHITE);
+    bar('HULL', p.hull, p.hullMax, p.hull < p.hullMax * 0.4 ? ALERT : p.hull < p.hullMax ? GOLD : GREEN, y + 12);
+    bar('SHIELDS', p.shield, p.shieldMax, CYAN, y + 28);
+    const cost = world.repairCost();
+    const sound = p.hull >= p.hullMax;
+    let ly = y + 48;
+    const line = (t: string, c: number) => { for (const l of wrap(t, bw)) { text(fb, l, px + 8, ly, c); ly += 7; } };
+    if (sound) line('NO DAMAGE TO REPAIR. SHE IS SOUND.', GREEN);
+    else {
+      line(`FULL HULL REPAIR: ${cost} CR`, cost <= world.credits ? WHITE : hex(0xff9a5a));
+      if (cost > world.credits) line('NOT ENOUGH FOR THE WHOLE JOB. THE YARD WILL PATCH WHAT YOUR CREDITS COVER.', DIM);
+    }
+    ly += 3;
+    line(st.def.type === ST_MILITARY ? 'MILITARY YARD: FLEET RATES.' : 'SHIELDS RECHARGE FREE WHILE DOCKED.', DIM);
+    button(fb, sound ? 'HULL AT 100%' : cost <= world.credits ? `REPAIR HULL - ${cost} CR` : 'PATCH WHAT I CAN AFFORD', px + 8, ly + 4, 'repair', GOLD, !sound && world.credits > 0);
+    // The warp drive's tank.
+    ly += 22;
+    bar('WARP FUEL', world.fuel, world.fuelMax, hex(0xc890ff), ly);
+    const full = world.fuel >= world.fuelMax;
+    button(fb, full ? 'TANK FULL' : `REFUEL - ${world.refuelCost()} CR  (F)`, px + 8, ly + 16, 'refuel', hex(0xc890ff), !full && world.credits > 0);
+    const bx = px + listW + 10, tw = pw - listW - 16, bh = Math.min(ph - 70, 96);
+    this.turntable(fb, stacks, modelId(p.race, p.cls), bx, y, tw, bh);
   }
 
   private drawInfo(fb: FrameBuffer, world: World, st: Station, px: number, y: number, pw: number): void {
@@ -315,33 +979,63 @@ export class DockMenu {
 // Story comms + objective
 // --------------------------------------------------------------------------------------------
 
+/** Where the comms panel sits (along the bottom, so it doesn't cover the view), or null. */
+export function commsRect(fb: FrameBuffer, world: World): { x: number; y: number; w: number; h: number; lines: string[]; tx: number; textTop: number } | null {
+  const story = world.story;
+  const b = story.current;
+  if (!b || story.line < 0) return null;
+  const W = fb.width, H = fb.height;
+  const pw = Math.min(W - 8, 340);
+  const tx = PW + 10;
+  const lines = wrap(story.text, pw - tx - 6);
+  const opts = story.choosing ? story.choices : [];
+  // What the pilot just said goes above the contact's answer.
+  const textTop = 12 + (story.replying && story.said ? 7 : 0);
+  const h = Math.max(PH + 8, textTop + lines.length * 7 + 11 + (opts.length ? opts.length * 9 + 5 : 0));
+  return { x: Math.floor((W - pw) / 2), y: H - h - 3, w: pw, h, lines, tx, textTop };
+}
+
 export function drawComms(fb: FrameBuffer, world: World, time: number, dt: number): void {
   const story = world.story;
   const b = story.current;
-  if (!b || story.line < 0) return;
+  const rect = commsRect(fb, world);
+  if (!b || !rect) return;
   const contact = CONTACTS[b.contact];
-  const W = fb.width;
-  const pw = Math.min(W - 24, 340);
-  const full = b.lines[story.line];
+  const full = story.text;
   const shown = full.slice(0, Math.floor(story.chars));
-  const tx = PW + 10;
-  const lines = wrap(full, pw - tx - 6);
-  const ph = Math.max(PH + 8, 23 + lines.length * 7); // last row reserved for the ENTER prompt
-  const px = Math.floor((W - pw) / 2), py = 62;
+  const { lines, tx, textTop } = rect;
+  const choosing = story.choosing;
+  const opts = choosing ? story.choices : [];
+  const saidRow = story.replying && story.said ? 7 : 0;
+  const pw = rect.w, ph = rect.h, px = rect.x, py = rect.y;
   const col = hex(contact.color);
-  shadeRect(fb, px, py, pw, ph, PANEL);
+  fillRect(fb, px, py, pw, ph, hex(0x0c0e18));
   border(fb, px, py, pw, ph, col);
+  // Clicking the panel moves the conversation on (the replies sit on top of it).
+  region(px, py, pw, ph, choosing ? 'panel' : 'comms');
   // The speaker, live: blinking, lip-synced to the typewriter, with comms static between lines.
   contactPortrait(b.contact).draw(fb, px + 4, py + 4, col, dt, time, full, story.chars);
   text(fb, contact.name, px + tx, py + 4, col);
+  if (saidRow) text(fb, `YOU: ${story.said}`, px + tx, py + 12, GOLD);
   // Typewriter text, wrapped exactly like the full line so words don't jump.
   let left = shown.length;
   lines.forEach((l, i) => {
     const part = l.slice(0, Math.max(0, left));
     left -= l.length + 1;
-    text(fb, part, px + tx, py + 12 + i * 7, WHITE);
+    text(fb, part, px + tx, py + textTop + i * 7, WHITE);
   });
-  if (story.chars >= full.length && Math.floor(time * 2.5) % 2 === 0) text(fb, 'ENTER >', px + pw - 32, py + ph - 9, GOLD);
+  if (opts.length) {
+    // Reply choices: number keys, W/S + ENTER, or a click.
+    const oy = py + textTop + lines.length * 7 + 3;
+    opts.forEach((o, i) => {
+      const ry = oy + i * 9;
+      const hot = region(px + tx - 2, ry - 1, pw - tx - 4, 9, `choice:${i}`);
+      const sel = i === story.choiceSel;
+      if (sel || hot) fillRect(fb, px + tx - 2, ry - 1, pw - tx - 4, 9, sel ? SEL : HOVER);
+      text(fb, `${i + 1}  ${o.text}`, px + tx, ry + 1, sel ? GOLD : hot ? WHITE : hex(0xb8c0d8));
+    });
+    text(fb, 'REPLY: 1-3, W/S + ENTER OR CLICK', px + pw - 6 - textWidth('REPLY: 1-3, W/S + ENTER OR CLICK'), py + ph - 9, DIM);
+  } else if (story.chars >= full.length && Math.floor(time * 2.5) % 2 === 0) text(fb, 'ENTER >', px + pw - 32, py + ph - 9, GOLD);
 }
 
 /** Route menu at a hub gate: every linked sector with its threat and whether the route is open. */
@@ -354,14 +1048,16 @@ export function drawJumpMenu(fb: FrameBuffer, world: World): void {
   const pw = Math.min(W - 16, 236), ph = 27 + links.length * rowH;
   const px = Math.floor((W - pw) / 2), py = 62;
   fillRect(fb, px, py, pw, ph, hex(0x0f111c));
+  region(px, py, pw, ph, 'panel');
   border(fb, px, py, pw, ph, GATE);
   text(fb, `JUMP GATE - ${world.sector.name}`, px + 6, py + 5, GATE);
   links.forEach((l, i) => {
     const def = SECTORS[l];
     const ry = py + 15 + i * rowH;
     const open = world.unlocked(l);
-    if (i === j.sel) fillRect(fb, px + 3, ry - 2, pw - 6, rowH - 1, SEL);
-    text(fb, `${i + 1}  ${def.name}`, px + 7, ry, !open ? DIM : i === j.sel ? WHITE : hex(0xb8c0d8));
+    const hot = region(px + 3, ry - 2, pw - 6, rowH - 1, `jump:${i}`);
+    if (i === j.sel || hot) fillRect(fb, px + 3, ry - 2, pw - 6, rowH - 1, i === j.sel ? SEL : HOVER);
+    text(fb, `${i + 1}  ${def.name}`, px + 7, ry, !open ? DIM : i === j.sel || hot ? WHITE : hex(0xb8c0d8));
     // Threat pips.
     for (let k = 0; k < 4; k++) {
       const c = k < def.threat ? hex(THREAT_COLORS[def.threat]) : hex(0x2a3150);
@@ -370,7 +1066,90 @@ export function drawJumpMenu(fb: FrameBuffer, world: World): void {
     const sub = open ? def.blurb : `LOCKED - OPENS IN CHAPTER ${BEATS[Math.min(def.unlockBeat, BEATS.length - 1)].chapter}`;
     text(fb, sub, px + 15, ry + 7, open ? DIM : hex(0xa05a5a));
   });
-  text(fb, 'W/S SELECT  ENTER JUMP  ESC CANCEL', px + 6, py + ph - 9, DIM);
+  text(fb, 'W/S + ENTER OR CLICK', px + 6, py + ph - 9, DIM);
+  const cl = 'CLOSE';
+  button(fb, cl, px + pw - 10 - textWidth(cl), py + ph - 11, 'jump:close', GATE);
+}
+
+/** The nav computer: warp destinations in this sector, with distances. */
+export function drawNavMenu(fb: FrameBuffer, world: World): void {
+  const w = world.warp;
+  if (!w.menu) return;
+  const list = world.warpTargets();
+  const p = world.player;
+  const W = fb.width;
+  const rowH = 9;
+  const pw = Math.min(W - 16, 250), ph = 31 + list.length * rowH;
+  const px = Math.floor((W - pw) / 2), py = 58;
+  fillRect(fb, px, py, pw, ph, hex(0x0f111c));
+  region(px, py, pw, ph, 'panel');
+  border(fb, px, py, pw, ph, CYAN);
+  text(fb, `NAV - WARP DRIVE - ${world.sector.name}`, px + 6, py + 5, CYAN);
+  const state = world.massLocked() ? 'MASS LOCKED' : world.warpCool > 0 ? `COOLING ${Math.ceil(world.warpCool)}S` : `FUEL ${world.fuel}/${world.fuelMax}`;
+  text(fb, state, px + pw - 6 - textWidth(state), py + 5, world.massLocked() || world.warpCool > 0 ? ALERT : hex(0xc890ff));
+  list.forEach((t, i) => {
+    const ry = py + 15 + i * rowH;
+    const hot = region(px + 3, ry - 2, pw - 6, rowH, `nav:${i}`);
+    const sel = i === w.sel;
+    if (sel || hot) fillRect(fb, px + 3, ry - 2, pw - 6, rowH, sel ? SEL : HOVER);
+    const st = world.stations.find((s) => s.def.name === t.label);
+    const c = t.kind === 'objective' ? GOLD : t.kind === 'gate' ? GATE : st ? hex(RACES[st.def.race].color) : hex(0x9aa4c0);
+    text(fb, `${i < 9 ? i + 1 : ' '} ${t.label}`, px + 7, ry, sel || hot ? WHITE : c);
+    const need = world.warpFuel(t);
+    const d = `${need}F  ${(Math.hypot(t.x - p.x, t.y - p.y) / 1000).toFixed(1)}K`;
+    text(fb, d, px + pw - 8 - textWidth(d), ry, need > world.fuel ? ALERT : DIM);
+  });
+  text(fb, 'W/S + ENTER OR CLICK  M CLOSE', px + 6, py + ph - 10, DIM);
+  const cl = 'CLOSE';
+  button(fb, cl, px + pw - 10 - textWidth(cl), py + ph - 12, 'nav:close', CYAN);
+}
+
+/** Warp drive status while it aligns and spools. */
+export function drawWarpStatus(fb: FrameBuffer, world: World, time: number): void {
+  const w = world.warp;
+  if (w.phase < 1 || w.phase > 2 || !w.target) return;
+  const t = w.phase === 1 ? `WARP DRIVE ALIGNING - ${w.target.label}` : `WARP DRIVE CHARGING - ${w.target.label}`;
+  const W = fb.width, y = 64;
+  text(fb, t, Math.floor((W - textWidth(t)) / 2), y, Math.floor(time * 8) % 2 ? CYAN : WHITE);
+  const bw = 90, bx = Math.floor((W - bw) / 2);
+  fillRect(fb, bx - 1, y + 7, bw + 2, 4, INK);
+  if (w.phase === 2) fillRect(fb, bx, y + 8, Math.round(bw * Math.min(1, w.t / Math.max(0.01, w.dur))), 2, CYAN);
+}
+
+const projTmp = { sx: 0, sy: 0, zc: 0, scale: 0 };
+
+/**
+ * Health and shield bars over other ships: always on the locked target, and on
+ * anything recently hit, hunting the pilot, or part of the story.
+ */
+export function drawShipBars(fb: FrameBuffer, cam: Camera, world: World): void {
+  const p = world.player;
+  for (const s of world.ships) {
+    if (s === p || !s.alive) continue;
+    const locked = s === world.lock;
+    const sel = s === world.selected;
+    const charge = s.escortOf >= 0 || (s.job !== null && s.lead);
+    if (!locked && !sel && !charge && s.hitT > 4 && !s.tag && !(s.target === p && world.hostile(s, p))) continue;
+    if (!projectPoint(cam, s.x, s.y, s.z, projTmp)) continue;
+    if (sel) {
+      // Cyan corner marks around the selected ship.
+      const r = Math.max(6, Math.min(120, Math.round((s.half + s.rad) * projTmp.scale)));
+      const cx = Math.round(projTmp.sx), cy = Math.round(projTmp.sy);
+      for (const [dx, dy] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
+        fillRect(fb, cx + dx * r - (dx > 0 ? 3 : 0), cy + dy * r, 4, 1, CYAN);
+        fillRect(fb, cx + dx * r, cy + dy * r - (dy > 0 ? 3 : 0), 1, 4, CYAN);
+      }
+    }
+    const w = Math.max(14, Math.min(64, Math.round(s.length * projTmp.scale * 0.8)));
+    const x = Math.round(projTmp.sx - w / 2);
+    const y = Math.round(projTmp.sy - Math.min(90, (s.rad + s.half * 0.35) * projTmp.scale) - 10);
+    if (x + w < 0 || x > fb.width || y < 0 || y > fb.height - 6) continue;
+    fillRect(fb, x - 1, y - 1, w + 2, 7, locked ? ALERT : sel ? CYAN : INK);
+    fillRect(fb, x, y, w, 5, INK);
+    if (s.shieldMax > 0) fillRect(fb, x, y, Math.round(w * Math.max(0, s.shield / s.shieldMax)), 2, CYAN);
+    const f = Math.max(0, s.hull / s.hullMax);
+    fillRect(fb, x, y + 3, Math.round(w * f), 2, f > 0.5 ? GREEN : f > 0.25 ? hex(0xf2d36b) : ALERT);
+  }
 }
 
 /** Jump drive charge bar while the gate spins up. */
@@ -386,15 +1165,18 @@ export function drawJumpCharge(fb: FrameBuffer, world: World, time: number): voi
   fillRect(fb, bx, y + 8, Math.round(bw * k), 2, GATE);
 }
 
-/** Big sector name card after arriving through a gate. `left` counts down from 3.2 s. */
-export function drawSectorTitle(fb: FrameBuffer, index: number, left: number): void {
+/**
+ * Big sector name card after arriving through a gate. `left` counts down from 3.2 s.
+ * It drops below the comms panel when a contact is talking.
+ */
+export function drawSectorTitle(fb: FrameBuffer, index: number, left: number, below = false): void {
   if (left <= 0 || (left < 0.6 && Math.floor(left * 12) % 2 === 0)) return;
   const def = SECTORS[index];
   const W = fb.width;
   const name = def.name;
   const shown = name.slice(0, Math.min(name.length, Math.floor((3.2 - left) * 28) + 1));
   const s = 2, w = textWidth(name) * s;
-  const x = Math.floor((W - w) / 2), y = Math.floor(fb.height * 0.27);
+  const x = Math.floor((W - w) / 2), y = Math.floor(fb.height * (below ? 0.6 : 0.27));
   const col = hex(THREAT_COLORS[def.threat]);
   drawTextScaled(fb, shown, x, y, WHITE, s, INK);
   fillRect(fb, x - 8, y + 13, w + 16, 1, col);
@@ -404,26 +1186,46 @@ export function drawSectorTitle(fb: FrameBuffer, index: number, left: number): v
 
 export function drawObjective(fb: FrameBuffer, world: World, cam: Camera, time: number): void {
   const story = world.story;
-  const W = fb.width, H = fb.height;
+  const W = fb.width;
   const b = story.current;
+  let y = 44;
   if (!b) {
     const t = 'THE INHERITANCE - COMPLETE. THE SECTOR IS YOURS.';
     text(fb, t, Math.floor((W - textWidth(t)) / 2), 34, GOLD);
-    return;
+  } else {
+    const head = `CH ${b.chapter} ${b.chapterTitle}`;
+    text(fb, head, Math.floor((W - textWidth(head)) / 2), 30, GOLD);
+    let obj = b.objective.toUpperCase();
+    if (b.trigger === 'pirates') obj += ` (${story.kills}/${b.amount ?? 1})`;
+    const lines = wrap(obj, W - 150);
+    lines.forEach((l, i) => text(fb, l, Math.floor((W - textWidth(l)) / 2), 37 + i * 7, WHITE));
+    y = 38 + lines.length * 7;
+    if (story.flash > 0) {
+      if (Math.floor(time * 4) % 2 === 0) {
+        const t = 'OBJECTIVE COMPLETE';
+        text(fb, t, Math.floor((W - textWidth(t)) / 2), y, GREEN);
+      }
+      y += 7;
+    }
   }
-  const head = `CH ${b.chapter} ${b.chapterTitle}`;
-  text(fb, head, Math.floor((W - textWidth(head)) / 2), 30, GOLD);
-  let obj = b.objective.toUpperCase();
-  if (b.trigger === 'pirates') obj += ` (${story.kills}/${b.amount ?? 1})`;
-  const lines = wrap(obj, W - 150);
-  lines.forEach((l, i) => text(fb, l, Math.floor((W - textWidth(l)) / 2), 37 + i * 7, WHITE));
-  if (story.flash > 0 && Math.floor(time * 4) % 2 === 0) {
-    const t = 'OBJECTIVE COMPLETE';
-    text(fb, t, Math.floor((W - textWidth(t)) / 2), 52, GREEN);
+  // The tracked contract or side job: one cyan line under the story, and a cyan waypoint of its own.
+  const m = world.tracked;
+  if (m && !m.done && !m.failed) {
+    const st = jobStatus(world, m);
+    const max = Math.max(12, Math.floor((W - 150) / 4));
+    let line = `${m.title}${st ? ` (${st})` : ''}`;
+    if (line.length > max) line = `${m.title.slice(0, Math.max(4, max - st.length - 5))}..${st ? ` (${st})` : ''}`;
+    text(fb, line, Math.floor((W - textWidth(line)) / 2), y, CYAN);
+    const tp = jobPos(world, m);
+    if (tp) waypoint(fb, cam, world, tp, CYAN, time, 1.6);
   }
-  // Waypoint.
   const target = world.objectivePos();
-  if (!target) return;
+  if (target) waypoint(fb, cam, world, target, GOLD, time, 0);
+}
+
+/** A diamond on something in view, or an arrow on the screen edge toward it, with its name and distance. */
+function waypoint(fb: FrameBuffer, cam: Camera, world: World, target: { x: number; y: number; label: string }, color: number, time: number, phase: number): void {
+  const W = fb.width, H = fb.height;
   const p = world.player;
   const dist = Math.round(Math.hypot(target.x - p.x, target.y - p.y));
   const dx = target.x - cam.tx, dy = target.y - cam.ty, dz = -cam.tz;
@@ -434,15 +1236,15 @@ export function drawObjective(fb: FrameBuffer, world: World, cam: Camera, time: 
     sx = cam.cx + (cam.zoom * (dx * cam.rx + dy * cam.ry)) / w;
     sy = cam.cy - (cam.zoom * (dx * cam.ux + dy * cam.uy + dz * cam.uz)) / w;
   }
-  const blink = Math.floor(time * 3) % 2 === 0;
+  const blink = Math.floor(time * 3 + phase) % 2 === 0;
   if (sx >= 8 && sx <= W - 8 && sy >= 8 && sy <= H - 8) {
     const x = Math.round(sx), y = Math.round(sy);
     for (let i = -4; i <= 4; i++) {
       const j = 4 - Math.abs(i);
-      fillRect(fb, x + i, y - j, 1, 1, GOLD);
-      fillRect(fb, x + i, y + j, 1, 1, GOLD);
+      fillRect(fb, x + i, y - j, 1, 1, color);
+      fillRect(fb, x + i, y + j, 1, 1, color);
     }
-    if (blink) text(fb, `${target.label} ${dist}`, x + 7, y - 2, GOLD);
+    if (blink) text(fb, `${target.label} ${dist}`, x + 7, y - 2, color);
     return;
   }
   // Off screen: an arrow on the screen edge pointing at it (direction from the player on screen).
@@ -455,29 +1257,84 @@ export function drawObjective(fb: FrameBuffer, world: World, cam: Camera, time: 
   const ex = Math.round(cx + ax * t), ey = Math.round(cy + ay * t);
   for (let s = 0; s < 7; s++) {
     const w2 = Math.floor(s / 2);
-    for (let q = -w2; q <= w2; q++) fillRect(fb, Math.round(ex + ax * (3 - s) - ay * q), Math.round(ey + ay * (3 - s) + ax * q), 1, 1, GOLD);
+    for (let q = -w2; q <= w2; q++) fillRect(fb, Math.round(ex + ax * (3 - s) - ay * q), Math.round(ey + ay * (3 - s) + ax * q), 1, 1, color);
   }
   if (blink) {
     const lab = `${dist}`;
-    text(fb, lab, Math.round(ex - ax * 12 - textWidth(lab) / 2), Math.round(ey - ay * 12 - 2), GOLD);
+    text(fb, lab, Math.round(ex - ax * 12 - textWidth(lab) / 2), Math.round(ey - ay * 12 - 2), color);
   }
 }
 
-export function drawPrompt(fb: FrameBuffer, t: string, color = CYAN): void {
-  text(fb, t, Math.floor((fb.width - textWidth(t)) / 2), fb.height - 54, color);
+/** One line of "what ENTER does here" (or what the autopilot is doing), above the comms panel. */
+export function drawPrompt(fb: FrameBuffer, t: string, color = CYAN, y = fb.height - 54): void {
+  text(fb, t, Math.floor((fb.width - textWidth(t)) / 2), y, color);
 }
 
-/** Target readout under the top-right stats. */
+/**
+ * Target details under the top-right stats: the ship picked with the right mouse button
+ * (or, without one, the missile lock's candidate): what it is, who flies it, its condition,
+ * armament, standing and the lock status.
+ */
 export function drawTarget(fb: FrameBuffer, world: World): void {
-  const s = world.lock;
+  const s = world.selected ?? world.lockOn;
   if (!s || !s.alive) return;
+  const p = world.player;
   const W = fb.width;
-  const lab = s.label;
-  text(fb, lab, W - 4 - textWidth(lab), 26, hex(RACES[s.race].color));
-  const bw = 60;
-  fillRect(fb, W - 4 - bw, 33, bw, 2, INK);
-  fillRect(fb, W - 4 - bw, 33, Math.round(bw * Math.max(0, s.hull / s.hullMax)), 2, hex(0xff8a3a));
-  fillRect(fb, W - 4 - bw, 36, bw, 2, INK);
-  fillRect(fb, W - 4 - bw, 36, Math.round(bw * Math.max(0, s.shield / Math.max(1, s.shieldMax))), 2, CYAN);
+  // On a narrow screen the panel drops below the objective text it would otherwise cover.
+  const pw = Math.min(136, W - 8), x = W - pw - 3, y = W < 430 ? 52 : 26;
+  const race = RACES[s.race];
+  const rc = hex(race.color);
+  const role = s.derelict ? 'DERELICT' : s.mother ? 'CARRIER WING' : s.tag === 'boss' ? 'FLAGSHIP' : ['PILOT', 'MERCHANT', 'PATROL', 'PIRATE', 'FLAGSHIP'][s.role];
+  const hostile = world.hostile(p, s);
+  const turrets = s.mounts.length;
+  const arms = turrets ? `${turrets} TURRETS${s.cls === 8 ? ' + WING' : ''}` : `${s.def.guns} GUNS ${s.def.missiles} MSL`;
+  const st = Math.round(world.standing[s.race]);
+  const rows: [string, string, number][] = [
+    ['CLASS', `${s.def.name} ${s.length}M`, WHITE],
+    ['SPEED', `${Math.round(s.speed)}/${Math.round(topSpeed(s.def))}`, WHITE],
+    ['ARMS', arms, WHITE],
+    ['STANDING', s.role >= 3 ? 'OUTLAW' : `${st >= 0 ? '+' : ''}${st} ${standingWord(st)}`, s.role >= 3 || hostile ? ALERT : GREEN],
+    ['RANGE', `${(Math.hypot(s.x - p.x, s.y - p.y) / 1000).toFixed(1)}K`, WHITE],
+  ];
+  if (s.derelict) {
+    // A dead hull: what matters is what is left aboard.
+    const left = world.wreckLeft(s);
+    rows.length = 0;
+    rows.push(['CLASS', `${s.def.name} ${s.length}M`, WHITE]);
+    rows.push(['SALVAGE', left > 0.75 ? 'UNTOUCHED' : left > 0 ? 'PICKED OVER' : 'STRIPPED BARE', left > 0 ? GOLD : DIM]);
+    rows.push(['RANGE', `${(Math.hypot(s.x - p.x, s.y - p.y) / 1000).toFixed(1)}K`, WHITE]);
+  }
+  if (s.down.length) rows.push(['DISABLED', s.down.map((d) => SYSTEM_SHORT[d]).join(' '), GOLD]);
+  if (s.overloadT >= 0) rows.push(['REACTOR', `CRITICAL ${Math.ceil(s.overloadT)}`, ALERT]);
+  const ph = 33 + rows.length * 7 + 9;
+  fillRect(fb, x, y, pw, ph, hex(0x0c0e18));
+  border(fb, x, y, pw, ph, s === world.selected ? CYAN : rc);
+  const maxC = Math.floor((pw - 8) / 4);
+  text(fb, s.label.length > maxC ? s.label.slice(0, maxC) : s.label, x + 4, y + 3, rc);
+  text(fb, `${race.name} ${role}`, x + 4, y + 10, hostile ? ALERT : DIM);
+  const bw = pw - 44;
+  const barRow = (label: string, v: number, max: number, c: number, yy: number) => {
+    text(fb, label, x + 4, yy, DIM);
+    fillRect(fb, x + 24, yy + 1, bw, 3, INK);
+    fillRect(fb, x + 24, yy + 1, Math.round(bw * Math.max(0, Math.min(1, max > 0 ? v / max : 0))), 3, c);
+    const n = `${Math.max(0, Math.round(v))}`;
+    text(fb, n, x + pw - 4 - textWidth(n), yy, WHITE);
+  };
+  barRow('HUL', s.hull, s.hullMax, s.hull < s.hullMax * 0.3 ? ALERT : GREEN, y + 18);
+  barRow('SHD', s.shield, s.shieldMax, CYAN, y + 25);
+  rows.forEach(([k, v, c], i) => {
+    text(fb, k, x + 4, y + 33 + i * 7, DIM);
+    text(fb, v, x + pw - 4 - textWidth(v), y + 33 + i * 7, c);
+  });
+  // Lock status along the bottom.
+  const ly = y + ph - 8;
+  if (world.lock === s) text(fb, 'MISSILE LOCK', x + 4, ly, ALERT);
+  else if (world.lockOn === s) {
+    text(fb, 'LOCKING', x + 4, ly, GOLD);
+    fillRect(fb, x + 36, ly + 1, pw - 42, 3, INK);
+    fillRect(fb, x + 36, ly + 1, Math.round((pw - 42) * world.lockT), 3, GOLD);
+  } else if (s.derelict) text(fb, 'ADRIFT - COME ALONGSIDE TO BOARD', x + 4, ly, hex(0xb0a0ff));
+  else if (s.captured) text(fb, 'PRIZE - STRUCK HER COLOURS', x + 4, ly, GOLD);
+  else if (world.boardable(s)) text(fb, 'SHIELDS DOWN - BOARD HER', x + 4, ly, hex(0xff9a4a));
+  else text(fb, hostile ? 'NOT LOCKED' : 'NOT HOSTILE', x + 4, ly, DIM);
 }
-

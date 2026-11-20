@@ -1,15 +1,20 @@
 /**
- * Deep-space backdrop: a procedural nebula skybox, a starfield on the celestial
- * sphere, the sun, and world-anchored space dust.
+ * Deep-space backdrop: a procedural nebula skybox, a starfield in depth, and
+ * world-anchored space dust. The sector's star is drawn by sun.ts.
  *
  * The sky is drawn with a "background camera" that shares the real camera's
  * orientation but never goes narrower than a 40-degree field of view. In
  * perspective views it matches the scene exactly; in orthographic views (where
  * every pixel's ray points the same way and a skybox could not exist) it still
  * shows a patch of sky. Because it follows yaw and pitch, the sky sweeps
- * continuously during view transitions. A slight positional parallax keeps it
- * alive when flying straight. The sky fills only pixels nothing else covered,
- * and never writes depth.
+ * continuously during view transitions. The sky fills only pixels nothing else
+ * covered, and never writes depth.
+ *
+ * The stars come in two kinds. A sparse far field sits on the celestial sphere,
+ * evenly over the whole sky, and never moves. In front of it are three layers of
+ * nearer stars, each a cloud wrapped around the camera with its own depth scale:
+ * flying across the sector slides the near layer quickly, the middle one slowly
+ * and the far one barely, which is what gives the sky its depth.
  */
 import type { Camera } from './camera';
 import type { FrameBuffer } from './framebuffer';
@@ -27,7 +32,19 @@ const MIN_FOV = 40 * DEG;
 export function backgroundK(cam: Camera): number {
   return (2 * cam.zoom * Math.tan(Math.max(cam.fov, MIN_FOV) / 2)) / cam.H;
 }
-const PARALLAX = 0.00006;
+
+/**
+ * The drifting star layers: `cell` is the world distance over which a layer's cloud
+ * repeats (stars in it sit up to half that far from the camera), `count` how many
+ * stars the whole cloud holds (a few dozen of them are on screen at a time).
+ */
+const STAR_LAYERS = [
+  { cell: 5200, count: 2000 },
+  { cell: 15000, count: 2300 },
+  { cell: 46000, count: 2600 },
+];
+/** Stars closer than this fraction of a layer's cell are not drawn (nothing whips past the canopy). */
+const STAR_NEAR = 0.07;
 
 export class Backdrop {
   private dens: CubeMap;
@@ -37,23 +54,19 @@ export class Backdrop {
   private starDir: Float32Array;
   private starCol: Uint32Array;
   private starMag: Uint8Array;
-  private sunX: number;
-  private sunY: number;
-  private sunZ: number;
-  private sunDisc: number;
-  private sunCorona: number;
-  private showSun: boolean;
+  /** Drifting stars: position in the layer's unit cube, its layer, and its tint. */
+  private nearPos: Float32Array;
+  private nearLayer: Uint8Array;
+  private nearCol: Uint32Array;
   // Per-frame background camera.
   private kbg = 0;
-  private shx = 0;
-  private shy = 0;
 
   /**
    * @param seed  sky noise seed
-   * @param sun   light travel direction, disc/corona colors (0xRRGGBB); black-hole sectors draw no disc
+   * @param _sun  the sector's sun (drawn by SunFx in sun.ts; the parameter stays so callers need not change)
    * @param hues  four [dark, mid, bright] nebula ramps (0xRRGGBB) for this sector's sky
    */
-  constructor(seed: number, sun: { travel: [number, number, number]; disc: number; corona: number; blackHole?: boolean }, hues: number[][]) {
+  constructor(seed: number, _sun: { travel: [number, number, number]; disc: number; corona: number; blackHole?: boolean }, hues: number[][]) {
     const n = new Noise3D(seed);
     const n2 = new Noise3D(seed + 9);
     // Galactic plane: stars and gas concentrate in a band across the sky.
@@ -78,8 +91,8 @@ export class Backdrop {
       }
     }
 
-    // Stars: uniform on the sphere plus extra in the galactic band.
-    const N = 9000;
+    // The far field: evenly over the whole sphere, mostly faint.
+    const N = 3600;
     const rnd = mulberry32(seed + 3);
     this.starDir = new Float32Array(N * 3);
     this.starCol = new Uint32Array(N);
@@ -92,38 +105,34 @@ export class Backdrop {
         l = Math.hypot(x, y, z);
         if (l > 0.05 && l <= 1) break;
       }
-      x /= l; y /= l; z /= l;
-      if (i % 5 < 2) {
-        // Pull toward the band.
-        const p = x * gx + y * gy + z * gz;
-        const pull = p * 0.85;
-        x -= gx * pull; y -= gy * pull; z -= gz * pull;
-        l = Math.hypot(x, y, z);
-        x /= l; y /= l; z /= l;
-      }
-      this.starDir[i * 3] = x;
-      this.starDir[i * 3 + 1] = y;
-      this.starDir[i * 3 + 2] = z;
+      this.starDir[i * 3] = x / l;
+      this.starDir[i * 3 + 1] = y / l;
+      this.starDir[i * 3 + 2] = z / l;
       const r = rnd();
-      this.starMag[i] = r < 0.02 ? 0 : r < 0.18 ? 1 : 2;
+      this.starMag[i] = r < 0.012 ? 0 : r < 0.12 ? 1 : 2;
       const base = tints[Math.floor(rnd() * tints.length)];
-      this.starCol[i] = this.starMag[i] === 2 ? mix(base, voidC, 0.45 + rnd() * 0.25) : base;
+      this.starCol[i] = this.starMag[i] === 2 ? mix(base, voidC, 0.5 + rnd() * 0.3) : base;
     }
-    const [tx, ty, tz] = sun.travel;
-    const sl = Math.hypot(tx, ty, tz);
-    this.sunX = -tx / sl;
-    this.sunY = -ty / sl;
-    this.sunZ = -tz / sl;
-    this.sunDisc = hex(sun.disc);
-    this.sunCorona = hex(sun.corona);
-    this.showSun = !sun.blackHole;
+    // The drifting layers: each star a point in its layer's unit cube.
+    const M = STAR_LAYERS.reduce((n, l) => n + l.count, 0);
+    this.nearPos = new Float32Array(M * 3);
+    this.nearLayer = new Uint8Array(M);
+    this.nearCol = new Uint32Array(M);
+    let k = 0;
+    STAR_LAYERS.forEach((layer, li) => {
+      for (let i = 0; i < layer.count; i++, k++) {
+        this.nearPos[k * 3] = rnd();
+        this.nearPos[k * 3 + 1] = rnd();
+        this.nearPos[k * 3 + 2] = rnd();
+        this.nearLayer[k] = li;
+        this.nearCol[k] = tints[Math.floor(rnd() * tints.length)];
+      }
+    });
   }
 
   /** Set up the background camera for this frame. */
   begin(cam: Camera): void {
     this.kbg = backgroundK(cam);
-    this.shx = -cam.tx * PARALLAX;
-    this.shy = -cam.ty * PARALLAX;
   }
 
   /** Fill every still-empty pixel with the nebula sky. */
@@ -136,8 +145,8 @@ export class Backdrop {
     for (let py = 0; py < H; py++) {
       const b = -(py + 0.5 - cam.cy) / zoom;
       const a0 = (0.5 - cam.cx) / zoom;
-      let dx = cam.fx + kb * (a0 * cam.rx + b * cam.ux) + this.shx;
-      let dy = cam.fy + kb * (a0 * cam.ry + b * cam.uy) + this.shy;
+      let dx = cam.fx + kb * (a0 * cam.rx + b * cam.ux);
+      let dy = cam.fy + kb * (a0 * cam.ry + b * cam.uy);
       const dz = cam.fz + kb * b * cam.uz;
       const brow = (py & 3) << 2;
       let idx = py * W;
@@ -153,27 +162,57 @@ export class Backdrop {
     }
   }
 
-  /** Stars and the sun, on sky pixels only. */
+  /**
+   * The nebula's dithered color in direction (dx, dy, dz), as drawSky would put it at pixel
+   * (px, py), without stars. The black hole's lens (sun.ts) reads bent sky from here when the
+   * light it needs comes from off the screen or from behind something.
+   */
+  sample(dx: number, dy: number, dz: number, px: number, py: number): number {
+    const th = BAYER4[((py & 3) << 2) | (px & 3)];
+    const hv = this.hue.sample(dx, dy, dz) * (3 / 255) + th - 0.5;
+    const hp = hv < 0 ? 0 : hv > 3 ? 3 : hv | 0;
+    let lv = this.dens.sample(dx, dy, dz) * (15 / 255) + th - 0.5;
+    lv = lv < 0 ? 0 : lv > 15 ? 15 : lv | 0;
+    return this.lut[hp * 16 + lv];
+  }
+
+  /** The far stars and the drifting layers, on sky pixels only. */
   drawStars(fb: FrameBuffer, cam: Camera, time: number): void {
     const W = fb.width, H = fb.height;
     const color = fb.color, depth = fb.depth;
     const f = cam.zoom / this.kbg;
     const dirs = this.starDir, cols = this.starCol, mags = this.starMag;
     const N = cols.length;
+    // A wide lens packs more sky into each pixel at the middle of the picture than at its
+    // edges, which makes the stars look bunched in the centre. Each star has a fixed rank;
+    // one is shown only where the lens leaves room for it (cos^3 of its angle off the view
+    // axis, relative to the screen's edge), fading in as it gets there, so the stars are
+    // spread evenly over the screen.
+    const edge = 1 / Math.sqrt(1 + ((W * 0.5) / f) ** 2);
+    const edge3 = edge * edge * edge;
+    const dimTo = 0xff0a0a14;
+    /** 0..1: how much of star `i` shows at cosine `ct` off the view axis. */
+    const share = (i: number, ct: number): number => {
+      const room = Math.min(1, edge3 / (ct * ct * ct));
+      const rank = (i * 0.6180339887) % 1;
+      return Math.min(1, (room - rank) * 8);
+    };
     const put = (x: number, y: number, c: number) => {
       if (x < 0 || y < 0 || x >= W || y >= H) return;
       const i = y * W + x;
       if (depth[i] === Infinity) color[i] = c;
     };
     for (let i = 0; i < N; i++) {
-      const x = dirs[i * 3] + this.shx, y = dirs[i * 3 + 1] + this.shy, z = dirs[i * 3 + 2];
+      const x = dirs[i * 3], y = dirs[i * 3 + 1], z = dirs[i * 3 + 2];
       const zc = x * cam.fx + y * cam.fy + z * cam.fz;
       if (zc <= 0.05) continue;
       const px = Math.floor(cam.cx + (f * (x * cam.rx + y * cam.ry)) / zc);
       const py = Math.floor(cam.cy - (f * (x * cam.ux + y * cam.uy + z * cam.uz)) / zc);
       if (px < -2 || py < -2 || px > W + 1 || py > H + 1) continue;
+      const a = share(i, zc);
+      if (a <= 0) continue;
       const m = mags[i];
-      const c = cols[i];
+      const c = a < 1 ? mix(cols[i], dimTo, 1 - a) : cols[i];
       if (m === 0) {
         // Bright star: a crisp plus with a twinkling halo.
         put(px, py, c);
@@ -186,25 +225,37 @@ export class Backdrop {
         put(px, py, c);
       }
     }
-    // The sun: disc + dithered corona.
-    const zc = this.sunX * cam.fx + this.sunY * cam.fy + this.sunZ * cam.fz;
-    if (this.showSun && zc > 0.05) {
-      const sx = cam.cx + (f * ((this.sunX + this.shx) * cam.rx + (this.sunY + this.shy) * cam.ry)) / zc;
-      const sy = cam.cy - (f * ((this.sunX + this.shx) * cam.ux + (this.sunY + this.shy) * cam.uy + this.sunZ * cam.uz)) / zc;
-      const core = this.sunDisc, rim = mix(this.sunDisc, this.sunCorona, 0.4), glow = this.sunCorona, haze = mix(this.sunCorona, 0xff0a0a14, 0.6);
-      const R = 18;
-      for (let y = Math.floor(sy - R); y <= sy + R; y++)
-        for (let x = Math.floor(sx - R); x <= sx + R; x++) {
-          const d = Math.hypot(x + 0.5 - sx, y + 0.5 - sy);
-          if (d > R) continue;
-          const th = BAYER4[((y & 3) << 2) | (x & 3)];
-          let c = -1;
-          if (d < 4.5) c = core;
-          else if (d < 6) c = rim;
-          else if (d < 10 && th < (10 - d) / 4) c = glow;
-          else if (th < ((R - d) / (R - 6)) * 0.45) c = haze;
-          if (c !== -1) put(x, y, c);
-        }
+    // The drifting layers: each star sits where its cloud, wrapped around the camera, puts it.
+    const np = this.nearPos, nl = this.nearLayer, nc = this.nearCol;
+    const dim = dimTo;
+    for (let i = 0; i < nc.length; i++) {
+      const inv = 1 / STAR_LAYERS[nl[i]].cell;
+      // Offset from the camera in cells, wrapped into [-0.5, 0.5).
+      let x = np[i * 3] - cam.tx * inv, y = np[i * 3 + 1] - cam.ty * inv, z = np[i * 3 + 2] - cam.tz * inv;
+      x -= Math.floor(x + 0.5); y -= Math.floor(y + 0.5); z -= Math.floor(z + 0.5);
+      const zc = x * cam.fx + y * cam.fy + z * cam.fz;
+      if (zc <= 0.01) continue;
+      const d2 = x * x + y * y + z * z;
+      // Only the ball inside the cube, so the cloud is equally thick in every direction.
+      if (d2 > 0.25 || d2 < STAR_NEAR * STAR_NEAR) continue;
+      const px = Math.floor(cam.cx + (f * (x * cam.rx + y * cam.ry)) / zc);
+      const py = Math.floor(cam.cy - (f * (x * cam.ux + y * cam.uy + z * cam.uz)) / zc);
+      if (px < -2 || py < -2 || px > W + 1 || py > H + 1) continue;
+      const d = Math.sqrt(d2);
+      const a = share(i, zc / d);
+      if (a <= 0) continue;
+      const c = a < 1 ? mix(nc[i], dimTo, 1 - a) : nc[i];
+      if (d > 0.4) {
+        // Fading out toward the edge of the cloud, where stars wrap round to the other side.
+        put(px, py, mix(c, dim, 0.35 + (d - 0.4) * 6));
+      } else if (d < 0.17) {
+        // The nearest ones are the brightest: a plus with a soft halo.
+        put(px, py, c);
+        const g = mix(c, dim, 0.55);
+        put(px - 1, py, g); put(px + 1, py, g); put(px, py - 1, g); put(px, py + 1, g);
+      } else {
+        put(px, py, d < 0.28 ? c : mix(c, dim, 0.3));
+      }
     }
   }
 }

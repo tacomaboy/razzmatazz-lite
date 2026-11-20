@@ -1,6 +1,6 @@
 # Razzmatazz Lite
 
-A browser-based 2.5D pixel-art space game set in five sectors of the Razzmatazz universe, linked by jump gates. You inherit a courier ship from your uncle, Corwin Vann, and follow his trail through a five-chapter story ("The Inheritance"), trading between race-owned stations, taking contracts, mining asteroids and upgrading to bigger hulls. Nebulae jam missile locks.
+A browser-based 2.5D pixel-art space game set in five large sectors of the Razzmatazz universe, linked by jump gates and crossed with a warp drive. Ships follow the original game's size ladder, from a 20-unit fighter to a 960-unit dreadnought with eight turrets, and you can fly any of them from the cockpit or the bridge. You inherit a courier ship from your uncle, Corwin Vann, and follow his trail through a five-chapter story ("The Inheritance"), trading between race-owned stations and planet-side ports, taking contracts, mining asteroids and upgrading to bigger hulls. You dock and land through animated approaches, walk the port in a Privateer-style scene, and can board a warship whose shields are down and fight through her decks. Barkeeps pass on side jobs, derelict hulls drift in the dark waiting to be boarded and stripped, merchants call for help, and a journal keeps track of all of it. Nebulae jam missile locks.
 
 TypeScript and HTML Canvas only: no 3D engine and no WebGL.
 
@@ -33,18 +33,31 @@ npm run typecheck
 | Turn                            | A / D                              |
 | Boost                           | Shift                              |
 | Aim                             | Mouse                              |
-| Fire lasers                     | Left mouse / Space                 |
-| Fire homing missile             | Right mouse / F                    |
+| Fire lasers                     | Left mouse / Space (inside the gun arc) |
+| Select a target (details panel) | Right mouse                        |
+| Fire homing missile             | Middle mouse / F (needs a lock)    |
 | Talk (story comms) / dock       | Enter (slow down near a station)   |
+| Land on a planet                | Enter (slowly, over a planet port) |
+| Board a warship                 | Enter (close and slow, shields down) |
 | Jump through a gate             | Enter (slowly, inside the ring)    |
 | Gate menu: select / jump / exit | W S (or 1-4) / Enter / Esc         |
-| Docked: switch tabs             | Q / E (or 1-4)                     |
-| Docked: select / buy / sell     | W S / D / A (Shift = x10)          |
-| Docked: undock                  | Esc                                |
-| View: top-down / iso / 3rd      | 1 / 2 / 3                          |
+| Sector map and warp drive       | M, then W S or click / Enter       |
+| Journal (story, contracts, jobs) | J, then W S / T track / X give up |
+| Reply to a contact              | 1-3, or W S + Enter                |
+| Menus, replies, comms           | Mouse: click rows and buttons      |
+| In port: go through a door      | Click it, or 1-6 (A D + Enter)     |
+| In port: switch service tabs    | Q / E (or 1-5)                     |
+| In port: select / buy / sell    | W S / D / A (Shift = x10)          |
+| In port: repair / refuel        | Enter / F on the REPAIR tab        |
+| In port: back / launch          | Esc                                |
+| Aboard: move / sprint           | W A S D / Shift                    |
+| Aboard: aim / fire              | Mouse / left mouse (or Space)      |
+| Aboard: use, hack, leave        | E                                  |
+| Aboard: hack sequence           | Arrow keys or W A S D (or click)   |
+| View: top / iso / 3rd / cockpit | 1 / 2 / 3 / 4                      |
 | Cycle views                     | C                                  |
 | Rotate view                     | Q / E                              |
-| Zoom                            | Mouse wheel                        |
+| Zoom (in past 3rd: cockpit)     | Mouse wheel                        |
 | Help                            | H                                  |
 | Toggle outlines                 | O                                  |
 | Debug stats                     | F3                                 |
@@ -60,13 +73,104 @@ Each sector has one jump gate, the original game's JumpGateRing standing upright
 
 You keep your ship, credits, cargo, standing, contracts and story progress between sectors. Escort contracts fail if you jump away from the freighter. If you are destroyed you recover at the last station you docked at in that sector, or at its gate.
 
+Each sector is 16,384 units across, with planets, stations and the gate thousands of units apart. M opens the sector map, which is also the nav computer (space stands still while it is open). It is a chart of the whole sector: nebula clouds, planets as discs with their names and ports, asteroid fields, every station as an icon for its type in its owners' colour, the jump gate, wrecks sensors have found, ships as blips, and you as a blinking arrow with a grid reference. A gold dashed line runs to the story objective and a cyan one to the tracked job. Beside it are the destinations with distance and fuel cost; pick one from the list, by clicking it on the chart, or click empty space for a point in the open, and the panel says what it is, the bearing, the fuel needed and either WARP or why the drive cannot jump there.
+
+The warp drive (the original game's WarpSystem) crosses a sector quickly, at a price. Pick a destination on the map (M) and the drive swings the ship onto the bearing, charges for 2.6 seconds on a fighter up to 6.2 on a dreadnought, runs the ship up along her course with the stars streaming past (seen from above they stream astern along her course; seen from behind they open out of the point she is flying at), jumps in a flash and drops out just short of the destination still carrying speed. Every jump burns fuel from the tank (one unit per 3,200 units of distance; a hull carries six units plus one per class, shown on the HUD), and the drive has to cool afterwards (18 seconds, plus 3 per hull class). A hostile ship within about 2,600 units mass-locks the drive, and any hit while it is charging collapses the field. Any base refills the tank at its fuel price (REPAIR tab, F).
+
 ### Races and ships
 
-All nine races of the original game (Helios, Nadir, Vex, Ossar, Thyren, Kaelos, Morvak, Dreyne, Ixara), each with its five factions, and the ten hull classes from fighter to dreadnought, each with its own handling, hull, shields, guns, missiles and cargo. Ships of every race fly the sectors as merchants hauling between stations, patrols guarding them, and pirates preying on both. Bigger hulls are slower and turn slower: a fighter cruises at 133 and turns 90 degrees in 0.6 s, a freighter at 67 and 2 s, a carrier at 42 and 4.9 s, a dreadnought at 35 and 6.5 s.
+All nine races of the original game (Helios, Nadir, Vex, Ossar, Thyren, Kaelos, Morvak, Dreyne, Ixara), each with its five factions, and the ten hull classes from fighter to dreadnought, each with its own handling, hull, shields, guns, missiles and cargo. Ships of every race fly the sectors as merchants hauling between stations, patrols guarding them, and pirates preying on both.
+
+Hull sizes follow the original game's ladder (its model scale spans 48x, fighter to dreadnought): a fighter is 20 units long, a freighter 56, a frigate 90, a destroyer 150, a cruiser 250, a battlecruiser 400, a carrier 640 and a dreadnought 960. Stations and the jump gate are sized to match: the shipyards are big enough to build a dreadnought, and its hull fits through a gate ring. Handling follows its weight curve:
+
+| Hull          | Cruise speed | Time to cruise | 90-degree turn |
+|---------------|--------------|----------------|----------------|
+| Fighter       | 135          | 2.5 s          | 0.6 s          |
+| Freighter     | 65           | 5 s            | 2.4 s          |
+| Frigate       | 90           | 4 s            | 1.8 s          |
+| Destroyer     | 58           | 9 s            | 3.5 s          |
+| Cruiser       | 42           | 14 s           | 6 s            |
+| Battlecruiser | 32           | 20 s           | 9 s            |
+| Carrier       | 24           | 27 s           | 12.5 s         |
+| Dreadnought   | 18           | 38 s           | 17 s           |
+
+### Warships and combat
+
+Light hulls fire their fixed guns toward the cursor, but only within an arc off the nose (about 29 degrees either side on a fighter, 34 on a shuttle, 43 on a transport, 60 on a freighter): two dotted lines show its edges, turning orange when the cursor is outside them, and the guns then fire along the nearer edge. To shoot at something abeam or astern you turn the ship. From the frigate up, warships carry turret batteries ported from the original game's hardpoint layouts: three mounts on a frigate up to eight on a dreadnought, each with its own weapon and firing arc, so a port turret never fires through its own hull. Lasers are fast and light, cannons steady, flak is short-range point defence, plasma is a slow shield-breaker, the battlecruiser's and dreadnought's spinal rail gun fires one heavy slug straight off the bow, and launchers fire homing missiles. Part of each plasma, cannon or rail hit goes straight through shields. The turrets sit on the hull's top surface and turn toward their targets, and the bigger the hull the further they reach (half again as far on a dreadnought).
+
+Flying a warship, the main battery follows the cursor and fires on the trigger, flak defends the ship on its own, and launchers fire at the locked target (F or middle mouse). Carriers launch a wing of up to four fighters when a fight starts, yours included. Capital hulls are solid to smaller craft and shove asteroids aside, and a dying capital goes up in a chain of secondary blasts.
+
+Health and shield bars float over the locked target, ships you have hit, anything hunting you, and story ships.
+
+### Targeting and missiles
+
+Right-click a ship to select it: cyan corner marks frame it and a panel under the top-right stats shows its name, race and role, hull and shield bars, class and length, speed, armament, your standing with its owners, range, any systems boarders have knocked out, and the state of the missile lock. Right-click empty space to clear the selection.
+
+Missiles need a lock, and a lock takes time. The fire-control computer works on the selected ship if it is hostile and in reach (otherwise on the hostile nearest the cursor): brackets close in on it while the lock builds and turn red with LOCK when it holds, 1.2 seconds on a capital ship up to 2.6 on a fighter. Changing target starts over. The middle mouse button (or F) fires only with a completed lock. Nebulae still jam it.
+
+### Docking, landing and ports
+
+Docking is flown by an autopilot you can watch. Near a station (below speed 70) press Enter: a small ship glides in over the station, lines up with a pad on its upper hull between blinking beacons, settles onto it and is clamped; a capital ship comes alongside and is moored with tethers. Leaving plays it in reverse: lift off (or cast off) and fly clear. Nobody can shoot at you while the autopilot has the ship.
+
+Planets are worlds: the rocky ones are 900 to 1,500 units in radius and the gas giants over 1,600, hanging below the flight plane, so one fills the view as you fly over it. Each sector is laid out like a small solar system, with three worlds (and in Origin Reach a moon) several thousand units apart rather than a crowd of them. Seven have surface ports (Vellara Prime and Korrex IV in Origin Reach, Sahrn Expanse, Thalassa, New Halcyon, Redoubt and Ashport in the others; the nav computer marks them PORT and drops you inside the landing zone). Fly slowly over one and press Enter to land: the ship lines up, noses over and dives along her own course all the way down to the surface, trailing re-entry flame, while the chase camera tips down to look where she is going and the haze closes in. Lifting off is the same climb in reverse, nose high. A port works like a station (market, contracts, repairs, some with a shipyard), with its own prices, and merchants fly to and from it.
+
+Stations are drawn at 4.5 world units per texel, so a trading post is more than a thousand units across; one that keeps a planet company stands off to its side.
+
+In port you stand in a Privateer-style scene instead of a menu: a station concourse built in its owners' style (gold-trimmed Helios halls, Vex chitin ribs, Ixara honeycomb and so on, with props for the station's trade: stalls, armoury racks, lab benches, hull sections on cradles, pipes and ore carts) under a window onto space, or a planet-side landing field under that world's sky (cities, smokestacks, dunes, seas) with buildings in the owners' architecture. People of the local race walk past, loaders haul crates, a drone hovers, craft cross the window or the sky, and animals wander the planet-side fields. Your own ship is parked in the bay or on the pad. Click a door (or press its number) to go in.
+
+Every door leads into a room of its own, in the same port's architecture and character (a pirate den's bar is grimier than a trading post's; on a planet the door stands ajar onto the landscape): the bar with its barkeep behind a long counter under shelves of glowing bottles, the market with a ticking price board, racks of goods and the trader at the counter, the mission room with a board of notices and wanted posters strung together and an agent at a desk, the repair bay with your ship up on a lift, a crane overhead and a mechanic at the diagnostic rig, and the shipyard office looking out on a hull under construction. In the bar the barkeep starts talking as you walk in; in the others click the keeper (or press Enter) to do business and the door (or Esc) to step back out. The service tabs still let you move between desks without walking round.
+
+- MARKET, SHIPYARD and CONTRACTS open the quartermaster's panels.
+- REPAIR is the repair bay. Repairs are no longer free: 1.5 credits per hull point (1 at a military outpost), and with too few credits the yard patches what you can afford. Shields recharge free while docked.
+- BAR is a conversation with the barkeep of that race: ask what is worth hauling (a tip worked out from the sector's live prices), whether there is trouble (the threat level, raiders on the scopes right now, and where the pirate den lies), what they have heard (their people's gossip, and spacers' advice that is true of the game), or stand the house a round (25 credits, +2 standing, once a visit).
+- LAUNCH takes you back out.
+
+If a story contact calls while you are in port, the conversation plays out over the scene.
+
+### Boarding
+
+A hostile warship (frigate and up) can be boarded while her shields are down. A warship's collapsed shields take eight seconds to restart, and the feed calls it out when your fire brings them down. Get within about 90 units of her hull at a matching speed and press Enter: the autopilot brings you alongside her flank, a boarding tube cuts in, and the game switches to the inside of the ship while space stands still.
+
+Each ship has its own deck, generated from her class and race: a spine corridor from the engine room at the stern to the bridge at the bow, with the reactor, shield generator, fire control, crew quarters, cargo and an armoury off it, bigger and better crewed the bigger the hull. You walk it on foot (W A S D, aim with the mouse, left button to fire, E to use things) with a health bar and a recharging suit shield, against guards, heavies and bridge officers who patrol, hear shots, hunt you by line of sight and telegraph their fire (never from off screen).
+
+The view is sized to the ship: a frigate's whole beam fills the screen, a dreadnought shows thirty tiles of it, and past the bulkheads you see her outer hull plating rather than nothing. The decks are lit from one side, so walls, machines and furniture throw dithered shadows, each room has a pool of light, and the reactor, the shield emitter, consoles and door lamps glow onto what stands near them. Each kind of room has its own floor (grating and cable trenches in the engine room, containment rings round the reactor, a range grid in fire control, loading bays in the hold, rugs in the quarters) and each race furnishes its ships its own way (Helios braziers and sun standards, Vex resin sacs and brood comb, Ossar anvils and steam valves, Morvak junk piles and tarps, Dreyne strongboxes and velvet seats, and so on).
+
+- Locked doors (the bridge and the reactor always, others at random) are hacked: press E, then enter the arrow sequence before the timer runs out. A failed hack trips the alarm.
+- Shoot a system's machinery to destroy it. ENGINES leave her dead in space, SHIELDS never come back, WEAPONS silence her turrets and her fighter bays.
+- Destroying the REACTOR starts a countdown: reach the airlock before it ends. She blows up a few seconds after you cast off.
+- Clear the BRIDGE and hack the command console to capture her: she strikes her colours, the prize money is a fifth of her hull price, and it counts as a kill for bounties and the story.
+- Lockers hold credits and medkits. E at the airlock leaves at any time; what you did stays done, and you can board her again.
+
+Dying aboard loses the ship like dying in space.
+
+### Journal, tracking and escorts
+
+J opens the journal (in flight or in port; space stands still while it is open). It lists the story objective, your station contracts (three at most) and your side jobs (three at most, plus any distress call), each with its progress and reward. Select one to read what to do, where it is from here ("2.4K NORTH-EAST: KESTREL HAVEN", or which sector it is in) and what state it is in. TRACK puts the HUD's second waypoint on it: a cyan diamond or edge arrow with the distance, a cyan line under the story objective, a blinking mark on the minimap and a JOB entry at the top of the nav computer, next to the story's gold one. The newest job is tracked automatically. GIVE UP drops a job for a small loss of standing.
+
+An escorted freighter no longer leaves without you. She holds just clear of the station until you come within 700 units, says so when she gets under way, and stops to wait if you fall more than 2,200 behind. Her health bar is always shown, she is armoured for the run (nearly twice a normal freighter's hull and shields), and nothing else raids the convoy while it is under way. Raiders ambush it once on a short run and twice on one longer than 7,000 units, and the ambush is sized to the sector and to what you fly: a single fighter in home space against a light hull, up to four raiders (one of them a frigate) in the lawless sectors against a warship. Half of them go for you rather than the freighter.
+
+Every contract and side job shows its risk before you take it, rated for the ship you are flying: LOW, MODERATE, HIGH or SEVERE on each row of the contracts list, a sentence under the list on what to expect from the selected one ("A 4.2K RUN. EXPECT ONE AMBUSH BY A SINGLE FIGHTER."), the same from the barkeep with a side job, and again in the journal.
+
+### Side jobs and distress calls
+
+Ask a barkeep whether there is any work going. They pitch one job at a time, in their own voice, and you take it or pass:
+
+- **Black box**: a named wreck went dark somewhere in the sector. Find her, board her, bring the box back to the bar.
+- **Hunt**: a named raider captain flies a warship with two escorts near a haunt. The lanes pay for the hull, and double if you take her bridge instead and bring the ship in whole.
+- **Survey**: hold still at three points around a nebula or a rock field while the scan runs. Paid by beam on the last one.
+- **Recover cargo**: a freighter dumped its pods to outrun raiders, who have found them first. Fly through each pod and bring the lot back.
+
+Jobs survive a jump: their ships and pods are there again when you come back to their sector.
+
+Every couple of minutes in flight a merchant somewhere a few thousand units off is jumped and calls for help. The call appears in the journal with a countdown; destroy her attackers before she is lost (or before it runs out) and her people pay you.
+
+### Derelicts
+
+Each sector has two to four dead hulls adrift, from freighters to cruisers: dark, tumbling slowly, throwing the odd spark. They show on sensors (and then on the minimap and in the nav computer) when you pass within about 1,700 units, less inside a nebula. Come alongside slowly and press Enter to board. Inside she is the same kind of deck as a live ship of her class and race, but dead: the lights are out and you explore by helmet lamp, with emergency lamps flickering, fires, breaches open to space and doors stuck half open. About four in ten are empty and silent; the rest have scavengers aboard. Lockers hold credits and medkits, cargo pods hold trade goods that go into your hold as far as it has room, and the bridge console still holds the last entries of her log. Each visit that finds anything leaves her half as rich; the right-click panel says whether a wreck is untouched, picked over or stripped bare.
 
 ### Merchants and contracts
 
-Nineteen stations across the five sectors: trading posts, military outposts, research stations, shipyards, mining platforms, refineries, sensor arrays and a pirate den. Dock to trade six commodities (fuel, minerals, weapons, medicine, contraband, tech parts) at prices from the original game's tables, buy hulls at stations with shipyards (your current hull trades in at 60%), and take delivery, bounty and escort contracts (three at a time). Delivery contracts stay inside the sector they were taken in. Selling contraband at a military outpost costs standing. Asteroid ore sells as minerals. Each station's quartermaster greets you on the dock screen with an animated portrait of their race and a line that depends on your standing with that race, and reacts to each deal.
+Nineteen stations across the five sectors: trading posts, military outposts, research stations, shipyards, mining platforms, refineries, sensor arrays and a pirate den. As in the original, a station's model comes from its type, dressed in the colors of the race that owns it: the trading post, military outpost, research station, shipyard and sensor array are the original's station models, and the refinery (cracking tower, storage tanks, flare stack) and mining platform (a drill gantry over captured rocks) are built in code after the original's blockouts, since it has no models for them either. Dock (or land at a port) to trade six commodities (fuel, minerals, weapons, medicine, contraband, tech parts) at prices from the original game's tables, buy hulls where there is a shipyard (your current hull trades in at 60%), and take delivery, bounty and escort contracts (three at a time; side jobs are counted separately). Delivery contracts stay inside the sector they were taken in. The market shows what a trade is worth: each price is followed by how far it is from the sector's average and coloured for the pilot (green is a good price to buy at, or to sell at; red a bad one), and under the table the selected good is spelled out: the sector's average, who sells it cheapest, who pays most, what the units in your hold cost you and what selling them here would make or lose. Selling contraband at a military outpost costs standing. Asteroid ore sells as minerals. Each station's quartermaster greets you on the service panels with an animated portrait of their race and a line that depends on your standing with that race, and reacts to each deal. The panels work with the mouse as well as the keyboard: click the tabs, rows, and the BUY, SELL, BUY HULL, ACCEPT, REPAIR and BACK buttons.
 
 ### Standing
 
@@ -76,7 +180,9 @@ Standing with each race runs from -100 to +100. It moves prices by up to 20%, dr
 
 The original game's twelve-beat campaign over five chapters, with contacts Mara Vann, Deacon, Commander Reyes, Dr. Sena Locke and Halvarn, ending with Halvarn's flagship, the Ashgrave. The original generated the contacts' dialogue with a local LLM; here the lines are scripted. The HUD shows the current objective with a waypoint (or an edge arrow when it is off screen). The story lives in Origin Reach; from any other sector the waypoint points to the gate home. Story hunters (the tail, Halvarn's enforcers, the Ashgrave) follow you through a gate, keeping their damage.
 
-Contacts talk through animated pixel portraits: they blink, their mouths move with the typed text, their heads bob, and each new line arrives with a burst of comms static.
+Contacts talk through animated pixel portraits on a comms panel along the bottom of the screen: they blink, their mouths move with the typed text, their heads bob, and each new line arrives with a burst of comms static. Whoever a story beat sends after you (the tail, the enforcers, the Ashgrave) arrives only once the contact has finished speaking, and pirate raids hold off while a contact is talking.
+
+When a contact finishes speaking you can answer with one of a few optional replies (number keys, W/S and Enter, or a click). Each draws its own response, and a few carry small consequences: an advance on credits from Deacon, or standing with the Hegemony for how you treat Commander Reyes. The story moves on whichever you choose.
 
 ## How it works
 
@@ -94,23 +200,53 @@ Frame pipeline order:
 6. Particles and laser beams
 7. Skybox and stars (fill whatever pixels are still empty)
 8. Jump warp (star streaks and a dithered white-out)
-9. HUD, story comms and dock menu
+9. HUD, story comms and menus
+
+In port the base scene replaces steps 1 to 8 (a cached backdrop plus animated actors, with your ship drawn into it as a sprite stack), and aboard a boarded ship the interior does (deck chunks, props and figures as sprite stacks through its own camera).
 
 ### Sprite stacking
 
-Ships, starbases, asteroids, ore and crates are stacks of 2D pixel layers. Each texel of each layer is projected through the camera and splatted with a depth test and per-texel lighting, so the stacks hold up in every camera view and can bank, pitch and tumble.
+Ships, starbases, asteroids, ore and crates are stacks of 2D pixel layers. Each texel of each layer is projected through the camera and splatted with a depth test and per-texel lighting, so the stacks hold up in every camera view and can bank, pitch and tumble. A model can be drawn larger than its voxel grid (capitals, stations, the gate), and when several texels land on one pixel, as with a distant capital in the third-person view, only every second to fourth texel is drawn.
 
 ### Camera
 
-Uses a single projection blending orthographic and perspective via a depth-dependent factor. Three live presets (top-down, isometric, third-person) blend smoothly using critically damped springs, and the framing scales with the length of the hull you fly.
+Uses a single projection blending orthographic and perspective via a depth-dependent factor. Four live presets (top-down, isometric, third-person, first-person) blend smoothly using critically damped springs, and the framing scales with the length of the hull you fly. Third-person zooms in only as far as just behind the hull; scrolling in past that glides the camera into the pilot's seat (near the bow of a small craft, high on a capital ship's superstructure, so small ships pass below the bridge), and scrolling out climbs back out. The picture is snapped to whole pixels only while the view is steady; during a zoom, a turn of the view or a blend between presets it moves freely, so zooming is smooth.
+
+### Cockpits and bridges
+
+In first-person you sit inside the ship. Small craft have a cockpit: a fighter's bubble canopy opens wide, a shuttle or transport has a framed windshield with side glass, a freighter a three-pane flight deck under an overhead panel, a frigate a three-pane combat cockpit. Capital ships have a bridge: a panoramic window of three to six panes, a console row with crew at their stations, side consoles and the captain's chair, more of everything on bigger hulls. Each race has its own materials and motifs:
+
+| Race   | Interior                                                        |
+|--------|-----------------------------------------------------------------|
+| Helios | Ivory panels, gold trim, a sunburst crest, arched bridge panes   |
+| Nadir  | Dark bare metal, pale edge lights, narrow slit windows          |
+| Vex    | Red chitin ribs, an asymmetric frame, spikes, pointed panes      |
+| Ossar  | Riveted stone and brass, hazard stripes                         |
+| Thyren | Violet structure grown over with glowing vines                   |
+| Kaelos | Faceted blue crystal with cyan edge light                        |
+| Morvak | Patched scrap plates, bolts, sagging cables                      |
+| Dreyne | Plum velvet with gilded fluting and stepped gold bands           |
+| Ixara  | White honeycomb with glowing teal cells, chamfered panes         |
+
+The interior is drawn in one-point perspective with real depth. The dash or console row runs away from you to the glass, the pillars and the roof show their inner faces, the side walls converge on the point you are flying at, and through the glass you see your own ship's nose. It is built in three layers at different distances (the pilot's own space, the frame, the far end by the glass) that slide against each other as the ship turns, lean with her roll and settle back under hard thrust, with the far layers hazed by the light from outside.
+
+Every surface is plated in the race's own way (ashlar with gilt inlay, bolted plate, riveted stone with brass bands, patchwork scrap, quilted velvet, grown cells, crystal facets, hex modules) with seams, fasteners, vents, hatches, stencils and wear, shaded by the light from the glass. Cockpits have the pilot's own space in the foreground: gloved hands on the stick or yoke, a throttle lever that follows your speed, an overhead panel on the bigger ones, a sight ring on fighters, and something personal (a taped note, a mug, a brood token, a decanter). Bridges have stations with their own screens and keyboards, crew who turn their heads and reach for their consoles, railings and steps, and on the big hulls a holographic table with the radar picture and a crewman who walks the deck. Besides the main instruments there are annunciator panels, breaker banks, gauges, a compass strip and small screens that run (waveforms, a turning wireframe, a system schematic); below 30% hull the master caution flashes and the panels go red. The glass carries a faint glare streak, frost on Nadir ships and scratches on Morvak and Ossar ones.
+
+Bridge crew are drawn after their species (antennae for the Vex, crystal heads for the Kaelos, tendrils for the Thyren, hoods for the Morvak, domes for the Ixara). The dashboard or consoles carry live instruments: a radar with the sweep and nearby contacts, hull/shield/boost, speed, the locked target, and a NAV screen with the sector map, which replaces the HUD minimap in this view. In the cockpit your guns fire toward wherever the cursor points.
 
 ### Space
 
-Everything else is procedural: noise-deformed, cratered asteroids (rock, iron, ice and glowing crystal), a cube-mapped nebula skybox with a galactic band, 9000 stars on the celestial sphere, in-plane nebula gas sliced into dithered layers, and 22 ray-traced pixel-art planets across the five sectors (ringed and plain gas giants; ocean, lava, ice, rock, desert, toxic, crystal and industrial worlds; inhabited worlds with night-side city lights; and a black hole with a lensed accretion disk in The Maw). Each sector has its own sun color and light level, skybox palette, nebula clouds and asteroid fields.
+The stars are spread evenly over the screen in every view: a wide lens would otherwise bunch them in the middle of the picture, so each star is shown only where the lens leaves room for it.
+
+Everything else is procedural: noise-deformed, cratered asteroids (rock, iron, ice and glowing crystal), a cube-mapped nebula skybox with a galactic band, a starfield in depth (a sparse far field spread evenly over the celestial sphere, and in front of it three layers of nearer stars that slide past at different rates as you fly, the nearest quickest), in-plane nebula gas sliced into dithered layers, and 15 ray-traced pixel-art planets across the five sectors (ringed and plain gas giants; ocean, lava, ice, rock, desert, toxic, crystal and industrial worlds; inhabited worlds with night-side city lights). Each sector has its own skybox palette, nebula clouds, asteroid fields and light level.
+
+Each sector also has its star, ported from the original game's sun (its disc, corona and lens flare, with the original's sizes and colours per sector): a yellow sun over Origin Reach, a red giant over Ember Reach, a small blue-white star over Azure Spur, a red dwarf over Cinder Veil. The star stands far outside the sector on the bearing the light comes from, a little below the flight plane, so it slides against the far stars as you cross the sector and the red giant visibly grows as you fly toward it. Its surface churns and darkens toward the limb; over it are a breathing corona with streamers, a long horizontal streak and a short vertical glint, and a chain of lens ghosts running through the centre of the screen. The glare is only as strong as the star is visible: a planet or a hull passing in front dims it and takes its glow, and it fades as the star leaves the screen. It shows in the chase view, from the cockpit and (turned toward it) the isometric view; looking straight down you do not see it.
+
+The Maw has a black hole instead: a black horizon with a thin photon ring, an accretion disc seen nearly edge-on that swirls faster toward the middle and is brighter on the side turning toward you, the far side of the disc lifted over the top of the hole by its gravity with a dimmer copy folded underneath, and the sky itself bent round it, so stars near the hole smear into arcs and one directly behind it becomes a ring.
 
 ## Ship models from the original game
 
-The 90 ships (9 races x 10 classes), 15 stations and the jump gate ring are the original Razzmatazz 3D models (GLB), converted into sprite stacks by `tools/voxelize.mjs`. It parses each GLB, applies the node hierarchy, scales the hull to a class length (fighter 20 texels up to dreadnought 152), surface-samples every triangle with its real texture or material color (sRGB-correct), fills the enclosed interior, quantizes to a small palette, detects engine glow, and writes run-length-encoded models to `public/models/`. The jump gate's source materials are near-black with no emissive parts, so the voxelizer lifts its hull to gunmetal and adds 18 light strips around the inner rim.
+The 90 ships (9 races x 10 classes), the five station models (trading post, military outpost, research station, shipyard, sensor array) and the jump gate ring are the original Razzmatazz 3D models (GLB), converted into sprite stacks by `tools/voxelize.mjs`. It parses each GLB, applies the node hierarchy, scales the hull to a class resolution (fighter 20 texels up to dreadnought 340; the game then draws capitals at 2 to 3 world units per texel and stations at 4.5), surface-samples every triangle with its real texture or material color (sRGB-correct), fills the enclosed interior, quantizes to a small palette, detects engine glow, and writes run-length-encoded models to `public/models/`. The jump gate's source materials are near-black with no emissive parts, so the voxelizer lifts its hull to gunmetal and adds 18 light strips around the inner rim. The FullSet "starbase" GLBs are capital-ship-like hulls, so (like the original game) the stations do not use them.
 
 Re-run it with:
 
@@ -126,31 +262,57 @@ node tools/voxelize.mjs --assets "<path to Razzmatazz/Assets>"
 - `src/render/camera.ts`: blended orthographic/perspective camera
 - `src/render/stack.ts`: sprite-stack models and splat renderer
 - `src/render/planets.ts`: ray-traced planets and rings
-- `src/render/backdrop.ts`: skybox, starfield, sun, space dust
+- `src/render/backdrop.ts`: skybox, starfield, space dust
+- `src/render/sun.ts`: each sector's star (disc, corona, flare, lens ghosts) and The Maw's black hole (disc, lensing)
 - `src/render/nebula.ts`: stacked nebula gas
 - `src/render/particles.ts`: particles and laser beams
 - `src/render/post.ts`: ink outline pass
 - `src/render/warp.ts`: jump-gate warp effect
 - `src/render/cubemap.ts`, `framebuffer.ts`, `color.ts`: cube maps, framebuffer, palette helpers
 - `src/world/sector.ts`: the five sector definitions (stations, planets, nebulae, asteroid fields, gate, traffic) and the baked nebula field and asteroid layout
-- `src/game/world.ts`: simulation, AI roles, combat, standing, trading, docking, contracts
-- `src/game/races.ts`: races, factions, hull classes
+- `src/game/world.ts`: simulation, AI roles, combat, turret batteries, carrier wings, warp drive, standing, trading, the docking / landing / boarding autopilots, planet ports, repairs, contracts
+- `src/game/boarding.ts`, `src/game/boardingArt.ts`: the inside of a boarded warship (deck generation, figures, crew AI, hacking, ship systems, its HUD)
+- `src/game/weapons.ts`: weapon specs, per-class hardpoint layouts, turret placement and models
+- `src/game/races.ts`: races, factions, hull classes (size, handling, durability)
 - `src/game/shipModels.ts`: loads the voxelized models
 - `src/game/economy.ts`: markets and contracts
-- `src/game/story.ts`: The Inheritance
-- `src/game/cameraRig.ts`: view presets and spring blending
-- `src/game/models.ts`: hand-painted sprite stacks (asteroids, ore, crates, missiles, pirate den, fallbacks)
+- `src/game/quests.ts`: side jobs (the barkeeps' pitches, wreck names and logs, raider captains), where each job points, and the journal's entries
+- `src/ui/journal.ts`: the journal screen
+- `src/ui/map.ts`: the sector map and nav computer
+- `src/render/sectorImage.ts`: the chart of a sector (nebulae and planets) behind the minimap and the map
+- `src/game/story.ts`: The Inheritance and its reply choices
+- `src/game/cameraRig.ts`: view presets (including first-person) and spring blending
+- `src/game/models.ts`: sprite stacks painted in code (asteroids, ore, crates, missiles, refinery, mining platform, pirate den, fallbacks)
 - `src/ui/hud.ts`, `src/ui/font.ts`: HUD and 3x5 pixel font
-- `src/ui/menus.ts`: dock menu, story comms, jump route menu, sector title card, objective waypoint
+- `src/ui/menus.ts`: click regions, the port screen (scene doors, service panels, repair bay, bar), story comms with replies, jump route and nav menus, target details panel, sector title card, health bars, objective waypoint
+- `src/ui/baseScene.ts`, `src/ui/roomScene.ts`, `src/ui/scenes/`: the Privateer-style station and planet-side scenes and the rooms behind their doors: a set per station type, an architecture kit per race, the five rooms, animated actors
+- `src/ui/barTalk.ts`: barkeep dialogue per race, live trade tips and trouble reports
 - `src/ui/portraits.ts`: animated pixel portraits for story contacts and station quartermasters
+- `src/ui/cockpit.ts`, `src/ui/cockpit/`: first-person cockpit and bridge interiors per race and hull class (plating and surface detail, dashboards and bridge decks, per-race props, glass) and everything drawn live into them (instruments, lamps, crew)
 - `src/ui/traderLines.ts`: quartermaster dialogue per race
 - `src/core/`: math, noise, input
 - `tools/voxelize.mjs`: GLB to sprite-stack converter
+- `tools/gallery/`: headless renderers (Node) that save pictures of the sky, port scenes, cockpits and boarding interiors to `gallery/`
+- `tools/judge.mjs`: shows a gallery to a local vision model (Ollama) and writes scores and a ranked report
+
+## Looking at the art without the game
+
+The renderer needs nothing from a browser, so pictures can be rendered in Node:
+
+```bash
+npm run gallery:scenes     # every station type for every race, and the planet ports
+npm run gallery:cockpits   # every race's fighter, freighter, cruiser and dreadnought interiors
+npm run gallery:boarding   # decks of boarded ships and derelicts
+npm run gallery:rooms      # the rooms behind the port doors (bar, market, mission room, repair bay, yard office)
+npm run gallery:sky        # the starfield from each view, before and after three seconds of flight
+```
+
+Pictures land in `gallery/<set>/` with a `manifest.json` saying what each one is meant to show. `npm run judge -- --dir gallery/scenes --pairs type` then shows each picture to a local vision model through Ollama (`qwen3.8:27b` by default) and writes `judge.json` and `judge.md` there: scores for clarity, detail, depth, identity, craft and overall, the first thing the judge would fix in each picture, and (with `--pairs`) how different pictures look that should be different places. Nothing leaves the machine.
 
 ## Debug hooks
 
 In the browser console:
 
-- `razz`: game objects (world, camera rig, camera, framebuffer, dock menu, and `gfx`: per-sector render resources)
+- `razz`: game objects (world, camera rig, camera, framebuffer, dock menu, journal, input, and `gfx`: per-sector render resources)
 - `razzFreeze(true | false)`: freeze or resume the live loop
 - `razzStep(n, dtMs)`: advance n frames synchronously (works while the tab is throttled)

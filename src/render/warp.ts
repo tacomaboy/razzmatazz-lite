@@ -1,11 +1,15 @@
 /**
- * Jump-gate transit, drawn over the finished frame in screen space.
+ * Jump-gate transit and in-sector warp, drawn over the finished frame in screen space.
+ * Each phase is driven by its progress k (0..1), so both drives share it:
  *
- *   charge  (phase 1, 2.2 s)  star streaks start to stream out from the ship and
- *                             the frame edges flare just before the jump
- *   transit (phase 2, 0.55 s) a full warp tunnel over a darkened frame, then a
- *                             white-out
- *   arrive  (phase 3, 1.1 s)  the white dissolves away and the streaks die down
+ *   charge  (phase 1)  star streaks start to stream out from the ship and the
+ *                      frame edges flare just before the jump
+ *   transit (phase 2)  a full warp tunnel over a darkened frame, then a white-out
+ *   arrive  (phase 3)  the white dissolves away and the streaks die down
+ *
+ * Seen from behind the ship the streaks open out of the point she is flying at; seen
+ * from above they stream past along her course (a burst out of the ship in every
+ * direction would read as an explosion, not as speed).
  *
  * No alpha blending anywhere: fades are ordered (Bayer) dither thresholds and the
  * streaks are hard one-pixel lines, so the effect stays as crisp as the world.
@@ -36,27 +40,28 @@ function smooth(a: number, b: number, x: number): number {
   return t * t * (3 - 2 * t);
 }
 
-/** `cx, cy`: the vanishing point (the player's ship on screen). */
-export function drawWarp(fb: FrameBuffer, phase: number, t: number, cx: number, cy: number, time: number): void {
+/**
+ * `k`: progress through the phase (0..1); `cx, cy`: the vanishing point (the ship on screen, or the point she is
+ * flying at). With `radial` false the streaks run parallel instead, along the unit screen direction (`ux`, `uy`) of her course.
+ */
+export function drawWarp(fb: FrameBuffer, phase: number, k: number, cx: number, cy: number, time: number, ux = 0, uy = -1, radial = true): void {
   if (phase === 0) return;
   const W = fb.width, H = fb.height, px = fb.color;
   const maxR = Math.hypot(Math.max(cx, W - cx), Math.max(cy, H - cy));
   let count = 0, len = 0, speed = 1, white = 0, edge = 0, dark = false;
+  k = Math.max(0, Math.min(1, k));
   if (phase === 1) {
-    const k = Math.min(1, t / 2.2);
     count = Math.floor(N * 0.5 * smooth(0.2, 1, k));
     len = 2 + 18 * k * k;
     speed = 0.3 + 1.2 * k;
     edge = smooth(0.8, 1, k) * 0.9;
   } else if (phase === 2) {
-    const k = Math.min(1, t / 0.55);
     count = N;
     len = 22 + 60 * k;
     speed = 2.6;
     dark = true;
     white = smooth(0.4, 1, k);
   } else {
-    const k = Math.min(1, t / 1.1);
     count = Math.floor(N * 0.45 * (1 - k));
     len = 34 * (1 - k);
     speed = 1.6 * (1 - k) + 0.2;
@@ -68,7 +73,24 @@ export function drawWarp(fb: FrameBuffer, phase: number, t: number, cx: number, 
     for (let y = 0; y < H; y++)
       for (let x = y & 1; x < W; x += 2) px[y * W + x] = mix(px[y * W + x], VOID, 0.75);
 
-  // Star streaks racing outward from the vanishing point.
+  // Seen from above: stars streaming astern along the course, each in its own lane.
+  if (!radial) {
+    const span = Math.hypot(W, H);
+    for (let i = 0; i < count; i++) {
+      const f = (OFF[i] + time * SPD[i] * speed * 0.8) % 1;
+      const lane = (ANG[i] / (Math.PI * 2) - 0.5) * span;
+      const along = (0.5 - f) * span;
+      const sx = W / 2 - uy * lane + ux * along, sy = H / 2 + ux * lane + uy * along;
+      const steps = Math.ceil(len * (0.4 + SPD[i] * 0.8));
+      for (let s = 0; s <= steps; s++) {
+        const x = Math.round(sx + ux * s), y = Math.round(sy + uy * s);
+        if (x < 0 || y < 0 || x >= W || y >= H) continue;
+        px[y * W + x] = s <= 1 ? HEAD : TAIL[HUE[i]];
+      }
+    }
+    count = 0;
+  }
+  // Seen from behind (and through a gate): star streaks racing outward from the vanishing point.
   for (let i = 0; i < count; i++) {
     const f = (OFF[i] + time * SPD[i] * speed) % 1;
     const r0 = f * f * maxR;

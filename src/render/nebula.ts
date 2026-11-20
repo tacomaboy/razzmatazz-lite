@@ -63,8 +63,10 @@ export class NebulaGas {
         let rowAlpha = alpha;
         if (k > 0) {
           const dist = t + 1 / k;
-          // Thin out far layers, and layers right in front of the lens (huge texels).
-          rowAlpha *= clamp(1 - (dist - 900) / 700, 0, 1) * clamp((dist - 50) / 140, 0, 1);
+          // Thin out far layers, and layers right in front of the lens (huge texels). The
+          // distances grow with the camera's own distance (big hulls pull it far back).
+          const ref = Math.max(1, 0.0139 / k);
+          rowAlpha *= clamp(1 - (dist - 900 * ref) / (700 * ref), 0, 1) * clamp((dist - 50 * ref) / (140 * ref), 0, 1);
           if (rowAlpha <= 0.02) continue;
         }
         const sc = wq / zoom;

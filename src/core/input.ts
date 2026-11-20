@@ -126,6 +126,9 @@ export class Input {
   }
 
   private handleMouseDown(e: MouseEvent): void {
+    // A press carries its own position (taps and synthetic clicks may not move first).
+    this.handleMouseMove(e);
+    if (e.button === 1) e.preventDefault(); // the middle button fires missiles, not autoscroll
     this.mouseDownSet.add(e.button);
     this.buttonsPressed.add(e.button);
   }

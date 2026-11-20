@@ -10,8 +10,14 @@
  * Standing with each race (-100..100) moves with what the pilot does and sets
  * prices and how patrols treat them. The simulation is 2D on the ecliptic, so
  * every camera view plays the same game.
+ *
+ * Hulls follow the original game's size ladder (a 20-unit fighter up to a 560-unit
+ * dreadnought). Warships fight with turret batteries (weapons.ts), carriers launch
+ * fighter wings, capital hulls are solid and shove asteroids aside, and an
+ * in-sector warp drive (the original's WarpSystem) crosses the large sectors.
  */
-import { SECTOR, SECTORS, Sector, type StationDef } from '../world/sector';
+import { ROCK_SCALE, SECTOR, SECTORS, STATION_MODEL, Sector, type PlanetDef, type StationDef } from '../world/sector';
+import { LAYOUTS, TURRET_SIZE, WEAPONS, W_FLAK, W_MISSILE, mountPoints, turretFor, type Hardpoint, type WeaponSpec } from './weapons';
 import { ROCK_CRYSTAL, type Models, type RockModel } from './models';
 import { makeInstance, type StackInstance, type StackModel, type StackRenderer } from '../render/stack';
 import { Particles } from '../render/particles';
@@ -19,19 +25,47 @@ import { hex, shade } from '../render/color';
 import { mulberry32 } from '../core/noise';
 import { TAU, clamp, damp, wrapAngle } from '../core/math';
 import {
-  C_DESTROYER, C_FIGHTER, C_FREIGHTER, C_FRIGATE, C_SHUTTLE, C_TRANSPORT, C_CRUISER, C_DREADNOUGHT, C_BATTLECRUISER,
-  CLASSES, RACES, R_HELIOS, factionName, modelId, type ClassDef,
+  C_DESTROYER, C_FIGHTER, C_FREIGHTER, C_FRIGATE, C_SHUTTLE, C_TRANSPORT, C_CRUISER, C_DREADNOUGHT, C_BATTLECRUISER, C_CARRIER,
+  CLASSES, RACES, R_HELIOS, factionName, modelId, topSpeed, type ClassDef,
 } from './races';
-import { voxelEngines, voxelModel, voxelSize } from './shipModels';
-import { GOODS, G_CONTRABAND, G_MINERALS, G_TECH, G_WEAPONS, Market, ST_DEN, ST_MILITARY, generateMissions, type Mission } from './economy';
+import { voxelEngines, voxelModel, voxelModelTinted, voxelModelWreck, voxelSize } from './shipModels';
+import { GOODS, G_CONTRABAND, G_FUEL, G_MINERALS, G_TECH, G_WEAPONS, Market, ST_DEN, ST_MILITARY, ST_MINING, ST_REFINERY, generateMissions, type Mission } from './economy';
 import { Story, type StoryHost } from './story';
+import { Boarding, type BoardingSetup, type ShipSystem } from './boarding';
+import { WRECK_LOGS, WRECK_NAMES, bearingText, compass, jobPos, rollJobs } from './quests';
 
 export const ROLE_PLAYER = 0, ROLE_MERCHANT = 1, ROLE_PATROL = 2, ROLE_PIRATE = 3, ROLE_BOSS = 4;
+
+/** One turret on a warship. */
+export interface Mount {
+  hp: Hardpoint;
+  /** Where it sits, in hull-model texels. */
+  lx: number; ly: number; lz: number;
+  /** Turret bearing relative to the nose (radians, + = starboard). */
+  yaw: number;
+  cd: number;
+  target: Ship | null;
+  retarget: number;
+  inst: StackInstance | null;
+}
 
 export class Ship {
   inst: StackInstance;
   def: ClassDef;
   label: string;
+  /** World units per model texel (capitals are drawn larger than their voxel models). */
+  scale: number;
+  /** Hull length in model texels. */
+  texLen: number;
+  /** Turret battery (frigates and up). */
+  mounts: Mount[];
+  /** Seconds since this ship last took damage (shows its health bar). */
+  hitT = 99;
+  /** The carrier that launched this fighter, or null. */
+  mother: Ship | null = null;
+  /** Turret reach multiplier: the biggest hulls carry the longest guns. */
+  rangeMul = 1;
+  launchCd = 5;
   /** Hull geometry (world units): capsule half-length and radius; hardpoints in texels. */
   half: number;
   rad: number;
@@ -69,6 +103,26 @@ export class Ship {
   tag = '';
   /** Index into World.missions for escorted freighters (-1 = none). */
   escortOf = -1;
+  /** Systems knocked out by a boarding party. */
+  down: ShipSystem[] = [];
+  /** Her bridge was taken: she has struck her colours and drifts, a threat to no one. */
+  captured = false;
+  /** Seconds until a breached reactor takes the ship apart (-1 = it is sound). */
+  overloadT = -1;
+  /** Escort freighter: holding off the station until the pilot comes alongside. */
+  holding = false;
+  /** Escort freighter: stopped to wait because the pilot fell behind. */
+  lagging = false;
+  /** Escort freighter: ambushes already sprung on her. */
+  ambushes = 0;
+  /** A dead hull adrift (World.wrecks): the key for what has been taken from it, and its tumble. */
+  derelict = false;
+  wreckKey = '';
+  spin = 0;
+  /** The side job this ship is part of: a hunted raider and her friends, a ship in distress and her attackers, a wreck with a black box. */
+  job: Mission | null = null;
+  /** The ship that job is about (the quarry, the ship calling for help). */
+  lead = false;
 
   constructor(public race: number, public cls: number, public role: number, model: StackModel, id: number) {
     this.def = CLASSES[cls];
@@ -76,9 +130,13 @@ export class Ship {
     this.label = `${RACES[race].name} ${this.def.name}`;
     const mid = modelId(race, cls);
     const [w, l, h] = voxelSize(mid) ?? [16, 46, 10];
-    this.length = l;
-    this.half = l * 0.42;
-    this.rad = Math.max(4, w * 0.36);
+    this.texLen = l;
+    this.scale = this.def.length / l;
+    this.inst.scale = this.scale;
+    this.length = this.def.length;
+    this.half = this.length * 0.42;
+    this.rad = Math.max(4, w * this.scale * 0.36);
+    this.rangeMul = 1 + Math.max(0, this.length - 150) / 1600;
     this.guns = [];
     const n = this.def.guns;
     for (let k = 0; k < n; k++) {
@@ -90,6 +148,19 @@ export class Ship {
     this.engines = e.length ? e : [0, -l * 0.48, 0];
     this.hullMax = this.hull = this.def.hull;
     this.shieldMax = this.shield = this.def.shield;
+    // Turret battery, sitting on the hull's top surface.
+    this.mounts = [];
+    const layout = LAYOUTS[cls];
+    if (layout) {
+      const pts = mountPoints(model, layout);
+      layout.forEach((hp, k) => {
+        const tm = turretFor(WEAPONS[hp.weapon].turret);
+        // Turrets share the hull's id, so the outline pass treats them as one silhouette.
+        const inst = tm ? makeInstance(tm, id) : null;
+        if (inst) inst.scale = this.scale * TURRET_SIZE[cls];
+        this.mounts.push({ hp, lx: pts[k * 3], ly: pts[k * 3 + 1], lz: pts[k * 3 + 2], yaw: hp.arc, cd: k * 0.37, target: null, retarget: 0, inst });
+      });
+    }
   }
 
   get speed(): number {
@@ -97,22 +168,42 @@ export class Ship {
   }
 }
 
+/** Starbases are drawn (and dock) at this multiple of their voxel models. */
+export const STATION_SCALE = 4.5;
+/** Seconds a survey point takes to scan. */
+const SCAN_TIME = 3.5;
+/** How small the ship is drawn once it is down on a planet (it shrinks with the dive). */
+const LAND_SIZE = 0.3;
+/** Feed line when the pilot's fire collapses a warship's shields. */
+const T_SHIELDS = (label: string): string => `${label}: SHIELDS DOWN - CLOSE IN TO BOARD`;
+
 export class Station {
   readonly inst: StackInstance;
   readonly market: Market;
   missions: Mission[] = [];
   missionClock = -1;
+  /** Side jobs the barkeep can pass on (rolled when the pilot comes in). */
+  jobs: Mission[] = [];
+  jobClock = -1;
   patrolTimer = 0;
   /** Docking range (world units). */
-  readonly dockRange: number;
+  dockRange: number;
+  /** A surface port on this planet (landed on, not docked with; nothing is drawn). */
+  planet: PlanetDef | null = null;
+  hidden = false;
 
   constructor(readonly def: StationDef, readonly index: number, model: StackModel, id: number, seed: number) {
     this.inst = makeInstance(model, id);
+    // Voxelized stations at STATION_SCALE; the procedural refinery and mining platform are
+    // lower resolution, so they are drawn a little larger still.
+    const scale = def.type === ST_DEN ? 3 : def.type === ST_REFINERY || def.type === ST_MINING ? 5.5 : STATION_SCALE;
+    this.inst.scale = scale;
     this.inst.x = def.x;
     this.inst.y = def.y;
-    this.inst.z = -(model.height * 0.5 + 14);
+    // The station's top sits just under the flight plane, so ships fly over it to dock.
+    this.inst.z = -(model.height * scale + 14);
     this.market = new Market(def.type, seed);
-    this.dockRange = Math.max(60, model.radius * 0.45);
+    this.dockRange = Math.max(120, model.radius * scale * 0.7);
   }
 
   get x(): number { return this.def.x; }
@@ -141,6 +232,51 @@ export interface JumpState {
   sel: number;
 }
 
+/**
+ * Docking / landing, flown on autopilot: approach, settle (onto a pad on the station's top,
+ * into a berth alongside it for capital ships, or down through a planet's atmosphere),
+ * clamp; and on leaving, lift off and depart.
+ */
+export interface DockSeq {
+  /** 0 none; 1 approach, 2 settle, 3 clamp; -1 lift off, -2 depart. */
+  phase: number;
+  t: number;
+  dur: number;
+  st: Station | null;
+  /** Pad or berth in the station model's texel space (it turns with the station). */
+  pad: [number, number, number];
+  fromX: number;
+  fromY: number;
+  fromH: number;
+  /** The ship's velocity when the autopilot took over (the glide starts from it, not from rest). */
+  vx: number;
+  vy: number;
+  /** Planet landings: the heading of the dive (and of the climb back out). */
+  course: number;
+  mode: 'pad' | 'berth' | 'planet';
+}
+
+/** A place the in-sector warp drive can take you. */
+export interface WarpTarget {
+  label: string;
+  x: number;
+  y: number;
+  /** Where to stop short of it (world units). */
+  stop: number;
+  kind: 'objective' | 'station' | 'gate' | 'planet';
+}
+
+/** Warp sequence (the original's WarpSystem): 0 idle, 1 align, 2 charge, 3 jump, 4 arrive. */
+export interface WarpState {
+  phase: number;
+  t: number;
+  dur: number;
+  target: WarpTarget | null;
+  /** Nav menu open, and its selection. */
+  menu: boolean;
+  sel: number;
+}
+
 export interface Rock {
   inst: StackInstance;
   rm: RockModel;
@@ -158,6 +294,11 @@ interface Bolt {
   vx: number; vy: number; vz: number;
   life: number;
   dmg: number;
+  /** Fraction of damage that ignores shields. */
+  pen: number;
+  thick: boolean;
+  /** Streak length as a fraction of velocity. */
+  len: number;
   owner: Ship;
   core: number;
   glow: number;
@@ -174,6 +315,8 @@ export interface Pickup {
   qty: number;
   t: number;
   inst: StackInstance;
+  /** A side job's cargo pod: it counts toward the job, not the hold, and does not drift away. */
+  job?: Mission;
 }
 
 export interface Message {
@@ -197,8 +340,23 @@ const LASER_LAWFUL = [hex(0xd8f4ff), hex(0x3a9aff)];
 const LASER_PIRATE = [hex(0xffd0d0), hex(0xff3b3b)];
 
 const ROCK_HP = [22, 60, 130];
-/** Distance from the gate's centre to the middle of its frame in the flight plane. */
-const GATE_POST = 47;
+/**
+ * The jump gate is drawn at GATE_SCALE. In the flight plane its opening is ~232 units in
+ * radius (wide enough for a dreadnought) and its frame runs out to ~408 and is ~231 thick
+ * (measured from the model).
+ */
+const GATE_SCALE = 2.9;
+const GATE_OPEN = 205, GATE_POST = 320, GATE_POST_R = 88, GATE_DEPTH = 166, GATE_EXIT = 620;
+/** A hostile ship this close stops the warp drive from spooling. */
+const MASS_LOCK = 2600;
+/** How far off the nose a light hull's fixed guns can bear (radians either side), by class: fighter, shuttle, transport, freighter. */
+const GUN_ARC = [0.5, 0.6, 0.75, 1.05];
+/** How much fight a hull has in it, by class (a fighter is 1): sizes ambushes and rates a job's risk. */
+const COMBAT_RATING = [1, 0.8, 0.9, 1, 2.5, 4, 7, 10, 12, 16];
+/** World units one unit of warp fuel carries a ship. */
+const FUEL_RANGE = 3200;
+/** Hulls at least this long are capital ships: solid to smaller craft, shove rocks aside. */
+const CAPITAL_LEN = 120;
 const GRID = 128;
 const GN = SECTOR / GRID;
 const C = { gold: hex(0xf2d36b), cyan: hex(0x6ff3ff), red: hex(0xff5d5d), orange: hex(0xff7a3a), white: hex(0xeef2f6), green: hex(0x8fe08a) };
@@ -232,7 +390,11 @@ export class World implements StoryHost {
   private lastDockSector = 0;
   jammed = false;
   time = 0;
-  /** Missile lock (hostile ship nearest the cursor). */
+  /** Ship picked with the right mouse button (its details panel is shown). */
+  selected: Ship | null = null;
+  /** Missile lock: the ship being locked on to and how far along (0..1); `lock` once complete. */
+  lockOn: Ship | null = null;
+  lockT = 0;
   lock: Ship | null = null;
   // Sectors and jump gates.
   sector!: Sector;
@@ -243,6 +405,45 @@ export class World implements StoryHost {
   /** Inside the ring but moving too fast for the gate to lock on. */
   gateTooFast = false;
   readonly jump: JumpState = { phase: 0, t: 0, dest: 0, menu: false, sel: 0 };
+  readonly warp: WarpState = { phase: 0, t: 0, dur: 0, target: null, menu: false, sel: 0 };
+  readonly dockSeq: DockSeq = { phase: 0, t: 0, dur: 0, st: null, pad: [0, 0, 0], fromX: 0, fromY: 0, fromH: 0, vx: 0, vy: 0, course: 0, mode: 'pad' };
+  /** Set when a docking or landing completes; the caller opens the base screen and clears it. */
+  dockedEvent: Station | null = null;
+  /** A hostile warship with her shields down, close enough to board. */
+  boardPrompt: Ship | null = null;
+  /**
+   * Boarding: 1 come alongside, 2 cut in, 3 aboard (the interior has the controls), -1 cast off.
+   * `side` is the flank of the target the pilot's ship latches on to, `along` where on her keel.
+   */
+  readonly boardSeq = { phase: 0, t: 0, dur: 0, ship: null as Ship | null, side: 1, along: 0, fromX: 0, fromY: 0, fromH: 0 };
+  /** The fight inside a boarded ship; space stands still while it is set. */
+  boarding: Boarding | null = null;
+  /** Dead hulls adrift in this sector: boardable, but not in `ships` (nothing flies them or shoots them). */
+  readonly wrecks: Ship[] = [];
+  /** How much has been taken from each wreck (0..1), and which have shown up on sensors: kept across jumps. */
+  private wreckLoot = new Map<string, number>();
+  private wreckFound = new Set<string>();
+  /** The contract or side job the HUD's second waypoint is on. */
+  tracked: Mission | null = null;
+  private distressTimer = 70;
+  /** Warp fuel in the tank: each jump burns some, and any base refills it for credits. */
+  fuel = 7;
+  /** Seconds until the warp drive has cooled enough to jump again. */
+  warpCool = 0;
+  /** What was paid in total for the units of each good now in the hold (found or looted cargo cost nothing). */
+  readonly cargoCost: number[] = GOODS.map(() => 0);
+  /** False while the cursor is outside the arc the pilot's fixed guns can bear on (they fire along its edge). */
+  aimInArc = true;
+  /** Top-surface height maps of station models (pads are found on them). */
+  private tops = new Map<StackModel, { x0: number; y0: number; w: number; h: number; top: Float32Array }>();
+  /** Delayed secondary blasts from dying capital ships. */
+  private booms: { x: number; y: number; z: number; t: number; size: number }[] = [];
+  /** The pilot's weapon inputs this frame (turret batteries read them). */
+  private pfire = false;
+  private pmissile = false;
+  private paimX = 0;
+  private paimY = 0;
+  private paimValid = false;
   private sectorCache = new Map<number, Sector>();
   private routesOpen = SECTORS.map((d) => d.unlockBeat === 0);
   private nextId = 1;
@@ -296,12 +497,26 @@ export class World implements StoryHost {
     this.sector = this.sectorAt(i);
     this.stations.length = 0;
     def.stations.forEach((sd, k) => {
-      const model = sd.model === 'den' ? this.models.den : voxelModel(sd.model) ?? this.models.station;
+      const stationModel = STATION_MODEL[sd.type];
+      const model = sd.type === ST_DEN ? this.models.den
+        : sd.type === ST_REFINERY ? this.models.refinery(sd.race)
+        : sd.type === ST_MINING ? this.models.mining(sd.race)
+        : (stationModel ? voxelModelTinted(stationModel, RACES[sd.race].color) : null) ?? this.models.station;
       const st = new Station(sd, k, model, this.id(), def.seed + 9100 + k * 37);
-      if (sd.model === 'den') st.inst.z = -14;
+      if (sd.type === ST_DEN) st.inst.z = -14;
       st.inst.yaw = (k * 1.7) % TAU;
       this.stations.push(st);
     });
+    // Surface ports on landable planets work like stations (nothing is drawn: you land).
+    for (const pl of this.sector.planets) {
+      if (!pl.port) continue;
+      const sd: StationDef = { name: pl.name, type: pl.port.type, race: pl.port.race, x: pl.x, y: pl.y, yard: pl.port.yard };
+      const st = new Station(sd, this.stations.length, this.models.station, this.id(), def.seed + 9900 + this.stations.length * 41);
+      st.planet = pl;
+      st.hidden = true;
+      st.dockRange = pl.r * 0.45;
+      this.stations.push(st);
+    }
     this.rocks.length = 0;
     for (const s of this.sector.rocks) this.addRock(s.x, s.y, s.size, null);
     // The rest of this frame's update still queries rocks: index the new ones now.
@@ -326,18 +541,49 @@ export class World implements StoryHost {
     const g = def.gate;
     const inst = makeInstance(voxelModel('jump_gate') ?? this.models.station, this.id());
     inst.x = g.x; inst.y = g.y; inst.z = 0; inst.yaw = g.yaw;
+    inst.scale = GATE_SCALE;
     this.gate = { inst, x: g.x, y: g.y, nx: Math.cos(g.yaw), ny: -Math.sin(g.yaw), links: g.links };
     this.stacks.setSun(def.sun.travel[0], def.sun.travel[1], def.sun.travel[2]);
     this.stacks.light = def.sun.light;
+    // Dead hulls adrift: the same ones, in the same places, every visit.
+    this.wrecks.length = 0;
+    const wr = mulberry32(def.seed * 31 + 7);
+    const nWrecks = 2 + Math.floor(wr() * 2) + (def.threat >= 3 ? 1 : 0);
+    for (let k = 0; k < nWrecks; k++) {
+      let x = 0, y = 0;
+      for (let tries = 0; tries < 40; tries++) {
+        x = 900 + wr() * (SECTOR - 1800);
+        y = 900 + wr() * (SECTOR - 1800);
+        // Somewhere quiet: clear of the gate and of every base.
+        if (Math.hypot(x - g.x, y - g.y) > 2200 && !this.stations.some((st) => Math.hypot(x - st.x, y - st.y) < 2200)) break;
+      }
+      const cls = [C_FREIGHTER, C_FRIGATE, C_FRIGATE, C_DESTROYER, C_DESTROYER, C_CRUISER][Math.floor(wr() * 6)];
+      this.addWreck(k, Math.floor(wr() * RACES.length), cls, x, y, wr);
+    }
     // Fresh traffic.
     this.trafficTimer = 2;
     this.raidTimer = viaGate ? 30 - def.threat * 4 : 35;
     for (const st of this.stations) st.patrolTimer = 0.5 + this.rnd() * 3;
     for (let k = 0; k < 5; k++) this.spawnMerchant(true);
+    // Side jobs in this sector get their ships and cargo pods back; a distress call does not wait.
+    for (const m of this.missions) {
+      if (!m.side || m.done || m.failed) continue;
+      if (m.kind === 'distress') m.failed = true;
+      else if (m.sector === i) this.spawnJob(m);
+    }
+    this.pruneMissions();
+    this.warp.phase = 0;
+    this.warp.menu = false;
+    this.dockSeq.phase = 0;
+    this.dockSeq.st = null;
+    this.boardSeq.phase = 0;
+    this.boardSeq.ship = null;
+    this.boarding = null;
+    this.booms.length = 0;
     if (viaGate) {
       const p = this.player;
-      p.x = g.x + this.gate.nx * 140;
-      p.y = g.y + this.gate.ny * 140;
+      p.x = g.x + this.gate.nx * (GATE_EXIT + p.half);
+      p.y = g.y + this.gate.ny * (GATE_EXIT + p.half);
       p.heading = Math.atan2(this.gate.nx, this.gate.ny);
       p.vx = this.gate.nx * 60;
       p.vy = this.gate.ny * 60;
@@ -345,9 +591,10 @@ export class World implements StoryHost {
       this.say(`ENTERING ${def.name}  -  THREAT ${def.threat}`, def.threat >= 3 ? C.red : C.cyan);
       // They come out of the ring a little behind you.
       followers.forEach((s, k) => {
-        const side = (k - (followers.length - 1) / 2) * 70;
-        s.x = g.x - this.gate.nx * (260 + k * 50) - this.gate.ny * side;
-        s.y = g.y - this.gate.ny * (260 + k * 50) + this.gate.nx * side;
+        const side = (k - (followers.length - 1) / 2) * 160;
+        const back = GATE_EXIT + 500 + s.half + k * 160;
+        s.x = g.x - this.gate.nx * back - this.gate.ny * side;
+        s.y = g.y - this.gate.ny * back + this.gate.nx * side;
         s.vx = s.vy = 0;
         s.heading = p.heading;
         s.target = p;
@@ -390,8 +637,7 @@ export class World implements StoryHost {
     const dx = p.x - gate.x, dy = p.y - gate.y;
     const along = dx * gate.nx + dy * gate.ny;
     const across = Math.abs(dx * -gate.ny + dy * gate.nx);
-    // The ring's opening is ~34 units in radius; its frame spans 34-60 (see GATE_POST).
-    const inRing = p.alive && !this.docked && j.phase === 0 && Math.abs(along) < 40 && across < 30;
+    const inRing = p.alive && !this.berthed && j.phase === 0 && this.warp.phase === 0 && Math.abs(along) < GATE_DEPTH && across < GATE_OPEN;
     this.gatePrompt = inRing && p.speed < 90;
     this.gateTooFast = inRing && p.speed >= 90;
     if (!this.gatePrompt) j.menu = false;
@@ -401,10 +647,10 @@ export class World implements StoryHost {
       p.vy *= Math.exp(-3 * dt);
     }
     // The ring's field shimmers whenever the pilot is near enough to see it.
-    if (Math.abs(dx) + Math.abs(dy) < 1800 && this.rnd() < dt * (j.phase === 1 ? 0 : 26)) {
-      const a = this.rnd() * TAU, r = 29 + this.rnd() * 4;
+    if (Math.abs(dx) + Math.abs(dy) < 4000 && this.rnd() < dt * (j.phase === 1 ? 0 : 50)) {
+      const a = this.rnd() * TAU, r = 192 + this.rnd() * 30;
       const ox = -gate.ny * Math.cos(a) * r, oy = gate.nx * Math.cos(a) * r, oz = Math.sin(a) * r;
-      this.particles.spawn(gate.x + ox, gate.y + oy, oz, -ox * 0.5, -oy * 0.5, -oz * 0.5, 1.1, 1.2, SALVAGE, 0, 0.8);
+      this.particles.spawn(gate.x + ox, gate.y + oy, oz, -ox * 0.5, -oy * 0.5, -oz * 0.5, 1.1, 3, SALVAGE, 0, 0.8);
     }
     gate.inst.bright = j.phase === 1 ? 1 + Math.min(1, j.t / 2.2) * (0.5 + 0.25 * Math.sin(j.t * 20)) : 1;
     // New routes open as the story advances (announced once).
@@ -428,11 +674,11 @@ export class World implements StoryHost {
       p.vx *= Math.exp(-4 * dt);
       p.vy *= Math.exp(-4 * dt);
       if (this.particles.count < 8500)
-        for (let k = 0; k < 6; k++) {
-          const a = this.rnd() * TAU, r = 30 + this.rnd() * 4;
+        for (let k = 0; k < 10; k++) {
+          const a = this.rnd() * TAU, r = 200 + this.rnd() * 28;
           // Sparks spiral in along the ring plane (vertical, across the through-axis).
           const ox = -gate.ny * Math.cos(a) * r, oy = gate.nx * Math.cos(a) * r, oz = Math.sin(a) * r;
-          this.particles.spawn(gate.x + ox, gate.y + oy, oz, -ox * 1.6, -oy * 1.6, -oz * 1.6, 0.6, 1.6, SALVAGE, 0, 0.5);
+          this.particles.spawn(gate.x + ox, gate.y + oy, oz, -ox * 1.6, -oy * 1.6, -oz * 1.6, 0.6, 3.6, SALVAGE, 0, 0.5);
         }
       if (j.t > 2.2) { j.phase = 2; j.t = 0; }
     } else if (j.phase === 2) {
@@ -443,6 +689,332 @@ export class World implements StoryHost {
       }
     } else if (j.t > 1.1) {
       j.phase = 0;
+    }
+  }
+
+  // ------------------------------------------------------------------------------------------
+  // In-sector warp drive (the original's WarpSystem: align, charge, jump, arrive)
+  // ------------------------------------------------------------------------------------------
+
+  /** Where the nav computer can warp to: the objective, the gate, stations, planets. */
+  warpTargets(): WarpTarget[] {
+    const out: WarpTarget[] = [];
+    const stationStop = (st: Station) => st.dockRange + 140;
+    const planetStop = (r: number) => r * 0.6;
+    const obj = this.objectivePos();
+    if (obj) {
+      const st = this.stations.find((q) => q.def.name === obj.label);
+      const pl = this.sector.planets.find((q) => q.name === obj.label);
+      const stop = st ? stationStop(st) : pl ? planetStop(pl.r) : 900;
+      out.push({ label: `OBJECTIVE: ${obj.label}`, x: obj.x, y: obj.y, stop, kind: 'objective' });
+    }
+    const job = this.tracked ? jobPos(this, this.tracked) : null;
+    if (job) out.push({ label: `JOB: ${job.label}`, x: job.x, y: job.y, stop: 650, kind: 'objective' });
+    out.push({ label: 'JUMP GATE', x: this.gate.x, y: this.gate.y, stop: 900, kind: 'gate' });
+    for (const st of this.stations) if (st.lawful && !st.planet) out.push({ label: st.def.name, x: st.x, y: st.y, stop: stationStop(st), kind: 'station' });
+    // Planets with a surface port: arrive inside the landing zone.
+    for (const pl of this.sector.planets) out.push({ label: pl.port ? `${pl.name} (PORT)` : pl.name, x: pl.x, y: pl.y, stop: pl.port ? pl.r * 0.25 : planetStop(pl.r), kind: 'planet' });
+    for (const w of this.wrecks) if (this.wreckKnown(w)) out.push({ label: w.label, x: w.x, y: w.y, stop: w.half + 450, kind: 'planet' });
+    return out;
+  }
+
+  /** A hostile ship close enough to stop the drive from spooling. */
+  massLocked(): boolean {
+    const p = this.player;
+    for (const o of this.ships)
+      if (o !== p && o.alive && this.hostile(p, o) && Math.hypot(o.x - p.x, o.y - p.y) < MASS_LOCK + o.half) return true;
+    return false;
+  }
+
+  /** Open or close the nav (warp) menu. */
+  toggleNav(): void {
+    const w = this.warp;
+    if (w.menu) { w.menu = false; return; }
+    if (!this.player.alive || this.berthed || this.jump.phase > 0 || w.phase > 0) return;
+    w.menu = true;
+    w.sel = 0;
+  }
+
+  startWarp(t: WarpTarget): void {
+    const w = this.warp, p = this.player;
+    w.menu = false;
+    if (!p.alive || this.berthed || this.jump.phase > 0 || w.phase > 0) return;
+    const why = this.warpBlock(t);
+    if (why) { this.say(why, C.orange); return; }
+    w.target = t;
+    w.phase = 1;
+    w.t = 0;
+    this.say(`WARP DRIVE ALIGNING - ${t.label}  (${this.warpFuel(t)} FUEL)`, C.cyan);
+  }
+
+  /** Units of fuel a jump to this place burns. */
+  warpFuel(t: { x: number; y: number }): number {
+    const p = this.player;
+    return Math.max(1, Math.ceil(Math.hypot(t.x - p.x, t.y - p.y) / FUEL_RANGE));
+  }
+
+  /** Why the drive cannot jump there right now ('' if it can). */
+  warpBlock(t: WarpTarget): string {
+    const p = this.player;
+    if (Math.hypot(t.x - p.x, t.y - p.y) < t.stop + p.half + 700) return `ALREADY AT ${t.label}`;
+    if (this.warpCool > 0) return `WARP DRIVE COOLING - ${Math.ceil(this.warpCool)}S`;
+    if (this.massLocked()) return 'WARP BLOCKED - HOSTILES NEARBY';
+    const need = this.warpFuel(t);
+    if (this.fuel < need) return `NOT ENOUGH FUEL - ${need} NEEDED, ${this.fuel} ABOARD`;
+    return '';
+  }
+
+  /** Credits to fill the tank at the base the pilot is docked at (its fuel price, per unit). */
+  refuelCost(): number {
+    const st = this.docked;
+    if (!st) return 0;
+    return (this.fuelMax - this.fuel) * st.market.buyPrice(G_FUEL, this.standing[st.def.race]);
+  }
+
+  /** Fill the tank as far as the pilot's credits go. */
+  refuel(): string {
+    const st = this.docked;
+    if (!st) return '';
+    if (this.fuel >= this.fuelMax) return 'TANK IS FULL';
+    const each = st.market.buyPrice(G_FUEL, this.standing[st.def.race]);
+    const n = Math.min(this.fuelMax - this.fuel, Math.floor(this.credits / each));
+    if (n <= 0) return 'NOT ENOUGH CREDITS FOR FUEL';
+    this.credits -= n * each;
+    this.fuel += n;
+    return `TOOK ON ${n} FUEL FOR ${n * each} CR`;
+  }
+
+  private updateWarp(dt: number): void {
+    const w = this.warp, p = this.player, t = w.target;
+    if (w.phase === 0 || !t) return;
+    if (!p.alive || this.berthed || this.jump.phase > 0) { w.phase = 0; return; }
+    w.t += dt;
+    const want = Math.atan2(t.x - p.x, t.y - p.y);
+    if (w.phase === 1) {
+      // ALIGN: the drive's gyros swing even a dreadnought onto the bearing.
+      const err = wrapAngle(want - p.heading);
+      const step = Math.max(p.def.turn, 1.1) * dt;
+      p.heading = wrapAngle(p.heading + clamp(err, -step, step));
+      p.angVel = 0;
+      p.vx *= Math.exp(-1.5 * dt);
+      p.vy *= Math.exp(-1.5 * dt);
+      if (Math.abs(err) < 0.02 || w.t > 3) { w.phase = 2; w.t = 0; w.dur = 2.6 + p.cls * 0.4; }
+    } else if (w.phase === 2) {
+      // CHARGE: heavier hulls spool longer.
+      p.heading = want;
+      p.angVel = 0;
+      p.vx *= Math.exp(-1.5 * dt);
+      p.vy *= Math.exp(-1.5 * dt);
+      if (this.massLocked()) { w.phase = 0; this.warpCool = 4; this.say('WARP INTERRUPTED - HOSTILES NEARBY', C.red); return; }
+      // The field cannot form under fire: any hit while charging collapses it.
+      if (p.hitT < 0.12) { w.phase = 0; this.warpCool = 4; this.say('WARP INTERRUPTED - TAKING FIRE', C.red); return; }
+      if (w.t >= w.dur) { w.phase = 3; w.t = 0; w.dur = 1.1; }
+    } else if (w.phase === 3) {
+      // JUMP: the ship runs up along its heading, faster and faster, then the flash covers the move.
+      const run = (w.t / w.dur) ** 2 * 1400;
+      p.vx = Math.sin(want) * (60 + run);
+      p.vy = Math.cos(want) * (60 + run);
+      p.throttle = 1.5;
+      if (w.t >= w.dur) {
+        this.fuel = Math.max(0, this.fuel - this.warpFuel(t));
+        this.warpCool = 18 + p.cls * 3;
+        const dx = t.x - p.x, dy = t.y - p.y, d = Math.hypot(dx, dy) || 1;
+        const stop = t.stop + p.half;
+        p.x = clamp(t.x - (dx / d) * stop, 200, SECTOR - 200);
+        p.y = clamp(t.y - (dy / d) * stop, 200, SECTOR - 200);
+        p.heading = want;
+        // She drops out still carrying speed, and bleeds it off over the arrival.
+        const v = Math.max(topSpeed(p.def), 260);
+        p.vx = Math.sin(want) * v;
+        p.vy = Math.cos(want) * v;
+        // The pilot's carrier wing comes along.
+        for (const o of this.ships)
+          if (o.mother === p && o.alive) {
+            const a = this.rnd() * TAU;
+            o.x = p.x + Math.sin(a) * (p.half + 220);
+            o.y = p.y + Math.cos(a) * (p.half + 220);
+            o.vx = p.vx;
+            o.vy = p.vy;
+          }
+        this.lock = null;
+        w.phase = 4;
+        w.t = 0;
+        w.dur = 0.9;
+      }
+    } else if (w.t >= w.dur) {
+      w.phase = 0;
+      this.say(`ARRIVED: ${t.label}`, C.cyan);
+    }
+  }
+
+  // ------------------------------------------------------------------------------------------
+  // Warship batteries, carrier wings, capital hulls
+  // ------------------------------------------------------------------------------------------
+
+  private inArc(s: Ship, m: Mount, x: number, y: number, mx: number, my: number): boolean {
+    const rel = wrapAngle(Math.atan2(x - mx, y - my) - s.heading);
+    return Math.abs(wrapAngle(rel - m.hp.arc)) <= m.hp.half + 0.02;
+  }
+
+  /** The best target for one mount: the ship's own target (or the pilot's lock), else the nearest hostile it can bear on. */
+  private mountTarget(s: Ship, m: Mount, mx: number, my: number, spec: WeaponSpec): Ship | null {
+    const ok = (o: Ship | null): o is Ship =>
+      !!o && o.alive && o !== s && this.hostile(s, o) && !(o === this.player && this.berthed) &&
+      Math.hypot(o.x - mx, o.y - my) - o.rad < spec.range * s.rangeMul && this.inArc(s, m, o.x, o.y, mx, my);
+    const pref = s === this.player ? this.lock : s.target;
+    if (ok(pref) && !(m.hp.weapon === W_FLAK && pref.length >= CAPITAL_LEN)) return pref;
+    let best: Ship | null = null, bd = Infinity;
+    for (const o of this.ships) {
+      if (!ok(o)) continue;
+      // Point defence prefers small craft.
+      const d = Math.hypot(o.x - mx, o.y - my) + (m.hp.weapon === W_FLAK && o.length >= CAPITAL_LEN ? 4000 : 0);
+      if (d < bd) { bd = d; best = o; }
+    }
+    return best;
+  }
+
+  private updateMounts(s: Ship, dt: number): void {
+    const isPlayer = s === this.player;
+    const busy = isPlayer && (this.berthed || this.jump.phase > 0 || (this.warp.phase > 0 && this.warp.phase < 4));
+    // Boarders took out fire control (or the whole ship): the turrets still ride the hull, silent.
+    const silent = s.captured || s.overloadT >= 0 || s.down.includes('weapons');
+    for (const m of s.mounts) {
+      const spec = WEAPONS[m.hp.weapon];
+      m.cd -= dt;
+      this.stacks.localToWorld(s.inst, m.lx, m.ly, m.lz, this.tmp);
+      const mx = this.tmp.x, my = this.tmp.y, mz = this.tmp.z;
+      let tx = 0, ty = 0, aiming = false, want = false;
+      let tgt: Ship | null = null;
+      if (isPlayer && m.hp.weapon !== W_FLAK && m.hp.weapon !== W_MISSILE) {
+        // The main battery follows the pilot's aim and fires on the trigger.
+        if (this.paimValid) { tx = this.paimX; ty = this.paimY; }
+        else { tx = mx + Math.sin(s.heading) * 1000; ty = my + Math.cos(s.heading) * 1000; }
+        aiming = true;
+        want = this.pfire && !busy;
+      } else {
+        // Point defence and launchers (and every NPC mount) choose their own targets.
+        m.retarget -= dt;
+        if (m.retarget <= 0 || (m.target && !m.target.alive)) {
+          m.retarget = 0.35 + this.rnd() * 0.3;
+          m.target = busy ? null : this.mountTarget(s, m, mx, my, spec);
+        }
+        tgt = m.target;
+        if (tgt) {
+          const lead = Math.hypot(tgt.x - mx, tgt.y - my) / spec.speed;
+          tx = tgt.x + tgt.vx * lead;
+          ty = tgt.y + tgt.vy * lead;
+          aiming = true;
+          want = !busy && (!isPlayer || m.hp.weapon === W_FLAK || this.pmissile);
+        }
+      }
+      // Slew toward the aim point, held inside the mount's arc (rest at the arc centre).
+      const rel = aiming ? wrapAngle(Math.atan2(tx - mx, ty - my) - s.heading) : m.hp.arc;
+      const off = wrapAngle(rel - m.hp.arc);
+      if (spec.traverse > 0) {
+        const goal = m.hp.arc + clamp(off, -m.hp.half, m.hp.half);
+        const step = spec.traverse * dt;
+        m.yaw += clamp(wrapAngle(goal - m.yaw), -step, step);
+      } else m.yaw = m.hp.arc;
+      if (want && !silent && m.cd <= 0 && Math.abs(off) <= m.hp.half) {
+        const onTarget = Math.abs(wrapAngle(rel - m.yaw)) < (m.hp.weapon === W_MISSILE ? 0.6 : 0.05);
+        const inRange = isPlayer || Math.hypot(tx - mx, ty - my) < spec.range * s.rangeMul;
+        if (onTarget && inRange) {
+          m.cd = spec.cd * (isPlayer ? 1 : s.role === ROLE_BOSS ? 1.1 : 1.5) * (0.85 + this.rnd() * 0.3);
+          if (m.hp.weapon === W_MISSILE) this.fireMissile(s, tgt, m);
+          else this.fireMount(s, m, spec, mx, my, mz);
+        }
+      }
+      // The turret model rides the hull.
+      if (m.inst) {
+        m.inst.x = mx; m.inst.y = my; m.inst.z = mz;
+        m.inst.yaw = s.inst.yaw + m.yaw;
+        m.inst.roll = s.inst.roll;
+        m.inst.pitch = s.inst.pitch;
+        m.inst.flash = s.inst.flash;
+      }
+    }
+  }
+
+  private fireMount(s: Ship, m: Mount, spec: WeaponSpec, mx: number, my: number, mz: number): void {
+    const a0 = s.heading + m.yaw;
+    const muzzle = 5 * (m.inst ? m.inst.scale : s.scale);
+    const faction = s.role === ROLE_PLAYER ? LASER_PLAYER : s.role >= ROLE_PIRATE ? LASER_PIRATE : LASER_LAWFUL;
+    const core = spec.core === null ? faction[0] : hex(spec.core);
+    const glow = spec.glow === null ? faction[1] : hex(spec.glow);
+    const x0 = mx + Math.sin(a0) * muzzle, y0 = my + Math.cos(a0) * muzzle;
+    for (let k = 0; k < spec.pellets; k++) {
+      const a = a0 + (this.rnd() - 0.5) * 2 * spec.spread;
+      const sp = spec.speed * (spec.pellets > 1 ? 0.85 + this.rnd() * 0.3 : 1);
+      this.bolts.push({
+        x: x0, y: y0, z: mz, vx: Math.sin(a) * sp + s.vx, vy: Math.cos(a) * sp + s.vy, vz: -mz * 0.8,
+        life: (spec.range * s.rangeMul) / spec.speed, dmg: spec.dmg, pen: spec.pen, thick: spec.thick, len: spec.len,
+        owner: s, core, glow, missile: null, target: null,
+      });
+    }
+    for (let i = 0; i < (spec.thick ? 6 : 3); i++)
+      this.particles.spawn(x0, y0, mz, Math.sin(a0) * 40 + (this.rnd() - 0.5) * 30, Math.cos(a0) * 40 + (this.rnd() - 0.5) * 30, (this.rnd() - 0.5) * 20, 0.15, 2 + s.scale, SPARK, 0, 6);
+  }
+
+  /** Carriers launch fighters (up to four in the air) whenever they are in a fight. */
+  private carrierWing(s: Ship, dt: number): void {
+    if (s.captured || s.down.includes('weapons')) return;
+    s.launchCd -= dt;
+    if (s.launchCd > 0) return;
+    s.launchCd = 6 + this.rnd() * 3;
+    const isPlayer = s === this.player;
+    if (isPlayer ? this.berthed || !this.nearestHostile(s, 2400) : !s.target) return;
+    let wing = 0;
+    for (const o of this.ships) if (o.mother === s && o.alive) wing++;
+    if (wing >= 4) return;
+    const f = this.makeShip(s.race, C_FIGHTER, isPlayer ? ROLE_PATROL : s.role === ROLE_BOSS ? ROLE_PIRATE : s.role);
+    const side = wing % 2 ? 1 : -1;
+    this.stacks.localToWorld(s.inst, side * s.inst.model.radius * 0.3, s.texLen * 0.25, 0, this.tmp);
+    this.placeShip(f, this.tmp.x, this.tmp.y, s.heading + side * 0.5);
+    f.vx = s.vx + Math.sin(f.heading) * 90;
+    f.vy = s.vy + Math.cos(f.heading) * 90;
+    f.mother = s;
+    f.home = s.home;
+    f.target = isPlayer ? null : s.target;
+    f.label = `${RACES[s.race].name} FIGHTER (${isPlayer ? 'YOUR WING' : 'CARRIER WING'})`;
+    if (isPlayer) this.say('FIGHTER LAUNCHED', C.cyan);
+  }
+
+  /** Capital hulls are solid: smaller craft are pushed out of them. */
+  private capitalCollisions(): void {
+    for (const c of this.ships) if (c.alive && c.length >= CAPITAL_LEN) this.shoveOff(c);
+    // Dead hulls are just as solid.
+    for (const c of this.wrecks) this.shoveOff(c);
+  }
+
+  /** Push every smaller ship out of this hull's capsule. */
+  private shoveOff(c: Ship): void {
+    const fx = Math.sin(c.heading), fy = Math.cos(c.heading);
+    const reach = c.half + c.rad;
+    for (const o of this.ships) {
+      if (o === c || !o.alive || o.length > c.length || (o.length === c.length && o.inst.id <= c.inst.id)) continue;
+      if (o === this.player && this.berthed) continue;
+      if (Math.abs(o.x - c.x) > reach + o.half || Math.abs(o.y - c.y) > reach + o.half) continue;
+      const t = clamp((o.x - c.x) * fx + (o.y - c.y) * fy, -c.half, c.half);
+      let nx = o.x - (c.x + fx * t), ny = o.y - (c.y + fy * t);
+      const l = Math.hypot(nx, ny) || 1;
+      const d = l - c.rad - o.rad * 0.7;
+      if (d >= 0) continue;
+      nx /= l;
+      ny /= l;
+      o.x -= nx * d;
+      o.y -= ny * d;
+      const vn = (o.vx - c.vx) * nx + (o.vy - c.vy) * ny;
+      if (vn < 0) { o.vx -= 1.3 * vn * nx; o.vy -= 1.3 * vn * ny; }
+    }
+  }
+
+  private updateBooms(dt: number): void {
+    for (let i = this.booms.length - 1; i >= 0; i--) {
+      const b = this.booms[i];
+      b.t -= dt;
+      if (b.t > 0) continue;
+      this.explode(b.x, b.y, b.z, b.size, null);
+      this.booms.splice(i, 1);
     }
   }
 
@@ -476,7 +1048,12 @@ export class World implements StoryHost {
   }
 
   hostile(a: Ship, b: Ship): boolean {
-    if (a === b) return false;
+    if (a === b || a.mother === b || b.mother === a) return false;
+    if (a.captured || b.captured) return false;
+    if (a.mother && a.mother === b.mother) return false;
+    // A carrier's wing shares its carrier's loyalties.
+    if (a.mother) return this.hostile(a.mother, b);
+    if (b.mother) return this.hostile(a, b.mother);
     const pa = a.role >= ROLE_PIRATE, pb = b.role >= ROLE_PIRATE;
     if (pa && pb) return false;
     if (pa || pb) return true;
@@ -501,6 +1078,7 @@ export class World implements StoryHost {
       const lost = Math.floor(this.credits * 0.1);
       this.credits -= lost;
       this.cargo.fill(0);
+      this.cargoCost.fill(0);
       this.say(`RECOVERED AT ${name}  -${lost} CR, CARGO LOST`, C.red);
     }
     const p = this.player;
@@ -508,17 +1086,21 @@ export class World implements StoryHost {
     p.hull = p.hullMax;
     p.shield = p.shieldMax;
     p.boost = 1;
+    this.fuel = this.fuelMax;
+    this.warpCool = 0;
     if (at) {
       p.x = at.x + at.dockRange + 40;
       p.y = at.y;
       p.heading = Math.PI / 2;
     } else {
-      p.x = this.gate.x + this.gate.nx * 140;
-      p.y = this.gate.y + this.gate.ny * 140;
+      p.x = this.gate.x + this.gate.nx * (GATE_EXIT + p.half);
+      p.y = this.gate.y + this.gate.ny * (GATE_EXIT + p.half);
       p.heading = Math.atan2(this.gate.nx, this.gate.ny);
     }
     p.vx = p.vy = 0;
     p.angVel = 0;
+    p.z = 0;
+    p.inst.scale = p.scale;
     if (!this.ships.includes(p)) this.ships.unshift(p);
   }
 
@@ -529,6 +1111,23 @@ export class World implements StoryHost {
     n.x = old.x; n.y = old.y; n.heading = old.heading;
     this.ships[this.ships.indexOf(old)] = n;
     this.player = n;
+    this.fuel = this.fuelMax;
+  }
+
+  /** How much warp fuel the pilot's hull carries. */
+  get fuelMax(): number {
+    return 6 + this.player.cls;
+  }
+
+  /** How much fight the pilot's ship has in it (a fighter is 1). */
+  get combatRating(): number {
+    return COMBAT_RATING[this.player.cls] ?? 1;
+  }
+
+  /** Half-angle of the pilot's gun arc, in radians (0 for a warship: its turrets have arcs of their own). */
+  get gunArc(): number {
+    const p = this.player;
+    return p.mounts.length ? 0 : GUN_ARC[Math.min(p.cls, GUN_ARC.length - 1)];
   }
 
   // ------------------------------------------------------------------------------------------
@@ -539,18 +1138,18 @@ export class World implements StoryHost {
     const list = this.models.rocks[size];
     const rm = list[Math.floor(this.rnd() * list.length)];
     const inst = makeInstance(rm.model, this.id());
-    const scale = 0.85 + this.rnd() * 0.3;
+    const scale = (0.85 + this.rnd() * 0.3) * ROCK_SCALE;
     inst.scale = scale;
     inst.yaw = this.rnd() * TAU;
     inst.pitch = this.rnd() * TAU;
     inst.roll = this.rnd() * TAU;
     const drift = from ? 22 : 5;
     const rock: Rock = {
-      inst, rm, x, y, z: (this.rnd() - 0.5) * 16,
+      inst, rm, x, y, z: (this.rnd() - 0.5) * 24,
       vx: (from ? from.vx : 0) + (this.rnd() - 0.5) * drift,
       vy: (from ? from.vy : 0) + (this.rnd() - 0.5) * drift,
       r: rm.radius * scale,
-      hp: ROCK_HP[size] * scale,
+      hp: ROCK_HP[size] * scale * ROCK_SCALE,
       size,
       spinY: (this.rnd() - 0.5) * 0.5, spinP: (this.rnd() - 0.5) * 0.4, spinR: (this.rnd() - 0.5) * 0.4,
       alive: true,
@@ -627,8 +1226,11 @@ export class World implements StoryHost {
 
   control(steer: number, thrust: number, boost: boolean, fire: boolean, missile: boolean, aimX: number, aimY: number, aimValid: boolean): void {
     const p = this.player;
-    if (!p.alive || this.docked || this.jump.phase > 0) {
+    this.pfire = this.pmissile = false;
+    if (!p.alive || this.berthed || this.jump.phase > 0 || (this.warp.phase > 0 && this.warp.phase < 4)) {
       this.lock = null;
+      this.lockOn = null;
+      this.lockT = 0;
       this.steerCmd.steer = 0;
       this.steerCmd.thrust = 0;
       return;
@@ -636,27 +1238,65 @@ export class World implements StoryHost {
     p.boosting = boost && p.boost > 0.02 && thrust > 0;
     this.steerCmd.steer = steer;
     this.steerCmd.thrust = thrust;
-    // Missile lock: hostile ship nearest the aim point (jammed inside nebulae).
-    this.lock = null;
+    // Missile lock candidate: the selected ship if it is hostile and in reach, else the
+    // hostile nearest the cursor. Nebulae jam it. The lock itself builds up in update().
+    let cand: Ship | null = null;
     if (!this.jammed) {
-      let best = 130;
-      for (const e of this.ships) {
-        if (e === p || !this.hostile(p, e) || this.sector.nebulaAt(e.x, e.y) > 70) continue;
-        const d = aimValid ? Math.hypot(e.x - aimX, e.y - aimY) : Math.hypot(e.x - p.x, e.y - p.y) * 0.4;
-        if (d < best && Math.hypot(e.x - p.x, e.y - p.y) < 750) { best = d; this.lock = e; }
+      const reach = 2200 + p.length;
+      const sel = this.selected;
+      if (sel && sel.alive && this.hostile(p, sel) && Math.hypot(sel.x - p.x, sel.y - p.y) < reach && this.sector.nebulaAt(sel.x, sel.y) <= 70) cand = sel;
+      else {
+        let best = 160 + p.length * 0.5;
+        for (const e of this.ships) {
+          if (e === p || !this.hostile(p, e) || this.sector.nebulaAt(e.x, e.y) > 70) continue;
+          // Distance from the cursor to the target's hull, so big ships are easy to pick.
+          const d = (aimValid ? Math.hypot(e.x - aimX, e.y - aimY) : Math.hypot(e.x - p.x, e.y - p.y) * 0.4) - e.rad;
+          if (d < best && Math.hypot(e.x - p.x, e.y - p.y) < reach) { best = d; cand = e; }
+        }
       }
+    }
+    if (cand !== this.lockOn) {
+      this.lockOn = cand;
+      this.lockT = 0;
+      this.lock = null;
     }
     let ax = Math.sin(p.heading), ay = Math.cos(p.heading);
     if (aimValid) {
       const dx = aimX - p.x, dy = aimY - p.y, l = Math.hypot(dx, dy);
       if (l > 8) { ax = dx / l; ay = dy / l; }
     }
-    if (fire && p.cd1 <= 0) {
+    // Fixed guns bear only so far off the nose: past that they fire along the edge of their arc.
+    this.aimInArc = true;
+    if (!p.mounts.length) {
+      const arc = this.gunArc;
+      const off = wrapAngle(Math.atan2(ax, ay) - p.heading);
+      if (Math.abs(off) > arc) {
+        this.aimInArc = false;
+        const a = p.heading + Math.sign(off) * arc;
+        ax = Math.sin(a);
+        ay = Math.cos(a);
+      }
+    }
+    // Warships: the batteries read these in updateMounts (launchers only with a lock).
+    this.pfire = fire;
+    this.pmissile = missile && !!this.lock;
+    if (missile && !this.lock && p.mounts.some((m) => m.hp.weapon === W_MISSILE) && p.cd2 <= 0) {
+      p.cd2 = 0.6;
+      this.say(this.lockOn ? 'NO MISSILE LOCK YET' : 'NO TARGET TO LOCK', C.orange);
+    }
+    this.paimX = aimX;
+    this.paimY = aimY;
+    this.paimValid = aimValid;
+    if (p.mounts.length) return;
+    if (fire && p.cd1 <= 0 && p.def.guns > 0) {
       p.cd1 = p.def.gunCd;
       this.fireGun(p, ax, ay, 560, p.def.gunDmg, LASER_PLAYER, 0.02);
     }
     if (missile && p.cd2 <= 0) {
-      if (p.def.missiles > 0) {
+      if (p.def.missiles > 0 && !this.lock) {
+        p.cd2 = 0.6;
+        this.say(this.lockOn ? 'NO MISSILE LOCK YET' : 'NO TARGET TO LOCK', C.orange);
+      } else if (p.def.missiles > 0) {
         p.cd2 = 1.1 / p.def.missiles;
         this.fireMissile(p, this.lock);
       } else {
@@ -676,32 +1316,697 @@ export class World implements StoryHost {
     this.lastDock = st;
     this.lastDockSector = this.sectorIndex;
     p.vx = p.vy = 0;
-    p.hull = p.hullMax;
+    // Shields and boost recharge while docked; hull repairs are a paid service (repair()).
     p.shield = p.shieldMax;
     p.boost = 1;
     if (st.missionClock < 0 || this.time - st.missionClock > 90) {
-      st.missions = generateMissions(st.index, this.sector.stations, 777 + st.index * 13 + Math.floor(this.time) + this.sectorIndex * 1000, this.sectorIndex);
+      const list = this.stations.map((q) => ({ name: q.def.name, x: q.x, y: q.y, type: q.def.type }));
+      st.missions = generateMissions(st.index, list, 777 + st.index * 13 + Math.floor(this.time) + this.sectorIndex * 1000, this.sectorIndex);
       st.missionClock = this.time;
     }
     // Deliveries due here.
     for (const m of this.missions) {
       if (m.kind !== 'deliver' || m.done || m.sector !== this.sectorIndex || m.target !== st.index) continue;
       if (this.cargo[m.good] >= m.qty) {
+        this.cargoCost[m.good] -= (this.cargoCost[m.good] * m.qty) / this.cargo[m.good];
         this.cargo[m.good] -= m.qty;
         this.completeMission(m);
       }
     }
+    // Side jobs that end here: the black box or the cargo pods handed over.
+    for (const m of this.missions) {
+      if (!m.side || m.done || m.failed || (m.stage ?? 0) < 1 || m.sector !== this.sectorIndex || m.giver !== st.index) continue;
+      this.completeMission(m);
+    }
     this.pruneMissions();
-    this.say(`DOCKED AT ${st.def.name}`, C.cyan);
+    if (st.jobClock < 0 || this.time - st.jobClock > 150) {
+      st.jobs = rollJobs(this, st, mulberry32(4421 + st.index * 17 + Math.floor(this.time) + this.sectorIndex * 991));
+      st.jobClock = this.time;
+    }
+    this.say(st.planet ? `LANDED ON ${st.def.name}` : `DOCKED AT ${st.def.name}`, C.cyan);
   }
 
+  /** Credits to repair the hull fully at the current base (military outposts charge less). */
+  repairCost(): number {
+    const p = this.player;
+    const per = this.docked?.def.type === ST_MILITARY ? 1 : 1.5;
+    return Math.ceil(Math.max(0, p.hullMax - p.hull) * per);
+  }
+
+  /** Repair as much of the hull as the pilot can afford. */
+  repair(): string {
+    const p = this.player;
+    if (p.hull >= p.hullMax) return 'HULL ALREADY AT 100%';
+    const cost = this.repairCost();
+    if (cost <= this.credits) {
+      this.credits -= cost;
+      p.hull = p.hullMax;
+      return `HULL REPAIRED FOR ${cost} CR`;
+    }
+    const per = cost / Math.max(1, p.hullMax - p.hull);
+    const pts = Math.floor(this.credits / per);
+    if (pts <= 0) return 'NOT ENOUGH CREDITS FOR REPAIRS';
+    this.credits -= Math.ceil(pts * per);
+    p.hull += pts;
+    return `PARTIAL REPAIR: +${pts} HULL`;
+  }
+
+  /** Stand the bar a round: a little goodwill with the people who run the place. */
+  buyRound(cost: number): boolean {
+    const st = this.docked;
+    if (!st || this.credits < cost) return false;
+    this.credits -= cost;
+    this.adjustStanding(st.def.race, 2, '');
+    return true;
+  }
+
+  /** Leave the base: lift off (or climb out of the atmosphere), then fly clear. */
   undock(): void {
     const st = this.docked;
     if (!st) return;
     this.docked = null;
+    const d = this.dockSeq, p = this.player;
+    d.st = st;
+    // A hull bought here may need a berth where the old one had a pad (or the reverse).
+    if (d.mode !== 'planet') {
+      const mode = p.length >= CAPITAL_LEN ? 'berth' : 'pad';
+      if (mode !== d.mode) {
+        d.mode = mode;
+        d.pad = mode === 'pad' ? this.findPad(st, p.x, p.y) : this.findBerth(st, p.x, p.y);
+      }
+    }
+    d.phase = -1;
+    d.t = 0;
+    d.dur = d.mode === 'planet' ? 2.6 : d.mode === 'berth' ? 1.4 : 1.2;
+    this.say(d.mode === 'planet' ? `LIFTING OFF FROM ${st.def.name}` : `DEPARTING ${st.def.name}`, C.cyan);
+  }
+
+  /** Docked, or in the hands of the docking / landing autopilot: nobody shoots at the pilot. */
+  get berthed(): boolean {
+    return this.docked !== null || this.dockSeq.phase !== 0 || this.boardSeq.phase !== 0 || this.boarding !== null;
+  }
+
+  /** Begin the docking / landing approach to a station or planet port. */
+  beginDock(st: Station): void {
+    const p = this.player, d = this.dockSeq;
+    if (d.phase !== 0 || this.docked || !p.alive) return;
+    d.st = st;
+    d.phase = 1;
+    d.t = 0;
+    d.fromX = p.x;
+    d.fromY = p.y;
+    d.fromH = p.heading;
+    d.vx = p.vx;
+    d.vy = p.vy;
+    d.mode = st.planet ? 'planet' : p.length >= CAPITAL_LEN ? 'berth' : 'pad';
+    if (d.mode === 'pad') d.pad = this.findPad(st, p.x, p.y);
+    else if (d.mode === 'berth') d.pad = this.findBerth(st, p.x, p.y);
+    if (st.planet) {
+      // The dive ends ahead along her course, on the face of the planet (pulled in if it would miss).
+      const pl = st.planet;
+      const run = clamp(Math.abs(pl.z + pl.r) * 0.8, 260, 900);
+      let tx = p.x + Math.sin(p.heading) * run, ty = p.y + Math.cos(p.heading) * run;
+      const ox = tx - pl.x, oy = ty - pl.y, od = Math.hypot(ox, oy), lim = pl.r * 0.6;
+      if (od > lim) { tx = pl.x + (ox / od) * lim; ty = pl.y + (oy / od) * lim; }
+      const h2 = (tx - pl.x) ** 2 + (ty - pl.y) ** 2;
+      d.pad = [tx, ty, pl.z + Math.sqrt(Math.max(0, pl.r * pl.r - h2)) + 6];
+      d.course = Math.atan2(tx - p.x, ty - p.y);
+      d.dur = 0.9;
+    } else {
+      // The glide takes as long as the distance asks for.
+      this.dockTarget(st, d, this.dockT);
+      const dist = Math.hypot(this.dockT.x - p.x, this.dockT.y - p.y);
+      d.dur = d.mode === 'berth' ? clamp(dist / 110, 2.5, 5) : clamp(dist / 130, 1.2, 3.2);
+    }
+    this.lock = this.lockOn = null;
+    this.lockT = 0;
+    this.say(st.planet ? `LANDING ON ${st.def.name}` : `DOCKING WITH ${st.def.name}`, C.cyan);
+  }
+
+  /** True while the pilot's ship is down on a planet (it is not drawn). */
+  get landed(): boolean {
+    const d = this.dockSeq;
+    return d.mode === 'planet' && (this.docked !== null || d.phase === 3);
+  }
+
+  /** 0..1: how far the view is lost in a planet's atmosphere (landing and lift-off). */
+  get landFade(): number {
+    const d = this.dockSeq;
+    if (d.mode !== 'planet') return 0;
+    if (this.docked || d.phase === 3) return 1;
+    const k = d.dur > 0 ? Math.min(1, d.t / d.dur) : 1;
+    if (d.phase === 2) return clamp((k - 0.5) / 0.45, 0, 1);
+    if (d.phase === -1) return clamp(1 - k / 0.5, 0, 1);
+    return 0;
+  }
+
+  /** Height map of a model's top surface (max z per x,y column, texels from the pivot). */
+  private topMap(m: StackModel): { x0: number; y0: number; w: number; h: number; top: Float32Array } {
+    let t = this.tops.get(m);
+    if (t) return t;
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (let i = 0; i < m.count; i++) {
+      x0 = Math.min(x0, Math.floor(m.vx[i])); x1 = Math.max(x1, Math.ceil(m.vx[i]));
+      y0 = Math.min(y0, Math.floor(m.vy[i])); y1 = Math.max(y1, Math.ceil(m.vy[i]));
+    }
+    const w = x1 - x0 + 1, h = y1 - y0 + 1;
+    const top = new Float32Array(w * h).fill(-Infinity);
+    for (let i = 0; i < m.count; i++) {
+      const k = (Math.round(m.vy[i]) - y0) * w + (Math.round(m.vx[i]) - x0);
+      if (m.vz[i] > top[k]) top[k] = m.vz[i];
+    }
+    t = { x0, y0, w, h, top };
+    this.tops.set(m, t);
+    return t;
+  }
+
+  /**
+   * The landing pad: the highest flat deck on the station's top that the ship fits on,
+   * leaning toward the side the pilot comes in from (model texels).
+   */
+  private findPad(st: Station, px: number, py: number): [number, number, number] {
+    const T = this.topMap(st.inst.model);
+    const at = (x: number, y: number) => {
+      const ix = Math.round(x) - T.x0, iy = Math.round(y) - T.y0;
+      return ix < 0 || iy < 0 || ix >= T.w || iy >= T.h ? -Infinity : T.top[iy * T.w + ix];
+    };
+    // The pilot's bearing in model space (the model is only turned by yaw).
+    const yaw = st.inst.yaw, dx = px - st.x, dy = py - st.y;
+    const lx = dx * Math.cos(yaw) - dy * Math.sin(yaw), ly = dx * Math.sin(yaw) + dy * Math.cos(yaw);
+    const l = Math.hypot(lx, ly) || 1;
+    const R = Math.max(T.w, T.h) / 2;
+    // The ship's footprint in station texels: the deck has to be level under all of it.
+    const reach = Math.max(2, Math.round((this.player.half * 0.7) / st.inst.scale));
+    let best: [number, number, number] | null = null, bestScore = -Infinity;
+    for (let y = T.y0 + reach; y <= T.y0 + T.h - 1 - reach; y += 2)
+      for (let x = T.x0 + reach; x <= T.x0 + T.w - 1 - reach; x += 2) {
+        const zc = at(x, y);
+        if (zc === -Infinity) continue;
+        // The ship rests on the highest thing under it; how far the rest falls away is how rough the spot is.
+        let hi = zc, lo = zc, gaps = 0;
+        for (const [ox, oy] of [[-1, 0], [1, 0], [0, -1], [0, 1], [-1, -1], [1, 1], [-1, 1], [1, -1]]) {
+          const q = at(x + ox * reach, y + oy * reach);
+          if (q === -Infinity) { gaps++; continue; }
+          if (q > hi) hi = q;
+          if (q < lo) lo = q;
+        }
+        if (gaps > 3) continue;
+        // Height first (a short drop from the flight plane), level decks over broken ones, then the pilot's side.
+        const score = hi - (hi - lo) * 1.4 - gaps * 4 + ((x * lx + y * ly) / (l * R)) * 5;
+        if (score > bestScore) { bestScore = score; best = [x, y, hi]; }
+      }
+    if (best) return best;
+    // Nothing level enough (a spire, a dish): set down on its highest point.
+    let top = -Infinity, tx = 0, ty = 0;
+    for (let i = 0; i < T.top.length; i++) if (T.top[i] > top) { top = T.top[i]; tx = T.x0 + (i % T.w); ty = T.y0 + Math.floor(i / T.w); }
+    return [tx, ty, top === -Infinity ? 0 : top];
+  }
+
+  /** A berth alongside the station's rim for a capital ship (model texels, at deck level). */
+  private findBerth(st: Station, px: number, py: number): [number, number, number] {
+    const yaw = st.inst.yaw, dx = px - st.x, dy = py - st.y;
+    const lx = dx * Math.cos(yaw) - dy * Math.sin(yaw), ly = dx * Math.sin(yaw) + dy * Math.cos(yaw);
+    const l = Math.hypot(lx, ly) || 1;
+    // Walk in from outside along the pilot's bearing until the hull's footprint is reached.
+    const T = this.topMap(st.inst.model);
+    let r = Math.max(T.w, T.h) / 2 + 2;
+    for (; r > 4; r -= 1) {
+      const ix = Math.round((lx / l) * r) - T.x0, iy = Math.round((ly / l) * r) - T.y0;
+      if (ix >= 0 && iy >= 0 && ix < T.w && iy < T.h && T.top[iy * T.w + ix] !== -Infinity) break;
+    }
+    return [(lx / l) * r, (ly / l) * r, 0];
+  }
+
+  /** Where the ship sits for the current sequence (world space) and which way it faces. */
+  private dockTarget(st: Station, d: DockSeq, out: { x: number; y: number; z: number; h: number }): void {
     const p = this.player;
-    p.x = st.x + Math.sin(p.heading) * (st.dockRange + 20);
-    p.y = st.y + Math.cos(p.heading) * (st.dockRange + 20);
+    if (st.planet) {
+      // Down on the surface, where the dive ended.
+      out.x = d.pad[0]; out.y = d.pad[1]; out.z = d.pad[2];
+      out.h = d.course;
+      return;
+    }
+    this.stacks.localToWorld(st.inst, d.pad[0], d.pad[1], d.pad[2], this.tmp);
+    if (d.mode === 'pad') {
+      // On the pad, nose aligned with the station so it turns with it.
+      const hh = (voxelSize(modelId(p.race, p.cls))?.[2] ?? 8) * p.scale * 0.5;
+      out.x = this.tmp.x; out.y = this.tmp.y; out.z = this.tmp.z + hh + 1;
+      out.h = st.inst.yaw;
+      return;
+    }
+    // Berth: alongside the rim, hull parallel to it, clear of the station.
+    const ux = this.tmp.x - st.x, uy = this.tmp.y - st.y, ul = Math.hypot(ux, uy) || 1;
+    out.x = this.tmp.x + (ux / ul) * (p.rad + 46);
+    out.y = this.tmp.y + (uy / ul) * (p.rad + 46);
+    out.z = 0;
+    out.h = Math.atan2(ux, uy) + Math.PI / 2;
+  }
+
+  private dockT = { x: 0, y: 0, z: 0, h: 0 };
+
+  /** Fly the docking / landing / lift-off sequence, and hold the ship in place while docked. */
+  private updateDock(dt: number): void {
+    const d = this.dockSeq, p = this.player, st = d.st;
+    if (!st || (d.phase === 0 && !this.docked)) return;
+    if (st.planet) { this.updateLanding(dt, st); return; }
+    const tg = this.dockT;
+    this.dockTarget(st, d, tg);
+    p.vx = p.vy = 0;
+    p.angVel = 0;
+    const sm = (k: number) => k * k * (3 - 2 * k);
+    const lerpA = (a: number, b: number, k: number) => a + wrapAngle(b - a) * k;
+    const pad = d.mode === 'pad';
+    if (this.docked) {
+      // Docked: on the pad or in the berth (turning with the station), or down on the surface.
+      p.x = tg.x; p.y = tg.y; p.heading = tg.h;
+      p.z = tg.z;
+    } else {
+      const t0 = d.t;
+      d.t += dt;
+      const k = Math.min(1, d.t / d.dur), e = sm(k);
+      // Pad lights: four beacons blink around the landing spot while the ship comes in.
+      if (pad && (d.phase === 1 || d.phase === 2) && Math.floor(d.t * 7) !== Math.floor(t0 * 7)) {
+        const o = (p.half + 5) / st.inst.scale;
+        for (const [ox, oy] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
+          this.stacks.localToWorld(st.inst, d.pad[0] + ox * o, d.pad[1] + oy * o, d.pad[2] + 0.6, this.tmp);
+          this.particles.spawn(this.tmp.x, this.tmp.y, this.tmp.z + 1, 0, 0, 0, 0.16, 2.2, SALVAGE, 0, 0);
+        }
+      }
+      if (d.phase === 1) {
+        // Approach: glide in over the target at flight height. A small ship points its nose
+        // at the pad; a capital ship swings parallel to the rim as it comes alongside.
+        // (Carrying the speed it came in with, bled off as the glide takes over.)
+        const carry = Math.min(d.t, 0.8) * (1 - e);
+        p.x = d.fromX + d.vx * carry + (tg.x - d.fromX) * e;
+        p.y = d.fromY + d.vy * carry + (tg.y - d.fromY) * e;
+        const far = Math.hypot(tg.x - d.fromX, tg.y - d.fromY) > 12;
+        const want = d.mode === 'berth' ? tg.h : far ? Math.atan2(tg.x - d.fromX, tg.y - d.fromY) : d.fromH;
+        p.heading = lerpA(d.fromH, want, d.mode === 'berth' ? e : Math.min(1, e * 2.2));
+        p.z = 0;
+        if (k >= 1) {
+          // The drop to the pad takes as long as its depth asks for.
+          d.phase = 2; d.t = 0; d.dur = pad ? clamp(Math.abs(tg.z) / 45, 1.5, 3.2) : 1;
+          d.fromH = p.heading;
+        }
+      } else if (d.phase === 2) {
+        // Settle: down onto the pad (turning to line up with it), or in against the rim.
+        p.x = tg.x; p.y = tg.y;
+        p.heading = lerpA(d.fromH, tg.h, e);
+        if (pad) p.z = tg.z * e;
+        if (k >= 1) { d.phase = 3; d.t = 0; d.dur = 0.9; }
+      } else if (d.phase === 3) {
+        // Clamps engage: lights blink along the hull.
+        p.x = tg.x; p.y = tg.y; p.heading = tg.h;
+        p.z = tg.z;
+        if (Math.floor(d.t * 9) !== Math.floor(t0 * 9))
+          for (const s of [-1, 1]) {
+            this.stacks.localToWorld(p.inst, (s * p.rad) / p.scale, 0, 0, this.tmp);
+            this.particles.spawn(this.tmp.x, this.tmp.y, this.tmp.z, 0, 0, 5, 0.3, 2.4, SALVAGE, 0, 2);
+          }
+        if (k >= 1) {
+          d.phase = 0;
+          this.dock(st);
+          this.dockedEvent = st;
+        }
+      } else if (d.phase === -1) {
+        // Lift off the pad, or ease out of the berth.
+        p.x = tg.x; p.y = tg.y; p.heading = tg.h;
+        p.z = pad ? tg.z * (1 - e) : 0;
+        if (k >= 1) {
+          d.phase = -2; d.t = 0; d.dur = 1.5;
+          d.fromX = p.x; d.fromY = p.y; d.fromH = p.heading;
+          p.z = 0;
+        }
+      } else if (d.phase === -2) {
+        // Depart: a small ship flies straight out from the station, a capital ship pulls
+        // ahead along the rim.
+        let hx = Math.sin(d.fromH), hy = Math.cos(d.fromH);
+        if (pad) {
+          const ux = d.fromX - st.x, uy = d.fromY - st.y, ul = Math.hypot(ux, uy);
+          if (ul > 1) { hx = ux / ul; hy = uy / ul; }
+        }
+        const run = pad ? Math.max(120, st.dockRange * 0.5) : p.half + 220;
+        p.x = d.fromX + hx * run * e;
+        p.y = d.fromY + hy * run * e;
+        p.z = 0;
+        p.heading = lerpA(d.fromH, Math.atan2(hx, hy), Math.min(1, e * 2.5));
+        p.throttle = 0.8;
+        if (k >= 1) {
+          d.phase = 0;
+          d.st = null;
+          p.vx = Math.sin(p.heading) * 40;
+          p.vy = Math.cos(p.heading) * 40;
+        }
+      }
+    }
+    p.inst.x = p.x; p.inst.y = p.y; p.inst.z = p.z; p.inst.yaw = p.heading;
+  }
+
+  // ------------------------------------------------------------------------------------------
+  // Boarding
+  // ------------------------------------------------------------------------------------------
+
+  /** A hostile warship (frigate and up) with her shields down and her bridge still fighting. */
+  boardable(s: Ship): boolean {
+    if (s.derelict) return s.alive;
+    return s.alive && s !== this.player && s.cls >= C_FRIGATE && !s.captured && s.shield <= 0 && s.overloadT < 0 && this.hostile(this.player, s);
+  }
+
+  /** Come alongside a warship whose shields are down and cut a way in. */
+  beginBoard(s: Ship): void {
+    const p = this.player, q = this.boardSeq;
+    if (this.berthed || !p.alive || !this.boardable(s)) return;
+    q.ship = s;
+    q.phase = 1;
+    q.t = 0;
+    q.fromX = p.x;
+    q.fromY = p.y;
+    q.fromH = p.heading;
+    // Latch on to the flank the pilot is on, somewhere along her middle.
+    const fx = Math.sin(s.heading), fy = Math.cos(s.heading);
+    const dx = p.x - s.x, dy = p.y - s.y;
+    q.along = clamp(dx * fx + dy * fy, -s.half * 0.55, s.half * 0.55);
+    q.side = dx * fy - dy * fx >= 0 ? 1 : -1;
+    this.boardTarget(this.dockT);
+    q.dur = clamp(Math.hypot(this.dockT.x - p.x, this.dockT.y - p.y) / 120, 1.1, 3);
+    this.lock = this.lockOn = null;
+    this.lockT = 0;
+    this.say(`BOARDING ${s.label}`, C.orange);
+  }
+
+  /** Where the pilot's ship rides while latched on: against the target's flank, nose to her bow. */
+  private boardTarget(out: { x: number; y: number; z: number; h: number }): void {
+    const q = this.boardSeq, s = q.ship!, p = this.player;
+    const fx = Math.sin(s.heading), fy = Math.cos(s.heading);
+    const off = (s.rad + p.rad + 5) * q.side;
+    out.x = s.x + fx * q.along + fy * off;
+    out.y = s.y + fy * q.along - fx * off;
+    out.z = s.z;
+    out.h = s.heading;
+  }
+
+  /** Fly the boarding approach, hold on while the tube cuts in, and cast off afterwards. */
+  private updateBoard(dt: number): void {
+    const q = this.boardSeq, s = q.ship, p = this.player;
+    if (q.phase === 0 || !s) return;
+    if (!s.alive || !p.alive) {
+      // She blew up under the boarders (or took them with her).
+      q.phase = 0;
+      q.ship = null;
+      return;
+    }
+    const tg = this.dockT;
+    this.boardTarget(tg);
+    // Her shields stay down while there are boarders on her hull.
+    s.shield = 0;
+    s.shieldDelay = Math.max(s.shieldDelay, 3);
+    p.vx = s.vx;
+    p.vy = s.vy;
+    p.angVel = 0;
+    q.t += dt;
+    const k = Math.min(1, q.t / q.dur), e = k * k * (3 - 2 * k);
+    const fx = Math.sin(s.heading), fy = Math.cos(s.heading);
+    if (q.phase === 1) {
+      p.x = q.fromX + (tg.x - q.fromX) * e;
+      p.y = q.fromY + (tg.y - q.fromY) * e;
+      p.heading = q.fromH + wrapAngle(tg.h - q.fromH) * e;
+      if (k >= 1) { q.phase = 2; q.t = 0; q.dur = 1.2; }
+    } else if (q.phase === 2) {
+      // Latched on: the cutting torch throws sparks where the boarding tube meets her hull.
+      p.x = tg.x; p.y = tg.y; p.heading = tg.h;
+      if (this.rnd() < dt * 40) {
+        const reach = p.rad + 4;
+        this.sparks(p.x - fy * q.side * reach, p.y + fx * q.side * reach, p.z, 3, SPARK);
+      }
+      if (k >= 1) {
+        q.phase = 3;
+        this.boarding = new Boarding(this.boardingSetup(s));
+      }
+    } else if (q.phase === 3) {
+      p.x = tg.x; p.y = tg.y; p.heading = tg.h;
+    } else {
+      // Cast off: drift clear of her flank.
+      const out = (70 + p.rad) * e * q.side;
+      p.x = tg.x + fy * out;
+      p.y = tg.y - fx * out;
+      p.heading = tg.h;
+      if (k >= 1) {
+        q.phase = 0;
+        q.ship = null;
+        p.vx = s.vx + fy * 30 * q.side;
+        p.vy = s.vy - fx * 30 * q.side;
+      }
+    }
+    p.inst.x = p.x; p.inst.y = p.y; p.inst.z = p.z; p.inst.yaw = p.heading;
+  }
+
+  /** What the interior needs to know about the ship being boarded. */
+  private boardingSetup(s: Ship): BoardingSetup {
+    if (!s.derelict)
+      return { race: s.race, cls: s.cls, label: s.label, seed: s.inst.id * 7919 + this.sectorIndex * 131 + 17, down: [...s.down], damage: clamp(1 - s.hull / s.hullMax, 0, 1) };
+    // A wreck is the same wreck every visit: its deck comes from where it lies, not from this session's ids.
+    const [sec, k] = s.wreckKey.split(':').map(Number);
+    const seed = 50000 + sec * 977 + k * 131;
+    const all: ShipSystem[] = ['engines', 'shields', 'weapons', 'reactor', 'bridge'];
+    return {
+      race: s.race, cls: Math.max(C_FRIGATE, s.cls), label: s.label.replace('WRECK OF THE ', ''), seed, down: all, damage: 1,
+      derelict: true,
+      item: s.job && s.job.kind === 'salvage' && (s.job.stage ?? 0) === 0 ? 'BLACK BOX' : undefined,
+      log: WRECK_LOGS[seed % WRECK_LOGS.length],
+      stripped: this.wreckLoot.get(s.wreckKey) ?? 0,
+    };
+  }
+
+  /** The raid is over: apply what was done aboard, then cast off (or be lost with her). */
+  endBoarding(): void {
+    const b = this.boarding, q = this.boardSeq, s = q.ship, p = this.player;
+    this.boarding = null;
+    if (!b || !s) { q.phase = 0; q.ship = null; return; }
+    const r = b.result;
+    if (r.loot > 0) {
+      this.credits += r.loot;
+      this.say(`LOOTED ${r.loot} CR ABOARD`, C.gold);
+    }
+    // Trade goods found in cargo pods go into the hold, as far as it has room.
+    let left = 0;
+    for (const [good, qty] of r.cargo) {
+      const n = Math.max(0, Math.min(qty, p.def.cargo - this.cargoUsed()));
+      this.cargo[good] += n;
+      left += qty - n;
+      if (n > 0) this.say(`BROUGHT BACK ${n} ${GOODS[good]}`, C.gold);
+    }
+    if (left > 0) this.say(`HOLD FULL - ${left} UNITS LEFT BEHIND`, C.orange);
+    if (s.derelict) {
+      // Each visit that finds anything leaves her half as rich.
+      if (r.loot > 0 || r.cargo.length > 0) this.wreckLoot.set(s.wreckKey, Math.min(1, (this.wreckLoot.get(s.wreckKey) ?? 0) + 0.5));
+      if (r.item && s.job && s.job.kind === 'salvage') {
+        s.job.stage = 1;
+        const giver = this.stations[s.job.giver];
+        this.say(`BLACK BOX ABOARD - TAKE IT BACK TO ${giver ? giver.def.name : 'THE BAR'}`, C.gold);
+        s.job = null;
+      }
+    }
+    for (const sys of r.destroyed) {
+      if (s.down.includes(sys)) continue;
+      s.down.push(sys);
+      if (sys === 'shields') { s.shieldMax = 0; s.shield = 0; }
+      const what = sys === 'engines' ? 'ENGINES DEAD' : sys === 'shields' ? 'SHIELDS GONE FOR GOOD' : sys === 'weapons' ? 'GUNS SILENT' : sys === 'reactor' ? 'REACTOR BREACHED' : 'BRIDGE WRECKED';
+      this.say(`${s.label}: ${what}`, C.orange);
+    }
+    if (r.captured) this.capture(s);
+    if (r.overload && s.overloadT < 0) {
+      s.overloadT = 9;
+      this.say('REACTOR CRITICAL - GET CLEAR OF HER', C.red);
+    }
+    if (r.died) {
+      // The pilot never made it back to the airlock.
+      q.phase = 0;
+      q.ship = null;
+      this.kill(p, s);
+      this.say(`LOST ABOARD ${s.label}`, C.red);
+      return;
+    }
+    q.phase = -1;
+    q.t = 0;
+    q.dur = 1.3;
+  }
+
+  /** Her bridge is ours: she strikes her colours. Prize money, and one raider fewer. */
+  private capture(s: Ship): void {
+    if (s.captured) return;
+    const raider = s.role >= ROLE_PIRATE;
+    s.captured = true;
+    s.target = null;
+    s.provoked = 0;
+    if (!s.down.includes('bridge')) s.down.push('bridge');
+    const prize = Math.round((s.def.price * 0.2) / 10) * 10;
+    this.credits += prize;
+    this.say(`${s.label} CAPTURED  PRIZE +${prize} CR`, C.gold);
+    if (raider) {
+      this.kills++;
+      this.waveKills++;
+      for (const m of this.missions) if (m.kind === 'bounty' && !m.done) m.progress++;
+      this.story.onKill(true, s.tag === 'boss', s.tag === 'enforcer');
+      let near: Station | null = null, nd = Infinity;
+      for (const st of this.stations) {
+        if (!st.lawful) continue;
+        const d = Math.hypot(st.x - s.x, st.y - s.y);
+        if (d < nd) { nd = d; near = st; }
+      }
+      if (near) this.adjustStanding(near.def.race, 4, '');
+      // A hunted captain brought in with her ship whole is worth twice the price on her head.
+      const hunt = s.job;
+      if (hunt && s.lead && hunt.kind === 'hunt' && !hunt.done && !hunt.failed) {
+        hunt.reward *= 2;
+        this.say(`${hunt.name ?? 'THE QUARRY'} TAKEN ALIVE - DOUBLE BOUNTY`, C.gold);
+        this.completeMission(hunt);
+        s.job = null;
+      }
+    } else this.adjustStanding(s.race, -15, `SEIZED A ${RACES[s.race].name} SHIP`);
+    s.tag = '';
+    s.label = `${s.label} (PRIZE)`;
+    // Her wing has no one left to fly for.
+    for (const o of this.ships) if (o.mother === s) o.mother = null;
+  }
+
+  /** A breached reactor: fires break out along the hull, then she goes up. */
+  private overload(s: Ship, dt: number): void {
+    s.overloadT -= dt;
+    if (this.rnd() < dt * 5) {
+      const m = s.inst.model;
+      const vi = Math.floor(this.rnd() * m.count);
+      this.stacks.localToWorld(s.inst, m.vx[vi], m.vy[vi], m.vz[vi], this.tmp);
+      this.booms.push({ x: this.tmp.x, y: this.tmp.y, z: this.tmp.z, t: 0.02, size: 0.5 + this.rnd() * 0.7 });
+    }
+    if (s.overloadT <= 0) {
+      s.overloadT = -1;
+      this.kill(s, this.player);
+    }
+  }
+
+  /** The boarding tube between the pilot's ship and the hull she is latched to (appends x0,y0,z0,x1,y1,z1 per line). */
+  boardTube(out: number[]): void {
+    const q = this.boardSeq, s = q.ship, p = this.player;
+    if (!s || (q.phase !== 2 && q.phase !== -1)) return;
+    const on = q.phase === 2 ? Math.min(1, q.t / (q.dur * 0.4)) : 1 - Math.min(1, (q.t / q.dur) * 3);
+    if (on <= 0) return;
+    const fx = Math.sin(s.heading), fy = Math.cos(s.heading);
+    // From the pilot's flank across to her hull.
+    const nx = -fy * q.side, ny = fx * q.side;
+    const gap = Math.max(4, Math.hypot(p.x - (s.x + fx * q.along), p.y - (s.y + fy * q.along)) - s.rad * 0.7);
+    for (const o of [-1.5, 1.5]) {
+      const ax = p.x + fx * o, ay = p.y + fy * o;
+      out.push(ax, ay, p.z, ax + nx * gap * on, ay + ny * gap * on, p.z);
+    }
+  }
+
+  /**
+   * Landing on a planet and lifting off again. The ship does not sink flat onto a world:
+   * she lines up, noses over and dives along her own course all the way down to the
+   * surface, flaring at the last, and climbs back out nose-high the same way.
+   */
+  private updateLanding(dt: number, st: Station): void {
+    const d = this.dockSeq, p = this.player;
+    const [lx, ly, lz] = d.pad;
+    p.vx = p.vy = 0;
+    p.angVel = 0;
+    let pitch = 0, size = 1;
+    if (this.docked) {
+      p.x = lx; p.y = ly; p.z = lz;
+      p.heading = d.course;
+      size = LAND_SIZE;
+    } else {
+      d.t += dt;
+      const k = Math.min(1, d.t / d.dur), e = k * k * (3 - 2 * k);
+      const air = st.planet !== null && st.planet.atmo >= 0;
+      if (d.phase === 1) {
+        // Lining up, still carrying some of her speed.
+        const carry = d.t * (1 - k * 0.5);
+        p.x = d.fromX + d.vx * carry;
+        p.y = d.fromY + d.vy * carry;
+        p.heading = d.fromH + wrapAngle(d.course - d.fromH) * e;
+        p.z = 0;
+        if (k >= 1) {
+          d.phase = 2; d.t = 0;
+          d.fromX = p.x; d.fromY = p.y;
+          d.dur = clamp(Math.abs(lz) / 230, 2.6, 4.6);
+        }
+      } else if (d.phase === 2) {
+        // The dive: nose down along her course, all the way to the ground, flaring at the last.
+        p.x = d.fromX + (lx - d.fromX) * e;
+        p.y = d.fromY + (ly - d.fromY) * e;
+        p.z = lz * e;
+        p.heading = d.course;
+        pitch = -1.0 * Math.sin(Math.PI * Math.pow(k, 0.8));
+        size = 1 - (1 - LAND_SIZE) * k * k;
+        // Re-entry: a sheath of flame streaming back past the hull where there is air to burn in.
+        if (air && k > 0.2 && k < 0.85 && this.rnd() < 0.5 && this.particles.count < 8000) {
+          const a = this.rnd() * TAU, r = p.rad * size;
+          this.particles.spawn(p.x + Math.cos(a) * r, p.y + Math.sin(a) * r, p.z, -Math.sin(d.course) * 60, -Math.cos(d.course) * 60, 70 + this.rnd() * 50, 0.2 + this.rnd() * 0.2, (1 + p.length / 60) * size, FIRE, 0, 1.5);
+        }
+        if (k >= 1) { d.phase = 3; d.t = 0; d.dur = 0.5; }
+      } else if (d.phase === 3) {
+        p.x = lx; p.y = ly; p.z = lz;
+        p.heading = d.course;
+        size = LAND_SIZE;
+        if (k >= 1) {
+          d.phase = 0;
+          this.dock(st);
+          this.dockedEvent = st;
+        }
+      } else if (d.phase === -1) {
+        // Lift-off: climbing out nose-high, along the course she came in on.
+        const run = clamp(Math.abs(lz) * 0.6, 200, 700);
+        p.x = lx + Math.sin(d.course) * run * e;
+        p.y = ly + Math.cos(d.course) * run * e;
+        p.z = lz * (1 - e);
+        p.heading = d.course;
+        pitch = 0.85 * Math.sin(Math.PI * Math.pow(k, 0.8));
+        size = LAND_SIZE + (1 - LAND_SIZE) * (1 - (1 - k) * (1 - k));
+        p.throttle = 1.2;
+        if (k >= 1) {
+          d.phase = -2; d.t = 0; d.dur = 1.2;
+          d.fromX = p.x; d.fromY = p.y; d.fromH = p.heading;
+        }
+      } else {
+        // Level off and carry on.
+        p.x = d.fromX + Math.sin(d.fromH) * 220 * e;
+        p.y = d.fromY + Math.cos(d.fromH) * 220 * e;
+        p.z = 0;
+        p.throttle = 0.8;
+        if (k >= 1) {
+          d.phase = 0;
+          d.st = null;
+          p.vx = Math.sin(p.heading) * 60;
+          p.vy = Math.cos(p.heading) * 60;
+        }
+      }
+    }
+    p.inst.scale = p.scale * size;
+    p.inst.x = p.x; p.inst.y = p.y; p.inst.z = p.z; p.inst.yaw = p.heading;
+    p.inst.pitch = pitch;
+    p.inst.roll = 0;
+  }
+
+  /** Docking tethers between a berthed capital ship and the station rim (x0,y0,z0,x1,y1,z1 per line). */
+  dockTethers(out: number[]): void {
+    out.length = 0;
+    const d = this.dockSeq, st = this.docked ?? d.st, p = this.player;
+    if (!st || d.mode !== 'berth' || st.planet) return;
+    const on = this.docked ? 1 : d.phase === 3 ? Math.min(1, d.t / d.dur) : d.phase === -1 ? 1 - Math.min(1, (d.t / d.dur) * 2) : 0;
+    if (on <= 0) return;
+    const rim = this.tmp;
+    this.stacks.localToWorld(st.inst, d.pad[0], d.pad[1], d.pad[2], rim);
+    const rx = rim.x, ry = rim.y;
+    const ux = rx - st.x, uy = ry - st.y, ul = Math.hypot(ux, uy) || 1;
+    const fx = Math.sin(p.heading), fy = Math.cos(p.heading);
+    const span = Math.min(p.half * 0.6, 160);
+    for (const t of [-1, 0, 1]) {
+      // From the station's rim out to the near flank of the hull.
+      const ax = rx + fx * span * t * 0.4, ay = ry + fy * span * t * 0.4;
+      const sx = p.x + fx * span * t - (ux / ul) * p.rad * 0.8, sy = p.y + fy * span * t - (uy / ul) * p.rad * 0.8;
+      out.push(ax, ay, -6, ax + (sx - ax) * on, ay + (sy - ay) * on, -6 * (1 - on));
+    }
   }
 
   cargoUsed(): number {
@@ -717,6 +2022,7 @@ export class World implements StoryHost {
     if (n <= 0) return room <= 0 ? 'HOLD FULL' : st.market.stock[good] <= 0 ? 'SOLD OUT' : 'NOT ENOUGH CREDITS';
     this.credits -= n * price;
     this.cargo[good] += n;
+    this.cargoCost[good] += n * price;
     st.market.stock[good] -= n;
     return `BOUGHT ${n} ${GOODS[good]} FOR ${n * price} CR`;
   }
@@ -730,6 +2036,7 @@ export class World implements StoryHost {
     if (this.cargo[good] - n < reserved) return 'THAT CARGO IS PROMISED TO A CONTRACT';
     const price = st.market.sellPrice(good, this.standing[st.def.race]);
     this.credits += n * price;
+    this.cargoCost[good] -= (this.cargoCost[good] * n) / this.cargo[good];
     this.cargo[good] -= n;
     st.market.stock[good] += n;
     if (good === G_CONTRABAND && st.def.type === ST_MILITARY) {
@@ -737,6 +2044,32 @@ export class World implements StoryHost {
       return 'CONTRABAND! THE GARRISON TAKES NOTE';
     }
     return `SOLD ${n} ${GOODS[good]} FOR ${n * price} CR`;
+  }
+
+  /** What each unit of a good in the hold cost on average (0 if there is none, or it was found). */
+  paidFor(good: number): number {
+    return this.cargo[good] > 0 ? this.cargoCost[good] / this.cargo[good] : 0;
+  }
+
+  /**
+   * What a good goes for around this sector: the average price to buy and to sell, who sells
+   * it cheapest and who pays most (other than the base the pilot is at).
+   */
+  priceStats(good: number): { avgBuy: number; avgSell: number; cheapest: { name: string; price: number } | null; best: { name: string; price: number } | null } {
+    let buy = 0, sell = 0, n = 0;
+    let cheapest: { name: string; price: number } | null = null, best: { name: string; price: number } | null = null;
+    for (const st of this.stations) {
+      if (!st.lawful) continue;
+      const s = this.standing[st.def.race];
+      const b = st.market.buyPrice(good, s), v = st.market.sellPrice(good, s);
+      buy += b;
+      sell += v;
+      n++;
+      if (st === this.docked) continue;
+      if (st.market.stock[good] > 0 && (!cheapest || b < cheapest.price)) cheapest = { name: st.def.name, price: b };
+      if (!best || v > best.price) best = { name: st.def.name, price: v };
+    }
+    return { avgBuy: n ? buy / n : 0, avgSell: n ? sell / n : 0, cheapest, best };
   }
 
   /** Current hull's trade-in value. */
@@ -760,38 +2093,316 @@ export class World implements StoryHost {
   acceptMission(st: Station, i: number): string {
     const m = st.missions[i];
     if (!m) return '';
-    if (this.missions.length >= 3) return 'CONTRACT LIMIT REACHED (3)';
+    if (this.contracts.length >= 3) return 'CONTRACT LIMIT REACHED (3)';
     if (m.kind === 'deliver') {
       if (this.player.def.cargo - this.cargoUsed() < m.qty) return 'NOT ENOUGH HOLD SPACE';
       this.cargo[m.good] += m.qty;
     }
     if (m.kind === 'escort') {
       const target = this.stations[m.target];
-      const f = this.placeShip(this.makeShip(st.def.race, C_FREIGHTER, ROLE_MERCHANT), st.x + st.dockRange + 30, st.y - 40, Math.atan2(target.x - st.x, target.y - st.y));
+      // She holds just clear of the station, on the side she will leave by, until the pilot joins her.
+      const a = Math.atan2(target.x - st.x, target.y - st.y);
+      const off = (st.planet ? st.dockRange : st.inst.model.radius * st.inst.scale) + 170;
+      const f = this.placeShip(this.makeShip(st.def.race, C_FREIGHTER, ROLE_MERCHANT), st.x + Math.sin(a) * off, st.y + Math.cos(a) * off, a);
       f.home = st;
       f.dest = target;
       f.escortOf = this.missions.length;
+      f.holding = true;
+      // Laden and braced for the run: she can take a beating while her escort works.
+      f.hullMax = f.hull = Math.round(f.hullMax * 1.8);
+      f.shieldMax = f.shield = Math.round(f.shieldMax * 1.8);
       f.label = `ESCORT: ${f.label}`;
     }
     st.missions.splice(i, 1);
+    m.race = st.def.race;
     this.missions.push(m);
+    this.tracked = m;
     return `ACCEPTED: ${m.title}`;
+  }
+
+  /** Station contracts on the books (three at most). */
+  get contracts(): Mission[] {
+    return this.missions.filter((m) => !m.side);
+  }
+
+  /** Side jobs taken from barkeeps (three at most; a distress call does not count). */
+  get sideJobs(): Mission[] {
+    return this.missions.filter((m) => m.side && m.kind !== 'distress');
+  }
+
+  /** Take a side job the barkeep offered. */
+  takeJob(st: Station, m: Mission): string {
+    if (this.sideJobs.length >= 3) return 'THREE SIDE JOBS IS PLENTY';
+    const i = st.jobs.indexOf(m);
+    if (i >= 0) st.jobs.splice(i, 1);
+    this.missions.push(m);
+    this.spawnJob(m);
+    this.tracked = m;
+    return `JOB TAKEN: ${m.title}`;
+  }
+
+  /** Give a contract or a side job up (the giver remembers). */
+  abandon(m: Mission): string {
+    if (m.done || m.failed || !this.missions.includes(m)) return '';
+    m.failed = true;
+    if (m.race !== undefined && m.kind !== 'distress') this.adjustStanding(m.race, -2, '');
+    // The goods carried for a delivery go back to their owner.
+    if (m.kind === 'deliver') {
+      const n = Math.min(m.qty, this.cargo[m.good]);
+      if (n > 0) this.cargoCost[m.good] -= (this.cargoCost[m.good] * n) / this.cargo[m.good];
+      this.cargo[m.good] -= n;
+    }
+    this.pruneMissions();
+    return `GAVE UP: ${m.title}`;
+  }
+
+  /** Put a side job's ships and cargo pods into the sector: when it is taken, and again on coming back to its sector. */
+  private spawnJob(m: Mission): void {
+    if (m.kind === 'salvage') {
+      const w = this.wrecks.find((q) => q.wreckKey === m.key);
+      if (w && (m.stage ?? 0) === 0) w.job = m;
+    } else if (m.kind === 'hunt' && m.hull && m.x !== undefined && m.y !== undefined) {
+      const [race, cls] = m.hull;
+      const q = this.placeShip(this.makeShip(race, cls, ROLE_PIRATE), m.x, m.y, this.rnd() * TAU);
+      q.label = `${m.name} (${RACES[race].name} ${q.def.name})`;
+      q.hullMax = q.hull = Math.round(q.hullMax * 1.2);
+      q.job = m;
+      q.lead = true;
+      // She never flies alone.
+      for (let k = 0; k < 2; k++) {
+        const e = this.placeShip(this.makeShip(race, k === 0 && cls >= C_DESTROYER ? C_FRIGATE : C_FIGHTER, ROLE_PIRATE), m.x + 130 + k * 90, m.y - 110 + k * 170, 0);
+        e.label = `${m.name}'S ${e.def.name}`;
+        e.job = m;
+      }
+    } else if (m.kind === 'recover' && m.x !== undefined && m.y !== undefined && (m.stage ?? 0) === 0) {
+      for (let k = m.progress; k < m.count; k++) {
+        const a = this.rnd() * TAU, d = 40 + this.rnd() * 220;
+        const inst = makeInstance(this.models.crate, this.id());
+        inst.scale = 2;
+        this.pickups.push({ x: m.x + Math.sin(a) * d, y: m.y + Math.cos(a) * d, z: 0, vx: 0, vy: 0, value: 0, good: -1, qty: 0, t: this.rnd() * 5, inst, job: m });
+      }
+      // And somebody else found them first.
+      for (const r of this.spawnPirates(2, m.x + 200, m.y + 150, null)) r.job = m;
+    }
+  }
+
+  // ------------------------------------------------------------------------------------------
+  // Wrecks
+  // ------------------------------------------------------------------------------------------
+
+  /** A dead hull adrift: dark, tumbling slowly, boardable by anyone who comes alongside. */
+  private addWreck(k: number, race: number, cls: number, x: number, y: number, r: () => number): void {
+    const id = modelId(race, cls);
+    const model = voxelModelWreck(id) ?? voxelModel(id) ?? this.models.corsair;
+    const s = new Ship(race, cls, ROLE_MERCHANT, model, this.id());
+    s.derelict = true;
+    s.captured = true;
+    s.wreckKey = `${this.sectorIndex}:${k}`;
+    s.x = x;
+    s.y = y;
+    s.heading = r() * TAU;
+    s.spin = (r() - 0.5) * 0.05;
+    s.inst.roll = (r() - 0.5) * 0.9;
+    s.inst.pitch = (r() - 0.5) * 0.5;
+    s.shieldMax = s.shield = 0;
+    s.hull = Math.round(s.hullMax * 0.15);
+    s.label = `WRECK OF THE ${WRECK_NAMES[(this.sector.def.seed + k * 7 + race) % WRECK_NAMES.length]}`;
+    for (const m of s.mounts) if (m.inst) m.inst.bright = 0.55;
+    this.wrecks.push(s);
+  }
+
+  /** How much is still worth taking from a wreck (1 = untouched, 0 = stripped bare). */
+  wreckLeft(w: Ship): number {
+    return 1 - (this.wreckLoot.get(w.wreckKey) ?? 0);
+  }
+
+  /** Sensors have picked this wreck up, or a job points at it: it shows on the map and the nav computer. */
+  wreckKnown(w: Ship): boolean {
+    return this.wreckFound.has(w.wreckKey) || w.job !== null;
+  }
+
+  /** Wrecks tumble, spit the odd spark, and show up on sensors when the pilot comes near. */
+  private updateWrecks(dt: number): void {
+    const p = this.player;
+    for (const s of this.wrecks) {
+      s.heading = wrapAngle(s.heading + s.spin * dt);
+      s.inst.x = s.x; s.inst.y = s.y; s.inst.z = s.z; s.inst.yaw = s.heading;
+      if (s.mounts.length) this.updateMounts(s, dt);
+      const d = Math.hypot(p.x - s.x, p.y - s.y);
+      if (d < 2600 && this.rnd() < dt * 0.7) {
+        const m = s.inst.model;
+        const vi = Math.floor(this.rnd() * m.count);
+        this.stacks.localToWorld(s.inst, m.vx[vi], m.vy[vi], m.vz[vi], this.tmp);
+        this.sparks(this.tmp.x, this.tmp.y, this.tmp.z, 3, SPARK);
+      }
+      if (p.alive && !this.wreckFound.has(s.wreckKey) && d < (this.jammed ? 700 : 1700) + s.half) {
+        this.wreckFound.add(s.wreckKey);
+        this.say(`DERELICT ON SENSORS: ${s.label}`, hex(0xb0a0ff));
+      }
+    }
+  }
+
+  // ------------------------------------------------------------------------------------------
+  // Side jobs
+  // ------------------------------------------------------------------------------------------
+
+  /** Side jobs that tick: survey scans, and distress calls running out or being answered. */
+  private updateJobs(dt: number): void {
+    const p = this.player;
+    for (const m of this.missions) {
+      if (!m.side || m.done || m.failed || m.sector !== this.sectorIndex) continue;
+      if (m.kind === 'survey' && m.points) {
+        const pt = m.points.find((q) => !q.done);
+        if (!pt) continue;
+        // A blinking buoy marks the point.
+        if (this.rnd() < dt * 3) this.particles.spawn(pt.x, pt.y, 0, 0, 0, 14, 0.5, 2.4, SALVAGE, 0, 0);
+        const close = p.alive && !this.berthed && Math.hypot(p.x - pt.x, p.y - pt.y) < 160 && p.speed < 45;
+        m.scan = close ? (m.scan ?? 0) + dt : 0;
+        if (close && m.scan >= SCAN_TIME) {
+          pt.done = true;
+          m.scan = 0;
+          m.progress++;
+          const next = m.points.find((q) => !q.done);
+          if (next) {
+            m.x = next.x;
+            m.y = next.y;
+            this.say(`SCAN ${m.progress}/3 COMPLETE`, C.cyan);
+          } else this.completeMission(m);
+        }
+      } else if (m.kind === 'distress') {
+        m.timer = (m.timer ?? 0) - dt;
+        const victim = this.ships.find((s) => s.job === m && s.lead && s.alive);
+        if (victim) { m.x = victim.x; m.y = victim.y; }
+        const raiders = this.ships.some((s) => s.job === m && !s.lead && s.alive);
+        if (victim && !raiders) {
+          this.say(`${victim.label}: WE OWE YOU OUR LIVES`, C.green);
+          victim.job = null;
+          this.completeMission(m);
+        } else if (m.timer <= 0) {
+          m.failed = true;
+          this.say('THE DISTRESS CALL WENT QUIET', C.orange);
+        }
+      }
+    }
+  }
+
+  /** Seconds of the current survey scan (0 when not scanning), for the HUD. */
+  get scanning(): number {
+    for (const m of this.missions) if (m.kind === 'survey' && !m.done && !m.failed && (m.scan ?? 0) > 0) return (m.scan ?? 0) / SCAN_TIME;
+    return 0;
+  }
+
+  /** A merchant a few thousand units off is jumped by raiders and calls for help. */
+  private distressCall(): void {
+    const p = this.player;
+    const far = (s: Ship) => Math.hypot(s.x - p.x, s.y - p.y);
+    const cands = this.ships.filter((s) => s.alive && s.role === ROLE_MERCHANT && s.escortOf < 0 && !s.job && far(s) > 1800 && far(s) < 6500
+      && !this.stations.some((st) => st.lawful && Math.hypot(st.x - s.x, st.y - s.y) < 1700));
+    if (!cands.length) return;
+    const v = cands[Math.floor(this.rnd() * cands.length)];
+    const threat = this.sector.def.threat;
+    const n = 2 + Math.floor(this.rnd() * Math.min(2, 1 + threat * 0.5));
+    const m: Mission = {
+      kind: 'distress', title: `DISTRESS: ${v.label}`, sector: this.sectorIndex, giver: -1, target: -1, good: 0, qty: 0, count: n, progress: 0,
+      reward: 220 + threat * 90 + n * 60, standing: 4, done: false, failed: false, side: true, race: v.race, x: v.x, y: v.y, timer: 170,
+      brief: `${v.label} IS UNDER ATTACK BY ${n} RAIDERS AND CALLING FOR HELP ON EVERY CHANNEL.`,
+    };
+    const a = this.rnd() * TAU;
+    for (const r of this.spawnPirates(n, v.x + Math.sin(a) * 500, v.y + Math.cos(a) * 500, v)) r.job = m;
+    v.job = m;
+    v.lead = true;
+    this.missions.push(m);
+    if (!this.tracked) this.tracked = m;
+    this.say(`DISTRESS CALL: ${v.label}  ${bearingText(v.x - p.x, v.y - p.y)}`, C.orange);
+  }
+
+  /** A ship that belonged to a side job is gone: the quarry (paid, or lost to someone else), or the ship that was calling for help. */
+  private jobShipLost(s: Ship, byPlayer: boolean): void {
+    const m = s.job;
+    s.job = null;
+    if (!m || !s.lead || m.done || m.failed) return;
+    if (m.kind === 'hunt') {
+      if (byPlayer) this.completeMission(m);
+      else {
+        m.failed = true;
+        this.say(`${m.name ?? 'THE QUARRY'} DIED BY ANOTHER HAND - NO BOUNTY`, C.orange);
+      }
+    } else if (m.kind === 'distress') {
+      m.failed = true;
+      this.say(`${s.label} WAS LOST`, C.red);
+    }
+  }
+
+  /** An escorted freighter waits for her escort: off the station at the start, and whenever the pilot falls behind. */
+  private escortHolds(s: Ship, dest: Station): boolean {
+    const p = this.player;
+    const d = p.alive && !this.berthed ? Math.hypot(p.x - s.x, p.y - s.y) : Infinity;
+    if (s.holding) {
+      if (d > 700 + p.half) return true;
+      s.holding = false;
+      this.say(`${s.label}: UNDER WAY TO ${dest.def.name}. STAY CLOSE.`, C.cyan);
+    }
+    if (s.lagging ? d > 1500 : d > 2200) {
+      if (!s.lagging) this.say(`${s.label} IS WAITING FOR YOU`, C.orange);
+      s.lagging = true;
+      return true;
+    }
+    s.lagging = false;
+    // Raiders hunt convoys: one ambush on a short run (half way), two on a long one (a third and two thirds).
+    const home = s.home;
+    if (home) {
+      const total = Math.hypot(dest.x - home.x, dest.y - home.y) || 1;
+      const plan = this.escortPlan(total);
+      const gone = 1 - Math.hypot(dest.x - s.x, dest.y - s.y) / total;
+      const at = plan.ambushes === 1 ? 0.5 : s.ambushes === 0 ? 0.33 : 0.66;
+      if (s.ambushes < plan.ambushes && gone > at) {
+        s.ambushes++;
+        const a = Math.atan2(dest.x - s.x, dest.y - s.y) + (this.rnd() - 0.5) * 1.2;
+        const classes = Array.from({ length: plan.size }, (_, i) => (plan.heavy && i === 0 ? C_FRIGATE : C_FIGHTER));
+        const gang = this.spawnPirates(plan.size, s.x + Math.sin(a) * 1300, s.y + Math.cos(a) * 1300, s, classes);
+        // Half of them go for the escort, not the freighter.
+        gang.forEach((r, i) => { if (i % 2 === 1) r.target = p; });
+        this.say(`RAIDERS INBOUND: ${plan.size} FROM THE ${compass(Math.sin(a), Math.cos(a))}`, C.red);
+      }
+    }
+    return false;
+  }
+
+  /** What a convoy run of this length should expect here, in the ship the pilot flies now. */
+  escortPlan(route: number): { ambushes: number; size: number; heavy: boolean } {
+    const threat = this.sector.def.threat, r = this.combatRating;
+    return {
+      ambushes: route > 7000 ? 2 : 1,
+      size: 1 + (threat >= 2 ? 1 : 0) + (threat >= 4 ? 1 : 0) + (r >= 2.5 ? 1 : 0),
+      heavy: threat >= 3 && r >= 2.5,
+    };
   }
 
   private completeMission(m: Mission): void {
     if (m.done) return;
     m.done = true;
     this.credits += m.reward;
-    this.adjustStanding(this.stations[m.giver].def.race, m.standing, '');
-    this.say(`CONTRACT COMPLETE  +${m.reward} CR`, C.gold);
+    const race = m.race ?? this.stations[m.giver]?.def.race;
+    if (race !== undefined) this.adjustStanding(race, m.standing, '');
+    this.say(`${m.side ? 'JOB DONE' : 'CONTRACT COMPLETE'}  +${m.reward} CR`, C.gold);
   }
 
   private pruneMissions(): void {
     for (let i = this.missions.length - 1; i >= 0; i--) {
-      if (!this.missions[i].done && !this.missions[i].failed) continue;
+      const gone = this.missions[i];
+      if (!gone.done && !gone.failed) continue;
       this.missions.splice(i, 1);
-      for (const s of this.ships) if (s.escortOf > i) s.escortOf--;
+      // Whatever belonged to it is on its own now.
+      for (const s of this.ships) {
+        if (s.escortOf > i) s.escortOf--;
+        else if (s.escortOf === i) s.escortOf = -1;
+        if (s.job === gone) s.job = null;
+      }
+      for (const w of this.wrecks) if (w.job === gone) w.job = null;
+      for (let k = this.pickups.length - 1; k >= 0; k--) if (this.pickups[k].job === gone) this.pickups.splice(k, 1);
     }
+    // The HUD moves on to the next thing on the books.
+    if (this.tracked && !this.missions.includes(this.tracked)) this.tracked = this.missions.find((q) => !q.done && !q.failed) ?? null;
   }
 
   adjustStanding(race: number, delta: number, reason: string): void {
@@ -801,6 +2412,30 @@ export class World implements StoryHost {
     if (before > -50 && after <= -50) this.say(`${RACES[race].name} NOW HOSTILE${reason ? '  ' + reason : ''}`, C.red);
     else if (before <= -50 && after > -50) this.say(`${RACES[race].name} NO LONGER HOSTILE`, C.green);
     else if (before < 50 && after >= 50) this.say(`${RACES[race].name} NOW ALLIED`, C.green);
+  }
+
+  /** Right mouse button: select the ship nearest the cursor (or clear the selection). */
+  selectAt(x: number, y: number): void {
+    let best: Ship | null = null, bd = Infinity;
+    for (const list of [this.ships, this.wrecks])
+      for (const s of list) {
+        if (s === this.player || !s.alive) continue;
+        const d = this.hullDist(s, x, y);
+        if (d < bd) { bd = d; best = s; }
+      }
+    this.selected = best && bd < 70 + this.player.length * 0.2 ? best : null;
+  }
+
+  /** The pilot answered a contact on the comms channel; some replies carry consequences. */
+  chooseReply(i: number): void {
+    const c = this.story.choose(i);
+    if (!c) return;
+    if (c.credits) this.storyReward(c.credits, 'ADVANCE FROM THE CONTACT');
+    if (c.standing) {
+      const [race, delta] = c.standing;
+      this.adjustStanding(race, delta, '');
+      this.say(`${RACES[race].name} STANDING ${delta > 0 ? '+' : ''}${delta}`, delta > 0 ? C.green : C.orange);
+    }
   }
 
   // ------------------------------------------------------------------------------------------
@@ -814,26 +2449,26 @@ export class World implements StoryHost {
       return [p.x + Math.sin(a) * d, p.y + Math.cos(a) * d];
     };
     if (kind === 'tail') {
-      const [x, y] = at(520);
+      const [x, y] = at(1100);
       const s = this.placeShip(this.makeShip(R_HELIOS, C_FIGHTER, ROLE_PIRATE), x, y, 0);
       s.tag = 'tail';
       s.label = 'SHADOW (UNKNOWN)';
       s.target = p;
     } else if (kind === 'enforcers') {
       for (let i = 0; i < 3; i++) {
-        const [x, y] = at(560 + i * 40);
+        const [x, y] = at(1200 + i * 160);
         const s = this.placeShip(this.makeShip(R_HELIOS, i === 0 ? C_FRIGATE : C_FIGHTER, ROLE_PIRATE), x, y, 0);
         s.tag = 'enforcer';
         s.label = `COMBINE ENFORCER (${s.def.name})`;
         s.target = p;
       }
     } else {
-      const [x, y] = at(950);
+      const [x, y] = at(3600);
       const s = this.placeShip(this.makeShip(R_HELIOS, C_DREADNOUGHT, ROLE_BOSS), x, y, 0);
       s.tag = 'boss';
       s.label = 'ASHGRAVE (HALVARN)';
-      s.hullMax = s.hull = 1500;
-      s.shieldMax = s.shield = 500;
+      s.hullMax = s.hull = 3200;
+      s.shieldMax = s.shield = 1300;
       s.target = p;
       this.say('WARNING: CAPITAL SHIP INBOUND - ASHGRAVE', C.red);
     }
@@ -843,7 +2478,7 @@ export class World implements StoryHost {
     const p = this.player;
     if (kind === 'station') {
       const st = this.stations.find((s) => s.def.name === name);
-      return st ? Math.hypot(st.x - p.x, st.y - p.y) : Infinity;
+      return st ? Math.max(0, Math.hypot(st.x - p.x, st.y - p.y) - st.dockRange) : Infinity;
     }
     const pl = this.sector.planets.find((q) => q.name === name);
     return pl ? Math.hypot(pl.x - p.x, pl.y - p.y) - (pl.r + 380) : Infinity;
@@ -898,30 +2533,61 @@ export class World implements StoryHost {
       if (jam && !this.jammed) this.say('NEBULA - SENSORS JAMMED', hex(0xe0607a));
       this.jammed = jam;
       this.dockPrompt = null;
-      if (!this.docked && this.jump.phase === 0) {
+      if (!this.docked && this.jump.phase === 0 && this.dockSeq.phase === 0) {
         for (const st of this.stations) {
           if (!st.lawful || this.standing[st.def.race] <= -50) continue;
           if (Math.hypot(st.x - p.x, st.y - p.y) < st.dockRange && p.speed < 70) this.dockPrompt = st;
         }
-      } else if (this.docked) {
-        p.x = this.docked.x; p.y = this.docked.y; p.vx = p.vy = 0;
+      }
+      this.boardPrompt = null;
+      if (!this.berthed && this.jump.phase === 0 && this.warp.phase === 0) {
+        for (const s of this.ships) {
+          if (!this.boardable(s)) continue;
+          if (this.hullDist(s, p.x, p.y) < p.half + 90 && Math.hypot(p.vx - s.vx, p.vy - s.vy) < 90) this.boardPrompt = s;
+        }
+        for (const s of this.wrecks) if (this.hullDist(s, p.x, p.y) < p.half + 90 && p.speed < 90) this.boardPrompt = s;
       }
     } else {
+      this.boardPrompt = null;
       this.deadTimer -= dt;
       if (this.deadTimer <= 0) this.respawnPlayer(true);
     }
     this.updateJump(dt);
+    this.updateWarp(dt);
+    this.warpCool = Math.max(0, this.warpCool - dt);
+    const lc = this.lockOn;
+    if (lc && (!lc.alive || !p.alive)) { this.lockOn = null; this.lockT = 0; this.lock = null; }
+    else if (lc) {
+      const need = lc.length >= CAPITAL_LEN ? 1.2 : lc.cls === C_FIGHTER ? 2.6 : lc.cls <= C_TRANSPORT ? 2.2 : 1.8;
+      const before = this.lockT;
+      this.lockT = Math.min(1, this.lockT + dt / need);
+      if (this.lockT >= 1) {
+        this.lock = lc;
+        if (before < 1) this.say(`MISSILE LOCK: ${lc.label}`, C.red);
+      }
+    }
+    if (this.selected && !this.selected.alive) this.selected = null;
     this.gate.inst.yaw = SECTORS[this.sectorIndex].gate.yaw;
 
     for (const s of this.ships) {
       if (s === p) {
         if (p.alive) this.fly(p, this.steerCmd.steer, this.steerCmd.thrust, dt);
-        continue;
+      } else {
+        this.think(s, dt);
+        // No engines (or no crew): she drifts.
+        const adrift = s.captured || s.overloadT >= 0 || s.down.includes('engines');
+        this.fly(s, adrift ? 0 : s.aiSteer, adrift ? 0 : s.aiThrust, dt);
+        if (s.overloadT >= 0) this.overload(s, dt);
       }
-      this.think(s, dt);
-      this.fly(s, s.aiSteer, s.aiThrust, dt);
+      if (s.alive && s.mounts.length) this.updateMounts(s, dt);
+      if (s.alive && s.cls === C_CARRIER) this.carrierWing(s, dt);
     }
-    if (this.docked) { p.x = this.docked.x; p.y = this.docked.y; p.z = 8; p.inst.x = p.x; p.inst.y = p.y; }
+    this.capitalCollisions();
+    this.updateBooms(dt);
+    this.updateDock(dt);
+    this.updateBoard(dt);
+    this.updateWrecks(dt);
+    this.updateJobs(dt);
     this.updateRocks(dt);
     this.updateBolts(dt);
     this.updatePickups(dt);
@@ -966,24 +2632,33 @@ export class World implements StoryHost {
     if (s.x > SECTOR - m) s.vx -= (s.x - SECTOR + m) * 3 * dt;
     if (s.y > SECTOR - m) s.vy -= (s.y - SECTOR + m) * 3 * dt;
 
-    this.nearRocks(s.x, s.y, (r) => this.collide(s, r));
+    if (s.length >= CAPITAL_LEN) {
+      // A capital hull's capsule is longer than one grid cell: check along the keel.
+      const fx2 = Math.sin(s.heading), fy2 = Math.cos(s.heading);
+      const n = Math.max(2, Math.ceil((s.half * 2) / 220));
+      for (let k = 0; k <= n; k++) {
+        const t = s.half * (-1 + (2 * k) / n);
+        this.nearRocks(s.x + fx2 * t, s.y + fy2 * t, (r) => this.collide(s, r));
+      }
+    } else this.nearRocks(s.x, s.y, (r) => this.collide(s, r));
     if (this.sector.denIndex >= 0) {
       const den = this.stations[this.sector.denIndex];
-      this.collideStatic(s, den.x, den.y, 26);
+      this.collideStatic(s, den.x, den.y, 52);
     }
     // The gate ring's two sides, where its frame crosses the flight plane. A hull lined up
     // with the opening is never blocked (carriers are wider than the gap between the posts);
     // one off to the side is pushed out, or funnelled into the opening if it is close.
     const g = this.gate;
     const gdx = s.x - g.x, gdy = s.y - g.y;
-    if (Math.abs(gdx) + Math.abs(gdy) < 260 && Math.abs(gdx * -g.ny + gdy * g.nx) > 30) {
-      this.collideStatic(s, g.x - g.ny * GATE_POST, g.y + g.nx * GATE_POST, 14);
-      this.collideStatic(s, g.x + g.ny * GATE_POST, g.y - g.nx * GATE_POST, 14);
+    if (Math.abs(gdx) + Math.abs(gdy) < 1700 && Math.abs(gdx * -g.ny + gdy * g.nx) > GATE_OPEN) {
+      this.collideStatic(s, g.x - g.ny * GATE_POST, g.y + g.nx * GATE_POST, GATE_POST_R);
+      this.collideStatic(s, g.x + g.ny * GATE_POST, g.y - g.nx * GATE_POST, GATE_POST_R);
     }
 
     s.throttle = damp(s.throttle, Math.max(0, thrust) * (s.boosting ? 1.5 : 1), 6, dt);
     if (s.shieldDelay > 0) s.shieldDelay -= dt;
-    else s.shield = Math.min(s.shieldMax, s.shield + s.shieldMax * 0.12 * dt);
+    else s.shield = Math.min(s.shieldMax, s.shield + Math.min(s.shieldMax * 0.12, 30) * dt);
+    s.hitT += dt;
 
     const inst = s.inst;
     inst.x = s.x; inst.y = s.y; inst.z = s.z + Math.sin(this.time * 1.7 + inst.id) * 0.8;
@@ -995,11 +2670,11 @@ export class World implements StoryHost {
     if (s.throttle > 0.15 && this.particles.count < 8000) {
       const e = s.engines;
       const rampC = s.role >= ROLE_PIRATE ? EXHAUST_WARM : EXHAUST_COOL;
-      const size = 1.1 + Math.min(4, s.length / 40);
+      const size = 1.1 + Math.min(10, s.length / 40);
       for (let i = 0; i < e.length; i += 3) {
         if (this.rnd() > 0.3 + s.throttle * 0.5) continue;
         this.stacks.localToWorld(inst, e[i], e[i + 1], e[i + 2], this.tmp);
-        const sp = 30 + 40 * s.throttle;
+        const sp = (30 + 40 * s.throttle) * Math.max(1, s.scale);
         this.particles.spawn(
           this.tmp.x, this.tmp.y, this.tmp.z,
           s.vx * 0.4 - fx * sp + (this.rnd() - 0.5) * 8, s.vy * 0.4 - fy * sp + (this.rnd() - 0.5) * 8, (this.rnd() - 0.5) * 4,
@@ -1012,6 +2687,20 @@ export class World implements StoryHost {
   private collide(s: Ship, r: Rock): boolean {
     const d = this.hullDist(s, r.x, r.y) - r.r;
     if (d >= 0) return false;
+    if (s.length >= CAPITAL_LEN) {
+      // A capital ship ploughs through: the rock is shoved aside and ground down.
+      const fx = Math.sin(s.heading), fy = Math.cos(s.heading);
+      const t = clamp((r.x - s.x) * fx + (r.y - s.y) * fy, -s.half, s.half);
+      let nx = r.x - (s.x + fx * t), ny = r.y - (s.y + fy * t);
+      const l = Math.hypot(nx, ny) || 1;
+      nx /= l; ny /= l;
+      r.x -= nx * d;
+      r.y -= ny * d;
+      const vn = (r.vx - s.vx) * nx + (r.vy - s.vy) * ny;
+      if (vn < 0) { r.vx -= 1.4 * vn * nx; r.vy -= 1.4 * vn * ny; }
+      if (-vn > 3) this.damageRock(r, -vn * 0.8 * (s.length / CAPITAL_LEN), s === this.player);
+      return false;
+    }
     // Push the ship out along the line from the rock centre.
     const dx = s.x - r.x, dy = s.y - r.y, l = Math.hypot(dx, dy) || 1;
     const nx = dx / l, ny = dy / l;
@@ -1062,15 +2751,16 @@ export class World implements StoryHost {
     const s = this.makeShip(race, cls, ROLE_MERCHANT);
     const t = anywhere ? 0.15 + this.rnd() * 0.7 : 0;
     const ang = Math.atan2(to.x - from.x, to.y - from.y);
-    const sx = from.x + (to.x - from.x) * t + Math.sin(ang) * (anywhere ? 0 : from.dockRange + 30);
-    const sy = from.y + (to.y - from.y) * t + Math.cos(ang) * (anywhere ? 0 : from.dockRange + 30);
+    const sx = from.x + (to.x - from.x) * t + Math.sin(ang) * (anywhere ? 0 : from.dockRange + 60);
+    const sy = from.y + (to.y - from.y) * t + Math.cos(ang) * (anywhere ? 0 : from.dockRange + 60);
     this.placeShip(s, sx, sy, ang);
     s.home = from;
     s.dest = to;
     s.label = `${RACES[race].name} ${s.def.name} (${factionName(race, 'civilian').toUpperCase()})`;
   }
 
-  private spawnPirates(n: number, x: number, y: number, prey: Ship | null): void {
+  private spawnPirates(n: number, x: number, y: number, prey: Ship | null, classes?: number[]): Ship[] {
+    const out: Ship[] = [];
     const gangs = this.sector.def.pirates;
     const race = gangs[Math.floor(this.rnd() * gangs.length)];
     const fname = factionName(race, 'pirate').toUpperCase();
@@ -1081,12 +2771,15 @@ export class World implements StoryHost {
       if (this.rnd() < 0.06 + threat * 0.1 + Math.max(0, this.wave - 2) * 0.05) cls = C_DESTROYER;
       if (threat >= 2 && this.rnd() < threat * 0.05) cls = C_CRUISER;
       if (threat >= 4 && this.rnd() < 0.06) cls = C_BATTLECRUISER;
+      if (classes) cls = classes[i] ?? C_FIGHTER;
       const s = this.makeShip(race, cls, ROLE_PIRATE);
       const a = this.rnd() * TAU;
-      this.placeShip(s, x + Math.sin(a) * 60, y + Math.cos(a) * 60, this.rnd() * TAU);
+      this.placeShip(s, x + Math.sin(a) * (80 + i * 60), y + Math.cos(a) * (80 + i * 60), this.rnd() * TAU);
       s.label = `${fname} ${s.def.name}`;
       s.target = prey;
+      out.push(s);
     }
+    return out;
   }
 
   private traffic(dt: number): void {
@@ -1099,7 +2792,7 @@ export class World implements StoryHost {
     this.trafficTimer -= dt;
     if (this.trafficTimer <= 0) {
       this.trafficTimer = 4 + this.rnd() * 4;
-      if (merchants < 7 - this.sector.def.threat) this.spawnMerchant(false);
+      if (merchants < 8 - this.sector.def.threat) this.spawnMerchant(false);
     }
     // Station patrols.
     for (const st of this.stations) {
@@ -1113,24 +2806,32 @@ export class World implements StoryHost {
       const cls = st.def.type === ST_MILITARY ? (this.rnd() < 0.3 ? C_CRUISER : C_DESTROYER) : this.rnd() < 0.5 ? C_FRIGATE : C_FIGHTER;
       const s = this.makeShip(st.def.race, cls, ROLE_PATROL);
       const a = this.rnd() * TAU;
-      this.placeShip(s, st.x + Math.sin(a) * (st.dockRange + 80), st.y + Math.cos(a) * (st.dockRange + 80), a + Math.PI / 2);
+      this.placeShip(s, st.x + Math.sin(a) * (st.dockRange + 250 + s.half), st.y + Math.cos(a) * (st.dockRange + 250 + s.half), a + Math.PI / 2);
       s.home = st;
       s.label = `${RACES[st.def.race].name} ${s.def.name} (${factionName(st.def.race, 'military').toUpperCase()})`;
     }
+    // Distress calls: now and then a merchant out in the lanes is jumped and calls for help.
+    if (p.alive && !this.berthed && !this.story.talking) this.distressTimer -= dt;
+    if (this.distressTimer <= 0) {
+      this.distressTimer = 120 + this.rnd() * 100;
+      if (!this.missions.some((m) => m.kind === 'distress')) this.distressCall();
+    }
     // Pirate raids: on the pilot out in the open, or on a merchant in the lanes.
-    this.raidTimer -= dt;
+    // Nor while a convoy is under way: its ambushes are the raids.
+    const convoy = this.ships.some((s) => s.alive && s.escortOf >= 0 && !s.holding);
+    if (!this.story.talking && !convoy) this.raidTimer -= dt;
     const threat = this.sector.def.threat;
     if (this.raidTimer <= 0 && pirates < 3 + threat * 2 + this.wave) {
       this.raidTimer = 26 - threat * 3 + this.rnd() * 16 - Math.min(8, this.wave * 1.5);
-      const nearStation = this.stations.some((st) => st.lawful && Math.hypot(st.x - p.x, st.y - p.y) < 500);
+      const nearStation = this.stations.some((st) => st.lawful && Math.hypot(st.x - p.x, st.y - p.y) < 1600);
       const n = 1 + Math.floor(this.rnd() * Math.min(4, 1 + threat * 0.6 + this.wave * 0.4));
-      if (p.alive && !this.docked && !nearStation && this.rnd() < 0.6) {
+      if (p.alive && !this.berthed && !nearStation && this.rnd() < 0.6) {
         const a = this.rnd() * TAU;
-        this.spawnPirates(n, p.x + Math.sin(a) * 520, p.y + Math.cos(a) * 520, p);
+        this.spawnPirates(n, p.x + Math.sin(a) * 1300, p.y + Math.cos(a) * 1300, p);
       } else {
-        const prey = this.ships.filter((s) => s.role === ROLE_MERCHANT);
+        const prey = this.ships.filter((s) => s.role === ROLE_MERCHANT && s.escortOf < 0);
         const m = prey[Math.floor(this.rnd() * prey.length)];
-        if (m) this.spawnPirates(n, m.x + 380, m.y + 380, m);
+        if (m) this.spawnPirates(n, m.x + 800, m.y + 800, m);
       }
     }
   }
@@ -1143,7 +2844,7 @@ export class World implements StoryHost {
     let best: Ship | null = null, bd = range;
     for (const o of this.ships) {
       if (!o.alive || o === s || !this.hostile(s, o)) continue;
-      if (o === this.player && this.docked) continue;
+      if (o === this.player && this.berthed) continue;
       const d = Math.hypot(o.x - s.x, o.y - s.y);
       if (d < bd) { bd = d; best = o; }
     }
@@ -1156,13 +2857,17 @@ export class World implements StoryHost {
       s.aiTimer = 0.5 + this.rnd() * 0.5;
       if (this.rnd() < 0.15) s.orbit = -s.orbit;
       if (s.role === ROLE_PIRATE || s.role === ROLE_BOSS) {
-        const keep = s.target && s.target.alive && Math.hypot(s.target.x - s.x, s.target.y - s.y) < 900 && !(s.target === this.player && this.docked);
-        if (!keep) s.target = this.nearestHostile(s, s.tag ? 4000 : 800);
+        const keep = s.target && s.target.alive && Math.hypot(s.target.x - s.x, s.target.y - s.y) < 2000 + s.length && !(s.target === this.player && this.berthed);
+        if (!keep) s.target = this.nearestHostile(s, s.tag ? 9000 : 1500 + s.length);
+      } else if (s.mother) {
+        // Carrier wing: fight what threatens the carrier, otherwise fly escort.
+        if (!s.mother.alive) s.mother = null;
+        else if (!s.target || !s.target.alive) s.target = this.nearestHostile(s.mother, 1800 + s.mother.length);
       } else if (s.role === ROLE_PATROL) {
-        const t = this.nearestHostile(s, 650);
-        s.target = t && s.home && Math.hypot(t.x - s.home.x, t.y - s.home.y) < 1100 ? t : null;
+        const t = this.nearestHostile(s, 1300 + s.length);
+        s.target = t && s.home && Math.hypot(t.x - s.home.x, t.y - s.home.y) < 2600 ? t : null;
       } else if (s.role === ROLE_MERCHANT) {
-        s.target = s.provoked > 0 && this.player.alive ? this.player : this.nearestHostile(s, 280);
+        s.target = s.provoked > 0 && this.player.alive ? this.player : this.nearestHostile(s, 600);
       }
     }
     if (s.target && !s.target.alive) s.target = null;
@@ -1175,26 +2880,47 @@ export class World implements StoryHost {
       if (Math.hypot(dest.x - s.x, dest.y - s.y) < dest.dockRange) {
         s.alive = false; // docked at its destination
         if (s.escortOf >= 0 && this.missions[s.escortOf]) this.completeMission(this.missions[s.escortOf]);
+        if (s.job && s.lead && !s.job.done && !s.job.failed) {
+          s.job.failed = true;
+          this.say('THE SHIP IN DISTRESS MADE PORT', C.cyan);
+        }
+        return;
+      }
+      if (s.escortOf >= 0 && mode !== 'flee' && this.escortHolds(s, dest)) {
+        s.aiSteer = 0;
+        s.aiThrust = 0;
+        s.boosting = false;
         return;
       }
     } else if (s.target) {
       tx = s.target.x; ty = s.target.y; mode = 'fight';
+    } else if (s.mother) {
+      const a = this.time * 0.4 * s.orbit + s.inst.id;
+      const r = s.mother.half + 160;
+      tx = s.mother.x + Math.sin(a) * r;
+      ty = s.mother.y + Math.cos(a) * r;
     } else if (s.role === ROLE_PATROL && s.home) {
-      const a = this.time * 0.15 * s.orbit + s.inst.id;
-      tx = s.home.x + Math.sin(a) * (s.home.dockRange + 150);
-      ty = s.home.y + Math.cos(a) * (s.home.dockRange + 150);
+      const a = this.time * (s.length >= CAPITAL_LEN ? 0.03 : 0.12) * s.orbit + s.inst.id;
+      tx = s.home.x + Math.sin(a) * (s.home.dockRange + 350 + s.half);
+      ty = s.home.y + Math.cos(a) * (s.home.dockRange + 350 + s.half);
+    } else if (s.job && s.job.x !== undefined && s.job.y !== undefined && (s.job.kind === 'hunt' || s.job.kind === 'recover')) {
+      // A hunted raider keeps to her haunt; scavengers stay with what they found.
+      const a = this.time * 0.05 * s.orbit + s.inst.id;
+      tx = s.job.x + Math.sin(a) * 320;
+      ty = s.job.y + Math.cos(a) * 320;
     } else {
       // Idle pirates drift back toward the den.
       const den = this.sector.denIndex >= 0 ? this.stations[this.sector.denIndex] : null;
       const hx = den ? den.x : SECTOR / 2, hy = den ? den.y : SECTOR / 2;
-      tx = hx + Math.sin(s.inst.id) * 300; ty = hy + Math.cos(s.inst.id) * 300;
+      tx = hx + Math.sin(s.inst.id) * 700; ty = hy + Math.cos(s.inst.id) * 700;
     }
 
     const dx = tx - s.x, dy = ty - s.y;
     const dist = Math.hypot(dx, dy);
     const toT = Math.atan2(dx, dy);
-    const big = s.cls >= C_DESTROYER;
-    const standoff = 120 + s.length * 1.2;
+    const big = s.length >= CAPITAL_LEN;
+    // Warships hold their batteries' range and turn broadside; small craft close in.
+    const standoff = big ? 400 + s.length * 0.75 : s.mounts.length ? 420 : 120 + s.length * 1.2;
     let desired = toT;
     if (mode === 'flee') {
       const fx = s.target!.x - s.x, fy = s.target!.y - s.y;
@@ -1217,7 +2943,7 @@ export class World implements StoryHost {
     // Avoid rocks ahead.
     const fx = Math.sin(s.heading), fy = Math.cos(s.heading);
     let avoid = 0;
-    this.nearRocks(s.x + fx * 60, s.y + fy * 60, (r) => {
+    if (!big) this.nearRocks(s.x + fx * 60, s.y + fy * 60, (r) => {
       const rx = r.x - s.x, ry = r.y - s.y;
       const ahead = rx * fx + ry * fy;
       if (ahead < 0 || ahead > 140 + s.length) return;
@@ -1227,9 +2953,9 @@ export class World implements StoryHost {
     s.aiSteer = clamp(wrapAngle(desired - s.heading) * 2.2 + avoid, -1, 1);
     s.aiThrust = mode === 'go' ? (dist > 200 ? 1 : 0.5) : dist > standoff || mode === 'flee' ? 1 : 0.55;
 
-    // Weapons.
+    // Weapons (warships fire their batteries in updateMounts).
     const t = s.target;
-    if (!t || mode === 'flee' && s.role !== ROLE_MERCHANT) return;
+    if (s.mounts.length || !t || mode === 'flee' && s.role !== ROLE_MERCHANT) return;
     const tdist = Math.hypot(t.x - s.x, t.y - s.y);
     const range = 340 + s.length;
     if (tdist > range) return;
@@ -1262,26 +2988,30 @@ export class World implements StoryHost {
     const vx = Math.sin(a) * speed + s.vx * 0.5, vy = Math.cos(a) * speed + s.vy * 0.5;
     this.bolts.push({
       x: this.tmp.x, y: this.tmp.y, z: this.tmp.z, vx, vy, vz: -this.tmp.z * 2,
-      life: 0.95, dmg, owner: s, core: col[0], glow: col[1], missile: null, target: null,
+      life: 0.95, dmg, pen: 0, thick: true, len: 0.028, owner: s, core: col[0], glow: col[1], missile: null, target: null,
     });
     for (let i = 0; i < 3; i++)
       this.particles.spawn(this.tmp.x, this.tmp.y, this.tmp.z, vx * 0.05 + (this.rnd() - 0.5) * 20, vy * 0.05 + (this.rnd() - 0.5) * 20, (this.rnd() - 0.5) * 10, 0.12, 1.6, SPARK, 0, 6);
   }
 
-  private fireMissile(s: Ship, target: Ship | null): void {
-    this.stacks.localToWorld(s.inst, 0, s.length * 0.1, -2, this.tmp);
+  private fireMissile(s: Ship, target: Ship | null, from?: Mount): void {
+    if (from) this.stacks.localToWorld(s.inst, from.lx, from.ly, from.lz + 2, this.tmp);
+    else this.stacks.localToWorld(s.inst, 0, s.texLen * 0.1, -2, this.tmp);
     const inst = makeInstance(this.models.missile, this.id());
-    const fx = Math.sin(s.heading), fy = Math.cos(s.heading);
+    inst.scale = from ? Math.min(3, 1 + s.scale * 0.6) : 1;
+    // Launchers throw the missile out along the turret's bearing.
+    const a = from ? s.heading + from.yaw : s.heading;
+    const fx = Math.sin(a), fy = Math.cos(a);
     this.bolts.push({
       x: this.tmp.x, y: this.tmp.y, z: this.tmp.z,
       vx: fx * 160 + s.vx, vy: fy * 160 + s.vy, vz: 0,
-      life: 3.6, dmg: 45, owner: s, core: 0, glow: 0, missile: inst, target,
+      life: from ? 6 : 3.6, dmg: 45, pen: 0.04, thick: false, len: 0, owner: s, core: 0, glow: 0, missile: inst, target,
     });
   }
 
   private canHit(owner: Ship, s: Ship): boolean {
     if (s === owner || !s.alive) return false;
-    if (s === this.player && this.docked) return false;
+    if (s === this.player && this.berthed) return false;
     if (owner === this.player) return true; // the pilot can shoot anyone (and live with it)
     return this.hostile(owner, s);
   }
@@ -1329,7 +3059,7 @@ export class World implements StoryHost {
           if (!this.canHit(b.owner, s)) continue;
           if (Math.abs(b.x - s.x) > s.half + s.rad || Math.abs(b.y - s.y) > s.half + s.rad) continue;
           if (this.hullDist(s, b.x, b.y) > 0) continue;
-          this.damage(s, b.dmg, b.x, b.y, b.z, b.owner);
+          this.damage(s, b.dmg, b.x, b.y, b.z, b.owner, b.pen);
           dead = true;
           if (b.missile) this.explode(b.x, b.y, b.z, 0.7, null);
           break;
@@ -1339,16 +3069,26 @@ export class World implements StoryHost {
     }
   }
 
-  private damage(s: Ship, dmg: number, x: number, y: number, z: number, attacker: Ship | null): void {
-    s.inst.flash = 1;
-    s.shieldDelay = 2.5;
-    let rest = dmg;
+  private damage(s: Ship, dmg: number, x: number, y: number, z: number, attacker: Ship | null, pen = 0): void {
+    s.inst.flash = s.length >= CAPITAL_LEN ? 0.35 : 1;
+    s.shieldDelay = Math.max(s.shieldDelay, 2.5);
+    s.hitT = 0;
+    // Penetrating weapons put part of every hit straight into the hull.
+    let rest = dmg * (1 - pen);
     if (s.shield > 0) {
       const absorbed = Math.min(s.shield, rest);
       s.shield -= absorbed;
       rest -= absorbed;
-      if (s === this.player && s.shield <= 0) this.say('SHIELDS DOWN', C.red);
+      if (s.shield <= 0) {
+        if (s === this.player) this.say('SHIELDS DOWN', C.red);
+        else if (s.cls >= C_FRIGATE && s.shieldMax > 0) {
+          // A warship's collapsed shields take a while to restart: the window for boarders.
+          s.shieldDelay = 8;
+          if (attacker === this.player && !s.captured && this.hostile(this.player, s)) this.say(T_SHIELDS(s.label), C.orange);
+        }
+      }
     }
+    rest += dmg * pen;
     s.hull -= rest;
     this.sparks(x, y, z, rest > 0 ? 8 : 4, SPARK);
     // Shooting lawful ships has consequences.
@@ -1365,11 +3105,23 @@ export class World implements StoryHost {
 
   private kill(s: Ship, killer: Ship | null): void {
     s.alive = false;
-    const size = clamp(0.7 + s.length / 70, 0.8, 2.6);
+    const size = clamp(0.7 + s.length / 70, 0.8, 8);
     this.explode(s.x, s.y, s.z, size, s);
+    if (s.length >= CAPITAL_LEN) {
+      // The wreck keeps going up for a second or two: secondary blasts along the hull.
+      const m = s.inst.model;
+      for (let k = 0; k < 3 + s.cls; k++) {
+        const vi = Math.floor(this.rnd() * m.count);
+        this.stacks.localToWorld(s.inst, m.vx[vi], m.vy[vi], m.vz[vi], this.tmp);
+        this.booms.push({ x: this.tmp.x, y: this.tmp.y, z: this.tmp.z, t: 0.15 + this.rnd() * 1.6, size: 0.9 + this.rnd() * 1.2 });
+      }
+    }
     if (s === this.player) {
       this.deadTimer = 3.5;
       this.docked = null;
+      this.dockSeq.phase = 0;
+      this.dockSeq.st = null;
+      s.inst.scale = s.scale;
       this.say('YOUR SHIP WAS DESTROYED', C.red);
       return;
     }
@@ -1380,9 +3132,10 @@ export class World implements StoryHost {
       this.missions[s.escortOf].failed = true;
       this.say('ESCORT LOST - CONTRACT FAILED', C.red);
     }
+    if (s.job) this.jobShipLost(s, byPlayer);
     if (!byPlayer) return;
     if (hostileShip) {
-      const bounty = s.role === ROLE_BOSS ? 2500 : 30 + s.cls * 25;
+      const bounty = s.role === ROLE_BOSS ? 4000 : 30 + s.cls * 25 + (s.length >= CAPITAL_LEN ? Math.round(s.def.hull * 0.15) : 0);
       this.kills++;
       this.waveKills++;
       this.credits += bounty;
@@ -1436,14 +3189,26 @@ export class World implements StoryHost {
       c.x += c.vx * dt;
       c.y += c.vy * dt;
       c.z = Math.sin(c.t * 2.2) * 2;
-      if (p.alive && !this.docked) {
+      if (p.alive && !this.berthed) {
         const dx = p.x - c.x, dy = p.y - c.y, d = Math.hypot(dx, dy);
-        if (d < 90 + p.rad && d > 0.1) {
-          const pull = (1 - d / (90 + p.rad)) * 240 * dt;
+        if (d < 90 + p.rad + p.half * 0.5 && d > 0.1) {
+          const pull = (1 - d / (90 + p.rad + p.half * 0.5)) * 240 * dt;
           c.x += (dx / d) * pull;
           c.y += (dy / d) * pull;
         }
-        if (this.hullDist(p, c.x, c.y) < 6) {
+        if (c.job && this.hullDist(p, c.x, c.y) < 8 + p.scale * 4) {
+          // A side job's pod: it counts toward the job, not the hold.
+          const m = c.job;
+          m.progress++;
+          if (m.progress >= m.count) {
+            m.stage = 1;
+            const giver = this.stations[m.giver];
+            this.say(`ALL ${m.count} PODS ABOARD - TAKE THEM BACK TO ${giver ? giver.def.name : 'THE BAR'}`, C.gold);
+          } else this.say(`CARGO POD ${m.progress}/${m.count} ABOARD`, C.cyan);
+          this.pickups.splice(i, 1);
+          continue;
+        }
+        if (!c.job && this.hullDist(p, c.x, c.y) < 6 + p.scale * 4) {
           let text = '';
           if (c.value > 0) { this.credits += c.value; text = `+${c.value} CR`; }
           if (c.good >= 0) {
@@ -1459,7 +3224,9 @@ export class World implements StoryHost {
           continue;
         }
       }
-      if (c.t > 60) { this.pickups.splice(i, 1); continue; }
+      if (c.t > 60 && !c.job) { this.pickups.splice(i, 1); continue; }
+      // A job's pod blinks so it can be found.
+      if (c.job && this.rnd() < dt * 2.5) this.particles.spawn(c.x, c.y, c.z + 4, 0, 0, 10, 0.4, 2, SALVAGE, 0, 0);
       c.inst.x = c.x; c.inst.y = c.y; c.inst.z = c.z;
       c.inst.yaw = c.t * 1.4;
       c.inst.roll = Math.sin(c.t * 0.9) * 0.4;

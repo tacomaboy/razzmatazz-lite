@@ -406,8 +406,14 @@ export class StackRenderer {
     const bright = inst.bright * this.light;
     const flash = inst.flash;
     let splats = 0;
+    // Level of detail: when several texels share a pixel (a distant capital in the
+    // third-person view), splat every 2nd-4th one; the 1-pixel minimum splat fills in.
+    const ppt = zoom * s / Math.max(1 + k * oz, nearW);
+    const stride = ppt >= 0.8 ? 1 : ppt >= 0.45 ? 2 : ppt >= 0.24 ? 3 : 4;
+    // Skipped texels leave gaps along the scan order: widen the kept splats to close them.
+    const grow = stride > 1 ? 0.5 + 0.5 * stride : 1;
 
-    for (let i = 0; i < count; i++) {
+    for (let i = 0; i < count; i += stride) {
       if ((faces[i] & vis) === 0) continue;
       const mx = vx[i], my = vy[i], mz = vz[i];
       const zc = oz + mx * az + my * bz + mz * czv;
@@ -418,7 +424,7 @@ export class StackRenderer {
       const yc = oy + mx * ay + my * by + mz * cyv;
       const sx = ccx + zoom * xc * iw;
       const sy = ccy - zoom * yc * iw;
-      let hw = halfW * iw, hh = halfH * iw;
+      let hw = halfW * iw * grow, hh = halfH * iw * grow;
       if (hw > 24) hw = 24;
       if (hh > 24) hh = 24;
       let x0 = Math.floor(sx - hw + 0.5), x1 = Math.floor(sx + hw + 0.5);
