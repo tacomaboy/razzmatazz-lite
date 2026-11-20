@@ -1,0 +1,163 @@
+/**
+ * One camera model for every view.
+ *
+ * World axes: x = east, y = north, z = up. The camera looks at a target T from
+ * yaw (compass direction it faces, 0 = north) and pitch (angle below the horizon,
+ * 90deg = straight down).
+ *
+ * Projection blends orthographic and perspective with a single factor k = 1/E,
+ * where E is the eye's distance behind the target plane:
+ *
+ *     w  = 1 + k * zc            (zc = depth relative to the target plane)
+ *     sx = cx + zoom * xc / w
+ *     sy = cy - zoom * yc / w
+ *
+ * k = 0 is a true orthographic projection, k > 0 a perspective one whose scale at
+ * the target plane is always `zoom` pixels per world unit. Changing the field of
+ * view therefore performs a dolly-zoom around the target, which is what lets the
+ * camera glide between top-down, isometric and third-person without a cut.
+ * No 3D engine, no matrices library: just this.
+ */
+
+export const NEAR_DIST = 3;
+
+export interface CamParams {
+  tx: number;
+  ty: number;
+  tz: number;
+  yaw: number;
+  pitch: number;
+  /** Vertical field of view in radians; 0 = orthographic. */
+  fov: number;
+  /** Pixels per world unit at the target plane. */
+  zoom: number;
+}
+
+export function copyParams(src: CamParams, dst: CamParams): CamParams {
+  dst.tx = src.tx;
+  dst.ty = src.ty;
+  dst.tz = src.tz;
+  dst.yaw = src.yaw;
+  dst.pitch = src.pitch;
+  dst.fov = src.fov;
+  dst.zoom = src.zoom;
+  return dst;
+}
+
+export function makeParams(): CamParams {
+  return { tx: 0, ty: 0, tz: 0, yaw: 0, pitch: Math.PI / 2, fov: 0, zoom: 1 };
+}
+
+export interface Ray {
+  ox: number;
+  oy: number;
+  oz: number;
+  dx: number;
+  dy: number;
+  dz: number;
+}
+
+export class Camera implements CamParams {
+  tx = 0;
+  ty = 0;
+  tz = 0;
+  yaw = 0;
+  pitch = Math.PI / 2;
+  fov = 0;
+  zoom = 1;
+
+  // Derived basis (right has no z component: the camera never rolls).
+  rx = 1;
+  ry = 0;
+  ux = 0;
+  uy = 1;
+  uz = 0;
+  fx = 0;
+  fy = 0;
+  fz = -1;
+
+  /** Perspective factor 1/E (0 = orthographic). */
+  k = 0;
+  /** Minimum valid w (near plane). */
+  nearW = 0;
+  /** Screen center in pixels (includes the sub-pixel snap offset). */
+  cx = 0;
+  cy = 0;
+  W = 1;
+  H = 1;
+  /** Effective eye position (only meaningful when k > 0). */
+  eyeX = 0;
+  eyeY = 0;
+  eyeZ = 0;
+
+  set(p: CamParams): void {
+    copyParams(p, this);
+  }
+
+  /** Recompute the basis and projection constants for a W x H framebuffer. */
+  update(W: number, H: number): void {
+    this.W = W;
+    this.H = H;
+    const cy = Math.cos(this.yaw), sy = Math.sin(this.yaw);
+    const cp = Math.cos(this.pitch), sp = Math.sin(this.pitch);
+    this.fx = cp * sy;
+    this.fy = cp * cy;
+    this.fz = -sp;
+    this.rx = cy;
+    this.ry = -sy;
+    this.ux = sp * sy;
+    this.uy = sp * cy;
+    this.uz = cp;
+    this.k = this.fov > 1e-4 ? (2 * this.zoom * Math.tan(this.fov / 2)) / H : 0;
+    this.nearW = this.k * NEAR_DIST;
+    if (this.k > 0) {
+      const E = 1 / this.k;
+      this.eyeX = this.tx - this.fx * E;
+      this.eyeY = this.ty - this.fy * E;
+      this.eyeZ = this.tz - this.fz * E;
+    } else {
+      this.eyeX = this.tx - this.fx * 1e6;
+      this.eyeY = this.ty - this.fy * 1e6;
+      this.eyeZ = this.tz - this.fz * 1e6;
+    }
+    // Snap the target plane to whole pixels so static scenery doesn't shimmer
+    // while the camera pans (classic pixel-art camera snapping).
+    const px = this.zoom * (this.tx * this.rx + this.ty * this.ry);
+    const py = -this.zoom * (this.tx * this.ux + this.ty * this.uy + this.tz * this.uz);
+    this.cx = W / 2 - (px - Math.round(px));
+    this.cy = H / 2 - (py - Math.round(py));
+  }
+
+  /** Eye distance for a camera-space depth (large in orthographic views). */
+  eyeDistance(zc: number): number {
+    return this.k > 0 ? zc + 1 / this.k : zc + 1e6;
+  }
+
+  /**
+   * Ray through a continuous screen position (pixel centers are at i + 0.5).
+   * Points on it are P(t) = O + t * D where t is the camera-space depth zc.
+   */
+  rayAt(px: number, py: number, out: Ray): Ray {
+    const a = (px - this.cx) / this.zoom;
+    const b = -(py - this.cy) / this.zoom;
+    out.ox = this.tx + a * this.rx + b * this.ux;
+    out.oy = this.ty + a * this.ry + b * this.uy;
+    out.oz = this.tz + b * this.uz;
+    out.dx = this.fx + this.k * (a * this.rx + b * this.ux);
+    out.dy = this.fy + this.k * (a * this.ry + b * this.uy);
+    out.dz = this.fz + this.k * (b * this.uz);
+    return out;
+  }
+
+  /**
+   * Intersect the ray through a screen position with the horizontal plane z = planeZ.
+   * Returns the depth t, or NaN if the plane is not visible along that ray.
+   */
+  planeDepthAt(px: number, py: number, planeZ: number, ray: Ray): number {
+    this.rayAt(px, py, ray);
+    if (Math.abs(ray.dz) < 1e-9) return NaN;
+    const t = (planeZ - ray.oz) / ray.dz;
+    if (1 + this.k * t <= this.nearW) return NaN;
+    return t;
+  }
+}

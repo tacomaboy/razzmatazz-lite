@@ -1,0 +1,448 @@
+/**
+ * Sprite stacking.
+ *
+ * Every object (ships, trees, rocks, buildings, crates) is authored as a stack of
+ * 2D pixel layers: layer 0 is the bottom slice, layer N-1 the top. Classic sprite
+ * stacking draws those layers bottom-up with a one-pixel vertical offset, which
+ * only works for one fixed oblique camera. Here each texel of each layer is
+ * projected through the shared camera and splatted as a small depth-tested
+ * rectangle, so the same stacks hold up in top-down, isometric and third-person
+ * views (and while the camera morphs between them), can bank and pitch, and
+ * occlude correctly against the terrain via the z-buffer.
+ *
+ * Only surface texels are kept (interior ones can never be seen), each with a
+ * normal estimated from its neighbourhood for per-texel lighting.
+ */
+import type { Camera } from './camera';
+import type { FrameBuffer } from './framebuffer';
+import { buildShadeTable, hex, SHADE_LEVELS } from './color';
+
+// --------------------------------------------------------------------------------------------
+// Authoring: paint a stack of layers.
+// --------------------------------------------------------------------------------------------
+
+/** A voxel grid that is painted layer by layer (value = palette index + 1, 0 = empty). */
+export class StackCanvas {
+  readonly data: Uint8Array;
+  constructor(
+    readonly sx: number,
+    readonly sy: number,
+    readonly sz: number,
+  ) {
+    this.data = new Uint8Array(sx * sy * sz);
+  }
+
+  inside(x: number, y: number, z: number): boolean {
+    return x >= 0 && y >= 0 && z >= 0 && x < this.sx && y < this.sy && z < this.sz;
+  }
+
+  get(x: number, y: number, z: number): number {
+    if (!this.inside(x, y, z)) return 0;
+    return this.data[(z * this.sy + y) * this.sx + x];
+  }
+
+  /** Set a texel to palette index `c` (or clear it with c < 0). */
+  set(x: number, y: number, z: number, c: number): void {
+    x = Math.round(x); y = Math.round(y); z = Math.round(z);
+    if (!this.inside(x, y, z)) return;
+    this.data[(z * this.sy + y) * this.sx + x] = c < 0 ? 0 : c + 1;
+  }
+
+  /** Paint one layer (slice) with a function returning a palette index, or -1 to leave it. */
+  layer(z: number, fn: (x: number, y: number) => number): void {
+    for (let y = 0; y < this.sy; y++)
+      for (let x = 0; x < this.sx; x++) {
+        const c = fn(x, y);
+        if (c >= 0) this.set(x, y, z, c);
+      }
+  }
+
+  /** Paint every layer with a function of (x, y, z). */
+  fill(fn: (x: number, y: number, z: number) => number): void {
+    for (let z = 0; z < this.sz; z++) this.layer(z, (x, y) => fn(x, y, z));
+  }
+
+  box(x0: number, y0: number, z0: number, x1: number, y1: number, z1: number, c: number): void {
+    for (let z = Math.round(z0); z <= Math.round(z1); z++)
+      for (let y = Math.round(y0); y <= Math.round(y1); y++)
+        for (let x = Math.round(x0); x <= Math.round(x1); x++) this.set(x, y, z, c);
+  }
+
+  ellipsoid(cx: number, cy: number, cz: number, rx: number, ry: number, rz: number, c: number | ((x: number, y: number, z: number) => number)): void {
+    for (let z = Math.floor(cz - rz); z <= Math.ceil(cz + rz); z++)
+      for (let y = Math.floor(cy - ry); y <= Math.ceil(cy + ry); y++)
+        for (let x = Math.floor(cx - rx); x <= Math.ceil(cx + rx); x++) {
+          const dx = (x - cx) / rx, dy = (y - cy) / ry, dz = (z - cz) / rz;
+          if (dx * dx + dy * dy + dz * dz <= 1) this.set(x, y, z, typeof c === 'number' ? c : c(x, y, z));
+        }
+  }
+
+  /** Vertical cylinder/cone frustum from z0 (radius r0) to z1 (radius r1). */
+  cone(cx: number, cy: number, z0: number, z1: number, r0: number, r1: number, c: number | ((x: number, y: number, z: number) => number)): void {
+    for (let z = Math.round(z0); z <= Math.round(z1); z++) {
+      const t = z1 === z0 ? 0 : (z - z0) / (z1 - z0);
+      const r = r0 + (r1 - r0) * t;
+      for (let y = Math.floor(cy - r - 1); y <= Math.ceil(cy + r + 1); y++)
+        for (let x = Math.floor(cx - r - 1); x <= Math.ceil(cx + r + 1); x++) {
+          const dx = x - cx, dy = y - cy;
+          if (dx * dx + dy * dy <= r * r + 0.25) this.set(x, y, z, typeof c === 'number' ? c : c(x, y, z));
+        }
+    }
+  }
+
+  /** Fill a 2D polygon (x,y pairs) extruded through layers z0..z1. */
+  poly(pts: number[], z0: number, z1: number, c: number): void {
+    for (let z = z0; z <= z1; z++)
+      this.layer(z, (x, y) => (pointInPoly(x + 0.5, y + 0.5, pts) ? c : -1));
+  }
+
+  /** Mirror the left half onto the right half (x -> sx-1-x). */
+  mirrorX(): void {
+    const half = Math.floor(this.sx / 2);
+    for (let z = 0; z < this.sz; z++)
+      for (let y = 0; y < this.sy; y++)
+        for (let x = 0; x < half; x++) {
+          const v = this.data[(z * this.sy + y) * this.sx + x];
+          this.data[(z * this.sy + y) * this.sx + (this.sx - 1 - x)] = v;
+        }
+  }
+}
+
+function pointInPoly(x: number, y: number, pts: number[]): boolean {
+  let inside = false;
+  const n = pts.length / 2;
+  for (let i = 0, j = n - 1; i < n; j = i++) {
+    const xi = pts[i * 2], yi = pts[i * 2 + 1], xj = pts[j * 2], yj = pts[j * 2 + 1];
+    if (yi > y !== yj > y && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) inside = !inside;
+  }
+  return inside;
+}
+
+// --------------------------------------------------------------------------------------------
+// Compiled model.
+// --------------------------------------------------------------------------------------------
+
+/** Exposed-face bits. */
+const F_PX = 1, F_NX = 2, F_PY = 4, F_NY = 8, F_PZ = 16, F_NZ = 32;
+
+export interface ModelOptions {
+  /** Base colors as 0xRRGGBB. */
+  colors: number[];
+  /** Palette indices drawn unlit (lights, engine glow, glass). */
+  emissive?: number[];
+  /** Pivot in texel units; defaults to the footprint center at the bottom layer. */
+  pivot?: [number, number, number];
+}
+
+export class StackModel {
+  readonly count: number;
+  readonly vx: Float32Array;
+  readonly vy: Float32Array;
+  readonly vz: Float32Array;
+  readonly nx: Float32Array;
+  readonly ny: Float32Array;
+  readonly nz: Float32Array;
+  readonly ao: Float32Array;
+  readonly col: Uint8Array;
+  readonly faces: Uint8Array;
+  readonly shades: Uint32Array;
+  readonly emissive: Uint8Array;
+  /** Bounding radius and height in texel units (relative to the pivot). */
+  readonly radius: number;
+  readonly height: number;
+
+  constructor(
+    readonly name: string,
+    canvas: StackCanvas,
+    opts: ModelOptions,
+  ) {
+    const { sx, sy, sz } = canvas;
+    const px = opts.pivot ? opts.pivot[0] : sx / 2;
+    const py = opts.pivot ? opts.pivot[1] : sy / 2;
+    const pz = opts.pivot ? opts.pivot[2] : 0;
+    const occ = (x: number, y: number, z: number) => canvas.get(x, y, z) !== 0;
+
+    const list: number[] = [];
+    for (let z = 0; z < sz; z++)
+      for (let y = 0; y < sy; y++)
+        for (let x = 0; x < sx; x++) {
+          if (!occ(x, y, z)) continue;
+          let f = 0;
+          if (!occ(x + 1, y, z)) f |= F_PX;
+          if (!occ(x - 1, y, z)) f |= F_NX;
+          if (!occ(x, y + 1, z)) f |= F_PY;
+          if (!occ(x, y - 1, z)) f |= F_NY;
+          if (!occ(x, y, z + 1)) f |= F_PZ;
+          if (!occ(x, y, z - 1)) f |= F_NZ;
+          if (f) list.push(x, y, z, f);
+        }
+
+    const n = list.length / 4;
+    this.count = n;
+    this.vx = new Float32Array(n);
+    this.vy = new Float32Array(n);
+    this.vz = new Float32Array(n);
+    this.nx = new Float32Array(n);
+    this.ny = new Float32Array(n);
+    this.nz = new Float32Array(n);
+    this.ao = new Float32Array(n);
+    this.col = new Uint8Array(n);
+    this.faces = new Uint8Array(n);
+    let r2 = 0, hMax = 0;
+
+    for (let i = 0; i < n; i++) {
+      const x = list[i * 4], y = list[i * 4 + 1], z = list[i * 4 + 2], f = list[i * 4 + 3];
+      this.vx[i] = x + 0.5 - px;
+      this.vy[i] = y + 0.5 - py;
+      this.vz[i] = z + 0.5 - pz;
+      this.col[i] = canvas.get(x, y, z) - 1;
+      this.faces[i] = f;
+      // Normal: points from occupied toward empty space over the 3x3x3 neighbourhood.
+      let gx = 0, gy = 0, gz = 0, solid = 0;
+      for (let dz = -1; dz <= 1; dz++)
+        for (let dy = -1; dy <= 1; dy++)
+          for (let dx = -1; dx <= 1; dx++) {
+            if (!dx && !dy && !dz) continue;
+            if (occ(x + dx, y + dy, z + dz)) {
+              gx -= dx; gy -= dy; gz -= dz;
+              solid++;
+            }
+          }
+      let len = Math.hypot(gx, gy, gz);
+      if (len < 0.5) {
+        gx = (f & F_PX ? 1 : 0) - (f & F_NX ? 1 : 0);
+        gy = (f & F_PY ? 1 : 0) - (f & F_NY ? 1 : 0);
+        gz = (f & F_PZ ? 1 : 0) - (f & F_NZ ? 1 : 0);
+        len = Math.hypot(gx, gy, gz) || 1;
+      }
+      this.nx[i] = gx / len;
+      this.ny[i] = gy / len;
+      this.nz[i] = gz / len;
+      // Ambient occlusion from how buried the texel is (a flat surface has ~17 solid
+      // neighbours; convex edges get a slight rim highlight, creases darken).
+      this.ao[i] = Math.min(1.1, 1 - (solid - 16) * 0.045);
+      const d2 = this.vx[i] ** 2 + this.vy[i] ** 2 + this.vz[i] ** 2;
+      if (d2 > r2) r2 = d2;
+      if (this.vz[i] > hMax) hMax = this.vz[i];
+    }
+    this.radius = Math.sqrt(r2) + 1;
+    this.height = hMax + 0.5;
+
+    const emissive = new Uint8Array(opts.colors.length);
+    for (const e of opts.emissive ?? []) emissive[e] = 1;
+    this.emissive = emissive;
+    this.shades = buildShadeTable(
+      opts.colors.map(hex),
+      Array.from(emissive, (e) => e === 1),
+    );
+  }
+}
+
+// --------------------------------------------------------------------------------------------
+// Instances + rendering.
+// --------------------------------------------------------------------------------------------
+
+export interface StackInstance {
+  model: StackModel;
+  x: number;
+  y: number;
+  z: number;
+  /** Heading: 0 = model nose (+y) faces north, positive turns clockwise (toward east). */
+  yaw: number;
+  /** Bank around the nose axis (positive = right side down). */
+  roll: number;
+  /** Nose up. */
+  pitch: number;
+  /** World units per texel. */
+  scale: number;
+  /** Object id written to the id buffer (> 0) for outlines. */
+  id: number;
+  /** Light multiplier (1 = normal). */
+  bright: number;
+  /** Hit flash 0..1. */
+  flash: number;
+}
+
+export function makeInstance(model: StackModel, id: number): StackInstance {
+  return { model, x: 0, y: 0, z: 0, yaw: 0, roll: 0, pitch: 0, scale: 1, id, bright: 1, flash: 0 };
+}
+
+/** Per-frame lighting / stats shared by all draws. */
+export const stackStats = { instances: 0, splats: 0 };
+
+export class StackRenderer {
+  /** Unit vector pointing toward the sun (world space). */
+  lx = 0;
+  ly = 0;
+  lz = 1;
+  /** Direction sunlight travels (world space). */
+  sunX = 0;
+  sunY = 0;
+  sunZ = -1;
+
+  // Rotation matrix columns of the current instance (world space).
+  private m00 = 1; private m10 = 0; private m20 = 0;
+  private m01 = 0; private m11 = 1; private m21 = 0;
+  private m02 = 0; private m12 = 0; private m22 = 1;
+
+  constructor(
+    private fb: FrameBuffer,
+    private cam: Camera,
+  ) {}
+
+  setSun(dx: number, dy: number, dz: number): void {
+    const l = Math.hypot(dx, dy, dz);
+    this.sunX = dx / l;
+    this.sunY = dy / l;
+    this.sunZ = dz / l;
+    this.lx = -this.sunX;
+    this.ly = -this.sunY;
+    this.lz = -this.sunZ;
+  }
+
+  private setRotation(inst: StackInstance): void {
+    const ch = Math.cos(inst.yaw), sh = Math.sin(inst.yaw);
+    const cb = Math.cos(inst.roll), sb = Math.sin(inst.roll);
+    const ca = Math.cos(inst.pitch), sa = Math.sin(inst.pitch);
+    // Columns: model x (right), y (nose), z (up) expressed in world space.
+    this.m00 = cb * ch; this.m10 = -cb * sh; this.m20 = -sb;
+    this.m01 = sa * sb * ch + ca * sh; this.m11 = -sa * sb * sh + ca * ch; this.m21 = sa * cb;
+    this.m02 = ca * sb * ch - sa * sh; this.m12 = -ca * sb * sh - sa * ch; this.m22 = ca * cb;
+  }
+
+  /** Model-space point -> world (for muzzles, engine sockets, debris). */
+  localToWorld(inst: StackInstance, lx: number, ly: number, lz: number, out: { x: number; y: number; z: number }): void {
+    this.setRotation(inst);
+    const s = inst.scale;
+    out.x = inst.x + (this.m00 * lx + this.m01 * ly + this.m02 * lz) * s;
+    out.y = inst.y + (this.m10 * lx + this.m11 * ly + this.m12 * lz) * s;
+    out.z = inst.z + (this.m20 * lx + this.m21 * ly + this.m22 * lz) * s;
+  }
+
+  /** Returns false if the instance is entirely off screen. */
+  visible(inst: StackInstance): boolean {
+    const c = this.cam;
+    const r = inst.model.radius * inst.scale;
+    const cz = inst.z + inst.model.height * 0.5 * inst.scale;
+    const dx = inst.x - c.tx, dy = inst.y - c.ty, dz = cz - c.tz;
+    const zc = dx * c.fx + dy * c.fy + dz * c.fz;
+    const w = 1 + c.k * (zc - r);
+    if (w <= c.nearW && 1 + c.k * (zc + r) <= c.nearW) return false;
+    const ww = Math.max(w, c.nearW + 1e-3);
+    const xc = dx * c.rx + dy * c.ry;
+    const yc = dx * c.ux + dy * c.uy + dz * c.uz;
+    const sx = c.cx + (c.zoom * xc) / ww, sy = c.cy - (c.zoom * yc) / ww;
+    const rp = (c.zoom * r) / ww + 2;
+    return sx + rp >= 0 && sx - rp <= c.W && sy + rp >= 0 && sy - rp <= c.H;
+  }
+
+  draw(inst: StackInstance): void {
+    const model = inst.model;
+    const cam = this.cam, fb = this.fb;
+    const W = fb.width, H = fb.height;
+    this.setRotation(inst);
+    const s = inst.scale;
+
+    // Model axes (scaled) in camera space.
+    const ax = (this.m00 * cam.rx + this.m10 * cam.ry) * s;
+    const ay = (this.m00 * cam.ux + this.m10 * cam.uy + this.m20 * cam.uz) * s;
+    const az = (this.m00 * cam.fx + this.m10 * cam.fy + this.m20 * cam.fz) * s;
+    const bx = (this.m01 * cam.rx + this.m11 * cam.ry) * s;
+    const by = (this.m01 * cam.ux + this.m11 * cam.uy + this.m21 * cam.uz) * s;
+    const bz = (this.m01 * cam.fx + this.m11 * cam.fy + this.m21 * cam.fz) * s;
+    const cxv = (this.m02 * cam.rx + this.m12 * cam.ry) * s;
+    const cyv = (this.m02 * cam.ux + this.m12 * cam.uy + this.m22 * cam.uz) * s;
+    const czv = (this.m02 * cam.fx + this.m12 * cam.fy + this.m22 * cam.fz) * s;
+    const dx = inst.x - cam.tx, dy = inst.y - cam.ty, dz = inst.z - cam.tz;
+    const ox = dx * cam.rx + dy * cam.ry;
+    const oy = dx * cam.ux + dy * cam.uy + dz * cam.uz;
+    const oz = dx * cam.fx + dy * cam.fy + dz * cam.fz;
+
+    // Light direction in model space.
+    const lmx = this.m00 * this.lx + this.m10 * this.ly + this.m20 * this.lz;
+    const lmy = this.m01 * this.lx + this.m11 * this.ly + this.m21 * this.lz;
+    const lmz = this.m02 * this.lx + this.m12 * this.ly + this.m22 * this.lz;
+
+    // Direction to the eye in model space -> which exposed faces can be seen.
+    let ex: number, ey: number, ez: number;
+    if (cam.k > 0) {
+      ex = cam.eyeX - inst.x; ey = cam.eyeY - inst.y; ez = cam.eyeZ - inst.z;
+    } else {
+      ex = -cam.fx; ey = -cam.fy; ez = -cam.fz;
+    }
+    const el = Math.hypot(ex, ey, ez) || 1;
+    const emx = (this.m00 * ex + this.m10 * ey + this.m20 * ez) / el;
+    const emy = (this.m01 * ex + this.m11 * ey + this.m21 * ez) / el;
+    const emz = (this.m02 * ex + this.m12 * ey + this.m22 * ez) / el;
+    const bias = -0.15 - (model.radius * s * cam.k) * 0.5; // perspective: faces near the silhouette
+    let vis = 0;
+    if (emx > bias) vis |= F_PX;
+    if (-emx > bias) vis |= F_NX;
+    if (emy > bias) vis |= F_PY;
+    if (-emy > bias) vis |= F_NY;
+    if (emz > bias) vis |= F_PZ;
+    if (-emz > bias) vis |= F_NZ;
+
+    // Screen-space half extents of one texel cube (at w = 1).
+    const zoom = cam.zoom;
+    const halfW = 0.5 * zoom * (Math.abs(ax) + Math.abs(bx) + Math.abs(cxv));
+    const halfH = 0.5 * zoom * (Math.abs(ay) + Math.abs(by) + Math.abs(cyv));
+    const k = cam.k, nearW = cam.nearW, ccx = cam.cx, ccy = cam.cy;
+
+    const color = fb.color, depth = fb.depth, ids = fb.ids;
+    const { vx, vy, vz, nx, ny, nz, ao, col, faces, shades, count } = model;
+    const id = inst.id;
+    const bright = inst.bright;
+    const flash = inst.flash;
+    let splats = 0;
+
+    for (let i = 0; i < count; i++) {
+      if ((faces[i] & vis) === 0) continue;
+      const mx = vx[i], my = vy[i], mz = vz[i];
+      const zc = oz + mx * az + my * bz + mz * czv;
+      const w = 1 + k * zc;
+      if (w < nearW) continue;
+      const iw = 1 / w;
+      const xc = ox + mx * ax + my * bx + mz * cxv;
+      const yc = oy + mx * ay + my * by + mz * cyv;
+      const sx = ccx + zoom * xc * iw;
+      const sy = ccy - zoom * yc * iw;
+      let hw = halfW * iw, hh = halfH * iw;
+      if (hw > 24) hw = 24;
+      if (hh > 24) hh = 24;
+      let x0 = Math.floor(sx - hw + 0.5), x1 = Math.floor(sx + hw + 0.5);
+      let y0 = Math.floor(sy - hh + 0.5), y1 = Math.floor(sy + hh + 0.5);
+      if (x1 <= x0) x1 = x0 + 1;
+      if (y1 <= y0) y1 = y0 + 1;
+      if (x1 <= 0 || y1 <= 0 || x0 >= W || y0 >= H) continue;
+      if (x0 < 0) x0 = 0;
+      if (y0 < 0) y0 = 0;
+      if (x1 > W) x1 = W;
+      if (y1 > H) y1 = H;
+
+      // Lighting: lambert on the texel normal, ambient occlusion, quantized to ramp levels.
+      let ndl = nx[i] * lmx + ny[i] * lmy + nz[i] * lmz;
+      if (ndl < 0) ndl = 0;
+      let lv = (0.25 + 0.75 * ndl) * ao[i] * bright * 5.5;
+      let level = lv | 0;
+      if (level > SHADE_LEVELS - 1) level = SHADE_LEVELS - 1;
+      let c = shades[col[i] * SHADE_LEVELS + level];
+      if (flash > 0 && (flash > 0.55 || ((i + (sx | 0)) & 1) === 0)) c = 0xffffffff;
+
+      splats++;
+      for (let y = y0; y < y1; y++) {
+        let idx = y * W + x0;
+        const end = y * W + x1;
+        for (; idx < end; idx++) {
+          if (zc < depth[idx]) {
+            depth[idx] = zc;
+            color[idx] = c;
+            ids[idx] = id;
+          }
+        }
+      }
+    }
+    stackStats.instances++;
+    stackStats.splats += splats;
+  }
+}

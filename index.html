@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Razzmatazz Lite</title>
+    <style>
+      html,
+      body {
+        margin: 0;
+        height: 100%;
+        overflow: hidden;
+        background: #0b0d14;
+      }
+      #screen {
+        position: absolute;
+        left: 0;
+        top: 0;
+        image-rendering: pixelated;
+        image-rendering: crisp-edges;
+        cursor: none;
+        outline: none;
+      }
+      #boot {
+        position: absolute;
+        inset: 0;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        color: #f2d36b;
+        font: bold 20px/1.4 ui-monospace, Consolas, monospace;
+        letter-spacing: 4px;
+        text-align: center;
+        white-space: pre;
+      }
+    </style>
+  </head>
+  <body>
+    <canvas id="screen" tabindex="0"></canvas>
+    <div id="boot">RAZZMATAZZ LITE
+GENERATING SECTOR...</div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

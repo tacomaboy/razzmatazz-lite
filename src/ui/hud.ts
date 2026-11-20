@@ -1,0 +1,223 @@
+/**
+ * Retro HUD drawn straight into the framebuffer with the 3x5 pixel font:
+ * view tabs + transition progress, credits/kills/wave, hull/shield/boost bars,
+ * minimap with camera footprint, event feed, lock brackets, crosshair and help.
+ */
+import type { FrameBuffer } from '../render/framebuffer';
+import { hex, PAL } from '../render/color';
+import { drawText, textWidth, fillRect, shadeRect } from './font';
+
+const INK = hex(PAL.ink);
+const GOLD = hex(PAL.gold);
+const WHITE = hex(PAL.white);
+const CYAN = hex(PAL.cyan);
+const ALERT = hex(PAL.alert);
+const PANEL = hex(PAL.panel);
+const HULL = hex(0xff8a3a);
+const BOOST = hex(0xf2c14e);
+const DIM = hex(0x6b7288);
+const NEB = hex(0xe0607a);
+
+export interface HudMessage {
+  text: string;
+  color: number;
+  age: number;
+}
+
+export interface HudState {
+  viewIndex: number;
+  viewNames: string[];
+  /** 0..1 camera transition progress (1 = settled). */
+  transition: number;
+  hull: number; hullMax: number;
+  shield: number; shieldMax: number;
+  boost: number;
+  credits: number; kills: number; wave: number;
+  speed: number; ore: number;
+  messages: HudMessage[];
+  docked: boolean;
+  jammed: boolean;
+  dead: boolean; respawnIn: number;
+  showHelp: boolean;
+  time: number;
+  mouseX: number; mouseY: number;
+  locked: boolean; lockX: number; lockY: number;
+  minimap: {
+    img: Uint32Array; size: number;
+    px: number; py: number; heading: number;
+    blips: { x: number; y: number; color: number }[];
+    frustum: number[];
+  };
+  debug: string[] | null;
+}
+
+function put(fb: FrameBuffer, x: number, y: number, c: number): void {
+  x = Math.floor(x);
+  y = Math.floor(y);
+  if (x >= 0 && y >= 0 && x < fb.width && y < fb.height) fb.color[y * fb.width + x] = c;
+}
+
+/** Bresenham line clipped to a rectangle. */
+function line(fb: FrameBuffer, x0: number, y0: number, x1: number, y1: number, c: number, rx0: number, ry0: number, rx1: number, ry1: number): void {
+  x0 = Math.round(x0); y0 = Math.round(y0); x1 = Math.round(x1); y1 = Math.round(y1);
+  const dx = Math.abs(x1 - x0), dy = -Math.abs(y1 - y0);
+  const sx = x0 < x1 ? 1 : -1, sy = y0 < y1 ? 1 : -1;
+  let err = dx + dy;
+  for (let guard = 0; guard < 2000; guard++) {
+    if (x0 >= rx0 && x0 < rx1 && y0 >= ry0 && y0 < ry1) put(fb, x0, y0, c);
+    if (x0 === x1 && y0 === y1) break;
+    const e2 = 2 * err;
+    if (e2 >= dy) { err += dy; x0 += sx; }
+    if (e2 <= dx) { err += dx; y0 += sy; }
+  }
+}
+
+function textShadow(fb: FrameBuffer, text: string, x: number, y: number, c: number): void {
+  drawText(fb, text, x, y, c, INK);
+}
+
+function bar(fb: FrameBuffer, x: number, y: number, w: number, frac: number, c: number): void {
+  fillRect(fb, x - 1, y - 1, w + 2, 5, INK);
+  const f = Math.max(0, Math.min(1, frac));
+  fillRect(fb, x, y, Math.round(w * f), 3, c);
+}
+
+export function drawHud(fb: FrameBuffer, s: HudState): void {
+  const W = fb.width, H = fb.height;
+  const blink = Math.floor(s.time * 3) % 2 === 0;
+
+  // 1. Title + view tabs.
+  textShadow(fb, 'RAZZMATAZZ LITE', 4, 4, GOLD);
+  const tabs = ['TOP', 'ISO', '3RD'];
+  for (let i = 0; i < 3; i++) {
+    const x = 4 + i * 18;
+    if (i === s.viewIndex) {
+      fillRect(fb, x - 2, 10, 15, 9, PANEL);
+      drawText(fb, tabs[i], x, 12, WHITE);
+    } else {
+      drawText(fb, tabs[i], x, 12, DIM);
+    }
+  }
+  if (s.transition < 0.995) fillRect(fb, 2, 20, Math.round(53 * s.transition), 1, CYAN);
+  textShadow(fb, s.viewNames[s.viewIndex], 4, 23, CYAN);
+
+  // 2. Top-right stats.
+  const right = (t: string, y: number, c: number) => textShadow(fb, t, W - 4 - textWidth(t), y, c);
+  right(`CR ${s.credits}`, 4, GOLD);
+  right(`KILLS ${s.kills}`, 11, WHITE);
+  right(`WAVE ${s.wave}`, 18, WHITE);
+
+  // 3. Ship status panel.
+  shadeRect(fb, 2, H - 36, 94, 34, PANEL);
+  const hullLow = s.hull < s.hullMax * 0.3;
+  drawText(fb, 'HULL', 6, H - 32, hullLow && blink ? ALERT : WHITE);
+  bar(fb, 26, H - 31, 64, s.hull / s.hullMax, HULL);
+  drawText(fb, 'SHLD', 6, H - 24, WHITE);
+  bar(fb, 26, H - 23, 64, s.shieldMax > 0 ? s.shield / s.shieldMax : 0, CYAN);
+  drawText(fb, 'BST', 6, H - 16, WHITE);
+  bar(fb, 26, H - 15, 64, s.boost, BOOST);
+  drawText(fb, `SPD ${Math.round(s.speed)}  ORE ${s.ore}`, 6, H - 8, DIM);
+
+  // 4. Minimap.
+  const mm = s.minimap, m = mm.size;
+  const ox = W - m - 4, oy = H - m - 4;
+  fillRect(fb, ox - 1, oy - 1, m + 2, m + 2, INK);
+  for (let y = 0; y < m; y++) {
+    const yy = oy + y;
+    if (yy < 0 || yy >= H) continue;
+    for (let x = 0; x < m; x++) {
+      const xx = ox + x;
+      if (xx >= 0 && xx < W) fb.color[yy * W + xx] = mm.img[y * m + x];
+    }
+  }
+  const f = mm.frustum;
+  for (let i = 0; i < f.length; i += 2) {
+    const j = (i + 2) % f.length;
+    line(fb, ox + f[i], oy + f[i + 1], ox + f[j], oy + f[j + 1], WHITE, ox, oy, ox + m, oy + m);
+  }
+  for (const b of mm.blips) {
+    const bx = Math.floor(b.x), by = Math.floor(b.y);
+    for (let dy = 0; dy < 2; dy++)
+      for (let dx = 0; dx < 2; dx++) {
+        const x = bx + dx, y = by + dy;
+        if (x >= 0 && y >= 0 && x < m && y < m) put(fb, ox + x, oy + y, b.color);
+      }
+  }
+  const pxm = Math.floor(mm.px), pym = Math.floor(mm.py);
+  for (let dy = -1; dy <= 1; dy++)
+    for (let dx = -1; dx <= 1; dx++)
+      if (pxm + dx >= 0 && pym + dy >= 0 && pxm + dx < m && pym + dy < m) put(fb, ox + pxm + dx, oy + pym + dy, GOLD);
+  line(fb, ox + pxm, oy + pym, ox + pxm + Math.sin(mm.heading) * 4, oy + pym - Math.cos(mm.heading) * 4, GOLD, ox, oy, ox + m, oy + m);
+  if (s.jammed && blink) textShadow(fb, 'JAMMED', ox, oy - 8, NEB);
+
+  // 5. Event feed (newest at the bottom).
+  let my = H - 46;
+  for (let i = s.messages.length - 1; i >= 0; i--) {
+    const msg = s.messages[i];
+    if (msg.age > 3.5) continue;
+    if (msg.age > 2.5 && !blink) { my -= 7; continue; }
+    textShadow(fb, msg.text, Math.floor((W - textWidth(msg.text)) / 2), my, msg.color);
+    my -= 7;
+  }
+
+  // 6. Docking / death banners.
+  if (s.docked && blink) {
+    const t = 'DOCKED - REPAIRING';
+    textShadow(fb, t, Math.floor((W - textWidth(t)) / 2), 34, CYAN);
+  }
+  if (s.dead) {
+    const t1 = 'SHIP DESTROYED', t2 = `RESPAWN IN ${Math.ceil(s.respawnIn)}`;
+    textShadow(fb, t1, Math.floor((W - textWidth(t1)) / 2), Math.floor(H / 2) - 10, ALERT);
+    textShadow(fb, t2, Math.floor((W - textWidth(t2)) / 2), Math.floor(H / 2), WHITE);
+  }
+
+  // 7. Missile lock brackets (13x13 box corners).
+  if (s.locked) {
+    const x0 = Math.round(s.lockX) - 6, y0 = Math.round(s.lockY) - 6, x1 = x0 + 12, y1 = y0 + 12;
+    for (let i = 0; i < 3; i++) {
+      put(fb, x0 + i, y0, ALERT); put(fb, x0, y0 + i, ALERT);
+      put(fb, x1 - i, y0, ALERT); put(fb, x1, y0 + i, ALERT);
+      put(fb, x0 + i, y1, ALERT); put(fb, x0, y1 - i, ALERT);
+      put(fb, x1 - i, y1, ALERT); put(fb, x1, y1 - i, ALERT);
+    }
+  }
+
+  // 8. Crosshair: four 3px arms with a 2px gap, ink-capped, gold centre.
+  const cx = Math.floor(s.mouseX), cy = Math.floor(s.mouseY);
+  for (const [ux, uy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+    put(fb, cx + ux * 6, cy + uy * 6, INK);
+    for (let r = 3; r <= 5; r++) put(fb, cx + ux * r, cy + uy * r, WHITE);
+  }
+  put(fb, cx, cy, GOLD);
+
+  // 9. Debug overlay.
+  if (s.debug) for (let i = 0; i < s.debug.length; i++) textShadow(fb, s.debug[i], 4, 32 + i * 7, WHITE);
+
+  // 10. Help.
+  if (s.showHelp) {
+    const lines = [
+      'W/S  THRUST   A/D  TURN',
+      'SHIFT  BOOST',
+      'MOUSE  AIM   LMB/SPACE  LASERS',
+      'RMB/F  MISSILE (LOCK NEAR CURSOR)',
+      '1 2 3  TOP / ISO / 3RD VIEW',
+      'C  CYCLE VIEW   Q/E  ROTATE VIEW',
+      'WHEEL  ZOOM   O  OUTLINES',
+      'F3  DEBUG   P  PAUSE   H  HELP',
+      'DOCK AT BRIGHTLINE STATION TO REPAIR',
+      'SHOOT ASTEROIDS FOR ORE',
+    ];
+    const pw = 160, ph = 22 + lines.length * 7;
+    const px = Math.floor((W - pw) / 2), py = Math.floor((H - ph) / 2);
+    shadeRect(fb, px, py, pw, ph, PANEL);
+    fillRect(fb, px, py, pw, 1, GOLD);
+    fillRect(fb, px, py + ph - 1, pw, 1, GOLD);
+    fillRect(fb, px, py, 1, ph, GOLD);
+    fillRect(fb, px + pw - 1, py, 1, ph, GOLD);
+    textShadow(fb, 'CONTROLS', px + 6, py + 6, GOLD);
+    for (let i = 0; i < lines.length; i++) textShadow(fb, lines[i], px + 6, py + 16 + i * 7, WHITE);
+  } else {
+    const t = 'H - HELP';
+    drawText(fb, t, Math.floor((W - textWidth(t)) / 2), H - 7, DIM);
+  }
+}
