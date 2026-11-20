@@ -41,26 +41,35 @@ export function textWidth(text: string): number {
  * down-right first for legibility over busy terrain.
  */
 export function drawText(fb: FrameBuffer, text: string, x: number, y: number, color: number, shadow?: number): void {
-  if (shadow !== undefined) drawRaw(fb, text, x + 1, y + 1, shadow);
-  drawRaw(fb, text, x, y, color);
+  if (shadow !== undefined) drawRaw(fb, text, x + 1, y + 1, shadow, 1);
+  drawRaw(fb, text, x, y, color, 1);
 }
 
-function drawRaw(fb: FrameBuffer, text: string, x: number, y: number, color: number): void {
+/** Text with every font pixel drawn as a `scale` x `scale` block (title cards). */
+export function drawTextScaled(fb: FrameBuffer, text: string, x: number, y: number, color: number, scale: number, shadow?: number): void {
+  if (shadow !== undefined) drawRaw(fb, text, x + scale, y + scale, shadow, scale);
+  drawRaw(fb, text, x, y, color, scale);
+}
+
+function drawRaw(fb: FrameBuffer, text: string, x: number, y: number, color: number, s: number): void {
   const W = fb.width, H = fb.height, px = fb.color;
   x = Math.round(x);
   y = Math.round(y);
   for (let n = 0; n < text.length; n++) {
     const bits = GLYPH.get(text[n].toUpperCase()) ?? GLYPH.get('?')!;
-    const gx = x + n * ADVANCE;
-    for (let r = 0; r < 5; r++) {
-      const yy = y + r;
-      if (yy < 0 || yy >= H) continue;
+    const gx = x + n * ADVANCE * s;
+    for (let r = 0; r < 5; r++)
       for (let c = 0; c < 3; c++) {
         if (!((bits >> (14 - r * 3 - c)) & 1)) continue;
-        const xx = gx + c;
-        if (xx >= 0 && xx < W) px[yy * W + xx] = color;
+        for (let dy = 0; dy < s; dy++) {
+          const yy = y + r * s + dy;
+          if (yy < 0 || yy >= H) continue;
+          for (let dx = 0; dx < s; dx++) {
+            const xx = gx + c * s + dx;
+            if (xx >= 0 && xx < W) px[yy * W + xx] = color;
+          }
+        }
       }
-    }
   }
 }
 

@@ -72,7 +72,9 @@ export type MissionKind = 'deliver' | 'bounty' | 'escort';
 export interface Mission {
   kind: MissionKind;
   title: string;
-  /** Station indices. */
+  /** Sector the giver and target stations are in. */
+  sector: number;
+  /** Station indices within that sector. */
   giver: number;
   target: number;
   good: number;
@@ -95,7 +97,7 @@ export interface MissionStation {
 }
 
 /** Three offers for a station's mission board. */
-export function generateMissions(giver: number, stations: MissionStation[], seed: number): Mission[] {
+export function generateMissions(giver: number, stations: MissionStation[], seed: number, sector: number): Mission[] {
   const rnd = mulberry32(seed);
   const out: Mission[] = [];
   const others = stations.map((_, i) => i).filter((i) => i !== giver && stations[i].type !== ST_DEN);
@@ -106,7 +108,7 @@ export function generateMissions(giver: number, stations: MissionStation[], seed
     const target = others[Math.floor(rnd() * others.length)];
     const dist = Math.hypot(stations[target].x - stations[giver].x, stations[target].y - stations[giver].y);
     const m: Mission = {
-      kind, title: '', giver, target, good: G_TECH, qty: 0, count: 0, progress: 0,
+      kind, title: '', sector, giver, target, good: G_TECH, qty: 0, count: 0, progress: 0,
       reward: 0, standing: 6, done: false, failed: false,
     };
     if (kind === 'deliver') {

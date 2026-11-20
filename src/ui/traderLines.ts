@@ -1,0 +1,88 @@
+/**
+ * What the station quartermaster says, per race (index = race id): a greeting
+ * that depends on your standing, and a reaction to each deal. Lines use only the
+ * glyphs the 3x5 font has and fit on one line of the dock screen.
+ */
+export interface TraderVoice {
+  /** Greeting when the pilot is neutral. */
+  greet: string[];
+  /** Greeting when the pilot is FRIENDLY or ALLIED with the race (standing >= 15). */
+  friend: string[];
+  /** Greeting when the pilot is UNFRIENDLY (standing < -15). */
+  cold: string[];
+  /** After a purchase, sale or accepted contract. */
+  deal: string[];
+  /** When the pilot cannot afford it, has no room, or has nothing to sell. */
+  refuse: string[];
+}
+
+export const TRADER_VOICES: TraderVoice[] = [
+  { // HELIOS: formal, devout, proud
+    greet: ['THE LIGHT GUIDES YOU, PILOT.', 'WELCOME, TRAVELLER. TRADE IN THE LIGHT.', 'STATE YOUR BUSINESS UNDER THE SUN.'],
+    friend: ['THE LIGHT SHINES ON YOU, FRIEND.', 'THE HEGEMONY REMEMBERS ITS FRIENDS.', 'WELCOME BACK. YOUR NAME IS BLESSED HERE.'],
+    cold: ['YOU CAST A LONG SHADOW, PILOT.', 'TRADE IF YOU MUST. THEN LEAVE.', 'THE LIGHT IS WATCHING YOU. SO AM I.'],
+    deal: ['MAY IT SERVE YOU WELL IN THE LIGHT.', 'A FAIR EXCHANGE. THE SUN APPROVES.', 'DONE. GLORY TO THE HEGEMONY.'],
+    refuse: ['THAT CANNOT BE DONE, PILOT.', 'THE LIGHT GIVES NOTHING FOR FREE.', 'NO. RETURN WHEN YOU ARE ABLE.'],
+  },
+  { // NADIR: terse, cold, practical
+    greet: ['STATE YOUR NEED. BE BRIEF.', 'AIR IS METERED. SO IS TALK.', 'YOU CROSSED THE DARK. NOW TRADE.'],
+    friend: ['YOU AGAIN. GOOD. YOU PAY.', 'THE COMPACT KNOWS YOU. PROCEED.', 'SURVIVOR. WE KEPT SUPPLIES FOR YOU.'],
+    cold: ['WE TRADE. WE DO NOT TRUST.', 'SPEAK. THEN UNDOCK.', 'WATCH YOURSELF IN OUR CORRIDORS.'],
+    deal: ['DONE.', 'LOGGED. LOADED. GO.', 'ACCEPTABLE.'],
+    refuse: ['NO.', 'CANNOT. WILL NOT.', 'COUNT AGAIN, PILOT.'],
+  },
+  { // VEX: clipped, hungry, impatient, clicking
+    greet: ['KHT-KHT. BUY FAST. LEAVE FASTER.', 'SOFT-SHELL. WHAT DO YOU WANT?', 'TICK. TICK. TIME IS PREY. SPEAK.'],
+    friend: ['KHT! FAST ONE RETURNS. GOOD HUNTING?', 'SWARM SPEAKS WELL OF YOU. CLICK.', 'YOU HUNT LIKE BROOD. WELCOME.'],
+    cold: ['KHT. SLOW PREY SHOULD NOT DOCK HERE.', 'MANDIBLES ARE WATCHING YOU.', 'ONE WRONG MOVE. CLICK.'],
+    deal: ['KHT-KHT! TAKEN. GONE. NEXT.', 'GOOD. FAST. LIKE AN INTERCEPT.', 'CLICK. DEAL.'],
+    refuse: ['HSSS. NO.', 'NOT ENOUGH. NEVER ENOUGH.', 'YOU WASTE MY TIME. KHT.'],
+  },
+  { // OSSAR: slow, blunt, weight and stone
+    greet: ['WELCOME. MIND THE GRAVITY PLATING.', 'WE DEAL IN TONNAGE HERE. NOT WORDS.', 'SOLID DOCKING. GOOD. WHAT DO YOU HAUL?'],
+    friend: ['AH. A PILOT WITH SOME WEIGHT TO THEM.', 'STEADY AS BEDROCK, YOU. WELCOME BACK.', 'THE FORGE REMEMBERS FRIENDS. SLOWLY.'],
+    cold: ['YOU ARE A CRACK IN THE FOUNDATION.', 'TRADE. WE DO NOT HAVE TO LIKE IT.', 'STONE DOES NOT FORGET A SLIGHT.'],
+    deal: ['GOOD TONNAGE. GOOD DEAL.', 'LOADED. IT WILL HOLD.', 'SOLID. LIKE ROCK.'],
+    refuse: ['TOO MUCH WEIGHT, NOT ENOUGH CREDIT.', 'THAT WILL NOT BEAR THE LOAD.', 'NO. ROCK DOES NOT BEND.'],
+  },
+  { // THYREN: calm, patient, everything grows
+    greet: ['BE STILL. LET US TRADE SLOWLY.', 'OUR ROOTS RUN DEEP HERE. WELCOME.', 'THE HULL HUMS. IT KNOWS A VISITOR.'],
+    friend: ['A FAMILIAR SEED RETURNS. WE ARE GLAD.', 'YOU GROW STRONGER EACH SEASON, PILOT.', 'THE ROOT COUNCIL SPEAKS YOUR NAME.'],
+    cold: ['BLIGHT SPREADS FROM SMALL CUTS.', 'WE WILL TRADE. THE BARK STAYS THICK.', 'PRUNE YOUR MANNERS, OUTSIDER.'],
+    deal: ['PLANTED. IT WILL BEAR FRUIT.', 'AN EXCHANGE OF SAP. GOOD.', 'MAY IT GROW WITH YOU.'],
+    refuse: ['NOT THIS SEASON.', 'THE SOIL IS TOO THIN FOR THAT.', 'PATIENCE. COME BACK RIPER.'],
+  },
+  { // KAELOS: precise archivists who forget nothing
+    greet: ['VISITOR LOGGED. PROCEED.', 'WE REMEMBER ALL. TRADE HONESTLY.', 'YOUR ARRIVAL IS NOW PART OF THE RECORD.'],
+    friend: ['OUR RECORDS SPEAK WELL OF YOU.', 'ENTRY 4471: TRUSTED PILOT. WELCOME.', 'WE RECALL YOUR KINDNESS. EXACTLY.'],
+    cold: ['WE HAVE NOT FORGOTTEN WHAT YOU DID.', 'EVERY WORD IS RECORDED. CHOOSE WELL.', 'YOUR FILE IS LONG, PILOT.'],
+    deal: ['TRANSACTION ARCHIVED.', 'RECORDED TO THE LAST CREDIT.', 'THE LEDGER BALANCES. GOOD.'],
+    refuse: ['INSUFFICIENT. THIS IS ALSO RECORDED.', 'THE NUMBERS DO NOT AGREE.', 'DENIED. WE WILL REMEMBER THE ATTEMPT.'],
+  },
+  { // MORVAK: cheerful scrap dealers
+    greet: ['EVERYTHING HAS VALUE! EVEN YOU!', 'FRESH SALVAGE, BARELY EXPLODED!', 'WELCOME, WELCOME! MIND THE SCRAP!'],
+    friend: ['MY FAVOURITE CUSTOMER! LOOK, NEW JUNK!', 'FOR YOU? FRIEND PRICES. MOSTLY.', "BACK ALIVE! GOOD. DEAD PILOTS DON'T BUY."],
+    cold: ['YOUR CREDITS ARE STILL CREDITS. SADLY.', "DON'T TOUCH WHAT YOU CAN'T AFFORD.", "I'D STRIP YOUR HULL, BUT IT'S JUNK."],
+    deal: ['SOLD! NO REFUNDS, NO QUESTIONS!', 'PLEASURE! COME BACK WHEN IT BREAKS!', 'HA! WE BOTH THINK WE WON THAT ONE.'],
+    refuse: ['NO CREDIT, NO SCRAP, NO DEAL!', "I'M GENEROUS, NOT STUPID!", 'HAGGLE ALL YOU WANT. STILL NO.'],
+  },
+  { // DREYNE: polite, condescending bankers
+    greet: ['WELCOME. DO TRY NOT TO TOUCH THE GILT.', 'HOW QUAINT. A PILOT. HOW MAY WE HELP?', 'YOUR ACCOUNT HAS BEEN... NOTED.'],
+    friend: ['A VALUED CLIENT! PLEASE, BE SEATED.', 'YOUR CREDIT IS EXCELLENT, DARLING.', 'THE HOUSES SPEAK FONDLY OF YOU.'],
+    cold: ['WE SERVE EVERYONE. EVENTUALLY.', 'YOUR ACCOUNT IS UNDER REVIEW.', 'CASH ONLY. AND KEEP YOUR VOICE DOWN.'],
+    deal: ['SPLENDID. INTEREST HAS BEEN APPLIED.', 'A PLEASURE DOING BUSINESS, OF COURSE.', 'CHARGED TO YOUR ACCOUNT. HOW CIVIL.'],
+    refuse: ["I'M AFRAID YOUR BALANCE DISAGREES.", 'HOW EMBARRASSING. FOR YOU.', 'WE DO NOT EXTEND CREDIT TO YOUR SORT.'],
+  },
+  { // IXARA: the hive speaks as one
+    greet: ['WE ARE ONE. YOU ARE... ONE. PROCEED.', 'SINGULAR ONE, WE PERCEIVE YOU.', 'UNIT DOCKED. WE WILL TRADE.'],
+    friend: ['WELCOME, UNIT. WE ARE PLEASED.', 'SINGULAR ONE. ALMOST HARMONIOUS.', 'THE CHOIR HUMS YOUR SIGNAL. WELCOME.'],
+    cold: ['UNIT IS NOISE. WE TOLERATE NOISE.', 'SINGULAR ONE IS A MALFUNCTION.', 'WE ARE WATCHING. WE ARE ALWAYS WATCHING.'],
+    deal: ['EXCHANGE COMPLETE. WE ARE SATISFIED.', 'BALANCE RESTORED. WE APPROVE.', 'COHERENT. EFFICIENT. GOOD, UNIT.'],
+    refuse: ['INCOHERENT REQUEST. DENIED.', 'WE CANNOT. YOU CANNOT. NO.', 'SINGULAR ONE LACKS RESOURCES.'],
+  },
+];
+
+/** Pick a line deterministically from a list using a seed. */
+export function pickLine(lines: string[], seed: number): string {
+  return lines[Math.abs(Math.floor(seed)) % lines.length];
+}

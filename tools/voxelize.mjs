@@ -48,6 +48,8 @@ for (const race of ['helios', 'nadir', 'vex', 'ossar', 'thyren', 'kaelos'])
 JOBS.push({ id: 'station_military', file: 'Resources/Stations/Station_MilitaryOutpost.glb', length: 120, kind: 'station' });
 JOBS.push({ id: 'station_research', file: 'Resources/Stations/Station_ResearchStation.glb', length: 110, kind: 'station' });
 JOBS.push({ id: 'station_shipyard', file: 'Razzmatazz/Art/Generated/Station_Shipyard.glb', length: 150, kind: 'station' });
+// The jump gate stands upright: its ring spans glTF X (diameter) and Y (height).
+JOBS.push({ id: 'jump_gate', file: 'Razzmatazz/Art/Generated/JumpGateRing.glb', length: 120, kind: 'gate' });
 
 // ------------------------------------------------------------------------------------------
 // glTF / GLB parsing
@@ -135,7 +137,11 @@ function decodeImage(g, bin, imageIndex, cache) {
   const data = bin.subarray(bv.byteOffset || 0, (bv.byteOffset || 0) + bv.byteLength);
   let img;
   if (im.mimeType === 'image/png') {
-    const p = PNG.sync.read(Buffer.from(data));
+    // Some exporters append bytes after the IEND chunk; pngjs rejects that, so trim them.
+    let buf = Buffer.from(data);
+    const iend = buf.lastIndexOf('IEND');
+    if (iend > 0 && iend + 8 < buf.length) buf = buf.subarray(0, iend + 8);
+    const p = PNG.sync.read(buf);
     img = { w: p.width, h: p.height, d: p.data };
   } else {
     const j = jpeg.decode(data, { useTArray: true, maxMemoryUsageInMB: 2048, maxResolutionInMP: 300 });
@@ -356,7 +362,32 @@ function voxelize(job) {
       surf.splice(i, 1);
     }
   }
-  const palette = medianCut(surf.map((s) => [s[1], s[2], s[3]]), job.kind === 'station' ? 40 : 32);
+  // The jump gate's source materials are near-black metal with no emissive parts: lift
+  // the hull to a cool gunmetal and run light strips around the inner rim (the ring
+  // stands in the model's y-z plane; ships pass along x).
+  if (job.kind === 'gate') {
+    const cy = sy / 2, cz = sz / 2;
+    const polar = (vi) => {
+      const x = vi % sx, t2 = (vi - x) / sx, y = t2 % sy, z = (t2 - y) / sy;
+      return [Math.hypot(y + 0.5 - cy, z + 0.5 - cz), Math.atan2(z + 0.5 - cz, y + 0.5 - cy)];
+    };
+    let rIn = Infinity;
+    for (const s of surf) rIn = Math.min(rIn, polar(s[0])[0]);
+    for (const s of surf) {
+      s[1] = Math.min(255, s[1] * 1.6 + 14);
+      s[2] = Math.min(255, s[2] * 1.6 + 16);
+      s[3] = Math.min(255, s[3] * 1.75 + 24);
+    }
+    for (let i = surf.length - 1; i >= 0; i--) {
+      const [r, a] = polar(surf[i][0]);
+      if (r > rIn + 2.2) continue;
+      const seg = ((((a / (Math.PI * 2)) * 18) % 1) + 1) % 1; // 18 lights around the rim
+      if (seg > 0.4) continue;
+      emis.push([surf[i][0], 196, 150, 255]);
+      surf.splice(i, 1);
+    }
+  }
+  const palette = medianCut(surf.map((s) => [s[1], s[2], s[3]]), job.kind === 'ship' ? 32 : 40);
   const emPal = medianCut(emis.map((s) => [s[1], s[2], s[3]]), 6).map(boostGlow);
   const grid = new Uint8Array(N);
   for (const [vi, r, gg, b] of surf) grid[vi] = 1 + nearest(palette, r, gg, b);

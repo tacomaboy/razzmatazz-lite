@@ -40,6 +40,9 @@ export interface HudState {
   messages: HudMessage[];
   docked: boolean;
   jammed: boolean;
+  /** Current sector name and threat level (0-4), shown above the minimap. */
+  sector: string;
+  threat: number;
   dead: boolean; respawnIn: number;
   showHelp: boolean;
   time: number;
@@ -152,7 +155,9 @@ export function drawHud(fb: FrameBuffer, s: HudState): void {
     for (let dx = -1; dx <= 1; dx++)
       if (pxm + dx >= 0 && pym + dy >= 0 && pxm + dx < m && pym + dy < m) put(fb, ox + pxm + dx, oy + pym + dy, GOLD);
   line(fb, ox + pxm, oy + pym, ox + pxm + Math.sin(mm.heading) * 4, oy + pym - Math.cos(mm.heading) * 4, GOLD, ox, oy, ox + m, oy + m);
-  if (s.jammed && blink) textShadow(fb, 'JAMMED', ox, oy - 8, NEB);
+  const sectorCol = [0x8fe08a, 0xc8e070, 0xf2d36b, 0xff9a4a, 0xff5d5d][Math.max(0, Math.min(4, s.threat))];
+  textShadow(fb, s.sector, ox + m - textWidth(s.sector), oy - 8, hex(sectorCol));
+  if (s.jammed && blink) textShadow(fb, 'JAMMED', ox, oy - 15, NEB);
 
   // 5. Event feed (newest at the bottom).
   let my = H - 46;
@@ -209,6 +214,7 @@ export function drawHud(fb: FrameBuffer, s: HudState): void {
       'WHEEL  ZOOM   O  OUTLINES',
       'F3  DEBUG   P  PAUSE   H  HELP',
       'ENTER  TALK / DOCK (SLOW DOWN NEAR A STATION)',
+      'ENTER  JUMP (CRUISE SLOWLY INTO A GATE RING)',
       'DOCKED: Q/E TABS, W/S SELECT, ESC UNDOCK',
       'TRADE GOODS, TAKE CONTRACTS, BUY BIGGER HULLS',
       'MINE ASTEROIDS FOR MINERALS TO SELL',

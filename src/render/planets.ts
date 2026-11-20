@@ -74,6 +74,35 @@ export class PlanetRenderer {
       case 'ice':
         field = (x, y, z) => n.fbm(x * 2.4, y * 2.4, z * 2.4, 5) * 0.5 + 0.5;
         break;
+      case 'desert':
+        // Dune bands warped by noise.
+        field = (x, y, z) => {
+          const w = n.fbm(x * 2, y * 2, z * 2, 4);
+          return 0.5 + 0.5 * Math.sin((x * 3 + y * 1.4 + w * 2.5) * 4);
+        };
+        break;
+      case 'toxic':
+        field = (x, y, z) => {
+          const w = n.fbm(x * 1.6 + 5, y * 1.6, z * 1.6, 3) * 1.6;
+          return n.fbm(x * 2.4 + w, y * 2.4 - w, z * 3, 5) * 0.55 + 0.5;
+        };
+        break;
+      case 'crystal':
+        // Cellular facets: quantized noise reads as flat crystal planes.
+        field = (x, y, z) => Math.floor((n.fbm(x * 2.2, y * 2.2, z * 2.2, 3) * 0.5 + 0.5) * 7) / 6;
+        break;
+      case 'industrial':
+        field = (x, y, z) => {
+          const g = Math.abs(Math.sin(x * 22)) < 0.12 || Math.abs(Math.sin(y * 22)) < 0.12 ? 0.9 : 0;
+          return Math.max(g, n.fbm(x * 3, y * 3, z * 3, 4) * 0.5 + 0.45);
+        };
+        break;
+      case 'inhabited':
+        field = (x, y, z) => n.fbm(x * 1.9, y * 1.9, z * 1.9, 6) * 0.62 + 0.52;
+        break;
+      case 'blackhole':
+        field = () => 0;
+        break;
       default: {
         // Cratered rock.
         const rnd = mulberry32(def.seed);
@@ -140,6 +169,38 @@ export class PlanetRenderer {
             if (Math.abs(lat) > 0.75) c = hex(0xffffff);
             break;
           }
+          case 'desert':
+            c = hex(v < 0.2 ? 0x9a6a3a : v < 0.45 ? 0xc89458 : v < 0.75 ? 0xe0b070 : 0xf0d098);
+            if (Math.abs(lat) > 0.86) c = hex(0xf4ece0);
+            break;
+          case 'toxic':
+            c = hex(v < 0.3 ? 0x3a4a1a : v < 0.45 ? 0x6a8a22 : v < 0.6 ? 0xa0c030 : v < 0.75 ? 0xd8e050 : 0x8a6a9a);
+            if (v > 0.82) { c = hex(0xe8ff70); e = 1; } // glowing bloom
+            break;
+          case 'crystal':
+            c = hex([0x2a1e4a, 0x4a2e7a, 0x6a48b0, 0x8a6ad8, 0xb090f0, 0xd8c0ff, 0x7ad8ff][Math.min(6, Math.floor(v * 7))]);
+            if (v > 0.9) e = 1;
+            break;
+          case 'industrial':
+            if (v > 0.85) { c = hex(0x5a5a62); e = 2; } // lit city grid on the night side
+            else c = hex(v < 0.35 ? 0x3a3a40 : v < 0.5 ? 0x55545a : v < 0.65 ? 0x6e6a68 : 0x8a7a6a);
+            if (v > 0.6 && v < 0.65) c = hex(0xb0703a); // rust smog band
+            break;
+          case 'inhabited': {
+            const sea = 0.5;
+            const polar = Math.abs(lat) > 0.86;
+            if (polar) c = hex(0xf4fbff);
+            else if (v < sea - 0.08) c = hex(0x1a4a8a);
+            else if (v < sea) c = hex(0x3a8cc0);
+            else if (v < sea + 0.1) c = hex(0x5aa840);
+            else if (v < sea + 0.2) c = hex(0x8a9a5a);
+            else c = hex(0xb0a890);
+            if (!polar && v >= sea && (va * 5 + la * 7) % 3 === 0) e = 2; // city lights on the night side
+            break;
+          }
+          case 'blackhole':
+            c = hex(0x020204);
+            break;
           default:
             c = hex(v < 0.3 ? 0x4a4644 : v < 0.45 ? 0x6e6862 : v < 0.62 ? 0x8e877e : 0xb0a89c);
         }
@@ -160,7 +221,17 @@ export class PlanetRenderer {
       }
 
     let ringLut: Uint32Array | null = null, ringAlpha: Float32Array | null = null;
-    if (def.ring) {
+    if (def.ring && def.kind === 'blackhole') {
+      // Accretion disc: white-hot at the inner edge, cooling to deep red.
+      ringLut = new Uint32Array(96);
+      ringAlpha = new Float32Array(96);
+      const hot = [0xfff8e8, 0xffe8b0, 0xffc070, 0xff9040, 0xe0602a, 0xa83a22, 0x5a1a18].map(hex);
+      for (let i = 0; i < 96; i++) {
+        const q = i / 95;
+        ringLut[i] = hot[Math.min(6, Math.floor(q * 7))];
+        ringAlpha[i] = 0.97 - q * 0.62;
+      }
+    } else if (def.ring) {
       ringLut = new Uint32Array(96);
       ringAlpha = new Float32Array(96);
       const rnd = mulberry32(def.seed + 5);
@@ -254,6 +325,10 @@ export class PlanetRenderer {
     const oDotN = ox * ax + oy * ay + oz * az;
     const atmo = p.atmo;
     const haloC = atmo !== -1 ? mix(atmo, 0xff100818, 0.3) : 0;
+    const bh = d.kind === 'blackhole';
+    const bhCore = hex(0x030305), bhRim = hex(0xffd8a0);
+    const bhHalo = [hex(0xfff6e0), hex(0xffd890), hex(0xff9a48), hex(0xc04a2a), hex(0x5a1a1a)];
+    const spinPhase = p.angle * 9;
     let shaded = 0;
 
     for (let py = py0; py <= py1; py++) {
@@ -286,7 +361,12 @@ export class PlanetRenderer {
             const ndl = nx * lx + ny * ly + nz * lz;
             let lv = ((ndl * 0.62 + 0.42) * LEVELS + (th - 0.5) * 0.9) | 0;
             if (lv < 0) lv = 0; else if (lv >= LEVELS) lv = LEVELS - 1;
-            let c = lut[(lv * LAT + la) * VAL + va];
+            let c = bh ? bhCore : lut[(lv * LAT + la) * VAL + va];
+            if (bh) {
+              // Photon rim hugging the event horizon.
+              const vdn = -(Dx * nx + Dy * ny + Dz * nz) / Math.sqrt(A);
+              if (vdn < 0.18 && (0.18 - vdn) * 7 > th) c = bhRim;
+            }
             if (atmo !== -1) {
               // Limb: how grazing the view ray is.
               const vdn = -(Dx * nx + Dy * ny + Dz * nz) / Math.sqrt(A);
@@ -298,6 +378,20 @@ export class PlanetRenderer {
             color[idx] = c;
             depth[idx] = BG + t;
             shaded++;
+          }
+        } else if (bh) {
+          // Gravitational lensing: the far side of the disc arcs over and under the horizon.
+          const tc = -B / A;
+          if (tc > 0) {
+            const cxp = ox + Dx * tc, cyp = oy + Dy * tc, czp = oz + Dz * tc;
+            const dmin = Math.sqrt(cxp * cxp + cyp * cyp + czp * czp);
+            if (dmin < R * 1.9 && BG + tc < depth[idx]) {
+              const f = 1 - (dmin - R) / (R * 0.9);
+              if (f * f * 1.3 > th) {
+                color[idx] = bhHalo[dmin < R * 1.06 ? 0 : f > 0.75 ? 1 : f > 0.5 ? 2 : f > 0.25 ? 3 : 4];
+                depth[idx] = BG + tc;
+              }
+            }
           }
         } else if (atmo !== -1) {
           // Thin atmospheric halo just outside the disc (lit side).
@@ -326,11 +420,17 @@ export class PlanetRenderer {
                 const qi = q | 0;
                 if (ringAlpha![qi] > th) {
                   let c = ringLut![qi];
-                  // Planet shadow on the ring.
-                  const bb = qx * lx + qy * ly + qz * lz;
-                  const cc = r2 - R2;
-                  if (bb < 0 && bb * bb - cc > 0) c = shade(c, 0.32);
-                  else if (hash3i(qi, 0, 0, d.seed) > 0.5) c = shade(c, 0.9);
+                  if (bh) {
+                    // Swirling accretion streaks: emissive, never shadowed.
+                    const theta = Math.atan2(qy * ct + qz * st, qx);
+                    if (Math.sin(theta * 5 + q * 0.35 - spinPhase) > 0.55) c = shade(c, 1.12);
+                  } else {
+                    // Planet shadow on the ring.
+                    const bb = qx * lx + qy * ly + qz * lz;
+                    const cc = r2 - R2;
+                    if (bb < 0 && bb * bb - cc > 0) c = shade(c, 0.32);
+                    else if (hash3i(qi, 0, 0, d.seed) > 0.5) c = shade(c, 0.9);
+                  }
                   color[idx] = c;
                   depth[idx] = BG + t;
                   shaded++;

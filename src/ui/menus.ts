@@ -1,24 +1,41 @@
 /**
- * Station dock menu (market, shipyard with a turntable preview, contracts,
- * standing), the story comms channel, the objective tracker with its waypoint,
- * and small prompts. All drawn into the framebuffer with the 3x5 pixel font and
- * driven by the keyboard.
+ * Station dock menu (quartermaster on the comms screen, market, shipyard with a
+ * turntable preview, contracts, standing), the story comms channel with animated
+ * portraits, the jump-gate route menu and sector title card, the objective
+ * tracker with its waypoint, and small prompts. All drawn into the framebuffer
+ * with the 3x5 pixel font and driven by the keyboard.
  */
 import type { FrameBuffer } from '../render/framebuffer';
 import { Camera } from '../render/camera';
 import { StackRenderer, makeInstance } from '../render/stack';
 import { hex, PAL } from '../render/color';
-import { drawText, textWidth, fillRect, shadeRect } from './font';
+import { drawText, drawTextScaled, textWidth, fillRect, shadeRect } from './font';
 import type { Input } from '../core/input';
 import type { Station, World } from '../game/world';
 import { GOODS, STATION_TYPE_NAMES } from '../game/economy';
 import { CLASSES, RACES, modelId } from '../game/races';
 import { voxelModel } from '../game/shipModels';
-import { CONTACTS } from '../game/story';
+import { BEATS, CONTACTS } from '../game/story';
+import { SECTORS } from '../world/sector';
+import { CONTACT_LOOKS, Portrait, PH, PW, RACE_LOOKS } from './portraits';
+import { TRADER_VOICES, pickLine } from './traderLines';
 
 const INK = hex(PAL.ink), GOLD = hex(PAL.gold), WHITE = hex(PAL.white), CYAN = hex(PAL.cyan), ALERT = hex(PAL.alert), PANEL = hex(PAL.panel);
 const DIM = hex(0x6b7288), SEL = hex(0x2a3150), GREEN = hex(0x8fe08a);
 const TABS = ['MARKET', 'SHIPYARD', 'CONTRACTS', 'INFO'];
+const THREAT_COLORS = [0x8fe08a, 0xc8e070, 0xf2d36b, 0xff9a4a, 0xff5d5d];
+const GATE = hex(0xc890ff);
+
+/** Story contacts' portraits, built on first use. */
+const contactPortraits = new Map<string, Portrait>();
+function contactPortrait(key: string): Portrait {
+  let p = contactPortraits.get(key);
+  if (!p) {
+    p = new Portrait(CONTACT_LOOKS[key] ?? CONTACT_LOOKS.mara);
+    contactPortraits.set(key, p);
+  }
+  return p;
+}
 
 function text(fb: FrameBuffer, t: string, x: number, y: number, c: number): void {
   drawText(fb, t, x, y, c, INK);
@@ -57,13 +74,43 @@ export class DockMenu {
   msg = '';
   msgT = 0;
   private spin = 0;
+  private clock = 0;
   private previewCam = new Camera();
+  /** The station quartermaster (one portrait per race) and what they are saying. */
+  private traders = new Map<number, Portrait>();
+  private say = '';
+  private sayChars = 0;
+  private quip = 0;
 
-  open(): void {
+  open(world: World, st: Station): void {
     this.tab = 0;
     this.sel = 0;
     this.yardRace = 0;
     this.msg = '';
+    const v = TRADER_VOICES[st.def.race];
+    const standing = world.standing[st.def.race];
+    this.quip = Math.floor(world.time * 7) + st.index * 3;
+    this.speak(pickLine(standing >= 15 ? v.friend : standing < -15 ? v.cold : v.greet, this.quip));
+  }
+
+  private speak(line: string): void {
+    this.say = line;
+    this.sayChars = 0;
+  }
+
+  /** The quartermaster reacts to a deal going through (or not). */
+  private react(race: number, ok: boolean): void {
+    const v = TRADER_VOICES[race];
+    this.speak(pickLine(ok ? v.deal : v.refuse, ++this.quip));
+  }
+
+  private trader(race: number): Portrait {
+    let p = this.traders.get(race);
+    if (!p) {
+      p = new Portrait(RACE_LOOKS[race]);
+      this.traders.set(race, p);
+    }
+    return p;
   }
 
   private flash(m: string): void {
@@ -90,47 +137,58 @@ export class DockMenu {
       if (down) this.sel = (this.sel + 1) % rows;
       if (this.sel >= rows) this.sel = rows - 1;
     }
+    const credits = world.credits, active = world.missions.length;
+    let acted = false;
     if (this.tab === 0) {
-      if (right || enter) this.flash(world.buy(this.sel, many));
-      if (left) this.flash(world.sell(this.sel, many));
+      if (right || enter) { this.flash(world.buy(this.sel, many)); acted = true; }
+      if (left) { this.flash(world.sell(this.sel, many)); acted = true; }
     } else if (this.tab === 1 && st.def.yard.length) {
       if (left) this.yardRace = (this.yardRace + st.def.yard.length - 1) % st.def.yard.length;
       if (right) this.yardRace = (this.yardRace + 1) % st.def.yard.length;
-      if (enter) this.flash(world.buyShip(st.def.yard[this.yardRace % st.def.yard.length], this.sel));
+      if (enter) { this.flash(world.buyShip(st.def.yard[this.yardRace % st.def.yard.length], this.sel)); acted = true; }
     } else if (this.tab === 2 && enter) {
       this.flash(world.acceptMission(st, this.sel));
+      acted = true;
     }
+    if (acted) this.react(st.def.race, world.credits !== credits || world.missions.length !== active);
     return false;
   }
 
   draw(fb: FrameBuffer, world: World, st: Station, stacks: StackRenderer, dt: number): void {
     this.spin += dt * 0.7;
+    this.clock += dt;
     this.msgT = Math.max(0, this.msgT - dt);
+    this.sayChars = Math.min(this.say.length, this.sayChars + dt * 42);
     const W = fb.width, H = fb.height;
-    const pw = Math.min(W - 12, 330), ph = Math.min(H - 40, 196);
+    const pw = Math.min(W - 12, 330), ph = Math.min(H - 34, 202);
     const px = Math.floor((W - pw) / 2), py = Math.floor((H - ph) / 2) + 6;
     fillRect(fb, px, py, pw, ph, hex(0x0f111c));
-    shadeRect(fb, px + 2, py + 2, pw - 4, 29, PANEL);
+    shadeRect(fb, px + 2, py + 2, pw - 4, 35, PANEL);
     border(fb, px, py, pw, ph, GOLD);
     const race = RACES[st.def.race];
     const standing = Math.round(world.standing[st.def.race]);
-    text(fb, st.def.name, px + 6, py + 5, GOLD);
+    // The quartermaster, live on the station comms screen.
+    this.trader(st.def.race).draw(fb, px + 4, py + 4, hex(race.color), dt, this.clock, this.say, this.sayChars);
+    const lx = px + PW + 10;
+    text(fb, st.def.name, lx, py + 5, GOLD);
     const sub = `${race.name} ${STATION_TYPE_NAMES[st.def.type]}`;
     text(fb, sub, px + pw - 6 - textWidth(sub), py + 5, hex(race.color));
-    text(fb, `STANDING ${standing >= 0 ? '+' : ''}${standing} ${standingWord(standing)}`, px + 6, py + 13, DIM);
+    text(fb, `STANDING ${standing >= 0 ? '+' : ''}${standing} ${standingWord(standing)}`, lx, py + 13, DIM);
     const hold = `CR ${world.credits}  HOLD ${world.cargoUsed()}/${world.player.def.cargo}`;
     text(fb, hold, px + pw - 6 - textWidth(hold), py + 13, WHITE);
+    const said = this.say.slice(0, Math.floor(this.sayChars));
+    if (said) text(fb, `"${said}${said.length < this.say.length ? '' : '"'}`, lx, py + 21, hex(0xe8dcc0));
     // Tabs.
-    let tx = px + 6;
+    let tx = lx + 2;
     for (let i = 0; i < TABS.length; i++) {
       const w = textWidth(TABS[i]) + 6;
-      if (i === this.tab) fillRect(fb, tx - 2, py + 21, w, 9, SEL);
-      drawText(fb, `${TABS[i]}`, tx + 1, py + 23, i === this.tab ? WHITE : DIM);
+      if (i === this.tab) fillRect(fb, tx - 2, py + 28, w, 9, SEL);
+      drawText(fb, `${TABS[i]}`, tx + 1, py + 30, i === this.tab ? WHITE : DIM);
       tx += w + 4;
     }
-    text(fb, 'Q/E', px + pw - 18, py + 23, DIM);
-    fillRect(fb, px + 4, py + 31, pw - 8, 1, DIM);
-    const cy = py + 35;
+    text(fb, 'Q/E', px + pw - 18, py + 30, DIM);
+    fillRect(fb, px + 4, py + 38, pw - 8, 1, DIM);
+    const cy = py + 42;
     if (this.tab === 0) this.drawMarket(fb, world, st, px, cy, pw);
     else if (this.tab === 1) this.drawYard(fb, world, st, px, cy, pw, ph, stacks);
     else if (this.tab === 2) this.drawContracts(fb, world, st, px, cy, pw);
@@ -163,8 +221,9 @@ export class DockMenu {
   private drawYard(fb: FrameBuffer, world: World, st: Station, px: number, y: number, pw: number, ph: number, stacks: StackRenderer): void {
     if (!st.def.yard.length) {
       text(fb, 'NO SHIPYARD AT THIS STATION.', px + 8, y + 4, DIM);
-      text(fb, 'TRY TRADINGPOST ALPHA, SHIPYARD DELTA,', px + 8, y + 14, DIM);
-      text(fb, 'HEX EXCHANGE, BLOOMROOT OR GLASSWAKE.', px + 8, y + 22, DIM);
+      const yards = world.stations.filter((s) => s.def.yard.length).map((s) => s.def.name);
+      const hint = yards.length ? `IN ${world.sector.name}, TRY ${yards.join(', ')}.` : `NO SHIPYARDS IN ${world.sector.name}.`;
+      wrap(hint, pw - 16).forEach((l, i) => text(fb, l, px + 8, y + 14 + i * 8, DIM));
       return;
     }
     const race = st.def.yard[this.yardRace % st.def.yard.length];
@@ -256,7 +315,7 @@ export class DockMenu {
 // Story comms + objective
 // --------------------------------------------------------------------------------------------
 
-export function drawComms(fb: FrameBuffer, world: World, time: number): void {
+export function drawComms(fb: FrameBuffer, world: World, time: number, dt: number): void {
   const story = world.story;
   const b = story.current;
   if (!b || story.line < 0) return;
@@ -265,25 +324,82 @@ export function drawComms(fb: FrameBuffer, world: World, time: number): void {
   const pw = Math.min(W - 24, 340);
   const full = b.lines[story.line];
   const shown = full.slice(0, Math.floor(story.chars));
-  const lines = wrap(full, pw - 34);
-  const ph = 23 + lines.length * 7; // last row reserved for the ENTER prompt
+  const tx = PW + 10;
+  const lines = wrap(full, pw - tx - 6);
+  const ph = Math.max(PH + 8, 23 + lines.length * 7); // last row reserved for the ENTER prompt
   const px = Math.floor((W - pw) / 2), py = 62;
+  const col = hex(contact.color);
   shadeRect(fb, px, py, pw, ph, PANEL);
-  border(fb, px, py, pw, ph, hex(contact.color));
-  // Portrait: initials in a framed tile.
-  fillRect(fb, px + 4, py + 4, 20, ph - 8, hex(0x0b0d18));
-  border(fb, px + 4, py + 4, 20, ph - 8, hex(contact.color));
-  const ini = contact.name.split(' ').map((w) => w[0]).join('').slice(0, 2);
-  drawText(fb, ini, px + 14 - textWidth(ini) / 2, py + Math.floor(ph / 2) - 2, hex(contact.color));
-  text(fb, contact.name, px + 28, py + 4, hex(contact.color));
+  border(fb, px, py, pw, ph, col);
+  // The speaker, live: blinking, lip-synced to the typewriter, with comms static between lines.
+  contactPortrait(b.contact).draw(fb, px + 4, py + 4, col, dt, time, full, story.chars);
+  text(fb, contact.name, px + tx, py + 4, col);
   // Typewriter text, wrapped exactly like the full line so words don't jump.
   let left = shown.length;
   lines.forEach((l, i) => {
     const part = l.slice(0, Math.max(0, left));
     left -= l.length + 1;
-    text(fb, part, px + 28, py + 12 + i * 7, WHITE);
+    text(fb, part, px + tx, py + 12 + i * 7, WHITE);
   });
   if (story.chars >= full.length && Math.floor(time * 2.5) % 2 === 0) text(fb, 'ENTER >', px + pw - 32, py + ph - 9, GOLD);
+}
+
+/** Route menu at a hub gate: every linked sector with its threat and whether the route is open. */
+export function drawJumpMenu(fb: FrameBuffer, world: World): void {
+  const j = world.jump;
+  if (!j.menu) return;
+  const links = world.gate.links;
+  const W = fb.width;
+  const rowH = 16;
+  const pw = Math.min(W - 16, 236), ph = 27 + links.length * rowH;
+  const px = Math.floor((W - pw) / 2), py = 62;
+  fillRect(fb, px, py, pw, ph, hex(0x0f111c));
+  border(fb, px, py, pw, ph, GATE);
+  text(fb, `JUMP GATE - ${world.sector.name}`, px + 6, py + 5, GATE);
+  links.forEach((l, i) => {
+    const def = SECTORS[l];
+    const ry = py + 15 + i * rowH;
+    const open = world.unlocked(l);
+    if (i === j.sel) fillRect(fb, px + 3, ry - 2, pw - 6, rowH - 1, SEL);
+    text(fb, `${i + 1}  ${def.name}`, px + 7, ry, !open ? DIM : i === j.sel ? WHITE : hex(0xb8c0d8));
+    // Threat pips.
+    for (let k = 0; k < 4; k++) {
+      const c = k < def.threat ? hex(THREAT_COLORS[def.threat]) : hex(0x2a3150);
+      fillRect(fb, px + pw - 26 + k * 5, ry + 1, 3, 3, c);
+    }
+    const sub = open ? def.blurb : `LOCKED - OPENS IN CHAPTER ${BEATS[Math.min(def.unlockBeat, BEATS.length - 1)].chapter}`;
+    text(fb, sub, px + 15, ry + 7, open ? DIM : hex(0xa05a5a));
+  });
+  text(fb, 'W/S SELECT  ENTER JUMP  ESC CANCEL', px + 6, py + ph - 9, DIM);
+}
+
+/** Jump drive charge bar while the gate spins up. */
+export function drawJumpCharge(fb: FrameBuffer, world: World, time: number): void {
+  const j = world.jump;
+  if (j.phase !== 1) return;
+  const k = Math.min(1, j.t / 2.2);
+  const t = `JUMP DRIVE - ${SECTORS[j.dest].name}`;
+  const W = fb.width, y = 64; // where the route menu was
+  text(fb, t, Math.floor((W - textWidth(t)) / 2), y, Math.floor(time * 8) % 2 ? GATE : WHITE);
+  const bw = 90, bx = Math.floor((W - bw) / 2);
+  fillRect(fb, bx - 1, y + 7, bw + 2, 4, INK);
+  fillRect(fb, bx, y + 8, Math.round(bw * k), 2, GATE);
+}
+
+/** Big sector name card after arriving through a gate. `left` counts down from 3.2 s. */
+export function drawSectorTitle(fb: FrameBuffer, index: number, left: number): void {
+  if (left <= 0 || (left < 0.6 && Math.floor(left * 12) % 2 === 0)) return;
+  const def = SECTORS[index];
+  const W = fb.width;
+  const name = def.name;
+  const shown = name.slice(0, Math.min(name.length, Math.floor((3.2 - left) * 28) + 1));
+  const s = 2, w = textWidth(name) * s;
+  const x = Math.floor((W - w) / 2), y = Math.floor(fb.height * 0.27);
+  const col = hex(THREAT_COLORS[def.threat]);
+  drawTextScaled(fb, shown, x, y, WHITE, s, INK);
+  fillRect(fb, x - 8, y + 13, w + 16, 1, col);
+  const sub = `THREAT LEVEL ${def.threat}  -  ${def.blurb}`;
+  text(fb, sub, Math.floor((W - textWidth(sub)) / 2), y + 17, col);
 }
 
 export function drawObjective(fb: FrameBuffer, world: World, cam: Camera, time: number): void {

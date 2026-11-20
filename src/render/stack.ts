@@ -279,6 +279,8 @@ export class StackRenderer {
   sunX = 0;
   sunY = 0;
   sunZ = -1;
+  /** Sector light level (1 = Origin Reach; dim red suns and black holes are lower). */
+  light = 1;
 
   // Rotation matrix columns of the current instance (world space).
   private m00 = 1; private m10 = 0; private m20 = 0;
@@ -331,7 +333,8 @@ export class StackRenderer {
   visible(inst: StackInstance): boolean {
     const c = this.cam;
     const r = inst.model.radius * inst.scale;
-    const cz = inst.z + inst.model.height * 0.5 * inst.scale;
+    // `radius` bounds the model around its pivot, so the pivot is the sphere's centre.
+    const cz = inst.z;
     const dx = inst.x - c.tx, dy = inst.y - c.ty, dz = cz - c.tz;
     const zc = dx * c.fx + dy * c.fy + dz * c.fz;
     const w = 1 + c.k * (zc - r);
@@ -400,7 +403,7 @@ export class StackRenderer {
     const color = fb.color, depth = fb.depth, ids = fb.ids;
     const { vx, vy, vz, nx, ny, nz, ao, col, faces, shades, count } = model;
     const id = inst.id;
-    const bright = inst.bright;
+    const bright = inst.bright * this.light;
     const flash = inst.flash;
     let splats = 0;
 

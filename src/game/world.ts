@@ -11,7 +11,7 @@
  * prices and how patrols treat them. The simulation is 2D on the ecliptic, so
  * every camera view plays the same game.
  */
-import { SECTOR, type Sector, type StationDef } from '../world/sector';
+import { SECTOR, SECTORS, Sector, type StationDef } from '../world/sector';
 import { ROCK_CRYSTAL, type Models, type RockModel } from './models';
 import { makeInstance, type StackInstance, type StackModel, type StackRenderer } from '../render/stack';
 import { Particles } from '../render/particles';
@@ -19,8 +19,8 @@ import { hex, shade } from '../render/color';
 import { mulberry32 } from '../core/noise';
 import { TAU, clamp, damp, wrapAngle } from '../core/math';
 import {
-  C_DESTROYER, C_FIGHTER, C_FREIGHTER, C_FRIGATE, C_SHUTTLE, C_TRANSPORT, C_CRUISER, C_DREADNOUGHT,
-  CLASSES, PIRATE_RACES, RACES, R_HELIOS, factionName, modelId, type ClassDef,
+  C_DESTROYER, C_FIGHTER, C_FREIGHTER, C_FRIGATE, C_SHUTTLE, C_TRANSPORT, C_CRUISER, C_DREADNOUGHT, C_BATTLECRUISER,
+  CLASSES, RACES, R_HELIOS, factionName, modelId, type ClassDef,
 } from './races';
 import { voxelEngines, voxelModel, voxelSize } from './shipModels';
 import { GOODS, G_CONTRABAND, G_MINERALS, G_TECH, G_WEAPONS, Market, ST_DEN, ST_MILITARY, generateMissions, type Mission } from './economy';
@@ -120,6 +120,27 @@ export class Station {
   get lawful(): boolean { return this.def.type !== ST_DEN; }
 }
 
+/** A jump gate: an upright ring you fly through, linking sectors. */
+export interface Gate {
+  inst: StackInstance;
+  x: number;
+  y: number;
+  /** Unit vector of the ring's through-axis (ships pass along it). */
+  nx: number;
+  ny: number;
+  links: number[];
+}
+
+/** Jump sequence: 0 idle, 1 charging at the gate, 2 transit (screen flash), 3 arriving. */
+export interface JumpState {
+  phase: number;
+  t: number;
+  dest: number;
+  /** Destination menu open at a hub gate, and its selection. */
+  menu: boolean;
+  sel: number;
+}
+
 export interface Rock {
   inst: StackInstance;
   rm: RockModel;
@@ -176,6 +197,8 @@ const LASER_LAWFUL = [hex(0xd8f4ff), hex(0x3a9aff)];
 const LASER_PIRATE = [hex(0xffd0d0), hex(0xff3b3b)];
 
 const ROCK_HP = [22, 60, 130];
+/** Distance from the gate's centre to the middle of its frame in the flight plane. */
+const GATE_POST = 47;
 const GRID = 128;
 const GN = SECTOR / GRID;
 const C = { gold: hex(0xf2d36b), cyan: hex(0x6ff3ff), red: hex(0xff5d5d), orange: hex(0xff7a3a), white: hex(0xeef2f6), green: hex(0x8fe08a) };
@@ -204,11 +227,24 @@ export class World implements StoryHost {
   deadTimer = 0;
   docked: Station | null = null;
   dockPrompt: Station | null = null;
-  lastDock: Station;
+  /** Where the pilot last docked (sector index + station), for respawns. */
+  lastDock: Station | null = null;
+  private lastDockSector = 0;
   jammed = false;
   time = 0;
   /** Missile lock (hostile ship nearest the cursor). */
   lock: Ship | null = null;
+  // Sectors and jump gates.
+  sector!: Sector;
+  sectorIndex = 0;
+  gate!: Gate;
+  /** True while the pilot is inside the current gate's ring and slow enough to jump. */
+  gatePrompt = false;
+  /** Inside the ring but moving too fast for the gate to lock on. */
+  gateTooFast = false;
+  readonly jump: JumpState = { phase: 0, t: 0, dest: 0, menu: false, sel: 0 };
+  private sectorCache = new Map<number, Sector>();
+  private routesOpen = SECTORS.map((d) => d.unlockBeat === 0);
   private nextId = 1;
   private tmp = { x: 0, y: 0, z: 0 };
   private steerCmd = { steer: 0, thrust: 0 };
@@ -217,28 +253,197 @@ export class World implements StoryHost {
   private raidTimer = 35;
 
   constructor(
-    readonly sector: Sector,
     readonly models: Models,
     private stacks: StackRenderer,
   ) {
-    sector.stations.forEach((def, i) => {
-      const model = def.model === 'den' ? models.den : voxelModel(def.model) ?? models.station;
-      const st = new Station(def, i, model, this.id(), 9100 + i * 37);
-      if (def.model === 'den') st.inst.z = -14;
-      st.inst.yaw = (i * 1.7) % TAU;
-      this.stations.push(st);
-    });
-    this.lastDock = this.stations[0];
-    for (const s of sector.rocks) this.addRock(s.x, s.y, s.size, null);
     for (let i = 0; i < GN * GN; i++) this.grid.push([]);
-
-    // Corwin's courier: a Helios shuttle.
+    // Corwin's courier: a Helios shuttle, launched from Kestrel Haven in Origin Reach.
     this.player = this.makeShip(R_HELIOS, C_SHUTTLE, ROLE_PLAYER);
-    this.respawnPlayer(false);
-    for (let i = 0; i < 6; i++) this.spawnMerchant(true);
     this.story = new Story(this);
+    this.loadSector(0, false);
+    this.lastDock = this.stations[0];
+    this.respawnPlayer(false);
     this.say('RAZZMATAZZ LITE - THE INHERITANCE', C.gold);
     this.story.start();
+  }
+
+  // ------------------------------------------------------------------------------------------
+  // Sectors + jump gates
+  // ------------------------------------------------------------------------------------------
+
+  /** Sector data is baked once and kept (nebula fields, asteroid layouts). */
+  sectorAt(i: number): Sector {
+    let s = this.sectorCache.get(i);
+    if (!s) {
+      s = new Sector(SECTORS[i]);
+      this.sectorCache.set(i, s);
+    }
+    return s;
+  }
+
+  /** Whether the jump route to a sector is open (story progress, as in the original). */
+  unlocked(i: number): boolean {
+    return i === 0 || this.story.complete || this.story.beat >= SECTORS[i].unlockBeat;
+  }
+
+  /**
+   * Swap the live sector. The pilot keeps their ship, credits, cargo, standing,
+   * contracts and story; everything else (stations, traffic, rocks, shots) is rebuilt.
+   */
+  loadSector(i: number, viaGate: boolean): void {
+    const def = SECTORS[i];
+    this.sectorIndex = i;
+    this.sector = this.sectorAt(i);
+    this.stations.length = 0;
+    def.stations.forEach((sd, k) => {
+      const model = sd.model === 'den' ? this.models.den : voxelModel(sd.model) ?? this.models.station;
+      const st = new Station(sd, k, model, this.id(), def.seed + 9100 + k * 37);
+      if (sd.model === 'den') st.inst.z = -14;
+      st.inst.yaw = (k * 1.7) % TAU;
+      this.stations.push(st);
+    });
+    this.rocks.length = 0;
+    for (const s of this.sector.rocks) this.addRock(s.x, s.y, s.size, null);
+    // The rest of this frame's update still queries rocks: index the new ones now.
+    this.rebuildGrid();
+    // Escorted freighters cannot follow you through the gate.
+    for (const s of this.ships) if (s.escortOf >= 0 && this.missions[s.escortOf]) {
+      this.missions[s.escortOf].failed = true;
+      this.say('ESCORT LEFT BEHIND - CONTRACT FAILED', C.red);
+    }
+    // Story hunters (the tail, enforcers, the Ashgrave) follow the pilot through the gate.
+    const followers = viaGate ? this.ships.filter((s) => s.alive && s.tag && s !== this.player) : [];
+    this.ships.length = 0;
+    this.ships.push(this.player);
+    this.bolts.length = 0;
+    this.pickups.length = 0;
+    this.particles.clear();
+    this.docked = null;
+    this.dockPrompt = null;
+    this.lock = null;
+    this.jammed = false;
+    // The gate: the original JumpGateRing, standing upright across the flight plane.
+    const g = def.gate;
+    const inst = makeInstance(voxelModel('jump_gate') ?? this.models.station, this.id());
+    inst.x = g.x; inst.y = g.y; inst.z = 0; inst.yaw = g.yaw;
+    this.gate = { inst, x: g.x, y: g.y, nx: Math.cos(g.yaw), ny: -Math.sin(g.yaw), links: g.links };
+    this.stacks.setSun(def.sun.travel[0], def.sun.travel[1], def.sun.travel[2]);
+    this.stacks.light = def.sun.light;
+    // Fresh traffic.
+    this.trafficTimer = 2;
+    this.raidTimer = viaGate ? 30 - def.threat * 4 : 35;
+    for (const st of this.stations) st.patrolTimer = 0.5 + this.rnd() * 3;
+    for (let k = 0; k < 5; k++) this.spawnMerchant(true);
+    if (viaGate) {
+      const p = this.player;
+      p.x = g.x + this.gate.nx * 140;
+      p.y = g.y + this.gate.ny * 140;
+      p.heading = Math.atan2(this.gate.nx, this.gate.ny);
+      p.vx = this.gate.nx * 60;
+      p.vy = this.gate.ny * 60;
+      p.angVel = 0;
+      this.say(`ENTERING ${def.name}  -  THREAT ${def.threat}`, def.threat >= 3 ? C.red : C.cyan);
+      // They come out of the ring a little behind you.
+      followers.forEach((s, k) => {
+        const side = (k - (followers.length - 1) / 2) * 70;
+        s.x = g.x - this.gate.nx * (260 + k * 50) - this.gate.ny * side;
+        s.y = g.y - this.gate.ny * (260 + k * 50) + this.gate.nx * side;
+        s.vx = s.vy = 0;
+        s.heading = p.heading;
+        s.target = p;
+        this.ships.push(s);
+      });
+      if (followers.length)
+        this.say(followers.some((s) => s.tag === 'boss') ? 'THE ASHGRAVE FOLLOWED YOU THROUGH THE GATE' : 'HOSTILES FOLLOWED YOU THROUGH THE GATE', C.red);
+    }
+  }
+
+  /** Ask to jump through the current gate (opens the route menu at hubs). */
+  requestJump(): void {
+    if (this.jump.phase !== 0 || !this.gatePrompt) return;
+    const links = this.gate.links;
+    if (links.length > 1) {
+      this.jump.menu = true;
+      this.jump.sel = Math.max(0, links.findIndex((l) => this.unlocked(l)));
+      return;
+    }
+    this.startJump(links[0]);
+  }
+
+  startJump(dest: number): void {
+    this.jump.menu = false;
+    if (!this.unlocked(dest)) {
+      this.say(`ROUTE TO ${SECTORS[dest].name} LOCKED`, C.red);
+      return;
+    }
+    this.jump.phase = 1;
+    this.jump.t = 0;
+    this.jump.dest = dest;
+    this.say(`JUMP DRIVE CHARGING - ${SECTORS[dest].name}`, C.cyan);
+  }
+
+  private updateJump(dt: number): void {
+    const j = this.jump;
+    const p = this.player;
+    const gate = this.gate;
+    // Inside the ring and slow: offer the jump.
+    const dx = p.x - gate.x, dy = p.y - gate.y;
+    const along = dx * gate.nx + dy * gate.ny;
+    const across = Math.abs(dx * -gate.ny + dy * gate.nx);
+    // The ring's opening is ~34 units in radius; its frame spans 34-60 (see GATE_POST).
+    const inRing = p.alive && !this.docked && j.phase === 0 && Math.abs(along) < 40 && across < 30;
+    this.gatePrompt = inRing && p.speed < 90;
+    this.gateTooFast = inRing && p.speed >= 90;
+    if (!this.gatePrompt) j.menu = false;
+    // Choosing a route: the gate's tractor field holds the ship in the ring.
+    if (j.menu) {
+      p.vx *= Math.exp(-3 * dt);
+      p.vy *= Math.exp(-3 * dt);
+    }
+    // The ring's field shimmers whenever the pilot is near enough to see it.
+    if (Math.abs(dx) + Math.abs(dy) < 1800 && this.rnd() < dt * (j.phase === 1 ? 0 : 26)) {
+      const a = this.rnd() * TAU, r = 29 + this.rnd() * 4;
+      const ox = -gate.ny * Math.cos(a) * r, oy = gate.nx * Math.cos(a) * r, oz = Math.sin(a) * r;
+      this.particles.spawn(gate.x + ox, gate.y + oy, oz, -ox * 0.5, -oy * 0.5, -oz * 0.5, 1.1, 1.2, SALVAGE, 0, 0.8);
+    }
+    gate.inst.bright = j.phase === 1 ? 1 + Math.min(1, j.t / 2.2) * (0.5 + 0.25 * Math.sin(j.t * 20)) : 1;
+    // New routes open as the story advances (announced once).
+    for (let i = 0; i < SECTORS.length; i++)
+      if (!this.routesOpen[i] && this.unlocked(i)) {
+        this.routesOpen[i] = true;
+        this.say(`JUMP ROUTE OPEN: ${SECTORS[i].name}`, C.gold);
+      }
+    if (j.phase === 0) return;
+    // Destroyed while the gate spun up: no jump.
+    if (!p.alive && j.phase < 3) {
+      j.phase = 0;
+      j.t = 0;
+      return;
+    }
+    j.t += dt;
+    if (j.phase === 1) {
+      // Charging: hold the ship in the ring while the gate spins up.
+      p.x += (gate.x - p.x) * Math.min(1, dt * 3);
+      p.y += (gate.y - p.y) * Math.min(1, dt * 3);
+      p.vx *= Math.exp(-4 * dt);
+      p.vy *= Math.exp(-4 * dt);
+      if (this.particles.count < 8500)
+        for (let k = 0; k < 6; k++) {
+          const a = this.rnd() * TAU, r = 30 + this.rnd() * 4;
+          // Sparks spiral in along the ring plane (vertical, across the through-axis).
+          const ox = -gate.ny * Math.cos(a) * r, oy = gate.nx * Math.cos(a) * r, oz = Math.sin(a) * r;
+          this.particles.spawn(gate.x + ox, gate.y + oy, oz, -ox * 1.6, -oy * 1.6, -oz * 1.6, 0.6, 1.6, SALVAGE, 0, 0.5);
+        }
+      if (j.t > 2.2) { j.phase = 2; j.t = 0; }
+    } else if (j.phase === 2) {
+      if (j.t > 0.55) {
+        this.loadSector(j.dest, true);
+        j.phase = 3;
+        j.t = 0;
+      }
+    } else if (j.t > 1.1) {
+      j.phase = 0;
+    }
   }
 
   private id(): number {
@@ -289,22 +494,30 @@ export class World implements StoryHost {
   }
 
   respawnPlayer(lose: boolean): void {
-    const at = this.lastDock;
+    // Recover at the last station docked in this sector, else at the sector's gate.
+    const at = this.lastDock && this.lastDockSector === this.sectorIndex ? this.lastDock : null;
+    const name = at ? at.def.name : `${this.sector.name} GATE`;
     if (lose) {
       const lost = Math.floor(this.credits * 0.1);
       this.credits -= lost;
       this.cargo.fill(0);
-      this.say(`RECOVERED AT ${at.def.name}  -${lost} CR, CARGO LOST`, C.red);
+      this.say(`RECOVERED AT ${name}  -${lost} CR, CARGO LOST`, C.red);
     }
     const p = this.player;
     p.alive = true;
     p.hull = p.hullMax;
     p.shield = p.shieldMax;
     p.boost = 1;
-    p.x = at.x + at.dockRange + 40;
-    p.y = at.y;
+    if (at) {
+      p.x = at.x + at.dockRange + 40;
+      p.y = at.y;
+      p.heading = Math.PI / 2;
+    } else {
+      p.x = this.gate.x + this.gate.nx * 140;
+      p.y = this.gate.y + this.gate.ny * 140;
+      p.heading = Math.atan2(this.gate.nx, this.gate.ny);
+    }
     p.vx = p.vy = 0;
-    p.heading = Math.PI / 2;
     p.angVel = 0;
     if (!this.ships.includes(p)) this.ships.unshift(p);
   }
@@ -414,7 +627,8 @@ export class World implements StoryHost {
 
   control(steer: number, thrust: number, boost: boolean, fire: boolean, missile: boolean, aimX: number, aimY: number, aimValid: boolean): void {
     const p = this.player;
-    if (!p.alive || this.docked) {
+    if (!p.alive || this.docked || this.jump.phase > 0) {
+      this.lock = null;
       this.steerCmd.steer = 0;
       this.steerCmd.thrust = 0;
       return;
@@ -460,17 +674,18 @@ export class World implements StoryHost {
     const p = this.player;
     this.docked = st;
     this.lastDock = st;
+    this.lastDockSector = this.sectorIndex;
     p.vx = p.vy = 0;
     p.hull = p.hullMax;
     p.shield = p.shieldMax;
     p.boost = 1;
     if (st.missionClock < 0 || this.time - st.missionClock > 90) {
-      st.missions = generateMissions(st.index, this.sector.stations, 777 + st.index * 13 + Math.floor(this.time));
+      st.missions = generateMissions(st.index, this.sector.stations, 777 + st.index * 13 + Math.floor(this.time) + this.sectorIndex * 1000, this.sectorIndex);
       st.missionClock = this.time;
     }
     // Deliveries due here.
     for (const m of this.missions) {
-      if (m.kind !== 'deliver' || m.done || m.target !== st.index) continue;
+      if (m.kind !== 'deliver' || m.done || m.sector !== this.sectorIndex || m.target !== st.index) continue;
       if (this.cargo[m.good] >= m.qty) {
         this.cargo[m.good] -= m.qty;
         this.completeMission(m);
@@ -651,6 +866,10 @@ export class World implements StoryHost {
       const pl = this.sector.planets.find((q) => q.name === b.target);
       if (pl) return { x: pl.x, y: pl.y, label: pl.name };
     }
+    if (b.trigger === 'station' || b.trigger === 'planet') {
+      // The story lives in Origin Reach: from anywhere else, head for the gate home.
+      return { x: this.gate.x, y: this.gate.y, label: 'GATE TO ORIGIN REACH' };
+    }
     if (b.trigger === 'pirates' || b.trigger === 'boss') {
       const tag = b.trigger === 'boss' ? 'boss' : b.spawn === 'enforcers' ? 'enforcer' : 'tail';
       const s = this.ships.find((q) => q.tag === tag && q.alive);
@@ -679,18 +898,20 @@ export class World implements StoryHost {
       if (jam && !this.jammed) this.say('NEBULA - SENSORS JAMMED', hex(0xe0607a));
       this.jammed = jam;
       this.dockPrompt = null;
-      if (!this.docked) {
+      if (!this.docked && this.jump.phase === 0) {
         for (const st of this.stations) {
           if (!st.lawful || this.standing[st.def.race] <= -50) continue;
           if (Math.hypot(st.x - p.x, st.y - p.y) < st.dockRange && p.speed < 70) this.dockPrompt = st;
         }
-      } else {
+      } else if (this.docked) {
         p.x = this.docked.x; p.y = this.docked.y; p.vx = p.vy = 0;
       }
     } else {
       this.deadTimer -= dt;
       if (this.deadTimer <= 0) this.respawnPlayer(true);
     }
+    this.updateJump(dt);
+    this.gate.inst.yaw = SECTORS[this.sectorIndex].gate.yaw;
 
     for (const s of this.ships) {
       if (s === p) {
@@ -746,8 +967,19 @@ export class World implements StoryHost {
     if (s.y > SECTOR - m) s.vy -= (s.y - SECTOR + m) * 3 * dt;
 
     this.nearRocks(s.x, s.y, (r) => this.collide(s, r));
-    const den = this.stations[this.sector.denIndex];
-    this.collideStatic(s, den.x, den.y, 26);
+    if (this.sector.denIndex >= 0) {
+      const den = this.stations[this.sector.denIndex];
+      this.collideStatic(s, den.x, den.y, 26);
+    }
+    // The gate ring's two sides, where its frame crosses the flight plane. A hull lined up
+    // with the opening is never blocked (carriers are wider than the gap between the posts);
+    // one off to the side is pushed out, or funnelled into the opening if it is close.
+    const g = this.gate;
+    const gdx = s.x - g.x, gdy = s.y - g.y;
+    if (Math.abs(gdx) + Math.abs(gdy) < 260 && Math.abs(gdx * -g.ny + gdy * g.nx) > 30) {
+      this.collideStatic(s, g.x - g.ny * GATE_POST, g.y + g.nx * GATE_POST, 14);
+      this.collideStatic(s, g.x + g.ny * GATE_POST, g.y - g.nx * GATE_POST, 14);
+    }
 
     s.throttle = damp(s.throttle, Math.max(0, thrust) * (s.boosting ? 1.5 : 1), 6, dt);
     if (s.shieldDelay > 0) s.shieldDelay -= dt;
@@ -820,10 +1052,12 @@ export class World implements StoryHost {
 
   private spawnMerchant(anywhere: boolean): void {
     const ls = this.lawfulStations();
+    if (ls.length < 2) return;
     const from = ls[Math.floor(this.rnd() * ls.length)];
     let to = from;
     while (to === from) to = ls[Math.floor(this.rnd() * ls.length)];
-    const race = this.rnd() < 0.6 ? from.def.race : Math.floor(this.rnd() * RACES.length);
+    const mix = this.sector.def.traffic;
+    const race = this.rnd() < 0.55 ? from.def.race : mix[Math.floor(this.rnd() * mix.length)];
     const cls = [C_SHUTTLE, C_TRANSPORT, C_TRANSPORT, C_FREIGHTER, C_FREIGHTER][Math.floor(this.rnd() * 5)];
     const s = this.makeShip(race, cls, ROLE_MERCHANT);
     const t = anywhere ? 0.15 + this.rnd() * 0.7 : 0;
@@ -837,12 +1071,16 @@ export class World implements StoryHost {
   }
 
   private spawnPirates(n: number, x: number, y: number, prey: Ship | null): void {
-    const race = PIRATE_RACES[Math.floor(this.rnd() * PIRATE_RACES.length)];
+    const gangs = this.sector.def.pirates;
+    const race = gangs[Math.floor(this.rnd() * gangs.length)];
     const fname = factionName(race, 'pirate').toUpperCase();
+    const threat = this.sector.def.threat;
     for (let i = 0; i < n; i++) {
-      let cls = this.rnd() < 0.6 ? C_FIGHTER : C_FRIGATE;
-      if (this.wave >= 3 && this.rnd() < 0.25) cls = C_DESTROYER;
-      if (this.wave >= 5 && this.rnd() < 0.12) cls = C_CRUISER;
+      // Deeper, more lawless sectors field heavier pirate hulls.
+      let cls = this.rnd() < 0.6 - threat * 0.08 ? C_FIGHTER : C_FRIGATE;
+      if (this.rnd() < 0.06 + threat * 0.1 + Math.max(0, this.wave - 2) * 0.05) cls = C_DESTROYER;
+      if (threat >= 2 && this.rnd() < threat * 0.05) cls = C_CRUISER;
+      if (threat >= 4 && this.rnd() < 0.06) cls = C_BATTLECRUISER;
       const s = this.makeShip(race, cls, ROLE_PIRATE);
       const a = this.rnd() * TAU;
       this.placeShip(s, x + Math.sin(a) * 60, y + Math.cos(a) * 60, this.rnd() * TAU);
@@ -861,7 +1099,7 @@ export class World implements StoryHost {
     this.trafficTimer -= dt;
     if (this.trafficTimer <= 0) {
       this.trafficTimer = 4 + this.rnd() * 4;
-      if (merchants < 7) this.spawnMerchant(false);
+      if (merchants < 7 - this.sector.def.threat) this.spawnMerchant(false);
     }
     // Station patrols.
     for (const st of this.stations) {
@@ -881,10 +1119,11 @@ export class World implements StoryHost {
     }
     // Pirate raids: on the pilot out in the open, or on a merchant in the lanes.
     this.raidTimer -= dt;
-    if (this.raidTimer <= 0 && pirates < 4 + this.wave) {
-      this.raidTimer = 22 + this.rnd() * 18 - Math.min(10, this.wave * 2);
+    const threat = this.sector.def.threat;
+    if (this.raidTimer <= 0 && pirates < 3 + threat * 2 + this.wave) {
+      this.raidTimer = 26 - threat * 3 + this.rnd() * 16 - Math.min(8, this.wave * 1.5);
       const nearStation = this.stations.some((st) => st.lawful && Math.hypot(st.x - p.x, st.y - p.y) < 500);
-      const n = 1 + Math.floor(this.rnd() * Math.min(3, 1 + this.wave * 0.5));
+      const n = 1 + Math.floor(this.rnd() * Math.min(4, 1 + threat * 0.6 + this.wave * 0.4));
       if (p.alive && !this.docked && !nearStation && this.rnd() < 0.6) {
         const a = this.rnd() * TAU;
         this.spawnPirates(n, p.x + Math.sin(a) * 520, p.y + Math.cos(a) * 520, p);
@@ -946,8 +1185,9 @@ export class World implements StoryHost {
       ty = s.home.y + Math.cos(a) * (s.home.dockRange + 150);
     } else {
       // Idle pirates drift back toward the den.
-      const den = this.stations[this.sector.denIndex];
-      tx = den.x + Math.sin(s.inst.id) * 300; ty = den.y + Math.cos(s.inst.id) * 300;
+      const den = this.sector.denIndex >= 0 ? this.stations[this.sector.denIndex] : null;
+      const hx = den ? den.x : SECTOR / 2, hy = den ? den.y : SECTOR / 2;
+      tx = hx + Math.sin(s.inst.id) * 300; ty = hy + Math.cos(s.inst.id) * 300;
     }
 
     const dx = tx - s.x, dy = ty - s.y;

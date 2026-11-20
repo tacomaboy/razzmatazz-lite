@@ -40,12 +40,20 @@ export class Backdrop {
   private sunX: number;
   private sunY: number;
   private sunZ: number;
+  private sunDisc: number;
+  private sunCorona: number;
+  private showSun: boolean;
   // Per-frame background camera.
   private kbg = 0;
   private shx = 0;
   private shy = 0;
 
-  constructor(seed: number, sun: [number, number, number]) {
+  /**
+   * @param seed  sky noise seed
+   * @param sun   light travel direction, disc/corona colors (0xRRGGBB); black-hole sectors draw no disc
+   * @param hues  four [dark, mid, bright] nebula ramps (0xRRGGBB) for this sector's sky
+   */
+  constructor(seed: number, sun: { travel: [number, number, number]; disc: number; corona: number; blackHole?: boolean }, hues: number[][]) {
     const n = new Noise3D(seed);
     const n2 = new Noise3D(seed + 9);
     // Galactic plane: stars and gas concentrate in a band across the sky.
@@ -61,14 +69,8 @@ export class Backdrop {
     this.hue = new CubeMap(48, (x, y, z) => n2.fbm(x * 1.4 + 20, y * 1.4, z * 1.4, 3) * 0.75 + 0.5);
 
     const voidC = hex(0x05060f);
-    const pals = [
-      [0x12123a, 0x2c2470, 0x5e4aa8],
-      [0x220e34, 0x5a1a58, 0xa04480],
-      [0x08202c, 0x154a56, 0x34867e],
-      [0x24161c, 0x523024, 0x92603c],
-    ];
     for (let p = 0; p < 4; p++) {
-      const stops = [voidC, ...pals[p].map(hex)];
+      const stops = [voidC, ...hues[p % hues.length].map(hex)];
       for (let i = 0; i < 16; i++) {
         const t = (i / 15) * (stops.length - 1);
         const s = Math.min(stops.length - 2, Math.floor(t));
@@ -107,10 +109,14 @@ export class Backdrop {
       const base = tints[Math.floor(rnd() * tints.length)];
       this.starCol[i] = this.starMag[i] === 2 ? mix(base, voidC, 0.45 + rnd() * 0.25) : base;
     }
-    const sl = Math.hypot(sun[0], sun[1], sun[2]);
-    this.sunX = -sun[0] / sl;
-    this.sunY = -sun[1] / sl;
-    this.sunZ = -sun[2] / sl;
+    const [tx, ty, tz] = sun.travel;
+    const sl = Math.hypot(tx, ty, tz);
+    this.sunX = -tx / sl;
+    this.sunY = -ty / sl;
+    this.sunZ = -tz / sl;
+    this.sunDisc = hex(sun.disc);
+    this.sunCorona = hex(sun.corona);
+    this.showSun = !sun.blackHole;
   }
 
   /** Set up the background camera for this frame. */
@@ -182,10 +188,10 @@ export class Backdrop {
     }
     // The sun: disc + dithered corona.
     const zc = this.sunX * cam.fx + this.sunY * cam.fy + this.sunZ * cam.fz;
-    if (zc > 0.05) {
+    if (this.showSun && zc > 0.05) {
       const sx = cam.cx + (f * ((this.sunX + this.shx) * cam.rx + (this.sunY + this.shy) * cam.ry)) / zc;
       const sy = cam.cy - (f * ((this.sunX + this.shx) * cam.ux + (this.sunY + this.shy) * cam.uy + this.sunZ * cam.uz)) / zc;
-      const core = hex(0xfffbe8), rim = hex(0xffe08a), glow = hex(0xffb050), haze = hex(0x6a3a2a);
+      const core = this.sunDisc, rim = mix(this.sunDisc, this.sunCorona, 0.4), glow = this.sunCorona, haze = mix(this.sunCorona, 0xff0a0a14, 0.6);
       const R = 18;
       for (let y = Math.floor(sy - R); y <= sy + R; y++)
         for (let x = Math.floor(sx - R); x <= sx + R; x++) {
