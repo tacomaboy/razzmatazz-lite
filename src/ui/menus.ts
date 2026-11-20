@@ -20,6 +20,7 @@ import { outlinePass } from '../render/post';
 import { hex, PAL } from '../render/color';
 import { drawText, drawTextScaled, textWidth, fillRect, shadeRect } from './font';
 import type { Input } from '../core/input';
+import { sfx } from '../audio/sound';
 import type { Station, World } from '../game/world';
 import { GOODS, STATION_TYPE_NAMES, ST_MILITARY } from '../game/economy';
 import { CLASSES, RACES, modelId, topSpeed } from '../game/races';
@@ -315,8 +316,9 @@ export class DockMenu {
     }
     if (this.view === 'room') {
       // In a room: the keeper (ENTER, or a click) opens the service; the door (ESC) leads back out.
-      if (esc || clicked === 'room:exit') this.leave();
+      if (esc || clicked === 'room:exit') { sfx('uiBack'); this.leave(); }
       else if (this.room && (input.pressed('Enter') || input.pressed('Space') || input.pressed('KeyE') || clicked === 'room:use')) {
+        sfx('uiSelect');
         this.view = 'panel';
         this.tab = ROOM_TAB[this.room];
         this.sel = 0;
@@ -324,12 +326,14 @@ export class DockMenu {
       return false;
     }
     if (esc || clicked === 'back') {
+      sfx('uiBack');
       // Step back from the counter; the pilot is still in the room.
       if (this.room) this.view = 'room';
       else this.leave();
       return false;
     }
     const setTab = (t: number) => {
+      if (t !== this.tab) sfx('uiTab');
       this.tab = t;
       this.sel = 0;
       // The other desks are a few steps away: the room follows the tab.
@@ -348,33 +352,47 @@ export class DockMenu {
     const enter = input.pressed('Enter') || input.pressed('Space');
     const many = input.down('ShiftLeft') || input.down('ShiftRight') ? 10 : 1;
     const rows = this.tab === TAB_MARKET ? GOODS.length : this.tab === TAB_YARD ? CLASSES.length : this.tab === TAB_CONTRACTS ? st.missions.length : 0;
+    const selWas = this.sel;
     if (rows > 0) {
       if (up) this.sel = (this.sel + rows - 1) % rows;
       if (down) this.sel = (this.sel + 1) % rows;
       if (kind === 'row' || kind === 'buy' || kind === 'sell' || kind === 'accept') this.sel = +arg;
       if (this.sel >= rows) this.sel = rows - 1;
     }
+    if (this.sel !== selWas) sfx('uiMove');
     const credits = world.credits, active = world.missions.length;
     let acted = false;
+    let act: 'buy' | 'sell' | 'repair' | 'refuel' | 'accept' = 'buy';
+    const yardWas = this.yardRace;
     if (this.tab === TAB_MARKET) {
-      if (right || enter || kind === 'buy') { this.flash(world.buy(this.sel, many)); acted = true; }
-      if (left || kind === 'sell') { this.flash(world.sell(this.sel, many)); acted = true; }
+      if (right || enter || kind === 'buy') { this.flash(world.buy(this.sel, many)); acted = true; act = 'buy'; }
+      if (left || kind === 'sell') { this.flash(world.sell(this.sel, many)); acted = true; act = 'sell'; }
     } else if (this.tab === TAB_YARD && st.def.yard.length) {
       const n = st.def.yard.length;
       if (left || clicked === 'maker:-1') this.yardRace = (this.yardRace + n - 1) % n;
       if (right || clicked === 'maker:1') this.yardRace = (this.yardRace + 1) % n;
-      if (enter || clicked === 'buyship') { this.flash(world.buyShip(st.def.yard[this.yardRace % n], this.sel)); acted = true; }
+      if (this.yardRace !== yardWas) sfx('uiMove');
+      if (enter || clicked === 'buyship') { this.flash(world.buyShip(st.def.yard[this.yardRace % n], this.sel)); acted = true; act = 'buy'; }
     } else if (this.tab === TAB_CONTRACTS && (enter || kind === 'accept')) {
       this.flash(world.acceptMission(st, this.sel));
       acted = true;
+      act = 'accept';
     } else if (this.tab === TAB_REPAIR && (enter || clicked === 'repair')) {
       this.flash(world.repair());
       acted = true;
+      act = 'repair';
     } else if (this.tab === TAB_REPAIR && (input.pressed('KeyF') || clicked === 'refuel')) {
       this.flash(world.refuel());
       acted = true;
+      act = 'refuel';
     }
-    if (acted) this.react(st.def.race, world.credits !== credits || world.missions.length !== active);
+    if (acted) {
+      const ok = world.credits !== credits || world.missions.length !== active;
+      this.react(st.def.race, ok);
+      // (world fires missionAccept itself)
+      if (!ok) sfx('uiError');
+      else if (act !== 'accept') sfx(act);
+    }
     return false;
   }
 
@@ -383,6 +401,7 @@ export class DockMenu {
     if (esc) return true;
     const spots = this.scene?.hotspots ?? [];
     const n = spots.length;
+    const spotWas = this.spot;
     let go: ServiceId | null = null;
     for (let i = 0; i < n && i < 9; i++) if (input.pressed(`Digit${i + 1}`)) { this.spot = i; go = spots[i].id; }
     if (n) {
@@ -390,10 +409,12 @@ export class DockMenu {
       if (input.pressed('KeyD') || input.pressed('ArrowRight') || input.pressed('Tab')) this.spot = this.spot < 0 ? 0 : (this.spot + 1) % n;
       if ((input.pressed('Enter') || input.pressed('Space')) && this.spot >= 0 && this.spot < n) go = spots[this.spot].id;
     }
+    if (this.spot !== spotWas) sfx('uiMove');
     if (clicked && clicked.startsWith('spot:')) go = clicked.slice(5) as ServiceId;
     if (!go) return false;
     if (go === 'launch') return true;
     // Through the door, into the room behind it.
+    sfx('door');
     this.room = go;
     this.door = DOOR;
     if (go === 'bar') {
@@ -412,6 +433,7 @@ export class DockMenu {
 
   /** Back out of the room onto the concourse. */
   private leave(): void {
+    sfx('door');
     this.view = 'scene';
     this.room = null;
     this.barOffer = null;
@@ -430,12 +452,14 @@ export class DockMenu {
 
   /** The bar: W/S or 1-5 or a click to pick what to say; ESC walks out. */
   private handleBar(input: Input, world: World, st: Station, clicked: string | null, esc: boolean): void {
-    if (esc) { this.leave(); return; }
+    if (esc) { sfx('uiBack'); this.leave(); return; }
     if (this.barLeave > 0) return;
     const n = this.barChoices().length;
     if (this.barSel >= n) this.barSel = 0;
+    const barWas = this.barSel;
     if (input.pressed('KeyW') || input.pressed('ArrowUp')) this.barSel = (this.barSel + n - 1) % n;
     if (input.pressed('KeyS') || input.pressed('ArrowDown')) this.barSel = (this.barSel + 1) % n;
+    if (this.barSel !== barWas) sfx('uiMove');
     let pick = -1;
     for (let i = 0; i < n; i++) if (input.pressed(`Digit${i + 1}`)) pick = i;
     if (clicked && clicked.startsWith('bar:')) pick = +clicked.slice(4);
@@ -447,6 +471,7 @@ export class DockMenu {
     }
     if (clicked === 'barpanel' && typing) this.barChars = this.barLine.length;
     if (pick < 0) return;
+    sfx('uiSelect');
     this.barSel = pick;
     const race = st.def.race;
     const v = BAR_VOICES[race] ?? BAR_VOICES[0];
@@ -460,7 +485,7 @@ export class DockMenu {
         if (msg.startsWith('JOB TAKEN')) {
           this.barSay('DONE. IT IS IN YOUR JOURNAL: PRESS J. THE CYAN MARKER WILL TAKE YOU THERE.');
           this.flash(msg);
-        } else this.barSay(`${msg}. FINISH SOMETHING FIRST.`);
+        } else { sfx('uiError'); this.barSay(`${msg}. FINISH SOMETHING FIRST.`); }
       } else {
         this.barPassed++;
         this.barSay('SUIT YOURSELF. SOMEONE ELSE WILL TAKE IT.');
@@ -478,12 +503,13 @@ export class DockMenu {
         this.barSay(`${v.work} ${offer.brief ?? offer.title} (${risk.word} RISK IN YOUR ${world.player.def.name}: ${risk.why})`);
       } else this.barSay(v.noWork);
     } else if (pick === 4) {
-      if (this.barRound) this.barSay('ONE ROUND A VISIT. THEY HAVE WORK IN THE MORNING.');
+      if (this.barRound) { sfx('uiError'); this.barSay('ONE ROUND A VISIT. THEY HAVE WORK IN THE MORNING.'); }
       else if (world.buyRound(ROUND_COST)) {
+        sfx('buy');
         this.barRound = true;
         this.barSay(v.round);
         this.flash(`STANDING WITH ${RACES[race].name} +2`);
-      } else this.barSay(v.broke);
+      } else { sfx('uiError'); this.barSay(v.broke); }
     } else {
       this.barSay(v.bye);
       this.barLeave = 1.3;

@@ -32,6 +32,7 @@ import { voxelEngines, voxelModel, voxelModelTinted, voxelModelWreck, voxelSize 
 import { GOODS, G_CONTRABAND, G_FUEL, G_MINERALS, G_TECH, G_WEAPONS, Market, ST_DEN, ST_MILITARY, ST_MINING, ST_REFINERY, generateMissions, type Mission } from './economy';
 import { Story, type StoryHost } from './story';
 import { Boarding, type BoardingSetup, type ShipSystem } from './boarding';
+import { sfx } from '../audio/sound';
 import { WRECK_LOGS, WRECK_NAMES, bearingText, compass, jobPos, rollJobs } from './quests';
 
 export const ROLE_PLAYER = 0, ROLE_MERCHANT = 1, ROLE_PATROL = 2, ROLE_PIRATE = 3, ROLE_BOSS = 4;
@@ -395,6 +396,10 @@ export class World implements StoryHost {
   /** Missile lock: the ship being locked on to and how far along (0..1); `lock` once complete. */
   lockOn: Ship | null = null;
   lockT = 0;
+  /** Seconds to the next lock-building tick sound. */
+  private lockTickT = 0;
+  /** Which story comms line was last announced (beat, line, reply), for the transmission sound. */
+  private commKey = -1;
   lock: Ship | null = null;
   // Sectors and jump gates.
   sector!: Sector;
@@ -524,6 +529,7 @@ export class World implements StoryHost {
     // Escorted freighters cannot follow you through the gate.
     for (const s of this.ships) if (s.escortOf >= 0 && this.missions[s.escortOf]) {
       this.missions[s.escortOf].failed = true;
+      sfx('missionFail');
       this.say('ESCORT LEFT BEHIND - CONTRACT FAILED', C.red);
     }
     // Story hunters (the tail, enforcers, the Ashgrave) follow the pilot through the gate.
@@ -626,6 +632,7 @@ export class World implements StoryHost {
     this.jump.phase = 1;
     this.jump.t = 0;
     this.jump.dest = dest;
+    sfx('gateJump');
     this.say(`JUMP DRIVE CHARGING - ${SECTORS[dest].name}`, C.cyan);
   }
 
@@ -740,10 +747,11 @@ export class World implements StoryHost {
     w.menu = false;
     if (!p.alive || this.berthed || this.jump.phase > 0 || w.phase > 0) return;
     const why = this.warpBlock(t);
-    if (why) { this.say(why, C.orange); return; }
+    if (why) { sfx('warpFail'); this.say(why, C.orange); return; }
     w.target = t;
     w.phase = 1;
     w.t = 0;
+    sfx('warpCharge');
     this.say(`WARP DRIVE ALIGNING - ${t.label}  (${this.warpFuel(t)} FUEL)`, C.cyan);
   }
 
@@ -805,10 +813,10 @@ export class World implements StoryHost {
       p.angVel = 0;
       p.vx *= Math.exp(-1.5 * dt);
       p.vy *= Math.exp(-1.5 * dt);
-      if (this.massLocked()) { w.phase = 0; this.warpCool = 4; this.say('WARP INTERRUPTED - HOSTILES NEARBY', C.red); return; }
+      if (this.massLocked()) { w.phase = 0; this.warpCool = 4; sfx('warpFail'); this.say('WARP INTERRUPTED - HOSTILES NEARBY', C.red); return; }
       // The field cannot form under fire: any hit while charging collapses it.
-      if (p.hitT < 0.12) { w.phase = 0; this.warpCool = 4; this.say('WARP INTERRUPTED - TAKING FIRE', C.red); return; }
-      if (w.t >= w.dur) { w.phase = 3; w.t = 0; w.dur = 1.1; }
+      if (p.hitT < 0.12) { w.phase = 0; this.warpCool = 4; sfx('warpFail'); this.say('WARP INTERRUPTED - TAKING FIRE', C.red); return; }
+      if (w.t >= w.dur) { w.phase = 3; w.t = 0; w.dur = 1.1; sfx('warpJump'); }
     } else if (w.phase === 3) {
       // JUMP: the ship runs up along its heading, faster and faster, then the flash covers the move.
       const run = (w.t / w.dur) ** 2 * 1400;
@@ -837,6 +845,7 @@ export class World implements StoryHost {
             o.vy = p.vy;
           }
         this.lock = null;
+        sfx('warpArrive');
         w.phase = 4;
         w.t = 0;
         w.dur = 0.9;
@@ -936,6 +945,7 @@ export class World implements StoryHost {
   }
 
   private fireMount(s: Ship, m: Mount, spec: WeaponSpec, mx: number, my: number, mz: number): void {
+    sfx('cannon', { x: mx, y: my, size: s.length });
     const a0 = s.heading + m.yaw;
     const muzzle = 5 * (m.inst ? m.inst.scale : s.scale);
     const faction = s.role === ROLE_PLAYER ? LASER_PLAYER : s.role >= ROLE_PIRATE ? LASER_PIRATE : LASER_LAWFUL;
@@ -1201,6 +1211,7 @@ export class World implements StoryHost {
   private damageRock(r: Rock, dmg: number, byPlayer: boolean): void {
     r.hp -= dmg;
     r.inst.flash = 0.5;
+    if (r.alive) sfx(r.hp > 0 ? 'rockHit' : 'rockBreak', { x: r.x, y: r.y, size: r.r });
     if (r.hp > 0 || !r.alive) return;
     r.alive = false;
     this.debris(r.inst, r.x, r.y, r.z, 26 + r.size * 22, r.vx, r.vy);
@@ -1217,6 +1228,7 @@ export class World implements StoryHost {
     if (!byPlayer) return;
     const crystal = r.rm.kind === ROCK_CRYSTAL;
     const drops = crystal ? 2 : this.rnd() < 0.35 + r.size * 0.15 ? 1 : 0;
+    if (drops > 0) sfx('mine', { x: r.x, y: r.y, size: r.r });
     for (let k = 0; k < drops; k++) this.dropPickup(r.x, r.y, r.vx, r.vy, G_MINERALS, crystal ? 3 : 1 + r.size, crystal ? 40 : 0);
   }
 
@@ -1235,7 +1247,9 @@ export class World implements StoryHost {
       this.steerCmd.thrust = 0;
       return;
     }
+    const wasBoosting = p.boosting;
     p.boosting = boost && p.boost > 0.02 && thrust > 0;
+    if (p.boosting && !wasBoosting) sfx('boost');
     this.steerCmd.steer = steer;
     this.steerCmd.thrust = thrust;
     // Missile lock candidate: the selected ship if it is hostile and in reach, else the
@@ -1256,6 +1270,7 @@ export class World implements StoryHost {
       }
     }
     if (cand !== this.lockOn) {
+      if (this.lock) sfx('lockLost');
       this.lockOn = cand;
       this.lockT = 0;
       this.lock = null;
@@ -1343,6 +1358,7 @@ export class World implements StoryHost {
       st.jobs = rollJobs(this, st, mulberry32(4421 + st.index * 17 + Math.floor(this.time) + this.sectorIndex * 991));
       st.jobClock = this.time;
     }
+    sfx('dockClamp');
     this.say(st.planet ? `LANDED ON ${st.def.name}` : `DOCKED AT ${st.def.name}`, C.cyan);
   }
 
@@ -1398,6 +1414,7 @@ export class World implements StoryHost {
     d.phase = -1;
     d.t = 0;
     d.dur = d.mode === 'planet' ? 2.6 : d.mode === 'berth' ? 1.4 : 1.2;
+    sfx('launch');
     this.say(d.mode === 'planet' ? `LIFTING OFF FROM ${st.def.name}` : `DEPARTING ${st.def.name}`, C.cyan);
   }
 
@@ -1440,6 +1457,7 @@ export class World implements StoryHost {
     }
     this.lock = this.lockOn = null;
     this.lockT = 0;
+    sfx('dockStart');
     this.say(st.planet ? `LANDING ON ${st.def.name}` : `DOCKING WITH ${st.def.name}`, C.cyan);
   }
 
@@ -1730,7 +1748,7 @@ export class World implements StoryHost {
       p.x = q.fromX + (tg.x - q.fromX) * e;
       p.y = q.fromY + (tg.y - q.fromY) * e;
       p.heading = q.fromH + wrapAngle(tg.h - q.fromH) * e;
-      if (k >= 1) { q.phase = 2; q.t = 0; q.dur = 1.2; }
+      if (k >= 1) { q.phase = 2; q.t = 0; q.dur = 1.2; sfx('boardCut'); }
     } else if (q.phase === 2) {
       // Latched on: the cutting torch throws sparks where the boarding tube meets her hull.
       p.x = tg.x; p.y = tg.y; p.heading = tg.h;
@@ -1829,6 +1847,7 @@ export class World implements StoryHost {
     q.phase = -1;
     q.t = 0;
     q.dur = 1.3;
+    sfx('castOff');
   }
 
   /** Her bridge is ours: she strikes her colours. Prize money, and one raider fewer. */
@@ -1841,6 +1860,7 @@ export class World implements StoryHost {
     if (!s.down.includes('bridge')) s.down.push('bridge');
     const prize = Math.round((s.def.price * 0.2) / 10) * 10;
     this.credits += prize;
+    sfx('credits');
     this.say(`${s.label} CAPTURED  PRIZE +${prize} CR`, C.gold);
     if (raider) {
       this.kills++;
@@ -1928,6 +1948,7 @@ export class World implements StoryHost {
         p.z = 0;
         if (k >= 1) {
           d.phase = 2; d.t = 0;
+          sfx('reentry');
           d.fromX = p.x; d.fromY = p.y;
           d.dur = clamp(Math.abs(lz) / 230, 2.6, 4.6);
         }
@@ -2117,6 +2138,7 @@ export class World implements StoryHost {
     m.race = st.def.race;
     this.missions.push(m);
     this.tracked = m;
+    sfx('missionAccept');
     return `ACCEPTED: ${m.title}`;
   }
 
@@ -2138,6 +2160,7 @@ export class World implements StoryHost {
     this.missions.push(m);
     this.spawnJob(m);
     this.tracked = m;
+    sfx('missionAccept');
     return `JOB TAKEN: ${m.title}`;
   }
 
@@ -2145,6 +2168,7 @@ export class World implements StoryHost {
   abandon(m: Mission): string {
     if (m.done || m.failed || !this.missions.includes(m)) return '';
     m.failed = true;
+    sfx('missionFail');
     if (m.race !== undefined && m.kind !== 'distress') this.adjustStanding(m.race, -2, '');
     // The goods carried for a delivery go back to their owner.
     if (m.kind === 'deliver') {
@@ -2260,6 +2284,7 @@ export class World implements StoryHost {
         m.scan = close ? (m.scan ?? 0) + dt : 0;
         if (close && m.scan >= SCAN_TIME) {
           pt.done = true;
+          sfx('scan');
           m.scan = 0;
           m.progress++;
           const next = m.points.find((q) => !q.done);
@@ -2275,11 +2300,13 @@ export class World implements StoryHost {
         if (victim) { m.x = victim.x; m.y = victim.y; }
         const raiders = this.ships.some((s) => s.job === m && !s.lead && s.alive);
         if (victim && !raiders) {
+          sfx('comm');
           this.say(`${victim.label}: WE OWE YOU OUR LIVES`, C.green);
           victim.job = null;
           this.completeMission(m);
         } else if (m.timer <= 0) {
           m.failed = true;
+          sfx('missionFail');
           this.say('THE DISTRESS CALL WENT QUIET', C.orange);
         }
       }
@@ -2313,6 +2340,7 @@ export class World implements StoryHost {
     v.lead = true;
     this.missions.push(m);
     if (!this.tracked) this.tracked = m;
+    sfx('distress');
     this.say(`DISTRESS CALL: ${v.label}  ${bearingText(v.x - p.x, v.y - p.y)}`, C.orange);
   }
 
@@ -2325,10 +2353,12 @@ export class World implements StoryHost {
       if (byPlayer) this.completeMission(m);
       else {
         m.failed = true;
+        sfx('missionFail');
         this.say(`${m.name ?? 'THE QUARRY'} DIED BY ANOTHER HAND - NO BOUNTY`, C.orange);
       }
     } else if (m.kind === 'distress') {
       m.failed = true;
+      sfx('missionFail');
       this.say(`${s.label} WAS LOST`, C.red);
     }
   }
@@ -2340,6 +2370,7 @@ export class World implements StoryHost {
     if (s.holding) {
       if (d > 700 + p.half) return true;
       s.holding = false;
+      sfx('comm');
       this.say(`${s.label}: UNDER WAY TO ${dest.def.name}. STAY CLOSE.`, C.cyan);
     }
     if (s.lagging ? d > 1500 : d > 2200) {
@@ -2384,6 +2415,7 @@ export class World implements StoryHost {
     this.credits += m.reward;
     const race = m.race ?? this.stations[m.giver]?.def.race;
     if (race !== undefined) this.adjustStanding(race, m.standing, '');
+    sfx('missionDone');
     this.say(`${m.side ? 'JOB DONE' : 'CONTRACT COMPLETE'}  +${m.reward} CR`, C.gold);
   }
 
@@ -2486,6 +2518,7 @@ export class World implements StoryHost {
 
   storyReward(credits: number, text: string): void {
     this.credits += credits;
+    sfx(text.startsWith('OBJECTIVE') ? 'objective' : 'credits');
     this.say(`${text}  +${credits} CR`, C.gold);
   }
 
@@ -2556,16 +2589,20 @@ export class World implements StoryHost {
     this.updateWarp(dt);
     this.warpCool = Math.max(0, this.warpCool - dt);
     const lc = this.lockOn;
-    if (lc && (!lc.alive || !p.alive)) { this.lockOn = null; this.lockT = 0; this.lock = null; }
+    if (lc && (!lc.alive || !p.alive)) { sfx('lockLost'); this.lockOn = null; this.lockT = 0; this.lock = null; }
     else if (lc) {
       const need = lc.length >= CAPITAL_LEN ? 1.2 : lc.cls === C_FIGHTER ? 2.6 : lc.cls <= C_TRANSPORT ? 2.2 : 1.8;
       const before = this.lockT;
       this.lockT = Math.min(1, this.lockT + dt / need);
       if (this.lockT >= 1) {
         this.lock = lc;
-        if (before < 1) this.say(`MISSILE LOCK: ${lc.label}`, C.red);
+        if (before < 1) { sfx('lockOn'); this.say(`MISSILE LOCK: ${lc.label}`, C.red); }
+      } else {
+        this.lockTickT -= dt;
+        if (this.lockTickT <= 0) { sfx('lockTick'); this.lockTickT = 0.25; }
       }
     }
+    if (!lc || this.lockT >= 1) this.lockTickT = 0;
     if (this.selected && !this.selected.alive) this.selected = null;
     this.gate.inst.yaw = SECTORS[this.sectorIndex].gate.yaw;
 
@@ -2596,6 +2633,10 @@ export class World implements StoryHost {
     for (let i = this.rocks.length - 1; i >= 0; i--) if (!this.rocks[i].alive) this.rocks.splice(i, 1);
     this.particles.update(dt, () => -1e9);
     this.story.update(dt);
+    // A new line on the story channel (or a reply to the pilot) is a transmission.
+    const ck = this.story.line >= 0 ? this.story.beat * 1000 + this.story.line * 2 + (this.story.replying ? 1 : 0) : -1;
+    if (ck >= 0 && ck !== this.commKey) sfx('comm');
+    this.commKey = ck;
     for (const m of this.missions) if (m.kind === 'bounty' && !m.done && m.progress >= m.count) this.completeMission(m);
     this.pruneMissions();
   }
@@ -2656,8 +2697,10 @@ export class World implements StoryHost {
     }
 
     s.throttle = damp(s.throttle, Math.max(0, thrust) * (s.boosting ? 1.5 : 1), 6, dt);
+    const shieldWas = s.shield;
     if (s.shieldDelay > 0) s.shieldDelay -= dt;
     else s.shield = Math.min(s.shieldMax, s.shield + Math.min(s.shieldMax * 0.12, 30) * dt);
+    if (s === this.player && shieldWas <= 0 && s.shield > 0) sfx('shieldUp');
     s.hitT += dt;
 
     const inst = s.inst;
@@ -2882,6 +2925,7 @@ export class World implements StoryHost {
         if (s.escortOf >= 0 && this.missions[s.escortOf]) this.completeMission(this.missions[s.escortOf]);
         if (s.job && s.lead && !s.job.done && !s.job.failed) {
           s.job.failed = true;
+          sfx('missionFail');
           this.say('THE SHIP IN DISTRESS MADE PORT', C.cyan);
         }
         return;
@@ -2983,6 +3027,7 @@ export class World implements StoryHost {
     const g = s.guns;
     const n = g.length / 3;
     const gi = (s.gunSide = (s.gunSide + 1) % n);
+    sfx('laser', { x: s.x, y: s.y, size: s.length });
     this.stacks.localToWorld(s.inst, g[gi * 3], g[gi * 3 + 1], g[gi * 3 + 2], this.tmp);
     const a = Math.atan2(ax, ay) + (this.rnd() - 0.5) * jitter;
     const vx = Math.sin(a) * speed + s.vx * 0.5, vy = Math.cos(a) * speed + s.vy * 0.5;
@@ -2995,6 +3040,7 @@ export class World implements StoryHost {
   }
 
   private fireMissile(s: Ship, target: Ship | null, from?: Mount): void {
+    sfx('missile', { x: s.x, y: s.y, size: s.length });
     if (from) this.stacks.localToWorld(s.inst, from.lx, from.ly, from.lz + 2, this.tmp);
     else this.stacks.localToWorld(s.inst, 0, s.texLen * 0.1, -2, this.tmp);
     const inst = makeInstance(this.models.missile, this.id());
@@ -3075,20 +3121,22 @@ export class World implements StoryHost {
     s.hitT = 0;
     // Penetrating weapons put part of every hit straight into the hull.
     let rest = dmg * (1 - pen);
+    const hadShield = s.shield > 0;
     if (s.shield > 0) {
       const absorbed = Math.min(s.shield, rest);
       s.shield -= absorbed;
       rest -= absorbed;
       if (s.shield <= 0) {
-        if (s === this.player) this.say('SHIELDS DOWN', C.red);
+        if (s === this.player) { sfx('shieldDown'); this.say('SHIELDS DOWN', C.red); }
         else if (s.cls >= C_FRIGATE && s.shieldMax > 0) {
           // A warship's collapsed shields take a while to restart: the window for boarders.
           s.shieldDelay = 8;
-          if (attacker === this.player && !s.captured && this.hostile(this.player, s)) this.say(T_SHIELDS(s.label), C.orange);
+          if (attacker === this.player && !s.captured && this.hostile(this.player, s)) { sfx('comm'); this.say(T_SHIELDS(s.label), C.orange); }
         }
       }
     }
     rest += dmg * pen;
+    sfx(hadShield && rest <= 0 ? 'shieldHit' : 'hullHit', { x: s.x, y: s.y, size: s.length });
     s.hull -= rest;
     this.sparks(x, y, z, rest > 0 ? 8 : 4, SPARK);
     // Shooting lawful ships has consequences.
@@ -3130,6 +3178,7 @@ export class World implements StoryHost {
     if (hostileShip && (byPlayer || s.tag)) this.story.onKill(true, s.tag === 'boss', s.tag === 'enforcer');
     if (s.escortOf >= 0 && this.missions[s.escortOf]) {
       this.missions[s.escortOf].failed = true;
+      sfx('missionFail');
       this.say('ESCORT LOST - CONTRACT FAILED', C.red);
     }
     if (s.job) this.jobShipLost(s, byPlayer);
@@ -3139,6 +3188,7 @@ export class World implements StoryHost {
       this.kills++;
       this.waveKills++;
       this.credits += bounty;
+      sfx('credits');
       this.say(`${s.label} DESTROYED  +${bounty} CR`, C.gold);
       for (const m of this.missions) if (m.kind === 'bounty' && !m.done) m.progress++;
       // Grateful locals.
@@ -3205,6 +3255,7 @@ export class World implements StoryHost {
             const giver = this.stations[m.giver];
             this.say(`ALL ${m.count} PODS ABOARD - TAKE THEM BACK TO ${giver ? giver.def.name : 'THE BAR'}`, C.gold);
           } else this.say(`CARGO POD ${m.progress}/${m.count} ABOARD`, C.cyan);
+          sfx('pickup');
           this.pickups.splice(i, 1);
           continue;
         }
@@ -3217,6 +3268,7 @@ export class World implements StoryHost {
             if (n > 0) { this.cargo[c.good] += n; text += `${text ? '  ' : ''}+${n} ${GOODS[c.good]}`; }
             else if (!c.value) { this.credits += c.qty * 8; text = `HOLD FULL  +${c.qty * 8} CR`; }
           }
+          sfx('pickup');
           this.say(text || 'SALVAGE', hex(0x6ff3ff));
           for (let k = 0; k < 14; k++)
             this.particles.spawn(c.x, c.y, c.z, (this.rnd() - 0.5) * 60, (this.rnd() - 0.5) * 60, (this.rnd() - 0.5) * 40, 0.6, 1.4, SALVAGE, 0, 2);
@@ -3253,6 +3305,7 @@ export class World implements StoryHost {
   }
 
   private explode(x: number, y: number, z: number, size: number, ship: Ship | null): void {
+    sfx('explode', { x, y, size: ship ? ship.length : 10 });
     const r = this.rnd;
     for (let i = 0; i < 46 * size; i++) {
       const a = r() * TAU, e = (r() - 0.5) * Math.PI, sp = (25 + r() * 75) * size;

@@ -19,6 +19,7 @@ import { hex, mix, PAL } from '../render/color';
 import { drawText, drawTextScaled, fillRect, shadeRect, textWidth } from '../ui/font';
 import { BAYER4, DEG, TAU, clamp, damp, dampAngle } from '../core/math';
 import { mulberry32 } from '../core/noise';
+import { sfx } from '../audio/sound';
 import {
   ACCENT, B_FREE, B_MACHINE, FLOOR_Z, K_AIRLOCK, K_BRIDGE, K_ENGINES, K_REACTOR, K_SHIELDS, K_WEAPONS,
   T_DOOR, T_FLOOR, T_VOID, T_WALL, TILE, CHUNK_T, WALL_Z, accentColor, deckBackground, generateDeck, paintDeck,
@@ -698,7 +699,9 @@ export class Boarding {
     } else this.updatePlayer(dt, input);
 
     if (this.result.overload && !this.dead) {
+      const overSec = Math.ceil(this.overT);
       this.overT -= dt;
+      if (Math.ceil(this.overT) !== overSec) sfx('bCountdown');
       this.shake = Math.max(this.shake, 0.25 + 0.5 * (1 - this.overT / this.overTotal));
       this.fireSpread -= dt;
       if (this.fireSpread <= 0 && this.fires.length < 150) {
@@ -802,6 +805,7 @@ export class Boarding {
           if (al > 4) { dx = ax / al; dy = ay / al; }
         }
         this.spawnBolt(sx, sy, dx, dy, 210, 0, PLAYER_DMG);
+        sfx('bGun');
         for (let k = 0; k < 4; k++) this.particles.spawn(sx, sy, GUN_Z, dx * 30 + (this.rnd() - 0.5) * 30, dy * 30 + (this.rnd() - 0.5) * 30, this.rnd() * 10, 0.12, 1.6, FX_GOLD, 0, 4);
         if (this.noiseCd <= 0) {
           this.noiseCd = 0.5;
@@ -830,6 +834,7 @@ export class Boarding {
 
   private heal(): void {
     this.hp = Math.min(100, this.hp + 40);
+    sfx('bMedkit');
     this.say('+40 HEALTH', GREEN);
     for (let k = 0; k < 14; k++) this.particles.spawn(this.px + (this.rnd() - 0.5) * 5, this.py + (this.rnd() - 0.5) * 5, FLOOR_Z + 2 + this.rnd() * 8, 0, 0, 8 + this.rnd() * 8, 0.7, 1.4, FX_HEAL, 0, 1);
   }
@@ -902,6 +907,7 @@ export class Boarding {
     } else if (k === 3) {
       const l = this.lockers[i];
       l.open = true;
+      sfx('bLoot');
       l.inst.model = this.lockOpenModel;
       if (l.credits > 0) {
         this.result.loot += l.credits;
@@ -918,6 +924,7 @@ export class Boarding {
     } else if (k === 5) {
       const p = this.pods[i];
       p.open = true;
+      sfx('bLoot');
       p.inst.model = this.podOpenModel;
       const slot = this.result.cargo.find((c) => c[0] === p.good);
       if (slot) slot[1] += p.credits;
@@ -926,6 +933,7 @@ export class Boarding {
       for (let n = 0; n < 10; n++) this.particles.spawn(p.x, p.y, FLOOR_Z + 6, (this.rnd() - 0.5) * 20, (this.rnd() - 0.5) * 20, 10 + this.rnd() * 10, 0.6, 1.2, FX_SPARK, 30, 1);
     } else if (k === 6 && this.item) {
       this.item.taken = true;
+      sfx('bLoot');
       this.result.item = true;
       this.big(`${this.itemName()} RECOVERED`, GOLD);
       for (let n = 0; n < 20; n++) this.particles.spawn(this.item.x, this.item.y, FLOOR_Z + 4, (this.rnd() - 0.5) * 20, (this.rnd() - 0.5) * 20, 10 + this.rnd() * 20, 0.8, 1.2, FX_GOLD, 20, 1);
@@ -967,6 +975,7 @@ export class Boarding {
     if (dir >= 0) {
       if (dir === h.seq[h.idx]) {
         h.idx++;
+        sfx('hackKey');
         if (h.idx >= h.seq.length) {
           this.hackDone();
           return;
@@ -982,6 +991,8 @@ export class Boarding {
       if (h.door >= 0) this.doors[h.door].cool = 3;
       else this.consoleCool = 3;
       this.say('HACK FAILED - ALARM', ALERT);
+      sfx('hackFail');
+      if (this.alarmT <= 0) sfx('bAlarm');
       this.alert(this.px, this.py, ALARM, true);
       this.alarmT = 6;
     }
@@ -990,6 +1001,7 @@ export class Boarding {
   private hackDone(): void {
     const h = this.hack!;
     this.hack = null;
+    sfx('hackOk');
     if (h.door >= 0) {
       const dr = this.doors[h.door];
       dr.locked = false;
@@ -1028,6 +1040,7 @@ export class Boarding {
   private updateDoors(dt: number): void {
     for (const dr of this.doors) {
       dr.cool = Math.max(0, dr.cool - dt);
+      const wasOpen = dr.open;
       let want = false;
       if (!dr.locked) {
         if (!this.dead && Math.abs(this.px - dr.x) < 10 && Math.abs(this.py - dr.y) < 10) want = true;
@@ -1037,6 +1050,7 @@ export class Boarding {
         }
       }
       dr.open = dr.stuck >= 0 ? dr.stuck : clamp(dr.open + (want ? dt : -dt) * 4, 0, 1);
+      if (wasOpen <= 0 && dr.open > 0) sfx('bDoor');
       const s = 1.5 + dr.open * 3.2;
       if (dr.spot.axis === 0) {
         dr.leafA.x = dr.x - s; dr.leafA.y = dr.y;
@@ -1264,6 +1278,7 @@ export class Boarding {
     const a = Math.atan2(ax - sx, ay - sy) + (this.rnd() + this.rnd() - 1) * C_SPREAD[c.type];
     const dmg = C_DMG[c.type] + Math.floor(this.rnd() * (c.type === 2 ? 3 : 4));
     this.spawnBolt(sx, sy, Math.sin(a), Math.cos(a), c.type === 2 ? 125 : 110, 1, dmg);
+    sfx('bGunEnemy');
     for (let k = 0; k < 4; k++) this.particles.spawn(sx, sy, GUN_Z, Math.sin(a) * 25 + (this.rnd() - 0.5) * 25, Math.cos(a) * 25 + (this.rnd() - 0.5) * 25, this.rnd() * 10, 0.12, 1.6, FX_RED, 0, 4);
   }
 
@@ -1344,6 +1359,7 @@ export class Boarding {
       c.inst.yaw = c.yaw + Math.PI;
       c.inst.flash = 0;
       this.result.kills++;
+      sfx('bKill');
       this.sparks(c.x, c.y, FLOOR_Z + 6, 10, FX_SPARK);
       for (let k = 0; k < 6; k++) this.particles.spawn(c.x, c.y, FLOOR_Z + 4, (this.rnd() - 0.5) * 8, (this.rnd() - 0.5) * 8, 6 + this.rnd() * 6, 0.9, 1.6, FX_SMOKE, 0, 1);
       if (c.type === 1 && this.rnd() < 0.4) this.addPickup(c.x + 3, c.y);
@@ -1365,6 +1381,7 @@ export class Boarding {
     const absorbed = Math.min(this.suit, dmg);
     this.suit -= absorbed;
     this.hp -= dmg - absorbed;
+    sfx('bHurt');
     this.hitFlash = 1;
     this.shake = Math.max(this.shake, 0.25);
     this.player.flash = 0.8;
@@ -1379,6 +1396,7 @@ export class Boarding {
     for (const inst of m.insts) inst.flash = 0.7;
     if (m.hp > 0) return;
     m.wrecked = true;
+    sfx('bBreak');
     m.hp = 0;
     m.insts.forEach((inst, k) => {
       inst.model = m.wreck[k];
@@ -1393,6 +1411,7 @@ export class Boarding {
     this.shake = Math.max(this.shake, 0.7);
     this.result.destroyed.push(SYS[sys]);
     this.big(SYS_MSG[sys], sys === K_REACTOR ? ALERT : GREEN);
+    if (this.alarmT <= 0) sfx('bAlarm');
     this.alert(m.x, m.y, NOISE, true);
     if (sys === K_REACTOR) {
       this.result.overload = true;

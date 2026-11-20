@@ -16,6 +16,7 @@ import { buildSectorImage } from '../render/sectorImage';
 import { STATION_TYPE_NAMES } from '../game/economy';
 import { RACES } from '../game/races';
 import { compass, jobPos } from '../game/quests';
+import { sfx } from '../audio/sound';
 import { hex, mix, PAL } from '../render/color';
 import { fillRect, textWidth } from './font';
 import { border, button, region, text, wrap, type Pointer } from './menus';
@@ -276,11 +277,13 @@ export class SectorMap {
   handle(input: Input, world: World, ptr: Pointer, clicked: string | null): void {
     this.ptr = ptr;
     if (input.pressed('KeyM') || input.pressed('Escape') || input.pressed('Backspace') || clicked === 'map:close') {
+      sfx('uiBack');
       world.warp.menu = false;
       return;
     }
     const list = world.warpTargets();
     const n = list.length;
+    const selWas = world.warp.sel;
     const move = (d: number) => {
       const sel = world.warp.sel;
       world.warp.sel = sel < 0 ? (d > 0 ? 0 : n - 1) : (sel + d + n) % n;
@@ -302,9 +305,11 @@ export class SectorMap {
         if (t) this.pick(world, list, t);
       }
     }
+    if (world.warp.sel !== selWas) sfx('uiMove');
     if (go) {
       const t = this.current(world, list);
-      if (t && !world.warpBlock(t)) world.startWarp(t);
+      if (t && !world.warpBlock(t)) { sfx('uiSelect'); world.startWarp(t); }
+      else sfx('uiError');
     }
   }
 

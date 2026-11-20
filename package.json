@@ -13,6 +13,7 @@
     "gallery:boarding": "rolldown tools/gallery/boarding.ts --file .gallery/boarding.mjs --platform node && node .gallery/boarding.mjs",
     "gallery:cockpits": "rolldown tools/gallery/cockpits.ts --file .gallery/cockpits.mjs --platform node && node .gallery/cockpits.mjs",
     "gallery:scenes": "rolldown tools/gallery/scenes.ts --file .gallery/scenes.mjs --platform node && node .gallery/scenes.mjs",
+    "gallery:figures": "rolldown tools/gallery/figures.ts --file .gallery/figures.mjs --platform node && node .gallery/figures.mjs",
     "gallery:rooms": "rolldown tools/gallery/rooms.ts --file .gallery/rooms.mjs --platform node && node .gallery/rooms.mjs",
     "judge": "node tools/judge.mjs"
   },

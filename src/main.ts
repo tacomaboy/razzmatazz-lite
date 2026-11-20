@@ -23,6 +23,7 @@ import { outlinePass } from './render/post';
 import { drawBeam, projectPoint } from './render/particles';
 import { drawWarp } from './render/warp';
 import { SunFx } from './render/sun';
+import { sfx, sound } from './audio/sound';
 import { SECTOR, SECTORS, STATION_MODEL } from './world/sector';
 import { buildSectorImage } from './render/sectorImage';
 import { buildModels } from './game/models';
@@ -122,6 +123,11 @@ async function boot(): Promise<void> {
   const menu = new DockMenu();
   const journal = new Journal();
   const map = new SectorMap();
+  // Browsers allow sound only after a key or a click.
+  window.addEventListener('keydown', () => sound.unlock());
+  window.addEventListener('mousedown', () => sound.unlock());
+  /** What the sound side last saw, for the things it announces on a change. */
+  const heard = { journal: false, map: false, alarm: 0 };
   const bootMs = performance.now() - t0;
 
   bootEl?.remove();
@@ -143,7 +149,7 @@ async function boot(): Promise<void> {
   };
 
   // Expose for debugging from the console.
-  (window as unknown as Record<string, unknown>).razz = { world, rig, cam, fb, menu, journal, input, gfx: gfxCache, pace: () => ({ every, vsync, cost: costS, frameNo }) };
+  (window as unknown as Record<string, unknown>).razz = { world, rig, cam, fb, menu, journal, input, sound, sfx, gfx: gfxCache, pace: () => ({ every, vsync, cost: costS, frameNo }) };
 
   /** What the cockpit or bridge instruments show this frame. */
   function cockpitView(time: number): CockpitView {
@@ -265,6 +271,8 @@ async function boot(): Promise<void> {
     if (input.pressed('KeyO')) outlines = !outlines;
     if (input.pressed('F3')) debug = !debug;
     if (input.pressed('KeyP')) paused = !paused;
+    if (input.pressed('KeyN')) world.say(sound.toggle() ? 'SOUND ON' : 'SOUND OFF', hex(0x9aa4c8));
+    if (input.pressed('Minus') || input.pressed('Equal')) world.say(`VOLUME ${Math.round(sound.volume(input.pressed('Equal') ? 0.1 : -0.1) * 10)}/10`, hex(0x9aa4c8));
     if (input.wheel !== 0 && !world.boarding) rig.zoomBy(Math.exp(-input.wheel * 0.0012));
 
     // Aim: cast the cursor ray onto the flight plane (one function for HUD + weapons).
@@ -323,6 +331,20 @@ async function boot(): Promise<void> {
     cam.set(params);
     cam.update(fb.width, fb.height);
     const thirdWeight = rig.weight[VIEW_THIRD];
+
+    // ---- sound ---------------------------------------------------------------------------
+    // Effects are heard from the pilot's ship and panned across the screen; the engine follows
+    // the throttle; the bed of ambience follows where the pilot is.
+    sound.listener(p.x, p.y, cam.rx, cam.ry);
+    const flying = p.alive && !world.docked && !world.boarding && !paused;
+    sound.engine(flying ? p.throttle : -1, p.length);
+    sound.ambience(world.boarding ? 'ship' : world.docked ? (menu.view === 'bar' ? 'bar' : 'port') : 'space');
+    sound.update(dtRaw);
+    if (journal.open !== heard.journal) { if (journal.open) sfx('journalOpen'); heard.journal = journal.open; }
+    if (world.warp.menu !== heard.map) { if (world.warp.menu) sfx('mapOpen'); heard.map = world.warp.menu; }
+    // A hull below 30% keeps warning.
+    heard.alarm -= dtRaw;
+    if (flying && p.hull < p.hullMax * 0.3 && heard.alarm <= 0) { sfx('hullAlarm'); heard.alarm = 1.7; }
 
     /** Pause veil, present, and per-frame bookkeeping (shared by every screen). */
     const finish = (): void => {

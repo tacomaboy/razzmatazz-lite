@@ -7,6 +7,7 @@
 import type { FrameBuffer } from '../render/framebuffer';
 import type { Input } from '../core/input';
 import type { World } from '../game/world';
+import { sfx } from '../audio/sound';
 import { journalEntries } from '../game/quests';
 import { hex, PAL } from '../render/color';
 import { fillRect, textWidth } from './font';
@@ -28,11 +29,12 @@ export class Journal {
     const entries = journalEntries(world);
     const n = entries.length;
     if (input.pressed('Escape') || input.pressed('KeyJ') || input.pressed('Backspace') || clicked === 'jr:close') {
+      sfx('uiBack');
       this.open = false;
       this.confirm = false;
       return;
     }
-    const pick = (i: number) => { this.sel = i; this.confirm = false; };
+    const pick = (i: number) => { if (i !== this.sel) sfx('uiMove'); this.sel = i; this.confirm = false; };
     if (input.pressed('KeyW') || input.pressed('ArrowUp')) pick((this.sel + n - 1) % n);
     if (input.pressed('KeyS') || input.pressed('ArrowDown')) pick((this.sel + 1) % n);
     if (clicked && clicked.startsWith('jr:row:')) pick(+clicked.slice(7));
@@ -41,10 +43,11 @@ export class Journal {
     if (!m) return;
     if (input.pressed('Enter') || input.pressed('Space') || input.pressed('KeyT') || clicked === 'jr:track') {
       world.tracked = world.tracked === m ? null : m;
+      sfx('uiSelect');
       this.confirm = false;
     }
     if (input.pressed('KeyX') || input.pressed('Delete') || clicked === 'jr:drop') {
-      if (!this.confirm) this.confirm = true;
+      if (!this.confirm) { this.confirm = true; sfx('uiSelect'); }
       else {
         this.msg = world.abandon(m);
         this.msgT = 3;

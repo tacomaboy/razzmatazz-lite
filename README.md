@@ -60,6 +60,7 @@ npm run typecheck
 | Zoom (in past 3rd: cockpit)     | Mouse wheel                        |
 | Help                            | H                                  |
 | Toggle outlines                 | O                                  |
+| Sound on / off, volume          | N, - / =                           |
 | Debug stats                     | F3                                 |
 | Pause                           | P (or Esc in flight)               |
 
@@ -119,6 +120,8 @@ Stations are drawn at 4.5 world units per texel, so a trading post is more than 
 In port you stand in a Privateer-style scene instead of a menu: a station concourse built in its owners' style (gold-trimmed Helios halls, Vex chitin ribs, Ixara honeycomb and so on, with props for the station's trade: stalls, armoury racks, lab benches, hull sections on cradles, pipes and ore carts) under a window onto space, or a planet-side landing field under that world's sky (cities, smokestacks, dunes, seas) with buildings in the owners' architecture. People of the local race walk past, loaders haul crates, a drone hovers, craft cross the window or the sky, and animals wander the planet-side fields. Your own ship is parked in the bay or on the pad. Click a door (or press its number) to go in.
 
 Every door leads into a room of its own, in the same port's architecture and character (a pirate den's bar is grimier than a trading post's; on a planet the door stands ajar onto the landscape): the bar with its barkeep behind a long counter under shelves of glowing bottles, the market with a ticking price board, racks of goods and the trader at the counter, the mission room with a board of notices and wanted posters strung together and an agent at a desk, the repair bay with your ship up on a lift, a crane overhead and a mechanic at the diagnostic rig, and the shipyard office looking out on a hull under construction. In the bar the barkeep starts talking as you walk in; in the others click the keeper (or press Enter) to do business and the door (or Esc) to step back out. The service tabs still let you move between desks without walking round.
+
+The people in the rooms are drawn at their own size, about fifty pixels tall, each species with its own head and build: Helios with sun-bleached hair and a gold circlet, visored Nadir, Vex with antennae, mandibles and a second pair of arms folded at the waist, stone-grey Ossar with a brass-ringed beard, Thyren with swaying tendrils and lit eyes, crystal-headed Kaelos, hooded Morvak behind two goggle lenses, Dreyne with high dressed hair and a monocle, and white-domed Ixara with a band of teal light. Clothes follow the job (the barkeep's waistcoat and apron, the trader's long coat and sash, a buttoned uniform, overalls and a hard hat, a high-visibility vest, body armour, a flight suit), the keepers work with their hands (polishing a glass, tapping down a slate, turning a spanner, pointing something out), look about and blink, customers stand at the counters or sit at the bar with their backs to you, and now and then someone walks through.
 
 - MARKET, SHIPYARD and CONTRACTS open the quartermaster's panels.
 - REPAIR is the repair bay. Repairs are no longer free: 1.5 credits per hull point (1 at a military outpost), and with too few credits the yard patches what you can afford. Shields recharge free while docked.
@@ -236,6 +239,12 @@ Every surface is plated in the race's own way (ashlar with gilt inlay, bolted pl
 
 Bridge crew are drawn after their species (antennae for the Vex, crystal heads for the Kaelos, tendrils for the Thyren, hoods for the Morvak, domes for the Ixara). The dashboard or consoles carry live instruments: a radar with the sweep and nearby contacts, hull/shield/boost, speed, the locked target, and a NAV screen with the sector map, which replaces the HUD minimap in this view. In the cockpit your guns fire toward wherever the cursor points.
 
+### Sound
+
+Every sound is synthesized in the browser with the Web Audio API from swept oscillators and filtered noise; there are no audio files. Guns are pitched by the size of the ship firing them (a fighter's lasers sing, a battery on a dreadnought barks), explosions last longer and sit lower the bigger the hull, with a tail of crackle, and shield hits ring where hull hits thud. What happens out in space is panned across the screen and fades with distance from your ship. Your own ship has its engine (a hum that follows the throttle and sits lower on bigger hulls), the missile lock (ticks while it builds, a steady tone when it holds), the boost, shields collapsing and coming back, a warning when the hull falls below 30%, the warp drive charging, jumping, arriving and failing, docking clamps, re-entry and lift-off, and the boarding tube cutting in. Transmissions chirp, objectives and contracts have their own short phrases, the port menus click, trades ring like coin, doors hiss, and each place has a bed of ambience under it: near silence in space, the hall of a port, the murmur and glasses of a bar, the hum of a boarded ship. Aboard a warship there are the guns, doors, the hacking keys, the alarm, lockers and the reactor countdown.
+
+N turns sound on or off and - / = change the volume; both are remembered. Browsers only allow sound after the first key or click.
+
 ### Space
 
 The stars are spread evenly over the screen in every view: a wide lens would otherwise bunch them in the middle of the picture, so each star is shown only where the lens leaves room for it.
@@ -287,11 +296,12 @@ node tools/voxelize.mjs --assets "<path to Razzmatazz/Assets>"
 - `src/game/models.ts`: sprite stacks painted in code (asteroids, ore, crates, missiles, refinery, mining platform, pirate den, fallbacks)
 - `src/ui/hud.ts`, `src/ui/font.ts`: HUD and 3x5 pixel font
 - `src/ui/menus.ts`: click regions, the port screen (scene doors, service panels, repair bay, bar), story comms with replies, jump route and nav menus, target details panel, sector title card, health bars, objective waypoint
-- `src/ui/baseScene.ts`, `src/ui/roomScene.ts`, `src/ui/scenes/`: the Privateer-style station and planet-side scenes and the rooms behind their doors: a set per station type, an architecture kit per race, the five rooms, animated actors
+- `src/ui/baseScene.ts`, `src/ui/roomScene.ts`, `src/ui/scenes/`: the Privateer-style station and planet-side scenes and the rooms behind their doors: a set per station type, an architecture kit per race, the five rooms, animated actors, and the full-size figures of the rooms (`figures.ts`)
 - `src/ui/barTalk.ts`: barkeep dialogue per race, live trade tips and trouble reports
 - `src/ui/portraits.ts`: animated pixel portraits for story contacts and station quartermasters
 - `src/ui/cockpit.ts`, `src/ui/cockpit/`: first-person cockpit and bridge interiors per race and hull class (plating and surface detail, dashboards and bridge decks, per-race props, glass) and everything drawn live into them (instruments, lamps, crew)
 - `src/ui/traderLines.ts`: quartermaster dialogue per race
+- `src/audio/sound.ts`: the sound engine: every effect as a recipe of oscillators and noise, positional panning, the engine hum and ambience
 - `src/core/`: math, noise, input
 - `tools/voxelize.mjs`: GLB to sprite-stack converter
 - `tools/gallery/`: headless renderers (Node) that save pictures of the sky, port scenes, cockpits and boarding interiors to `gallery/`

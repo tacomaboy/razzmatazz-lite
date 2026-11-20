@@ -9,16 +9,15 @@
  */
 import { hex, mix, shade } from '../../render/color';
 import {
-  GOODS, HAZ, INK, Sp, TAU, WHITE, arc, bayer, box3, dgrad, disc, ell, glow, hash2, line, put, rect, spike, textWidth, tint, txt, type Rect, type Surf,
+  GOODS, HAZ, INK, TAU, WHITE, arc, bayer, box3, dgrad, disc, ell, glow, hash2, line, put, rect, spike, textWidth, tint, txt, type Rect, type Surf,
 } from './kit';
-import { Garb, seatedSprite, walkerSprite } from './actors';
+import { drawFigure, type Pose, type Role } from './figures';
 import { bottles, counter, crates, pipeH, screen, spaceView, sparks, steam } from './props';
 import type { Stage } from './stage';
 
 export type RoomId = 'market' | 'shipyard' | 'contracts' | 'repair' | 'bar';
 export interface RoomLayout { use: Rect; exit: Rect; useLabel: string }
 
-const sp = new Sp();
 
 /** Sign words per station type (or planet port type): market, bar, contracts. */
 const WORDS: [string, string, string][] = [
@@ -155,32 +154,24 @@ function windowOut(st: Stage, g: Shell, r: Rect): void {
   if (g.planet) weather(st, { x: r.x + 3, y: r.y + 3, w: r.w - 6, h: r.h - 6 }, g.kind);
 }
 
-/** A room-scale person (the race walker drawn k times larger), with a pose layered on. */
-function person(s: Surf, x: number, by: number, race: number, skin: number, garb: number, k: number, dir: number, pose: (q: Sp) => void = () => {}, fr = 0): void {
-  sp.clear(); walkerSprite(sp, race, fr, 1, skin, garb); pose(sp); sp.flushScaled(s, x, by, dir, k);
+/** Someone standing in the room, painted once: seen from behind unless `view` says otherwise. */
+function person(s: Surf, x: number, by: number, race: number, tone: number, role: Role, k: number, dir: number, view: 'front' | 'back' | 'side' = 'back', pose: Pose = 'idle', sit = false): void {
+  drawFigure(s, x, by, { race, role, h: 13 * k, view, dir, tone, pose, sit, t: tone * 1.7 });
 }
 
-/** A keeper who moves a little: a pose that changes with time, drawn among the actors. */
-function keeper(st: Stage, x: number, by: number, garb: number, k: number, dir: number, kind: 'polish' | 'tap' | 'wrench' | 'point'): void {
+/** The keeper of the room, facing the pilot and at work: drawn every frame among the actors. */
+function keeper(st: Stage, x: number, by: number, role: Role, k: number, dir: number, pose: Pose): void {
   const ph = st.rnd() * 10, race = st.race;
-  st.anim(1, (o, t) => {
-    const q = (t * 0.6 + ph) % 4, look = q > 3.4 ? -dir : dir;
-    person(o, x, by, race, 4, garb, k, look, (pq) => {
-      const up = ((t * 2.5) | 0) & 1;
-      if (kind === 'polish') { pq.add(2, -5 - up, hex(0xd9b49a)); pq.add(3, -6 - up, hex(0xc8f0ff)); pq.add(3, -7 - up, hex(0xc8f0ff)); }
-      else if (kind === 'tap') { pq.add(2, -4, hex(0x3a3a48)); pq.add(3, -4, hex(0x6ff3ff)); if (up) pq.add(3, -5, hex(0xd9b49a)); }
-      else if (kind === 'wrench') { pq.add(2, -5 + up, hex(0x9098a8)); pq.add(3, -6 + up, hex(0x9098a8)); pq.add(4, -6 + up, hex(0x9098a8)); }
-      else { pq.add(2, -6 - up, hex(0xd9b49a)); pq.add(3, -7 - up, hex(0xd9b49a)); }
-    });
-  }, by);
+  st.anim(1, (o, t) => drawFigure(o, x, by, { race, role, h: 13 * k, view: 'front', dir, pose, t: t + ph }), by);
 }
 
 /** Someone walking across the room near the front. */
 function passerby(st: Stage, y: number, k: number): void {
   const ph = st.rnd() * 400, race = st.ar() < 0.5 ? st.race : Math.floor(st.ar() * 9), W = st.W;
+  const role: Role = st.ar() < 0.5 ? 'spacer' : 'civilian', tone = Math.floor(st.ar() * 7);
   st.anim(1, (o, t) => {
-    const span = W + 60, q = (ph + t * 9) % (2 * span), dir = q < span ? 1 : -1, x = (q < span ? q : 2 * span - q) - 30;
-    person(o, x, y, race, 9, 0, k, dir, undefined, ((t * 3) | 0) & 1);
+    const span = W + 80, q = (ph + t * 14) % (2 * span), dir = q < span ? 1 : -1, x = (q < span ? q : 2 * span - q) - 40;
+    drawFigure(o, x, y, { race, role, h: 13 * k, view: 'side', dir, pose: 'walk', tone, t });
   }, y);
 }
 
@@ -231,7 +222,7 @@ export function buildRoom(st: Stage, room: RoomId): RoomLayout {
       // the bar counter at mid height, the barkeep behind it
       const cy = Math.round(T + (H - T) * 0.5);
       const kx = Math.round((b0 + b1) / 2 + (st.variant - 1) * (b1 - b0) * 0.15);
-      keeper(st, kx, cy + 4, Garb.Apron, K, g.exitSide, 'polish');
+      keeper(st, kx, cy + 4, 'barkeep', K, g.exitSide, 'polish');
       counter(f, Math.min(b0, far) - 4, cy, Math.max(b1, farEnd) - Math.min(b0, far) + 8, 14, hex(0x9a6a3a), hex(0x4a2a18));
       for (let x = Math.min(b0, far); x < Math.max(b1, farEnd); x += 30) { rect(f, x, cy - 3, 2, 3, hex(0xc8f0ff)); put(f, x, cy - 4, hex(0xffd060)); }
       // patrons on stools, backs to us; a table to one side
@@ -239,11 +230,11 @@ export function buildRoom(st: Stage, room: RoomId): RoomLayout {
         const px = Math.round(b0 + (b1 - b0) * (0.15 + i * 0.35));
         if (Math.abs(px - kx) < 10) continue;
         rect(f, px - 1, cy + 28, 3, 14, INK); rect(f, px - 4, cy + 26, 9, 3, hex(0xc08040));
-        sp.clear(); seatedSprite(sp, (st.race + i * 3 + 1) % 9, i, 0); sp.flushScaled(f, px, cy + 26, i & 1 ? -1 : 1, K);
+        person(f, px, cy + 26, (st.race + i * 3 + 1) % 9, i + 2, i === 1 ? 'spacer' : i ? 'merc' : 'civilian', K, 1, 'back', 'idle', true);
       }
       const tx = g.exitSide < 0 ? Math.round(W * 0.2) : Math.round(W * 0.8), ty = Math.round(g.fy + (B - g.fy) * 0.75);
       ell(f, tx, ty - 6, 16, 4, INK); ell(f, tx, ty - 6, 15, 3, hex(0x7a4a2a)); rect(f, tx - 1, ty - 3, 3, 10, INK);
-      sp.clear(); seatedSprite(sp, (st.race + 5) % 9, 2, 1); sp.flushScaled(f, tx - 18, ty + 2, 1, K);
+      { const sx = tx - 26, sy = ty + 6; rect(f, sx - K - 2, sy - 3 * K + 2, 2 * K + 4, 3, INK); rect(f, sx - K - 1, sy - 3 * K + 3, 2 * K + 2, 1, hex(0xc08040)); rect(f, sx - 1, sy - 3 * K + 5, 3, 3 * K - 5, INK); person(f, tx - 26, ty + 6, (st.race + 5) % 9, 4, 'civilian', K, 1, 'side', 'idle', true); }
       steam(st, tx + 4, ty - 10, 10, hex(0xc8c8d0), 0.5, 2);
       for (const fx2 of [0.45, 0.72]) { const x = Math.round(W * fx2), y = B - 4; ell(f, x, y, 22, 5, INK); ell(f, x, y, 21, 4, hex(0x6a3a20)); rect(f, x - 1, y - 7, 3, 4, hex(0xffd080)); glow(f, x, y - 5, 12, 6, hex(0xffb060), 0.6); }
       // a slow ceiling fan
@@ -282,16 +273,16 @@ export function buildRoom(st: Stage, room: RoomId): RoomLayout {
       for (let i = 0; i < 3; i++) { const sx = X(0.85) + i * 9; ell(f, sx, B - 8, 5, 6, INK); ell(f, sx, B - 8, 4, 5, hex(0xc8a868)); put(f, sx, B - 14, hex(0x8a6a3a)); }
       // the trader at the counter, with scales and a terminal
       const cy = g.fy + 6, cx = X(0.5), cw2 = Math.max(70, Math.round((farEnd - far) * 0.4));
-      keeper(st, cx, cy + 2, Garb.Apron, K, g.exitSide, 'tap');
+      keeper(st, cx, cy + 2, 'trader', K, g.exitSide, 'tap');
       counter(f, cx - (cw2 >> 1), cy, cw2, 16, hex(0x9a6a3a), hex(0x5a3a20));
       const scx = cx - (cw2 >> 1) + 12;
       rect(f, scx, cy - 12, 1, 12, INK);
       st.anim(2, (o, t) => { const tl = Math.round(Math.sin(t * 1.2) * 2); line(o, scx - 7, cy - 11 + tl, scx + 7, cy - 11 - tl, INK); rect(o, scx - 9, cy - 9 + tl, 5, 1, HAZ); rect(o, scx + 5, cy - 9 - tl, 5, 1, HAZ); });
       screen(st, { x: cx + (cw2 >> 1) - 18, y: cy - 12, w: 14, h: 9 }, 'bars', hex(0xf2d36b));
       rect(s, cx + (cw2 >> 1) - 12, cy - 3, 2, 3, INK);
-      person(f, X(0.3), B - 4, (st.race + 2) % 9, 5, 0, K, 1);
+      person(f, X(0.3), B - 4, (st.race + 2) % 9, 5, 'spacer', K, 1);
       { const cx2 = X(0.62), cyy = B - 6; rect(f, cx2 - 16, cyy - 10, 32, 8, INK); rect(f, cx2 - 15, cyy - 9, 30, 6, hex(0x8a6a40)); for (let i = 0; i < 5; i++) box3(f, cx2 - 13 + i * 6, cyy - 15, 4, 4, GOODS[i]); disc(f, cx2 - 10, cyy, 3, INK); disc(f, cx2 + 10, cyy, 3, INK); }
-      person(s, X(0.78), g.fy + 10, (st.race + 6) % 9, 8, 0, K - 1 || 1, -1);
+      person(s, X(0.78), g.fy + 10, (st.race + 6) % 9, 8, 'civilian', K - 1 || 1, -1);
       k.sign(s, cx, g.fy - 16, words[0], hex(0xf2d36b), 'market');
       use = { x: cx - (cw2 >> 1), y: cy + 2 - 13 * K, w: cw2, h: 13 * K + 14 };
       useLabel = 'TRADER';
@@ -315,11 +306,11 @@ export function buildRoom(st: Stage, room: RoomId): RoomLayout {
       }, 3, false, true);
       k.sign(s, bx + bw / 2, by - 10 < g.ceilY + 2 ? by + 2 : by - 10, words[2], hex(0xb8ff9a), 'contracts');
       // two mercenaries reading it
-      person(s, bx + Math.round(bw * 0.3), g.fy + 14, (st.race + 4) % 9, 3, Garb.Soldier, K, 1);
-      person(s, bx + Math.round(bw * 0.62), g.fy + 18, (st.race + 7) % 9, 6, 0, K, -1);
+      person(s, bx + Math.round(bw * 0.3), g.fy + 14, (st.race + 4) % 9, 3, 'merc', K, 1);
+      person(s, bx + Math.round(bw * 0.62), g.fy + 18, (st.race + 7) % 9, 6, 'spacer', K, -1);
       // the agent at a desk with a terminal (or a holo-table)
       const ax = X(0.82), dy = g.fy + 10;
-      keeper(st, ax, dy, type === 1 ? Garb.Soldier : 0, K, -g.exitSide, st.variant === 2 ? 'point' : 'tap');
+      keeper(st, ax, dy, type === 1 ? 'officer' : 'agent', K, -g.exitSide, st.variant === 2 ? 'point' : 'tap');
       counter(f, ax - 22, dy, 44, 14, shade(p.metal, 1.0), shade(p.metal, 0.55));
       screen(st, { x: ax - 18, y: dy - 13, w: 16, h: 11 }, st.variant === 1 ? 'map' : 'text', hex(0xb8ff9a));
       rect(s, ax - 11, dy - 2, 2, 2, INK);
@@ -328,7 +319,7 @@ export function buildRoom(st: Stage, room: RoomId): RoomLayout {
         ell(f, hx, hy, 18, 4, INK); ell(f, hx, hy, 17, 3, p.trim); rect(f, hx - 3, hy + 3, 7, 10, INK);
         st.anim(2, (o, t) => { for (let i = 0; i < 20; i++) { const a = (i / 20) * TAU + t; put(o, Math.round(hx + Math.cos(a) * 9), Math.round(hy - 10 + Math.sin(a * 2) * 3 + Math.sin(a) * 5), hex(0xb8ff9a)); } });
       }
-      { const bx2 = X(0.12), by2 = B - 6; rect(f, bx2, by2 - 6, 40, 4, INK); rect(f, bx2 + 1, by2 - 5, 38, 2, hex(0x7a5a3a)); rect(f, bx2 + 3, by2 - 2, 2, 6, INK); rect(f, bx2 + 35, by2 - 2, 2, 6, INK); sp.clear(); seatedSprite(sp, (st.race + 5) % 9, 1, 0); sp.flushScaled(f, bx2 + 14, by2 - 5, 1, K); }
+      { const bx2 = X(0.12), by2 = B - 4, sh = Math.round(K * 2.4); rect(f, bx2, by2 - sh - 3, 44, 4, INK); rect(f, bx2 + 1, by2 - sh - 2, 42, 2, hex(0x7a5a3a)); rect(f, bx2 + 3, by2 - sh + 1, 2, sh, INK); rect(f, bx2 + 39, by2 - sh + 1, 2, sh, INK); person(f, bx2 + 14, by2 + 1, (st.race + 5) % 9, 1, 'merc', K, 1, 'side', 'idle', true); }
       passerby(st, B - 2, K);
       use = { x: ax - 24, y: dy - 13 * K, w: 48, h: 13 * K + 14 };
       useLabel = 'AGENT';
@@ -365,7 +356,7 @@ export function buildRoom(st: Stage, room: RoomId): RoomLayout {
       const rigx = mx + (g.exitSide < 0 ? -2 : -14);
       box3(s, rigx, my - 22, 16, 20, shade(p.metal, 0.7)); screen(st, { x: rigx + 2, y: my - 20, w: 12, h: 8 }, 'trace', hex(0x6aff8a));
       for (let c = 0; c < 2; c++) for (let q = 0; q <= 1; q += 0.03) put(s, Math.round(rigx + 8 + (ship.x + sw / 2 - rigx - 8) * q), Math.round(my - 10 + (keel - my + 10) * q + Math.sin(q * Math.PI) * (8 + c * 4)), c ? hex(0xd08030) : hex(0x1a1a22));
-      keeper(st, mx + (g.exitSide < 0 ? 10 : -10), my, Garb.HardHat, K, -g.exitSide, 'wrench');
+      keeper(st, mx + (g.exitSide < 0 ? 10 : -10), my, 'mechanic', K, -g.exitSide, 'wrench');
       k.sign(s, X(0.5), g.ceilY + 14, 'REPAIR BAY', hex(0xffa040), 'repair');
       use = { x: Math.min(rigx, mx - 16) - 2, y: my - 13 * K, w: 34, h: 13 * K + 2 };
       useLabel = 'MECHANIC';
@@ -395,10 +386,10 @@ export function buildRoom(st: Stage, room: RoomId): RoomLayout {
       }
       // the yard master's desk
       const dx = X(0.55), dy = Math.round(g.fy + (B - g.fy) * 0.4);
-      keeper(st, dx, dy, 0, K, g.exitSide, 'point');
+      keeper(st, dx, dy, 'yardmaster', K, g.exitSide, 'point');
       counter(f, dx - 30, dy, 60, 14, hex(0x6a4a30), hex(0x3a2418));
       rect(f, dx - 24, dy - 3, 16, 3, hex(0x2a5a9a)); rect(f, dx - 23, dy - 3, 14, 1, hex(0x8fe8ff));
-      person(f, X(0.3), B - 3, (st.race + 3) % 9, 2, 0, K, 1);
+      person(f, X(0.3), B - 3, (st.race + 3) % 9, 2, 'civilian', K, 1);
       use = { x: dx - 31, y: dy - 13 * K, w: 62, h: 13 * K + 14 };
       useLabel = 'YARD MASTER';
       break;
