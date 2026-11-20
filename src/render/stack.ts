@@ -290,6 +290,14 @@ export class StackRenderer {
     private cam: Camera,
   ) {}
 
+  /** The camera used for projection (the shipyard preview swaps in its own). */
+  get camera(): Camera {
+    return this.cam;
+  }
+  set camera(c: Camera) {
+    this.cam = c;
+  }
+
   setSun(dx: number, dy: number, dz: number): void {
     const l = Math.hypot(dx, dy, dz);
     this.sunX = dx / l;

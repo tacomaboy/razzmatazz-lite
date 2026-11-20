@@ -26,6 +26,8 @@ export interface Followed {
   vx: number;
   vy: number;
   heading: number;
+  /** Hull length in world units (frames the shot). */
+  length: number;
 }
 
 /** Spring stiffness (rad/s): ~95% of a view change in about a second. */
@@ -86,16 +88,19 @@ export class CameraRig {
 
   private preset(mode: number, s: Followed, p: CamParams): void {
     const rot = this.rot;
+    // Bigger hulls pull the camera back: framing scales with hull length.
+    const size = Math.max(20, s.length);
+    const fit = Math.pow(46 / size, 0.62);
     if (mode === VIEW_THIRD) {
       const yaw = this.followYaw + rot;
-      const ahead = 34;
+      const ahead = 14 + size * 0.45;
       p.tx = s.x + Math.sin(yaw) * ahead;
       p.ty = s.y + Math.cos(yaw) * ahead;
-      p.tz = s.z + 6;
+      p.tz = s.z + 2 + size * 0.09;
       p.yaw = yaw;
       p.pitch = 15 * DEG;
       p.fov = 68 * DEG;
-      p.zoom = 1.7 * this.zoomMul;
+      p.zoom = 1.7 * fit * this.zoomMul;
     } else {
       p.tx = s.x + this.leadX;
       p.ty = s.y + this.leadY;
@@ -104,12 +109,12 @@ export class CameraRig {
         p.yaw = rot;
         p.pitch = 90 * DEG;
         p.fov = 34 * DEG;
-        p.zoom = 1.15 * this.zoomMul;
+        p.zoom = clamp(1.15 * Math.pow(fit, 0.75), 0.45, 1.6) * this.zoomMul;
       } else {
         p.yaw = 45 * DEG + rot;
         p.pitch = 30 * DEG;
         p.fov = 0;
-        p.zoom = 1.15 * this.zoomMul;
+        p.zoom = clamp(1.15 * Math.pow(fit, 0.75), 0.45, 1.6) * this.zoomMul;
       }
     }
   }

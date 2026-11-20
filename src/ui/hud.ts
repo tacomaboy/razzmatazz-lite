@@ -33,7 +33,10 @@ export interface HudState {
   shield: number; shieldMax: number;
   boost: number;
   credits: number; kills: number; wave: number;
-  speed: number; ore: number;
+  speed: number;
+  /** e.g. "HELIOS SHUTTLE" and "3/12". */
+  shipLabel: string;
+  hold: string;
   messages: HudMessage[];
   docked: boolean;
   jammed: boolean;
@@ -108,7 +111,8 @@ export function drawHud(fb: FrameBuffer, s: HudState): void {
   right(`WAVE ${s.wave}`, 18, WHITE);
 
   // 3. Ship status panel.
-  shadeRect(fb, 2, H - 36, 94, 34, PANEL);
+  shadeRect(fb, 2, H - 45, 98, 43, PANEL);
+  drawText(fb, s.shipLabel, 6, H - 41, GOLD);
   const hullLow = s.hull < s.hullMax * 0.3;
   drawText(fb, 'HULL', 6, H - 32, hullLow && blink ? ALERT : WHITE);
   bar(fb, 26, H - 31, 64, s.hull / s.hullMax, HULL);
@@ -116,7 +120,7 @@ export function drawHud(fb: FrameBuffer, s: HudState): void {
   bar(fb, 26, H - 23, 64, s.shieldMax > 0 ? s.shield / s.shieldMax : 0, CYAN);
   drawText(fb, 'BST', 6, H - 16, WHITE);
   bar(fb, 26, H - 15, 64, s.boost, BOOST);
-  drawText(fb, `SPD ${Math.round(s.speed)}  ORE ${s.ore}`, 6, H - 8, DIM);
+  drawText(fb, `SPD ${Math.round(s.speed)}  HOLD ${s.hold}`, 6, H - 8, DIM);
 
   // 4. Minimap.
   const mm = s.minimap, m = mm.size;
@@ -204,10 +208,12 @@ export function drawHud(fb: FrameBuffer, s: HudState): void {
       'C  CYCLE VIEW   Q/E  ROTATE VIEW',
       'WHEEL  ZOOM   O  OUTLINES',
       'F3  DEBUG   P  PAUSE   H  HELP',
-      'DOCK AT BRIGHTLINE STATION TO REPAIR',
-      'SHOOT ASTEROIDS FOR ORE',
+      'ENTER  TALK / DOCK (SLOW DOWN NEAR A STATION)',
+      'DOCKED: Q/E TABS, W/S SELECT, ESC UNDOCK',
+      'TRADE GOODS, TAKE CONTRACTS, BUY BIGGER HULLS',
+      'MINE ASTEROIDS FOR MINERALS TO SELL',
     ];
-    const pw = 160, ph = 22 + lines.length * 7;
+    const pw = 196, ph = 22 + lines.length * 7;
     const px = Math.floor((W - pw) / 2), py = Math.floor((H - ph) / 2);
     shadeRect(fb, px, py, pw, ph, PANEL);
     fillRect(fb, px, py, pw, 1, GOLD);
