@@ -143,7 +143,7 @@ async function boot(): Promise<void> {
   };
 
   // Expose for debugging from the console.
-  (window as unknown as Record<string, unknown>).razz = { world, rig, cam, fb, menu, journal, input, gfx: gfxCache };
+  (window as unknown as Record<string, unknown>).razz = { world, rig, cam, fb, menu, journal, input, gfx: gfxCache, pace: () => ({ every, vsync, cost: costS, frameNo }) };
 
   /** What the cockpit or bridge instruments show this frame. */
   function cockpitView(time: number): CockpitView {
@@ -592,11 +592,41 @@ async function boot(): Promise<void> {
     finish();
   }
 
+  // Frame pacing. A frame that takes 12 ms on a 240 Hz display lands on a different refresh
+  // each time (8, 13, 17 ms apart), and uneven steps read as judder however high the average
+  // rate. So a frame is drawn on every k-th refresh, with k the smallest the machine reliably
+  // makes: an even 60 or 80 frames a second moves more smoothly than an uneven 75.
   let frozen = false;
+  let rafLast = 0, vsync = 16.7, vsN = 0, every = 1, costS = 8, calm = 0, frameNo = 0;
+  const gaps = new Float32Array(90);
   function loop(now: number): void {
-    if (!frozen) tick(now);
-    else last = now;
     requestAnimationFrame(loop);
+    // The display's refresh period: the shortest gaps between callbacks lately, averaged
+    // (single timestamps wobble by a few tenths of a millisecond).
+    gaps[vsN++] = now - rafLast;
+    rafLast = now;
+    if (vsN >= gaps.length) {
+      let min = 1e9, sum = 0, n = 0;
+      for (const g of gaps) if (g > 1 && g < min) min = g;
+      for (const g of gaps) if (g > 1 && g <= min * 1.3) { sum += g; n++; }
+      if (n && min < 50) vsync = sum / n;
+      vsN = 0;
+    }
+    if (frozen) { last = now; return; }
+    if (now - last < (every - 0.5) * vsync) return; // not this refresh
+    const t0 = performance.now();
+    tick(now);
+    frameNo++;
+    // What a frame costs: quick to notice it rising, slow to believe it has dropped.
+    const cost = performance.now() - t0;
+    costS += (cost - costS) * (cost > costS ? 0.2 : 0.03);
+    const cap = Math.max(1, Math.floor(34 / vsync));
+    const want = Math.min(cap, Math.max(1, Math.ceil((costS * 1.12 + 0.8) / vsync)));
+    // Slow down at once when frames stop fitting; speed up only after two seconds of clear
+    // headroom (a wider margin, so a cost near the line does not flip the pace back and forth).
+    if (want > every) { every = want; calm = 0; }
+    else if (Math.min(cap, Math.max(1, Math.ceil((costS * 1.25 + 1) / vsync))) < every) { if (++calm > 150) { every--; calm = 0; } }
+    else calm = 0;
   }
   // Debug hooks: freeze the live loop / advance n frames synchronously (works while the tab is throttled).
   (window as unknown as Record<string, unknown>).razzFreeze = (f: boolean) => { frozen = f; };

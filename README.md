@@ -190,6 +190,8 @@ When a contact finishes speaking you can answer with one of a few optional repli
 
 Everything is drawn by custom code into a low-resolution framebuffer (Uint32 color, Float32 depth, object ids), shown with `putImageData` and an integer nearest-neighbour upscale (about 270 rows of game pixels), so pixels stay crisp.
 
+Frames are paced to the display. A frame that takes 12 ms on a 240 Hz monitor would otherwise land on a different refresh each time (8, 13, 17 ms apart), which reads as judder however high the average rate, so the game measures the refresh period and what a frame costs and draws on every k-th refresh, with k the smallest the machine reliably makes: an even 120, 80 or 60 frames a second. It slows down at once when frames stop fitting and speeds up again after two seconds of clear headroom. The nebula gas pass steps over empty space a block at a time, and planets only trace the pixels they can reach, which keeps a frame at about 5 ms in open space.
+
 Frame pipeline order:
 
 1. Sprite stacks

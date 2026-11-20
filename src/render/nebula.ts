@@ -15,6 +15,9 @@ import { BAYER4, clamp } from '../core/math';
 import { hex } from './color';
 import { NEBULA_PALETTES, NEB_RES, NEB_W, type Sector } from '../world/sector';
 
+/** Texels per side of a coarse patch (as a shift), and patches per side of the coarse map (one extra all round). */
+const SHIFT = 4, BLOCK = 1 << SHIFT, CW = (NEB_W >> SHIFT) + 2;
+
 export class NebulaGas {
   slices = 7;
   spacing = 11;
@@ -22,9 +25,26 @@ export class NebulaGas {
   thr0 = 26;
   thrStep = 30;
   private ramps: Uint32Array[];
+  /**
+   * The densest gas in and right around each BLOCK x BLOCK patch of texels (with a ring of
+   * patches outside the map). Most of a sector is empty, and a layer only keeps gas above
+   * its threshold, so a row can step over a whole patch at once instead of asking every pixel.
+   */
+  private coarse: Uint8Array;
 
   constructor(private sector: Sector) {
     this.ramps = NEBULA_PALETTES.map((p) => Uint32Array.from(p.map(hex)));
+    const coarse = this.coarse = new Uint8Array(CW * CW);
+    const dens = sector.nebDensity;
+    for (let v = 0; v < NEB_W; v++)
+      for (let u = 0; u < NEB_W; u++) {
+        const d = dens[v * NEB_W + u];
+        if (d === 0) continue;
+        // A lookup is jittered by up to a texel, so a texel also counts for the patches it borders.
+        const c0 = ((u - 1) >> SHIFT) + 1, c1 = ((u + 1) >> SHIFT) + 1, r0 = ((v - 1) >> SHIFT) + 1, r1 = ((v + 1) >> SHIFT) + 1;
+        for (let r = r0; r <= r1; r++)
+          for (let c = c0; c <= c1; c++) if (d > coarse[r * CW + c]) coarse[r * CW + c] = d;
+      }
   }
 
   /**
@@ -37,7 +57,7 @@ export class NebulaGas {
     const color = fb.color, depth = fb.depth;
     const k = cam.k, zoom = cam.zoom;
     const dens = this.sector.nebDensity, pals = this.sector.nebPal;
-    const ramps = this.ramps;
+    const ramps = this.ramps, coarse = this.coarse;
     const scx = holeX, scy = holeY;
     const hole2 = holeR * holeR, fade2 = (holeR * 1.9) ** 2;
     const mid = (this.slices - 1) / 2;
@@ -77,9 +97,34 @@ export class NebulaGas {
         const brow = (py & 3) << 2;
         const dyc = py + 0.5 - scy;
         let idx = py * W;
+        // Patches are worth stepping over only where one covers several pixels.
+        const stride = (stx < 0 ? -stx : stx) < 2 && (sty < 0 ? -sty : sty) < 2;
+        // No pixel of this row can pass the dither above this coverage.
+        const most = rowAlpha * 0.85;
+        let solidTo = 0;
         for (let px = 0; px < W; px++, idx++, wx += stx, wy += sty) {
+          if (stride && px >= solidTo) {
+            // How many pixels until this row leaves the patch it is in.
+            const cu = Math.floor(wx / BLOCK), cv = Math.floor(wy / BLOCK);
+            let m = 1e9;
+            if (stx > 1e-9) m = ((cu + 1) * BLOCK - wx) / stx;
+            else if (stx < -1e-9) m = (cu * BLOCK - wx) / stx;
+            if (sty > 1e-9) m = Math.min(m, ((cv + 1) * BLOCK - wy) / sty);
+            else if (sty < -1e-9) m = Math.min(m, (cv * BLOCK - wy) / sty);
+            const n = m >= W ? W : Math.max(1, Math.ceil(m));
+            if (cu < -1 || cv < -1 || cu >= CW - 1 || cv >= CW - 1 || coarse[(cv + 1) * CW + cu + 1] <= thr) {
+              // Nothing for this layer in the patch: on to the first pixel past its edge.
+              px += n - 1;
+              idx += n - 1;
+              wx += (n - 1) * stx;
+              wy += (n - 1) * sty;
+              continue;
+            }
+            solidTo = px + n;
+          }
           if (depth[idx] <= t) continue;
           const th = BAYER4[brow | (px & 3)];
+          if (most <= th) continue;
           // Ordered-dither jitter of the lookup softens texel edges without filtering.
           const u = Math.floor(wx + th - 0.5), v = Math.floor(wy + BAYER4[((px & 3) << 2) | (py & 3)] - 0.5);
           if (u < 0 || v < 0 || u >= NEB_W || v >= NEB_W) continue;
