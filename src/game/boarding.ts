@@ -20,6 +20,8 @@ import { drawText, drawTextScaled, fillRect, shadeRect, textWidth } from '../ui/
 import { BAYER4, DEG, TAU, clamp, damp, dampAngle } from '../core/math';
 import { mulberry32 } from '../core/noise';
 import { sfx } from '../audio/sound';
+import { modelId } from './races';
+import { voxelFootprint } from './shipModels';
 import {
   ACCENT, B_FREE, B_MACHINE, FLOOR_Z, K_AIRLOCK, K_BRIDGE, K_ENGINES, K_REACTOR, K_SHIELDS, K_WEAPONS,
   T_DOOR, T_FLOOR, T_VOID, T_WALL, TILE, CHUNK_T, WALL_Z, accentColor, deckBackground, generateDeck, paintDeck,
@@ -27,8 +29,9 @@ import {
 } from './boardingDeck';
 import {
   FX_DEBRIS, FX_FIRE, FX_GOLD, FX_HEAL, FX_RED, FX_SMOKE, FX_SPARK, STYLES, buildCommandConsole, buildDoorLamp, buildDoorLeaf,
-  buildEngine, buildFigureSet, buildLocker, buildMedkit, buildReactor, buildShadow, buildPilotRing, scaleRGB, buildCargoPod, buildItemCase, buildEmergencyLamp, GOOD_COLORS, buildShields, buildWeapons, mixRGB, muzzleOffset,
-  type FigureSet, type Look, type MachinePalette,
+  buildEngine, buildFigureSet, buildLocker, buildMedkit, buildReactor, buildShadow, buildPilotRing, buildCargoPod, buildItemCase, buildEmergencyLamp, GOOD_COLORS, buildShields, buildWeapons, mixRGB, muzzleOffset,
+  crewLook, pilotLook, scavLook, buildCredits, FIG_SCALE, STRIDE, WALK_FRAMES,
+  type FigureSet, type MachinePalette,
 } from './boardingArt';
 
 export type ShipSystem = 'engines' | 'shields' | 'weapons' | 'reactor' | 'bridge';
@@ -72,13 +75,15 @@ const SYS_HP = [160, 160, 160, 260];
 const SYS_MSG = ['ENGINES DESTROYED - SHE IS DEAD IN SPACE', 'SHIELD GENERATOR DESTROYED', 'FIRE CONTROL DESTROYED - HER GUNS ARE SILENT', 'REACTOR BREACHED - GET OUT!'];
 
 const PITCH = 65 * DEG;
-/** Tiles across the screen: the beam plus a little margin, between these bounds. */
-const VIEW_MIN = 20, VIEW_MAX = 30;
+/** Screen pixels per voxel: fine enough that the deck reads as detail rather than blocks, with plenty of it in view. */
+const ZOOM = 2;
 const GUN_Z = FLOOR_Z + 7.5;
 const R_BODY = 2.2;
 const SPEED = 34;
 const PLAYER_DMG = 10;
 const SEE = 14 * TILE, NOISE = 18 * TILE, ALARM = 25 * TILE;
+/** Crew only open fire within this range (the wide view would otherwise let them shoot from the far side of a hold). */
+const FIRE = 11 * TILE;
 const USE = 9.5;
 
 // Crew by type: guard, heavy, officer.
@@ -166,12 +171,39 @@ interface LockerRt {
   good: number;
 }
 
+/** Something lying on the deck to walk over: credits (always taken) or a medkit (taken only when hurt). */
 interface Pickup {
+  kind: number;
+  /** Credits, or the health a medkit gives back. */
+  value: number;
   x: number;
   y: number;
+  /** Height above the deck while it is still tumbling out of a locker or off a body. */
+  h: number;
+  vx: number;
+  vy: number;
+  vh: number;
   inst: StackInstance;
   taken: boolean;
+  t: number;
+  phase: number;
 }
+
+/** A short line of text rising from where something was picked up ("+40 CR"). */
+interface Floater {
+  x: number;
+  y: number;
+  amount: number;
+  unit: string;
+  text: string;
+  color: number;
+  t: number;
+}
+
+const PK_CREDITS = 0, PK_MEDKIT = 1;
+const MEDKIT_HP = 40;
+/** Pickups are taken within this distance of the pilot; landed credits drift to her from MAGNET away. */
+const PICK_R = 4.5, MAGNET = 15;
 
 interface Hack {
   door: number;
@@ -250,6 +282,8 @@ export class Boarding {
   private readonly lockers: LockerRt[] = [];
   private readonly pickups: Pickup[] = [];
   private readonly medkit: StackModel;
+  private readonly creditModels: StackModel[];
+  private readonly floaters: Floater[] = [];
   private readonly consoleInst: StackInstance;
   private readonly fires: number[] = [];
 
@@ -303,7 +337,9 @@ export class Boarding {
     this.down = SYS.map((s) => this.derelict || setup.down.includes(s));
     this.rnd = mulberry32((setup.seed ^ 0x5bd1e995) >>> 0);
     const stripped = clamp(setup.stripped ?? 0, 0, 1);
-    const d = (this.deck = generateDeck(setup.cls, setup.seed >>> 0, clamp(setup.damage || 0, 0, 1), this.down, this.derelict));
+    // The deck follows the boarded ship's own hull when her voxel model is loaded.
+    const cls = clamp(Math.round(setup.cls) || 4, 4, 9);
+    const d = (this.deck = generateDeck(cls, setup.seed >>> 0, clamp(setup.damage || 0, 0, 1), this.down, this.derelict, voxelFootprint(modelId(this.race, cls))));
     const st = STYLES[this.race];
     const N = d.W * d.H;
     this.prev = new Int32Array(N);
@@ -330,46 +366,26 @@ export class Boarding {
       }
 
     // Figures.
-    this.playerSet = buildFigureSet('pilot', {
-      boot: 0x4a4e5c, suit: 0xc8ccd6, armor: 0xf4f6fa, helm: 0xffffff, pad: 0xf2c14e, trim: 0xf2c14e, visor: 0x6ff3ff, gun: 0x34384a, glow: 0xffe08a, mark: 0xf2c14e, pack: 0x6ff3ff, bulky: false, officer: false,
-    });
-    // Crew: race armour, a helmet in the race trim (the bright dot that reads from above), dark visor slit.
-    const armorIdx = [1, 3, 3, 2, 3, 3, 3, 3, 1][this.race];
-    const crewLook = (bulky: boolean, officer: boolean): Look => {
-      const mark = this.race === 0 ? 0xff5040 : 0xf2d36b;
-      const armor = mixRGB(mixRGB(st.ramp[armorIdx], 0xffffff, 0.12), 0x6a7078, bulky ? 0.45 : 0);
-      return {
-        boot: st.ramp[0], suit: mixRGB(st.ramp[Math.max(0, armorIdx - 1)], 0x101014, 0.25), armor, helm: officer ? mark : bulky ? mixRGB(st.trim, 0x8a9098, 0.5) : st.trim,
-        pad: mixRGB(armor, 0xffffff, 0.12), trim: st.trim, visor: 0x121216, gun: 0x26282e, glow: 0xff4040, mark: officer ? mark : st.trim,
-        pack: st.ramp[Math.max(0, armorIdx - 1)], bulky, officer,
-      };
-    };
-    // Scavengers on a derelict: dull browns and greys, one bright stolen-colour marking.
+    this.playerSet = buildFigureSet('pilot', pilotLook());
+    // Crew in the boarded race's own look (guards, heavies, officers); scavengers on a derelict.
     const stolen = STYLES[(this.race + 1 + Math.floor(this.rnd() * 8)) % 9].trim;
-    const scavLook = (bulky: boolean): Look => ({
-      boot: 0x2e2a26, suit: 0x4a4238, armor: bulky ? 0x5e6064 : 0x6a5a48, helm: bulky ? 0x7a7670 : 0x8a7a62, pad: bulky ? 0x4a4c50 : 0x56504a,
-      trim: stolen, visor: 0x121216, gun: 0x26282e, glow: 0xff4040, mark: stolen, pack: 0x3e3830, bulky, officer: false,
-    });
     const sets = this.derelict
-      ? [buildFigureSet('scav', scavLook(false)), buildFigureSet('scav-heavy', scavLook(true)), buildFigureSet('scav', scavLook(false))]
-      : [buildFigureSet('guard', crewLook(false, false)), buildFigureSet('heavy', crewLook(true, false)), buildFigureSet('officer', crewLook(false, true))];
+      ? [buildFigureSet('scav', scavLook(false, stolen)), buildFigureSet('scav-heavy', scavLook(true, stolen)), buildFigureSet('scav', scavLook(false, stolen))]
+      : [0, 1, 2].map((type) => buildFigureSet(['guard', 'heavy', 'officer'][type], crewLook(this.race, type)));
     this.player = makeInstance(this.playerSet.walk[0], 1999);
     this.player.z = FLOOR_Z;
-    this.viewTiles = clamp(d.W + 2, VIEW_MIN, VIEW_MAX);
+    this.player.scale = FIG_SCALE;
     this.pilotRing = makeInstance(buildPilotRing(), 1000);
     this.pilotRing.z = FLOOR_Z;
-    // Outer hull seen around the deck: plate tones, seams, ribs, conduits, porthole rim and glass.
+    this.pilotRing.scale = FIG_SCALE;
+    // Open space around the hull: a deep tint of the race's darkness, far and near stars.
     {
-      const dk = this.derelict ? 0.6 : 1;
-      const b = mixRGB(bg, 0x000000, this.derelict ? 0.4 : 0);
-      const t = (c: number, k: number) => hex(scaleRGB(mixRGB(b, c, k), dk));
-      this.hullCols = [
-        t(st.ramp[1], 0.3), t(st.ramp[1], 0.24), t(st.ramp[2], 0.27), t(st.ramp[0], 0.1), t(st.ramp[2], 0.5), t(st.ramp[1], 0.12),
-        t(st.trim, 0.32), t(st.trim, 0.55), t(st.ramp[3], 0.45), hex(0x03040a), hex(0x8a94b8), hex(0x404a68),
-      ];
+      const deep = mixRGB(bg, 0x02030a, 0.55);
+      this.spaceCols = [hex(deep), hex(mixRGB(deep, 0x0a0c1c, 0.5)), hex(0x3a4058), hex(0x6a7494), hex(0xa8b4d8), hex(0xf0f4ff), hex(mixRGB(st.glow, 0xffffff, 0.4))];
     }
     this.shadow = makeInstance(buildShadow(), 1000);
     this.shadow.z = FLOOR_Z;
+    this.shadow.scale = FIG_SCALE;
 
     // Doors.
     const leaf = buildDoorLeaf(mixRGB(st.ramp[1], 0x40444c, 0.4), st.trim, 0x26262c);
@@ -434,6 +450,7 @@ export class Boarding {
     const lockShut = buildLocker(mixRGB(st.ramp[1], 0x5a6070, 0.45), st.trim, false);
     const lockOpen = buildLocker(mixRGB(st.ramp[1], 0x5a6070, 0.45), st.trim, true);
     this.medkit = buildMedkit();
+    this.creditModels = [buildCredits(false), buildCredits(true)];
     const SIDE_YAW = [0, Math.PI, Math.PI / 2, -Math.PI / 2];
     d.lockers.forEach((l, i) => {
       // A picked-over derelict has lost some lockers (left looted) and has less in the rest.
@@ -479,12 +496,13 @@ export class Boarding {
       this.emLamps.push({ inst, phase: this.rnd() * 100 });
     }
     this.lockOpenModel = lockOpen;
-    for (const c of d.medkits) this.addPickup(((c % d.W) + 0.5) * TILE, (((c / d.W) | 0) + 0.5) * TILE);
+    for (const c of d.medkits) this.addPickup(PK_MEDKIT, MEDKIT_HP, ((c % d.W) + 0.5) * TILE, (((c / d.W) | 0) + 0.5) * TILE);
 
     // Crew.
     d.crew.forEach((c, i) => {
       const inst = makeInstance(sets[c.type].walk[0], 2000 + i);
       inst.z = FLOOR_Z;
+      inst.scale = FIG_SCALE;
       const x = (c.tx + 0.5) * TILE, y = (c.ty + 0.5) * TILE;
       const cr: Crew = {
         type: c.type, x, y, yaw: this.rnd() * TAU, hp: C_HP[c.type], set: sets[c.type], inst, home: c.room, state: ST_IDLE,
@@ -520,23 +538,111 @@ export class Boarding {
   }
 
   private readonly lockOpenModel: StackModel;
-  private readonly viewTiles: number;
   private readonly pilotRing: StackInstance;
-  /** Background scratch: per-column and per-row hull-plate coordinates. */
-  private colX = new Float32Array(0);
-  private rowY = new Float32Array(0);
-  private readonly hullCols: number[];
+  /** Space behind the hull: two background tones, star brightnesses, a race-tinted bright star. */
+  private readonly spaceCols: number[];
   private readonly podOpenModel: StackModel;
   /** Already-looted lockers on a stripped derelict: scenery only. */
   private readonly wreckage: StackInstance[] = [];
   private readonly shadow: StackInstance;
 
-  private addPickup(x: number, y: number): void {
-    const inst = makeInstance(this.medkit, 1500 + this.pickups.length);
-    inst.x = x;
-    inst.y = y;
-    inst.z = FLOOR_Z;
-    this.pickups.push({ x, y, inst, taken: false });
+  /**
+   * Put a pickup on the deck at (x, y). With `spill` > 0 it is thrown out from there toward `dir` (a heading,
+   * spread a little) at about that speed, hops, bounces once or twice and settles.
+   */
+  private addPickup(kind: number, value: number, x: number, y: number, dir = 0, spill = 0): void {
+    const model = kind === PK_MEDKIT ? this.medkit : this.creditModels[value >= 60 ? 1 : 0];
+    const inst = makeInstance(model, 1500 + (this.pickups.length % 90));
+    inst.scale = FIG_SCALE;
+    const a = dir + (this.rnd() - 0.5) * 1.5, s = spill * (0.55 + this.rnd() * 0.7);
+    const p: Pickup = {
+      kind, value, x, y, h: spill > 0 ? 3 : 0, vx: Math.sin(a) * s, vy: Math.cos(a) * s, vh: spill > 0 ? 16 + this.rnd() * 10 : 0,
+      inst, taken: false, t: 0, phase: this.rnd() * TAU,
+    };
+    this.pickups.push(p);
+    this.placePickup(p);
+  }
+
+  /** Spill a locker's or a body's credits as a few chips (whole tens, or fives for small sums). */
+  private spillCredits(total: number, x: number, y: number, dir: number, spread: number, speed: number): void {
+    const n = total >= 150 ? 3 : total >= 70 ? 2 : 1;
+    const unit = total >= 50 ? 10 : 5;
+    let left = total;
+    for (let k = 0; k < n; k++) {
+      const v = k === n - 1 ? left : Math.max(unit, Math.round((total / n) * (0.7 + this.rnd() * 0.6) / unit) * unit);
+      left -= v;
+      if (v > 0) this.addPickup(PK_CREDITS, v, x, y, dir + (this.rnd() - 0.5) * spread, speed);
+    }
+  }
+
+  private placePickup(p: Pickup): void {
+    const i = p.inst;
+    i.x = p.x;
+    i.y = p.y;
+    const landed = p.h <= 0 && p.vh === 0;
+    i.z = FLOOR_Z + p.h + (landed ? 0.45 + Math.sin(p.t * 3.2 + p.phase) * 0.45 : 0);
+    i.yaw = p.phase + p.t * (landed ? 1.3 : 6);
+  }
+
+  /** Pickups tumble out and settle; landed credits drift to a nearby pilot; anything in reach is taken. */
+  private updatePickups(dt: number): void {
+    for (const p of this.pickups) {
+      if (p.taken) continue;
+      p.t += dt;
+      if (p.h > 0 || p.vh !== 0) {
+        p.vh -= 70 * dt;
+        p.h += p.vh * dt;
+        if (p.h <= 0) {
+          p.h = 0;
+          if (p.vh < -8) {
+            p.vh = -p.vh * 0.32;
+            p.vx *= 0.55;
+            p.vy *= 0.55;
+          } else {
+            p.vh = 0;
+            p.vx = p.vy = 0;
+          }
+        }
+        if (p.vx || p.vy) this.move(p, p.vx * dt, p.vy * dt, 1.2);
+      } else if (!this.dead && p.kind === PK_CREDITS && p.t > 0.6) {
+        const dx = this.px - p.x, dy = this.py - p.y, d = Math.hypot(dx, dy);
+        if (d < MAGNET && d > 0.5 && this.los(p.x, p.y, this.px, this.py)) {
+          const sp = Math.min(d / dt, 14 + (MAGNET - d) * 6) * dt;
+          this.move(p, (dx / d) * sp, (dy / d) * sp, 1);
+        }
+      }
+      if (!this.dead && p.t > 0.3 && Math.hypot(this.px - p.x, this.py - p.y) < PICK_R) this.collect(p);
+      this.placePickup(p);
+    }
+    for (let i = this.pickups.length - 1; i >= 0; i--) if (this.pickups[i].taken) this.pickups.splice(i, 1);
+    for (let i = this.floaters.length - 1; i >= 0; i--) if ((this.floaters[i].t += dt) > 1.4) this.floaters.splice(i, 1);
+  }
+
+  private collect(p: Pickup): void {
+    if (p.kind === PK_MEDKIT) {
+      // A medkit stays where it is until the pilot actually needs it.
+      if (this.hp >= 100) return;
+      p.taken = true;
+      this.floater(p.x, p.y, this.heal(p.value), 'HP', GREEN);
+      return;
+    }
+    p.taken = true;
+    this.result.loot += p.value;
+    sfx('pickup');
+    this.floater(p.x, p.y, p.value, 'CR', GOLD);
+    for (let n = 0; n < 8; n++) this.particles.spawn(p.x, p.y, FLOOR_Z + 2, (this.rnd() - 0.5) * 16, (this.rnd() - 0.5) * 16, 8 + this.rnd() * 12, 0.45, 1, FX_GOLD, 30, 1);
+  }
+
+  /** Announce a pickup; several taken together add up into one rising total. */
+  private floater(x: number, y: number, amount: number, unit: string, color: number): void {
+    const f = unit !== 'CR' ? undefined : this.floaters.find((q) => q.unit === unit && q.t < 0.5 && Math.hypot(q.x - x, q.y - y) < 12);
+    if (f) {
+      f.amount += amount;
+      f.t = 0;
+    } else this.floaters.push({ x, y, amount, unit, text: '', color, t: 0 });
+    const g = f ?? this.floaters[this.floaters.length - 1];
+    g.text = `+${g.amount} ${unit}`;
+    if (this.floaters.length > 10) this.floaters.shift();
   }
 
   // ------------------------------------------------------------------------------------------
@@ -784,7 +890,7 @@ export class Boarding {
         this.move(o, ix * sp * dt, iy * sp * dt, R_BODY);
         this.px = o.x;
         this.py = o.y;
-        this.pwalk += dt * sp * 0.22;
+        this.pwalk += (dt * sp) / STRIDE;
       }
       // Face the aim point; with the pointer outside, face the way we walk.
       if (this.pointerIn) {
@@ -797,7 +903,7 @@ export class Boarding {
         this.fireCd = 0.25;
         this.titleT = Math.max(this.titleT, 3);
         const fx = Math.sin(this.pyaw), fy = Math.cos(this.pyaw);
-        const mo = muzzleOffset(false);
+        const mo = muzzleOffset(0);
         const sx = this.px + fx * mo[1] * 0.8 + fy * mo[0], sy = this.py + fy * mo[1] * 0.8 - fx * mo[0];
         let dx = fx, dy = fy;
         if (this.pointerIn) {
@@ -817,26 +923,21 @@ export class Boarding {
       if (input.pressed('KeyE')) this.use();
     }
 
-    // Medkits on the floor.
-    for (const p of this.pickups)
-      if (!p.taken && this.hp < 100 && Math.hypot(p.x - this.px, p.y - this.py) < 4.5) {
-        p.taken = true;
-        this.heal();
-      }
-
     const inst = this.player;
-    inst.model = this.pmoving ? this.playerSet.walk[1 + (Math.floor(this.pwalk) & 1)] : this.playerSet.walk[0];
+    inst.model = this.pmoving ? this.playerSet.walk[walkFrame(this.pwalk)] : this.playerSet.walk[0];
     inst.x = this.px;
     inst.y = this.py;
-    inst.yaw = this.pyaw;
+    inst.yaw = facing(this.pyaw);
     inst.flash = Math.max(0, inst.flash - dt * 6);
   }
 
-  private heal(): void {
-    this.hp = Math.min(100, this.hp + 40);
+  /** Heal up to `amount` (never past full); returns the health actually given back. */
+  private heal(amount: number): number {
+    const before = this.hp;
+    this.hp = Math.min(100, this.hp + amount);
     sfx('bMedkit');
-    this.say('+40 HEALTH', GREEN);
     for (let k = 0; k < 14; k++) this.particles.spawn(this.px + (this.rnd() - 0.5) * 5, this.py + (this.rnd() - 0.5) * 5, FLOOR_Z + 2 + this.rnd() * 8, 0, 0, 8 + this.rnd() * 8, 0.7, 1.4, FX_HEAL, 0, 1);
+    return Math.max(1, Math.round(this.hp - before));
   }
 
   /** Pick the nearest thing E acts on and set the prompt. */
@@ -909,16 +1010,13 @@ export class Boarding {
       l.open = true;
       sfx('bLoot');
       l.inst.model = this.lockOpenModel;
+      // Whatever was inside spills out onto the deck in front of it, to be picked up.
+      const yaw = l.inst.yaw, ox = l.x + Math.sin(yaw) * 2.5, oy = l.y + Math.cos(yaw) * 2.5;
       if (l.credits > 0) {
-        this.result.loot += l.credits;
-        this.say(`+${l.credits} CR`, GOLD);
-        for (let n = 0; n < 10; n++) this.particles.spawn(l.x, l.y, FLOOR_Z + 6, (this.rnd() - 0.5) * 20, (this.rnd() - 0.5) * 20, 10 + this.rnd() * 10, 0.6, 1.2, FX_GOLD, 30, 1);
-      } else if (this.hp < 100) {
-        this.heal();
-      } else {
-        this.addPickup(l.x + Math.sin(l.inst.yaw) * 4, l.y + Math.cos(l.inst.yaw) * 4);
-        this.say('MEDKIT', GREEN);
-      }
+        this.spillCredits(l.credits, ox, oy, yaw, 1.2, 16);
+        if (this.rnd() < 0.2) this.addPickup(PK_MEDKIT, MEDKIT_HP, ox, oy, yaw, 12);
+        for (let n = 0; n < 10; n++) this.particles.spawn(ox, oy, FLOOR_Z + 6, (this.rnd() - 0.5) * 20, (this.rnd() - 0.5) * 20, 10 + this.rnd() * 10, 0.6, 1.2, FX_GOLD, 30, 1);
+      } else this.addPickup(PK_MEDKIT, MEDKIT_HP, ox, oy, yaw, 12);
     } else if (k === 4 && this.bridgeCrew() === 0 && this.consoleCool <= 0) {
       this.startHack(-1, 8);
     } else if (k === 5) {
@@ -1177,11 +1275,11 @@ export class Boarding {
           c.burstT = 0.13;
           if (c.burst === 0) c.fire = C_CD[c.type] + this.rnd() * 0.6;
         }
-      } else if (c.state === ST_COMBAT && c.sees && c.fire <= 0 && this.onScreen(c.x, c.y)) c.tele = C_TELE[c.type];
+      } else if (c.state === ST_COMBAT && c.sees && c.fire <= 0 && dist <= FIRE && this.onScreen(c.x, c.y)) c.tele = C_TELE[c.type];
 
       c.yaw = dampAngle(c.yaw, wantYaw, 12, dt);
-      if (c.moving) c.walk += dt * sp * 0.25;
-      c.inst.model = c.moving ? c.set.walk[1 + (Math.floor(c.walk) & 1)] : c.set.walk[0];
+      if (c.moving) c.walk += (dt * sp) / STRIDE;
+      c.inst.model = c.moving ? c.set.walk[walkFrame(c.walk)] : c.set.walk[0];
       // Stuck while walking a path: drop it and re-plan.
       c.stuckT += dt;
       if (c.stuckT > 1) {
@@ -1227,7 +1325,7 @@ export class Boarding {
   private place(c: Crew): void {
     c.inst.x = c.x;
     c.inst.y = c.y;
-    c.inst.yaw = c.yaw;
+    c.inst.yaw = facing(c.yaw);
   }
 
   /** Walk along the current path; returns the heading. */
@@ -1259,7 +1357,7 @@ export class Boarding {
 
   /** World position of a crewman's muzzle (into this.fx). */
   private muzzle(c: Crew): void {
-    const mo = muzzleOffset(c.type === 1);
+    const mo = muzzleOffset(this.derelict ? (c.type === 1 ? 1 : 0) : c.type);
     const fx = Math.sin(c.yaw), fy = Math.cos(c.yaw);
     this.fx.x = c.x + fx * mo[1] * 0.8 + fy * mo[0];
     this.fx.y = c.y + fy * mo[1] * 0.8 - fx * mo[0];
@@ -1356,13 +1454,15 @@ export class Boarding {
     if (c.hp <= 0) {
       c.state = ST_DEAD;
       c.inst.model = c.set.dead;
-      c.inst.yaw = c.yaw + Math.PI;
+      c.inst.yaw = this.fallYaw(c.yaw);
       c.inst.flash = 0;
       this.result.kills++;
       sfx('bKill');
       this.sparks(c.x, c.y, FLOOR_Z + 6, 10, FX_SPARK);
       for (let k = 0; k < 6; k++) this.particles.spawn(c.x, c.y, FLOOR_Z + 4, (this.rnd() - 0.5) * 8, (this.rnd() - 0.5) * 8, 6 + this.rnd() * 6, 0.9, 1.6, FX_SMOKE, 0, 1);
-      if (c.type === 1 && this.rnd() < 0.4) this.addPickup(c.x + 3, c.y);
+      // What he carried spills from the body: some credits, now and then a medkit.
+      if (this.rnd() < [0.6, 0.7, 0.9][c.type]) this.spillCredits(Math.round((10 + this.rnd() * [20, 35, 60][c.type]) / 5) * 5, c.x, c.y, this.rnd() * TAU, 2, 10);
+      if (this.rnd() < [0.15, 0.4, 0.25][c.type]) this.addPickup(PK_MEDKIT, MEDKIT_HP, c.x, c.y, this.rnd() * TAU, 9);
       return;
     }
     if (c.state !== ST_COMBAT) {
@@ -1373,6 +1473,11 @@ export class Boarding {
     c.lastX = this.px;
     c.lastY = this.py;
     c.seeT = 0;
+  }
+
+  /** Bodies fall across the view, not along it: lying head-up-screen, one would read as standing. */
+  private fallYaw(yaw: number): number {
+    return (Math.sin(yaw) >= 0 ? -Math.PI / 2 : Math.PI / 2) + (this.rnd() - 0.5) * 0.7;
   }
 
   private hitPlayer(dmg: number): void {
@@ -1429,7 +1534,7 @@ export class Boarding {
     this.logOpen = false;
     this.hp = 0;
     this.player.model = this.playerSet.dead;
-    this.player.yaw = this.pyaw + Math.PI;
+    this.player.yaw = this.fallYaw(this.pyaw);
     if (reactor) {
       this.shake = 1.5;
       for (let n = 0; n < 160; n++) {
@@ -1472,10 +1577,7 @@ export class Boarding {
       }
       this.particles.spawn(bx - ox * 4, by - oy * 4, FLOOR_Z + 3 + this.rnd() * 5, ox * 14 + (this.rnd() - 0.5) * 6, oy * 14 + (this.rnd() - 0.5) * 6, 0, 1.6, 1.2, this.rnd() < 0.5 ? FX_SMOKE : FX_DEBRIS, 0, 0.2);
     }
-    for (const p of this.pickups) {
-      p.inst.yaw = this.t * 1.5;
-      p.inst.z = FLOOR_Z + 0.5 + Math.sin(this.t * 3) * 0.5;
-    }
+    this.updatePickups(dt);
   }
 
   private say(text: string, color: number): void {
@@ -1499,9 +1601,9 @@ export class Boarding {
     // Frame the deck, not the void: zoom so the beam fills the view, and keep the camera within a
     // tile or so of the hull (centring the deck on an axis where it is smaller than the view).
     const sh = this.shake * 2.2;
-    const zoom = W / (this.viewTiles * TILE);
+    const zoom = H >= 200 ? ZOOM : 1.5;
     const halfW = W / (2 * zoom), halfH = H / (2 * zoom * Math.sin(PITCH));
-    const dw = this.deck.W * TILE, dh = this.deck.H * TILE, mg = TILE * 1.2;
+    const dw = this.deck.W * TILE, dh = this.deck.H * TILE, mg = 0;
     const tx = dw + 2 * mg <= 2 * halfW ? dw / 2 : clamp(this.camX, halfW - mg, dw + mg - halfW);
     const ty = dh + 2 * mg <= 2 * halfH ? dh / 2 : clamp(this.camY, halfH - mg, dh + mg - halfH);
     p.tx = tx + (sh > 0 ? (this.rnd() - 0.5) * sh : 0);
@@ -1544,7 +1646,7 @@ export class Boarding {
       stacks.draw(this.pilotRing);
     }
     stacks.draw(this.player);
-    this.drawBackground(fb);
+    this.drawSpace(fb);
     outlinePass(fb, cam);
     if (this.derelict) this.lampMask(fb, time);
     this.drawGlows(fb, time);
@@ -1569,7 +1671,7 @@ export class Boarding {
     }
 
     if (this.result.overload && !this.dead) this.tint(fb, 0.5 + 0.5 * Math.sin(time * 7));
-    this.drawWorldHud(fb);
+    this.drawWorldHud(fb, time);
     this.drawHud(fb, time);
   }
 
@@ -1704,6 +1806,8 @@ export class Boarding {
     }
     const f = this.fires;
     for (let i = 0; i < f.length; i += 3) glow(f[i], f[i + 1], 1.5 * T, 0xff7a20, 0.6 + 0.25 * Math.sin(time * 11 + i));
+    // Pickups throw a little light of their own: gold for credits, red for a medkit's cross.
+    for (const p of this.pickups) if (!p.taken) glow(p.x, p.y, (p.kind === PK_MEDKIT ? 1.1 : 1) * T, p.kind === PK_MEDKIT ? 0xff4058 : 0xffc040, 0.6 + 0.2 * Math.sin(time * 4 + p.phase));
   }
 
   private drawShadow(stacks: StackRenderer, x: number, y: number): void {
@@ -1713,52 +1817,29 @@ export class Boarding {
   }
 
   /**
-   * Whatever is not deck: the ship's outer hull seen from inside the cut-away, anchored to the world
-   * (it scrolls with the deck). Plates in a few tones with seams, ribs every few plates, conduits along
-   * the flanks, the odd porthole with a star in it. On a derelict, plates are missing and space shows.
+   * Whatever is not deck is open space: the ship floats in it. Stars on two layers scroll slower than the
+   * deck (far ones slowest), so the hull reads as an object with depth below the camera.
    */
-  private drawBackground(fb: FrameBuffer): void {
-    const W = fb.width, H = fb.height, col = fb.color;
-    const depth = fb.depth;
-    if (this.colX.length !== W) this.colX = new Float32Array(W);
-    if (this.rowY.length !== H) this.rowY = new Float32Array(H);
-    projectPoint(this.cam, 0, 0, FLOOR_Z - 4, this.pp);
-    const z = this.cam.zoom, zs = z * Math.sin(PITCH);
-    for (let x = 0; x < W; x++) this.colX[x] = (x + 0.5 - this.pp.sx) / z;
-    for (let y = 0; y < H; y++) this.rowY[y] = (this.pp.sy - y - 0.5) / zs;
-    const hc = this.hullCols, PW = 12, PH = 9, dw = this.deck.W * TILE, dead = this.derelict;
-    const seamX = 0.9 / z, seamY = 0.9 / zs;
+  private drawSpace(fb: FrameBuffer): void {
+    const W = fb.width, H = fb.height, col = fb.color, depth = fb.depth, sc = this.spaceCols;
+    const z = this.cam.zoom;
+    const ax = Math.round(this.cam.tx * z * 0.18), ay = Math.round(-this.cam.ty * z * 0.16);
+    const bx = Math.round(this.cam.tx * z * 0.38), by = Math.round(-this.cam.ty * z * 0.34);
     for (let y = 0; y < H; y++) {
-      const wy = this.rowY[y], iy = Math.floor(wy / PH), fy = wy - iy * PH;
-      const rib = ((iy % 4) + 4) % 4 === 0 ? (fy < seamY * 1.2 ? 4 : fy < 2 ? 3 : -1) : -1;
       let idx = y * W;
+      const brow = (y & 3) << 2, band = (y / H) * 1.6;
       for (let x = 0; x < W; x++, idx++) {
         if (depth[idx] !== Infinity) continue;
-        const wx = this.colX[x], ix = Math.floor(wx / PW), fx = wx - ix * PW;
-        // Conduits along both flanks, just outside the hull.
-        const ex = wx < 0 ? -wx : wx - dw;
-        if (ex > 2.5 && ex < 5.5) {
-          col[idx] = Math.abs(ex - 4) < 0.6 ? hc[7] : (Math.floor(wy / 6) & 3) === 0 ? hc[5] : hc[6];
-          continue;
-        }
-        let n = Math.imul(ix, 374761393) ^ Math.imul(iy, 668265263);
+        let n = Math.imul(x + ax, 374761393) ^ Math.imul(y + ay, 668265263);
         n = Math.imul(n ^ (n >>> 13), 1274126177);
-        const h = ((n ^ (n >>> 16)) >>> 0) / 4294967296;
-        if (dead && h < 0.3) {
-          // A missing plate: open space, with the odd star.
-          let m = Math.imul(Math.floor(wx * 0.8), 2654435761) ^ Math.imul(Math.floor(wy * 0.8), 1597334677);
-          m = (m ^ (m >>> 15)) >>> 0;
-          col[idx] = m % 211 === 0 ? hc[10] : m % 97 === 0 ? hc[11] : hc[9];
-          continue;
-        }
-        if (fx < seamX || fy < seamY) { col[idx] = hc[3]; continue; }
-        if (rib >= 0) { col[idx] = hc[rib]; continue; }
-        if (h > 0.94) {
-          // Porthole in the middle of the plate.
-          const dx = fx - PW / 2, dy = fy - PH / 2, d = dx * dx + dy * dy;
-          if (d < 6.2) { col[idx] = d > 3 ? hc[8] : d < 0.5 && h > 0.97 ? hc[10] : hc[9]; continue; }
-        }
-        col[idx] = hc[h < 0.4 ? 0 : h < 0.75 ? 1 : 2];
+        n = (n ^ (n >>> 16)) >>> 0;
+        let c = band + BAYER4[brow | (x & 3)] > 1.25 ? sc[1] : sc[0];
+        if (n % 157 === 0) c = sc[2 + ((n >>> 9) & 1)];
+        let m = Math.imul(x + bx, 2246822519) ^ Math.imul(y + by, 3266489917);
+        m = Math.imul(m ^ (m >>> 15), 668265263);
+        m = (m ^ (m >>> 13)) >>> 0;
+        if (m % 683 === 0) c = (m >>> 11) % 7 === 0 ? sc[6] : sc[4 + ((m >>> 10) & 1)];
+        col[idx] = c;
       }
     }
   }
@@ -1774,8 +1855,24 @@ export class Boarding {
   }
 
   /** Machine health bars and crew alert marks, pinned to the world. */
-  private drawWorldHud(fb: FrameBuffer): void {
+  private drawWorldHud(fb: FrameBuffer, time: number): void {
     const pp = this.pp;
+    // Pickups glint now and then so they catch the eye on a busy deck.
+    const spark = WHITE, arm = hex(0xffe9a0);
+    for (const p of this.pickups) {
+      const ph = (time * 0.75 + p.phase / TAU) % 1.6;
+      if (ph > 0.32 || !projectPoint(this.cam, p.x, p.y, FLOOR_Z + p.h + 3, pp)) continue;
+      const k = 1 - Math.abs(ph - 0.16) / 0.16, x = Math.round(pp.sx + 1), y = Math.round(pp.sy - 1), r = k > 0.55 ? 2 : 1;
+      fillRect(fb, x - r, y, 2 * r + 1, 1, p.kind === PK_MEDKIT ? hex(0xffc0c8) : arm);
+      fillRect(fb, x, y - r, 1, 2 * r + 1, p.kind === PK_MEDKIT ? hex(0xffc0c8) : arm);
+      fillRect(fb, x, y, 1, 1, spark);
+    }
+    // What was just picked up, rising and fading.
+    for (const f of this.floaters) {
+      if (!projectPoint(this.cam, f.x, f.y, FLOOR_Z + 7 + f.t * 10, pp)) continue;
+      const w = textWidth(f.text), c = f.t > 1 ? mix(f.color, INK, Math.min(1, (f.t - 1) / 0.4) * 0.8) : f.color;
+      drawText(fb, f.text, Math.round(pp.sx - w / 2), Math.round(pp.sy - 3), c, INK);
+    }
     for (const m of this.machines) {
       if (m.wrecked || m.hitT > 2.5) continue;
       if (!projectPoint(this.cam, m.x, m.y, m.top + 2, pp)) continue;
@@ -1938,17 +2035,19 @@ export class Boarding {
     }
   }
 
-  /** Top-right deck map: rooms appear as they are entered, system rooms once seen. */
+  /** Top-right deck map: the hull's silhouette, rooms filled in as they are entered, system rooms once seen. */
   private drawMinimap(fb: FrameBuffer, blink: boolean): void {
     const d = this.deck, W = fb.width, H = fb.height;
-    const s = Math.min(2, (H * 0.3) / d.H);
+    const s = Math.min(2, (H * 0.32) / d.H, (W * 0.2) / d.W);
     const mw = Math.ceil(d.W * s), mh = Math.ceil(d.H * s);
     const x0 = W - mw - 5, y0 = 5;
     fillRect(fb, x0 - 3, y0 - 3, mw + 6, mh + 6, INK);
     fillRect(fb, x0 - 3, y0 + mh + 2, mw + 6, 1, hex(mixRGB(STYLES[this.race].trim, 0x101018, 0.5)));
     const col = fb.color, st = STYLES[this.race];
-    const cFloor = hex(mixRGB(st.ramp[2], 0x8090a0, 0.4)), cWall = hex(mixRGB(st.ramp[3], 0xffffff, 0.3)), cHull = hex(mixRGB(st.ramp[1], 0x101018, 0.4));
+    const cFloor = hex(mixRGB(st.ramp[2], 0x8090a0, 0.4)), cWall = hex(mixRGB(st.ramp[3], 0xffffff, 0.3));
+    const cHull = hex(mixRGB(st.ramp[2], 0x9098b0, 0.35)), cPlate = hex(mixRGB(st.ramp[1], 0x141826, 0.62));
     const cRed = hex(0xff4040), cGreen = hex(0x40e070), cHatch = hex(0xffd23a);
+    const solid = (tx: number, ty: number) => tx >= 0 && ty >= 0 && tx < d.W && ty < d.H && d.tile[ty * d.W + tx] !== T_VOID;
     for (let j = 0; j < mh; j++) {
       const ty = d.H - 1 - Math.floor(j / s);
       if (ty < 0) continue;
@@ -1957,7 +2056,8 @@ export class Boarding {
         const tx = Math.floor(i / s);
         if (tx >= d.W) continue;
         const k = ty * d.W + tx, t = d.tile[k];
-        let c = 0;
+        if (t === T_VOID) continue;
+        let c = cPlate;
         if (t === T_FLOOR) {
           const r = d.region[k], kind = d.rooms[r].kind;
           if (this.entered[r]) c = kind <= K_AIRLOCK ? hex(mixRGB(accentColor(this.race, kind), 0x303040, 0.45)) : cFloor;
@@ -1965,19 +2065,19 @@ export class Boarding {
         } else if (t === T_DOOR) {
           const dr = this.doors[d.doorAt[k]];
           if (this.entered[dr.spot.a] || this.entered[dr.spot.b] || this.seen[dr.spot.a] || this.seen[dr.spot.b]) c = dr.locked ? cRed : cGreen;
-        } else if (t === T_WALL) {
-          let near = false, edge = false;
-          for (let q = 0; q < 4; q++) {
-            const xx = tx + (q === 2 ? -1 : q === 3 ? 1 : 0), yy = ty + (q === 0 ? -1 : q === 1 ? 1 : 0);
-            if (xx < 0 || yy < 0 || xx >= d.W || yy >= d.H) { edge = true; continue; }
-            const n = yy * d.W + xx;
-            if (d.tile[n] === T_VOID) edge = true;
-            if (d.tile[n] === T_FLOOR && this.entered[d.region[n]]) near = true;
-          }
-          c = near ? cWall : edge ? cHull : 0;
+        } else {
+          // The hull's outline (where it meets space, at map resolution), walls of the rooms walked through.
+          const e = Math.max(1, Math.round(1 / s));
+          if (!solid(tx - e, ty) || !solid(tx + e, ty) || !solid(tx, ty - e) || !solid(tx, ty + e)) c = cHull;
+          else
+            for (let q = 0; q < 4; q++) {
+              const xx = tx + (q === 2 ? -1 : q === 3 ? 1 : 0), yy = ty + (q === 0 ? -1 : q === 1 ? 1 : 0);
+              const n = yy * d.W + xx;
+              if (d.tile[n] === T_FLOOR && this.entered[d.region[n]]) { c = cWall; break; }
+            }
         }
         if (k === d.hatch) c = cHatch;
-        if (c) col[row + x0 + i] = c;
+        col[row + x0 + i] = c;
       }
     }
     // System room markers once seen.
@@ -2074,6 +2174,17 @@ export class Boarding {
     const hint = 'ARROWS/WASD OR CLICK  ESC CANCEL';
     drawText(fb, hint, Math.round(px + (pw - textWidth(hint)) / 2), py + ph - 8, DIM, INK);
   }
+}
+
+/** Walk-cycle model index (1..WALK_FRAMES) for a phase counted in cycles. */
+function walkFrame(phase: number): number {
+  return 1 + (Math.floor(phase * WALK_FRAMES) % WALK_FRAMES);
+}
+
+/** Figures face one of sixteen headings: each is a clean, stable sprite rather than a shimmer of rotations. */
+function facing(yaw: number): number {
+  const step = Math.PI / 8;
+  return Math.round(yaw / step) * step;
 }
 
 /** A 7x7 arrow glyph pointing up/right/down/left (0..3). */

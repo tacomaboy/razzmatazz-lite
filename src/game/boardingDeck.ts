@@ -140,6 +140,10 @@ export interface Deck {
   lamps: number[];
   /** Derelicts: floor tile of the quest item, or -1. */
   itemCell: number;
+  /** Hull decks: per voxel (W*TILE across), 1 where the ship's own footprint covers the deck (the painted outline). */
+  skin: Uint8Array | null;
+  /** The deck follows the boarded ship's real hull (false: the generic tapered hull). */
+  fromHull: boolean;
 }
 
 const LEN = [34, 40, 50, 62, 74, 86];
@@ -147,6 +151,10 @@ const BEAM = [17, 19, 21, 23, 27, 29];
 const ROOMS = [7, 8, 10, 12, 14, 16];
 const CREW = [6, 8, 12, 16, 20, 26];
 const DX = [0, 0, -1, 1], DY = [-1, 1, 0, 0];
+/** Hull decks: keel length in tiles, the widest deck allowed, and the narrowest core beam kept walkable. */
+const HULL_LEN = [44, 52, 62, 74, 86, 98];
+const HULL_WMAX = [27, 31, 37, 43, 49, 55];
+const HULL_CORE = [15, 15, 17, 17, 19, 19];
 
 interface Piece {
   x0: number;
@@ -155,30 +163,493 @@ interface Piece {
   y1: number;
 }
 
-/** Generate the deck for a hull class (4..9). Tries successive sub-seeds until every check passes. */
-export function generateDeck(cls: number, seed: number, damage: number, down: boolean[], derelict = false): Deck {
+/** A ship's plan seen from above: solid voxels per (x, y) column (x across the beam, y from stern to bow). */
+export interface Footprint {
+  sx: number;
+  sy: number;
+  cols: Uint8Array;
+}
+
+/** The hull silhouette on the deck grid. */
+interface HullShape {
+  W: number;
+  H: number;
+  /** 1 where the tile lies inside the hull. */
+  hull: Uint8Array;
+  /** Per voxel (W*TILE across): 1 where the model's footprint covers it (the fine outline the painter follows). */
+  skin: Uint8Array;
+}
+
+/** Rooms laid out on the grid; what furnishing needs to know about them. */
+interface Layout {
+  W: number;
+  H: number;
+  tile: Uint8Array;
+  region: Int16Array;
+  rooms: Room[];
+  eng: number;
+  brg: number;
+  spine: number;
+  airlock: number;
+  /** Rooms off the corridors that become the system rooms and the rest (quarters, cargo...). */
+  sideRooms: number[];
+  /** Hull side of the hatch: 0 port, 1 starboard. */
+  side: number;
+  hatch: number;
+  /** Keel extent in rows (systems are placed by their position along it). */
+  kLo: number;
+  kHi: number;
+  /** Walkable area relative to the generic deck of the class (crew scales with it). */
+  scale: number;
+}
+
+/**
+ * Generate the deck for a hull class (4..9). Given the boarded ship's footprint, the deck takes the shape of
+ * her hull; without one (or if no layout fits it) it falls back to the generic tapered hull. Tries successive
+ * sub-seeds until every check passes.
+ */
+export function generateDeck(cls: number, seed: number, damage: number, down: boolean[], derelict = false, footprint: Footprint | null = null): Deck {
   const ci = clamp(Math.round(cls), 4, 9) - 4;
+  const shape = footprint ? hullShape(footprint, ci) : null;
+  if (shape)
+    for (let a = 0; a < 40; a++) {
+      const rnd = mulberry32((seed + Math.imul(a, 0x9e3779b1)) >>> 0);
+      const lay = layoutHull(ci, rnd, shape);
+      const d = lay && furnish(ci, rnd, lay, damage, down, derelict, shape.skin);
+      if (d) return d;
+    }
   for (let a = 0; a < 40; a++) {
-    const d = attempt(ci, (seed + Math.imul(a, 0x9e3779b1)) >>> 0, damage, down, derelict);
+    const rnd = mulberry32((seed + Math.imul(a, 0x9e3779b1)) >>> 0);
+    const lay = layoutTaper(ci, rnd);
+    const d = lay && furnish(ci, rnd, lay, damage, down, derelict, null);
     if (d) return d;
   }
   throw new Error('boarding: no valid deck layout');
 }
 
-function attempt(ci: number, seed: number, damage: number, down: boolean[], derelict: boolean): Deck | null {
-  const rnd = mulberry32(seed);
+/** Half-beam of the generic tapered hull at row y: full beam aft, tapering toward the bow, a chamfered stern. */
+function taperHalf(ci: number, y: number): number {
+  const H = LEN[ci], W = BEAM[ci];
+  const t = (y + 0.5) / H;
+  let h = W / 2;
+  if (t > 0.58) h *= 1 - 0.58 * Math.pow((t - 0.58) / 0.42, 1.5);
+  if (y === 0) h -= 1.2;
+  return h;
+}
+
+/** Interior tiles of the generic tapered hull (the yardstick crew and room counts are scaled by). */
+function taperArea(ci: number): number {
+  const H = LEN[ci], W = BEAM[ci];
+  const hull = (x: number, y: number) => x >= 0 && y >= 0 && x < W && y < H && Math.abs(x + 0.5 - W / 2) <= taperHalf(ci, y);
+  let n = 0;
+  for (let y = 0; y < H; y++)
+    for (let x = 0; x < W; x++) {
+      let ok = hull(x, y);
+      for (let dy = -1; dy <= 1 && ok; dy++) for (let dx = -1; dx <= 1; dx++) if (!hull(x + dx, y + dy)) ok = false;
+      if (ok) n++;
+    }
+  return n;
+}
+
+/** Morphological opening with a 3x3 square: keeps only cells some fully set 3x3 block covers. */
+function open3(m: Uint8Array, W: number, H: number): Uint8Array {
+  const er = new Uint8Array(W * H), out = new Uint8Array(W * H);
+  for (let y = 1; y < H - 1; y++)
+    for (let x = 1; x < W - 1; x++) {
+      let ok = 1;
+      for (let dy = -1; dy <= 1 && ok; dy++) for (let dx = -1; dx <= 1; dx++) if (!m[(y + dy) * W + x + dx]) { ok = 0; break; }
+      er[y * W + x] = ok;
+    }
+  for (let y = 1; y < H - 1; y++)
+    for (let x = 1; x < W - 1; x++) if (er[y * W + x]) for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) out[(y + dy) * W + x + dx] = 1;
+  return out;
+}
+
+/** 4-connected components of the set cells of a mask (cell index lists). */
+function components(m: Uint8Array, W: number, H: number): number[][] {
+  const seen = new Uint8Array(W * H), out: number[][] = [];
+  for (let s = 0; s < W * H; s++) {
+    if (!m[s] || seen[s]) continue;
+    const q = [s];
+    seen[s] = 1;
+    for (let h = 0; h < q.length; h++) {
+      const i = q[h], x = i % W, y = (i / W) | 0;
+      for (let k = 0; k < 4; k++) {
+        const xx = x + DX[k], yy = y + DY[k];
+        if (xx < 0 || yy < 0 || xx >= W || yy >= H) continue;
+        const n = yy * W + xx;
+        if (m[n] && !seen[n]) { seen[n] = 1; q.push(n); }
+      }
+    }
+    out.push(q);
+  }
+  return out;
+}
+
+/**
+ * Scale a ship's footprint onto the deck grid: the keel to the class's deck length, the main body toward the
+ * class's beam (slim hulls are widened, broad ones squeezed, within limits), thin fins and struts dropped below
+ * tile size (they stay in the voxel skin), gaps filled, and a minimum core beam kept so the deck stays playable.
+ */
+function hullShape(fp: Footprint, ci: number): HullShape | null {
+  const { sx, sy, cols } = fp;
+  if (sx < 4 || sy < 8 || cols.length < sx * sy) return null;
+  const solid = (x: number, y: number) => x >= 0 && y >= 0 && x < sx && y < sy && cols[y * sx + x] > 0;
+  let x0 = sx, x1 = -1, y0 = sy, y1 = -1;
+  for (let y = 0; y < sy; y++)
+    for (let x = 0; x < sx; x++)
+      if (cols[y * sx + x]) {
+        if (x < x0) x0 = x;
+        if (x > x1) x1 = x;
+        if (y < y0) y0 = y;
+        if (y > y1) y1 = y;
+      }
+  if (x1 - x0 < 3 || y1 - y0 < 8) return null;
+  const bw = x1 - x0 + 1, L = y1 - y0 + 1, mc = Math.round((x0 + x1) / 2);
+  // The main body's beam: the solid run through the keel line, typical over the length.
+  const widths: number[] = [];
+  for (let y = y0; y <= y1; y++) {
+    if (!solid(mc, y)) continue;
+    let a = mc, b = mc;
+    while (solid(a - 1, y)) a--;
+    while (solid(b + 1, y)) b++;
+    widths.push(b - a + 1);
+  }
+  widths.sort((p, q) => p - q);
+  const body = widths.length ? widths[Math.floor(widths.length * 0.65)] : bw * 0.3;
+  const ky = HULL_LEN[ci] / L;
+  let kx = clamp(BEAM[ci] / Math.max(1, body), ky * 0.8, ky * 1.6);
+  if (bw * kx > HULL_WMAX[ci]) kx = Math.max(HULL_WMAX[ci] / bw, ky * 0.6);
+  const M = 3;
+  let W = Math.round(bw * kx) + 2 * M;
+  if (W % 2 === 0) W++;
+  const H = Math.round(L * ky) + 2 * M, N = W * H;
+  const ox = (W - bw * kx) / 2;
+  const VW = W * TILE, VH = H * TILE;
+  const skin = new Uint8Array(VW * VH);
+  const colX = new Int32Array(VW);
+  for (let vx = 0; vx < VW; vx++) colX[vx] = Math.floor(x0 + ((vx + 0.5) / TILE - ox) / kx);
+  for (let vy = 0; vy < VH; vy++) {
+    const my = Math.floor(y0 + ((vy + 0.5) / TILE - M) / ky);
+    if (my < y0 || my > y1) continue;
+    for (let vx = 0; vx < VW; vx++) if (solid(colX[vx], my)) skin[vy * VW + vx] = 1;
+  }
+  // Exactly symmetric about the keel.
+  for (let vy = 0; vy < VH; vy++)
+    for (let vx = 0; vx < VW >> 1; vx++) {
+      const a = vy * VW + vx, b = vy * VW + VW - 1 - vx;
+      if (skin[a] || skin[b]) skin[a] = skin[b] = 1;
+    }
+  const hull = new Uint8Array(N);
+  for (let ty = 0; ty < H; ty++)
+    for (let tx = 0; tx < W; tx++) {
+      let n = 0;
+      for (let ly = 0; ly < TILE; ly++) for (let lx = 0; lx < TILE; lx++) n += skin[(ty * TILE + ly) * VW + tx * TILE + lx];
+      if (n >= 14) hull[ty * W + tx] = 1;
+    }
+  // Keep a playable core along the keel: thicken it where the hull is slimmer than that.
+  const c = (W - 1) >> 1;
+  let r0 = -1, r1 = -1, best = 0, hy0 = -1, hy1 = -1;
+  for (let y = 0, run = 0; y < H; y++) {
+    if (hull[y * W + c]) {
+      run++;
+      if (run > best) { best = run; r1 = y; r0 = y - run + 1; }
+    } else run = 0;
+    for (let x = 0; x < W; x++) if (hull[y * W + x]) { if (hy0 < 0) hy0 = y; hy1 = y; }
+  }
+  if (hy0 < 0) return null;
+  // A hollow or short keel (twin hulls, a split bow): the core runs the whole length.
+  if (best < Math.max((hy1 - hy0 + 1) * 0.5, 34)) { r0 = hy0; r1 = hy1; }
+  const core = HULL_CORE[ci];
+  const coreHalf = (y: number): number => {
+    const t = (y - r0 + 0.5) / (r1 - r0 + 1);
+    let h = core / 2;
+    if (t > 0.6) h *= 1 - 0.62 * Math.pow(Math.min(1, (t - 0.6) / 0.4), 1.3);
+    if (t < 0.03) h -= 1;
+    return h;
+  };
+  for (let y = r0; y <= r1; y++) {
+    const h = coreHalf(y);
+    for (let x = 0; x < W; x++) if (Math.abs(x - c) <= h) hull[y * W + x] = 1;
+    // The core's own smooth taper goes into the skin, so the painter trims it as finely as the real hull.
+    for (let vy = y * TILE; vy < (y + 1) * TILE; vy++) {
+      const hv = coreHalf((vy + 0.5) / TILE - 0.5) + 0.5;
+      for (let vx = 0; vx < VW; vx++) if (Math.abs((vx + 0.5) / TILE - (c + 0.5)) <= hv) skin[vy * VW + vx] = 1;
+    }
+  }
+  // Fill enclosed gaps (whatever the void outside cannot reach), then drop specks.
+  const outside = new Uint8Array(N), q: number[] = [];
+  for (let i = 0; i < N; i++) {
+    const x = i % W, y = (i / W) | 0;
+    if ((x === 0 || y === 0 || x === W - 1 || y === H - 1) && !hull[i]) { outside[i] = 1; q.push(i); }
+  }
+  for (let h = 0; h < q.length; h++) {
+    const i = q[h], x = i % W, y = (i / W) | 0;
+    for (let k = 0; k < 4; k++) {
+      const xx = x + DX[k], yy = y + DY[k];
+      if (xx < 0 || yy < 0 || xx >= W || yy >= H) continue;
+      const n = yy * W + xx;
+      if (!hull[n] && !outside[n]) { outside[n] = 1; q.push(n); }
+    }
+  }
+  for (let i = 0; i < N; i++) if (!outside[i]) hull[i] = 1;
+  const main = (((r0 + r1) >> 1) * W) + c;
+  for (const comp of components(hull, W, H)) if (comp.length < 8 && !comp.includes(main)) for (const i of comp) hull[i] = 0;
+  return { W, H, hull, skin };
+}
+
+/**
+ * Rooms inside a real hull outline: a keel spine from the engine room (stern) to the bridge (bow), cross
+ * corridors out to the flanks, the airlock at the outer end of one of them, and everything else that is wide
+ * enough to stand in carved into rooms (split until the room count is reached). Rooms no door could ever
+ * reach are left as solid hull.
+ */
+function layoutHull(ci: number, rnd: () => number, shape: HullShape): Layout | null {
+  const { W, H, hull } = shape, N = W * H;
+  const at = (x: number, y: number) => y * W + x;
+  const inner = new Uint8Array(N);
+  for (let y = 1; y < H - 1; y++)
+    for (let x = 1; x < W - 1; x++) {
+      if (!hull[at(x, y)]) continue;
+      let ok = 1;
+      for (let dy = -1; dy <= 1 && ok; dy++) for (let dx = -1; dx <= 1; dx++) if (!hull[at(x + dx, y + dy)]) { ok = 0; break; }
+      inner[at(x, y)] = ok;
+    }
+  const walk = open3(inner, W, H);
+  let area = 0;
+  for (let i = 0; i < N; i++) area += walk[i];
+  const region = new Int16Array(N).fill(-1);
+  const rooms: Room[] = [];
+  const newRoom = (kind: number): number => {
+    rooms.push({ kind, x0: 1e9, y0: 1e9, x1: -1, y1: -1, cells: [], cx: 0, cy: 0, doors: [], inner: [], locked: false });
+    return rooms.length - 1;
+  };
+  const c = (W - 1) >> 1, sx0 = c - 1, sx1 = c + 1;
+  // The keel: the longest run of rows where the three middle columns are walkable.
+  let k0 = 0, k1 = -1;
+  for (let y = 0, run = 0; y < H; y++) {
+    if (walk[at(sx0, y)] && walk[at(c, y)] && walk[at(sx1, y)]) {
+      run++;
+      if (run > k1 - k0 + 1) { k1 = y; k0 = y - run + 1; }
+    } else run = 0;
+  }
+  const len = k1 - k0 + 1;
+  if (len < 26) return null;
+  const span = (y: number): number => {
+    if (!walk[at(c, y)]) return 0;
+    let a = c, b = c;
+    while (a > 0 && walk[at(a - 1, y)]) a--;
+    while (b < W - 1 && walk[at(b + 1, y)]) b++;
+    return b - a + 1;
+  };
+  const eh = clamp(Math.round(len * 0.13), 5, 9), bh = clamp(Math.round(len * 0.13), 6, 10);
+  let yBe = k1;
+  while (yBe > k0 + len * 0.7 && span(yBe) < 7) yBe--;
+  const yBs = yBe - bh + 1, yEe = k0 + eh - 1, yA = yEe + 2, yB = yBs - 2;
+  if (yB - yA < 12) return null;
+  /** Claim the walkable cells of a rectangle that connect to a seed cell. */
+  const carveFrom = (x0: number, y0: number, x1: number, y1: number, sx: number, sy: number, r: number): number => {
+    const s = at(sx, sy);
+    if (!walk[s] || region[s] >= 0) return 0;
+    const q = [s];
+    region[s] = r;
+    for (let h = 0; h < q.length; h++) {
+      const i = q[h], x = i % W, y = (i / W) | 0;
+      for (let k = 0; k < 4; k++) {
+        const xx = x + DX[k], yy = y + DY[k];
+        if (xx < x0 || xx > x1 || yy < y0 || yy > y1) continue;
+        const n = at(xx, yy);
+        if (walk[n] && region[n] < 0) { region[n] = r; q.push(n); }
+      }
+    }
+    return q.length;
+  };
+  const eHalf = Math.max(6, Math.round(BEAM[ci] * 0.62)), bHalf = Math.max(5, Math.round(BEAM[ci] * 0.42));
+  const eng = newRoom(K_ENGINES);
+  if (carveFrom(c - eHalf, 0, c + eHalf, yEe, c, k0, eng) < 24) return null;
+  const brg = newRoom(K_BRIDGE);
+  if (carveFrom(c - bHalf, yBs, c + bHalf, yBe, c, yBe, brg) < 24) return null;
+  const spine = newRoom(K_CORRIDOR);
+  for (let y = yA; y <= yB; y++) for (let x = sx0; x <= sx1; x++) region[at(x, y)] = spine;
+
+  // Cross corridors from the spine out to the flanks.
+  /** Free walkable cells of the two rows yc, yc+1 running outward from the spine (pairs). */
+  const corrCells = (yc: number, dir: number): number[] => {
+    const cells: number[] = [];
+    for (let x = dir < 0 ? sx0 - 1 : sx1 + 1; x > 0 && x < W - 1; x += dir) {
+      const a = at(x, yc), b = at(x, yc + 1);
+      if (!walk[a] || !walk[b] || region[a] >= 0 || region[b] >= 0) break;
+      cells.push(a, b);
+    }
+    return cells.length >= 4 ? cells : [];
+  };
+  const cross: { y: number; dir: number; room: number }[] = [];
+  const spineLen = yB - yA + 1;
+  const nc = Math.max(1, Math.round(spineLen / 15));
+  for (let k = 0; k < nc; k++) {
+    const yc = yA + Math.round(((k + 1) * spineLen) / (nc + 1)) - 1;
+    if (yc - yA < 4 || yB - yc - 1 < 4) continue;
+    for (const dir of [-1, 1]) {
+      const cells = corrCells(yc, dir);
+      if (!cells.length) continue;
+      const r = newRoom(K_CORRIDOR);
+      for (const i of cells) region[i] = r;
+      cross.push({ y: yc, dir, room: r });
+    }
+  }
+
+  // The airlock: at the outer end of a corridor out to the flank, a hatch in the hull plating beyond it.
+  const airlock = newRoom(K_AIRLOCK);
+  let hatch = -1, side = 0;
+  /** Try the airlock at the outer end of rows yc, yc+1 on one flank: along the cross corridor there, or a new one. */
+  const site = (yc: number, dir: number): boolean => {
+    const first = dir < 0 ? sx0 - 1 : sx1 + 1;
+    const r0 = region[at(first, yc)];
+    const corr = r0 >= 0 && r0 !== spine && rooms[r0].kind === K_CORRIDOR && region[at(first, yc + 1)] === r0 ? r0 : -1;
+    const own = (i: number) => region[i] < 0 || (corr >= 0 && region[i] === corr);
+    let xo = dir < 0 ? sx0 : sx1;
+    for (let x = first; x > 0 && x < W - 1; x += dir) {
+      const a = at(x, yc), b = at(x, yc + 1);
+      if (!walk[a] || !walk[b] || !own(a) || !own(b)) break;
+      // A new corridor may not run along another room's floor.
+      if (corr < 0 && (region[at(x, yc - 1)] >= 0 || region[at(x, yc + 2)] >= 0)) break;
+      xo = x;
+    }
+    if (Math.abs(xo - c) < (corr >= 0 ? 7 : 6)) return false;
+    const cells: number[] = [];
+    for (let k = 0; k < 4; k++)
+      for (let y = yc - 1; y <= yc + 2; y++) {
+        const i = at(xo - dir * k, y);
+        if (!walk[i] || !own(i)) return false;
+        cells.push(i);
+      }
+    // Nothing else may touch the airlock without a wall between.
+    for (const i of cells) {
+      const x = i % W, y = (i / W) | 0;
+      for (let dy = -1; dy <= 1; dy++)
+        for (let dx = -1; dx <= 1; dx++) {
+          const n = region[at(x + dx, y + dy)];
+          if (n >= 0 && n !== corr) return false;
+        }
+    }
+    // The hatch: hull plating straight out from the corridor, open space beyond it.
+    let h = -1;
+    for (const y of [yc + 1, yc]) {
+      const hx = xo + dir, bx = xo + 2 * dir;
+      if (hx < 0 || hx >= W || !hull[at(hx, y)] || walk[at(hx, y)]) continue;
+      if (bx >= 0 && bx < W && hull[at(bx, y)]) continue;
+      if (!hull[at(hx, y - 1)] || !hull[at(hx, y + 1)]) continue;
+      h = at(hx, y);
+      break;
+    }
+    if (h < 0) return false;
+    const wallX = xo - dir * 4;
+    if (corr < 0 && wallX !== first) {
+      const r = newRoom(K_CORRIDOR);
+      for (let x = first; x !== wallX; x += dir) region[at(x, yc)] = region[at(x, yc + 1)] = r;
+    }
+    for (const i of cells) region[i] = airlock;
+    region[at(wallX, yc)] = region[at(wallX, yc + 1)] = -1;
+    hatch = h;
+    side = dir < 0 ? 0 : 1;
+    return true;
+  };
+  const yMid = k0 + len * 0.45;
+  const pref = rnd() < 0.5 ? -1 : 1;
+  const byMid = (a: number, b: number) => Math.abs(a - yMid) - Math.abs(b - yMid);
+  const tries: number[] = cross.map((cr) => cr.y).sort(byMid);
+  const rows: number[] = [];
+  for (let y = yA + 1; y <= yB - 2; y++) rows.push(y);
+  rows.sort(byMid);
+  for (const yc of [...tries, ...rows]) {
+    for (const dir of [pref, -pref]) if (site(yc, dir)) break;
+    if (hatch >= 0) break;
+  }
+  if (hatch < 0) return null;
+
+  // Everything else wide enough to stand in becomes rooms: a wall's width clear of what is already carved.
+  const free = new Uint8Array(N);
+  for (let y = 1; y < H - 1; y++)
+    for (let x = 1; x < W - 1; x++) {
+      const i = at(x, y);
+      if (!walk[i] || region[i] >= 0) continue;
+      let ok = 1;
+      for (let dy = -1; dy <= 1 && ok; dy++) for (let dx = -1; dx <= 1; dx++) if (region[at(x + dx, y + dy)] >= 0) { ok = 0; break; }
+      free[i] = ok;
+    }
+  const pieces = components(open3(free, W, H), W, H).filter((p) => p.length >= 10);
+  const target = Math.round((ROOMS[ci] - 3) * clamp(area / taperArea(ci), 1, 1.9));
+  const stuck = new Set<number[]>();
+  const mask = new Uint8Array(N);
+  while (pieces.length < target) {
+    let bi = -1;
+    pieces.forEach((p, i) => {
+      if (stuck.has(p) || p.length < 24 || (bi >= 0 && p.length <= pieces[bi].length)) return;
+      bi = i;
+    });
+    if (bi < 0) break;
+    const p = pieces[bi];
+    let px0 = W, px1 = 0, py0 = H, py1 = 0;
+    for (const i of p) {
+      const x = i % W, y = (i / W) | 0;
+      px0 = Math.min(px0, x); px1 = Math.max(px1, x); py0 = Math.min(py0, y); py1 = Math.max(py1, y);
+    }
+    const w = px1 - px0 + 1, h = py1 - py0 + 1;
+    if (w < 9 && h < 9) { stuck.add(p); continue; }
+    const alongY = h >= 9 && (w < 9 || h >= w * 0.9);
+    const s = alongY ? py0 + 4 + Math.floor(rnd() * (h - 8)) : px0 + 4 + Math.floor(rnd() * (w - 8));
+    mask.fill(0);
+    for (const i of p) if ((alongY ? (i / W) | 0 : i % W) !== s) mask[i] = 1;
+    const parts = components(open3(mask, W, H), W, H).filter((q) => q.length >= 10);
+    if (parts.length < 2) { stuck.add(p); continue; }
+    pieces.splice(bi, 1, ...parts);
+  }
+  const base = rooms.length;
+  pieces.forEach((p) => {
+    const r = newRoom(K_QUARTERS);
+    for (const i of p) region[i] = r;
+  });
+
+  // Keep only rooms a door could ever join to the spine (a straight wall between two floors, or open floor).
+  const link: number[][] = rooms.map(() => []);
+  const wallAt = (x: number, y: number) => x >= 0 && y >= 0 && x < W && y < H && region[at(x, y)] < 0;
+  const reg = (x: number, y: number) => (x >= 0 && y >= 0 && x < W && y < H ? region[at(x, y)] : -1);
+  for (let y = 0; y < H; y++)
+    for (let x = 0; x < W; x++) {
+      const r = region[at(x, y)];
+      if (r >= 0) {
+        for (const [a, b] of [[reg(x + 1, y), r], [reg(x, y + 1), r]]) if (a >= 0 && a !== b) { link[a].push(b); link[b].push(a); }
+        continue;
+      }
+      if (!hull[at(x, y)]) continue;
+      const pairs: [number, number, boolean][] = [[reg(x - 1, y), reg(x + 1, y), wallAt(x, y - 1) && wallAt(x, y + 1)], [reg(x, y - 1), reg(x, y + 1), wallAt(x - 1, y) && wallAt(x + 1, y)]];
+      for (const [a, b, straight] of pairs) if (a >= 0 && b >= 0 && a !== b && straight) { link[a].push(b); link[b].push(a); }
+    }
+  const reach = new Uint8Array(rooms.length), rq = [spine];
+  reach[spine] = 1;
+  for (let h = 0; h < rq.length; h++) for (const n of link[rq[h]]) if (!reach[n]) { reach[n] = 1; rq.push(n); }
+  if (!reach[eng] || !reach[brg] || !reach[airlock]) return null;
+  const kept = pieces.filter((_, k) => reach[base + k]);
+  for (let k = 0; k < pieces.length; k++) for (const i of pieces[k]) region[i] = -1;
+  rooms.length = base;
+  const sideRooms: number[] = [];
+  for (const p of kept) {
+    const r = newRoom(K_QUARTERS);
+    for (const i of p) region[i] = r;
+    sideRooms.push(r);
+  }
+  if (sideRooms.length < 3) return null;
+  const tile = new Uint8Array(N);
+  for (let i = 0; i < N; i++) tile[i] = region[i] >= 0 ? T_FLOOR : hull[i] ? T_WALL : T_VOID;
+  return { W, H, tile, region, rooms, eng, brg, spine, airlock, sideRooms, side, hatch, kLo: k0, kHi: yBe, scale: area / taperArea(ci) };
+}
+
+/** The generic deck: a tapered hull of the class's length and beam, a keel spine, side corridors on the bigger hulls. */
+function layoutTaper(ci: number, rnd: () => number): Layout | null {
   const H = LEN[ci], W = BEAM[ci], N = W * H;
   const tile = new Uint8Array(N);
   const region = new Int16Array(N).fill(-1);
-  // Hull outline: full beam aft, tapering toward the bow, a chamfered stern.
-  const half = (y: number): number => {
-    const t = (y + 0.5) / H;
-    let h = W / 2;
-    if (t > 0.58) h *= 1 - 0.58 * Math.pow((t - 0.58) / 0.42, 1.5);
-    if (y === 0) h -= 1.2;
-    return h;
-  };
-  const hull = (x: number, y: number) => x >= 0 && y >= 0 && x < W && y < H && Math.abs(x + 0.5 - W / 2) <= half(y);
+  const hull = (x: number, y: number) => x >= 0 && y >= 0 && x < W && y < H && Math.abs(x + 0.5 - W / 2) <= taperHalf(ci, y);
   const interior = new Uint8Array(N);
   for (let y = 0; y < H; y++)
     for (let x = 0; x < W; x++) {
@@ -329,6 +800,33 @@ function attempt(ci: number, seed: number, damage: number, down: boolean[], dere
     sideRooms.push(r);
   }
 
+  // The hatch: a hull-wall tile on the airlock's outer side.
+  let ay = 1e9, by = -1, axMin = 1e9, axMax = -1;
+  for (let i = 0; i < N; i++) {
+    if (region[i] !== airlock) continue;
+    const x = i % W, y = (i / W) | 0;
+    ay = Math.min(ay, y); by = Math.max(by, y); axMin = Math.min(axMin, x); axMax = Math.max(axMax, x);
+  }
+  if (by < 0) return null;
+  const hy = Math.round((ay + by) / 2);
+  let hatch = -1;
+  const hatchDir = side === 0 ? -1 : 1;
+  for (let dy = 0; dy < 4 && hatch < 0; dy++)
+    for (const yy of [hy + dy, hy - dy]) {
+      if (hatch >= 0 || yy < 0 || yy >= H) continue;
+      let x = side === 0 ? axMin : axMax;
+      if (region[yy * W + x] !== airlock) continue;
+      x += hatchDir;
+      if (tile[yy * W + x] === T_WALL) hatch = yy * W + x;
+    }
+  if (hatch < 0) return null;
+  return { W, H, tile, region, rooms, eng, brg, spine, airlock, sideRooms, side, hatch, kLo: 0, kHi: H, scale: 1 };
+}
+
+/** Everything after the rooms: system rooms, doors and locks, machines, props, lockers, crew, derelict dressing. */
+function furnish(ci: number, rnd: () => number, lay: Layout, damage: number, down: boolean[], derelict: boolean, skin: Uint8Array | null): Deck | null {
+  const { W, H, tile, region, rooms, eng, brg, spine, airlock, sideRooms, side, hatch, kLo, kHi } = lay;
+  const N = W * H;
   // Room statistics.
   for (let i = 0; i < N; i++) {
     const r = region[i];
@@ -349,8 +847,10 @@ function attempt(ci: number, seed: number, damage: number, down: boolean[], dere
   }
   if (rooms[airlock].cells.length < 8) return null;
 
-  // System rooms by position along the keel.
+  // System rooms by position along the keel (and close to it on a broad hull).
+  const along = (f: number) => kLo + (kHi - kLo) * f;
   const dims = (r: number) => Math.min(rooms[r].x1 - rooms[r].x0 + 1, rooms[r].y1 - rooms[r].y0 + 1);
+  const off = (r: number) => Math.max(0, Math.abs(rooms[r].cx - W / 2) - 9) * 0.8;
   const take = (score: (r: number) => number): number => {
     let bi = -1, bs = -1e9;
     for (const r of sideRooms) {
@@ -360,12 +860,12 @@ function attempt(ci: number, seed: number, damage: number, down: boolean[], dere
     }
     return bi;
   };
-  const reactor = take((r) => (dims(r) >= 5 ? 60 : dims(r) * 8) - Math.abs(rooms[r].cy - H * 0.36) * 1.2);
+  const reactor = take((r) => (dims(r) >= 5 ? 60 : dims(r) * 8) - Math.abs(rooms[r].cy - along(0.36)) * 1.2 - off(r));
   rooms[reactor].kind = K_REACTOR;
-  const shields = take((r) => (dims(r) >= 4 ? 40 : 0) - Math.abs(rooms[r].cy - H * 0.5) * 1.2);
+  const shields = take((r) => (dims(r) >= 4 ? 40 : 0) - Math.abs(rooms[r].cy - along(0.5)) * 1.2 - off(r));
   rooms[shields].kind = K_SHIELDS;
   const sideOf = (r: number) => (rooms[r].cx < W / 2 ? 0 : 1);
-  const weapons = take((r) => (dims(r) >= 4 ? 40 : 0) - Math.abs(rooms[r].cy - H * 0.6) * 1.2 + (sideOf(r) !== sideOf(shields) ? 6 : 0));
+  const weapons = take((r) => (dims(r) >= 4 ? 40 : 0) - Math.abs(rooms[r].cy - along(0.6)) * 1.2 + (sideOf(r) !== sideOf(shields) ? 6 : 0) - off(r));
   rooms[weapons].kind = K_WEAPONS;
   const fillers = sideRooms.filter((r) => rooms[r].kind === K_QUARTERS);
   for (let i = fillers.length - 1; i > 0; i--) {
@@ -391,7 +891,7 @@ function attempt(ci: number, seed: number, damage: number, down: boolean[], dere
         // Straight 1-tile wall: the wall continues on both sides of the doorway.
         const px = DY[k] !== 0 ? 1 : 0, py = 1 - px;
         if (tile[w + px + py * W] !== T_WALL || tile[w - px - py * W] !== T_WALL) continue;
-        if (doorAt[w + px + py * W] >= 0 || doorAt[w - px - py * W] >= 0 || doorAt[w] >= 0) continue;
+        if (doorAt[w + px + py * W] >= 0 || doorAt[w - px - py * W] >= 0 || doorAt[w] >= 0 || w === hatch) continue;
         if (!accept(region[b])) continue;
         out.push({ i: w, axis: DY[k] !== 0 ? 0 : 1, q: region[b], d: Math.hypot(wx + 0.5 - rooms[r].cx, wy + 0.5 - rooms[r].cy) });
       }
@@ -413,16 +913,20 @@ function attempt(ci: number, seed: number, damage: number, down: boolean[], dere
     if (c.length) addDoor(r, c[0]);
   }
   const passAll = () => true;
-  for (let guard = 0; guard < 40; guard++) {
+  for (let guard = 0; ; guard++) {
+    if (guard > rooms.length + 40) return null;
     const reach = flood(tile, region, W, H, rooms[spine].cells[0], doorAt, passAll);
     const seen = new Uint8Array(rooms.length);
     for (let i = 0; i < N; i++) if (reach[i] && region[i] >= 0) seen[region[i]] = 1;
-    const lost = rooms.findIndex((_, r) => !seen[r]);
-    if (lost < 0) break;
-    const c = candidates(lost, (q) => seen[q] === 1);
-    if (!c.length) return null;
-    addDoor(lost, c[0]);
-    if (guard === 39) return null;
+    let added = false, lost = false;
+    for (let r = 0; r < rooms.length && !added; r++) {
+      if (seen[r]) continue;
+      lost = true;
+      const c = candidates(r, (q) => seen[q] === 1);
+      if (c.length) { addDoor(r, c[0]); added = true; }
+    }
+    if (!lost) break;
+    if (!added) return null;
   }
 
   // Locks.
@@ -450,19 +954,7 @@ function attempt(ci: number, seed: number, damage: number, down: boolean[], dere
       }
     }
   }
-
-  // The hatch: a hull-wall tile on the airlock's outer side.
-  const hy = Math.round((rooms[airlock].y0 + rooms[airlock].y1) / 2);
-  let hatch = -1, hatchDir = side === 0 ? -1 : 1;
-  for (let dy = 0; dy < 4 && hatch < 0; dy++)
-    for (const yy of [hy + dy, hy - dy]) {
-      if (hatch >= 0 || yy < 0 || yy >= H) continue;
-      let x = side === 0 ? rooms[airlock].x0 : rooms[airlock].x1;
-      if (region[yy * W + x] !== airlock) continue;
-      x += hatchDir;
-      if (tile[yy * W + x] === T_WALL) hatch = yy * W + x;
-    }
-  if (hatch < 0) return null;
+  const hatchDir = side === 0 ? -1 : 1;
 
   // Machines, props, lockers.
   const block = new Uint8Array(N), cover = new Uint8Array(N);
@@ -532,6 +1024,12 @@ function attempt(ci: number, seed: number, damage: number, down: boolean[], dere
     const rm = rooms[r];
     const bx = Math.round(rm.cx - w / 2), by = Math.round(rm.cy - h / 2);
     for (const [ox, oy] of OFFS) if (tryBlock(r, bx + ox, by + oy, w, h, B_MACHINE, true)) return { tx: bx + ox, ty: by + oy, w, h, yaw: 0 };
+    // An odd-shaped room: the nearest spot to its middle where the machine fits.
+    const near = rm.cells.slice().sort((a, b) => Math.hypot((a % W) + 0.5 - rm.cx, ((a / W) | 0) + 0.5 - rm.cy) - Math.hypot((b % W) + 0.5 - rm.cx, ((b / W) | 0) + 0.5 - rm.cy));
+    for (const c of near.slice(0, 48)) {
+      const x = c % W, y = (c / W) | 0;
+      if (tryBlock(r, x, y, w, h, B_MACHINE, true)) return { tx: x, ty: y, w, h, yaw: 0 };
+    }
     return null;
   };
   const machines: MachineSpot[] = [];
@@ -539,11 +1037,15 @@ function attempt(ci: number, seed: number, damage: number, down: boolean[], dere
   // Engines: two or three thrust couplings against the stern bulkhead.
   {
     const parts: Part[] = [];
-    const n = W >= 23 ? 3 : 2;
+    const rm = rooms[eng], ew = rm.x1 - rm.x0 + 3;
+    const n = ew >= 23 ? 3 : 2;
     for (let k = 0; k < n; k++) {
-      const bx = Math.round((W * (k + 1)) / (n + 1)) - 1;
+      const bx = rm.x0 - 1 + Math.round((ew * (k + 1)) / (n + 1)) - 1;
+      // The stern bulkhead behind these columns.
+      let base = H;
+      for (const c of rm.cells) if (Math.abs((c % W) - bx - 0.5) <= 2.5) base = Math.min(base, (c / W) | 0);
       let placed = false;
-      for (const oy of [1, 2])
+      for (const oy of [base, base + 1])
         for (const ox of [0, -1, 1, -2, 2]) {
           if (placed) break;
           if (tryBlock(eng, bx + ox, oy, 2, 3, B_MACHINE, true)) {
@@ -758,7 +1260,7 @@ function attempt(ci: number, seed: number, damage: number, down: boolean[], dere
   };
   // Derelicts: about 40% are silent; the rest hold scavengers clustered around the best loot.
   const scav = derelict ? (rnd() < 0.4 ? 0 : Math.round([2, 3, 4, 5, 6, 7][ci] + rnd() * 1.4)) : 0;
-  const total = derelict ? scav : Math.max(3, Math.round(CREW[ci] * (1 - 0.3 * clamp(damage, 0, 1))));
+  const total = derelict ? scav : Math.max(3, Math.round(CREW[ci] * clamp(Math.sqrt(lay.scale), 1, 1.4) * (1 - 0.3 * clamp(damage, 0, 1))));
   const addCrew = (r: number, type: number): boolean => {
     const c = spot(r);
     if (c < 0) return false;
@@ -870,7 +1372,7 @@ function attempt(ci: number, seed: number, damage: number, down: boolean[], dere
 
   return {
     W, H, ci, tile, region, block, cover, doorAt, machAt, rooms, doors, machines, props, lockers, pods, medkits, crew,
-    systemRoom, airlock, spine, hatch, hatchDir, console: consoleTile, chair: chairTile, derelict, breaches, debris, scorch, lamps, itemCell,
+    systemRoom, airlock, spine, hatch, hatchDir, console: consoleTile, chair: chairTile, derelict, breaches, debris, scorch, lamps, itemCell, skin, fromHull: skin !== null,
   };
 }
 
@@ -898,6 +1400,7 @@ function flood(tile: Uint8Array, _region: Int16Array, W: number, H: number, star
   }
   return seen;
 }
+
 
 // --------------------------------------------------------------------------------------------
 // Painting the deck into chunk models
@@ -1330,14 +1833,84 @@ export function paintDeck(d: Deck, race: number): DeckModels {
         }
     }
 
-  // Walls: motif faces, a room-coloured light strip and cap edge, roofs over solid masses.
+  // The hull's silhouette at voxel resolution: on a real hull the ship's own footprint trims the outer plating
+  // and adds the fins and spars too slim for a tile; the generic hull gets its corners chamfered instead.
+  // Per voxel column: 2 full height (walls, floors), 1 a low fin, 0 open space.
+  const skin = d.skin;
+  const solid = new Uint8Array(VW * VH);
+  const voidT = (x: number, y: number) => x < 0 || y < 0 || x >= W || y >= H || tile[y * W + x] === T_VOID;
+  const allWall = (x: number, y: number) => {
+    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) if (!wallish(x + dx, y + dy)) return false;
+    return true;
+  };
+  for (let ty = 0; ty < H; ty++)
+    for (let tx = 0; tx < W; tx++) {
+      const i = ty * W + tx, t = tile[i];
+      if (t === T_VOID) {
+        if (skin)
+          for (let ly = 0; ly < TILE; ly++)
+            for (let lx = 0; lx < TILE; lx++) {
+              const v = (ty * TILE + ly) * VW + tx * TILE + lx;
+              if (skin[v]) solid[v] = 1;
+            }
+        continue;
+      }
+      let edge = false, n = 0;
+      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) if (voidT(tx + dx, ty + dy)) edge = true;
+      const outer = t === T_WALL && edge && allWall(tx, ty) && !breach.has(i);
+      if (outer && skin) for (let ly = 0; ly < TILE; ly++) for (let lx = 0; lx < TILE; lx++) n += skin[(ty * TILE + ly) * VW + tx * TILE + lx];
+      const trim = outer && skin !== null && n >= 14;
+      for (let ly = 0; ly < TILE; ly++)
+        for (let lx = 0; lx < TILE; lx++) {
+          const v = (ty * TILE + ly) * VW + tx * TILE + lx;
+          let keep = true;
+          if (trim) keep = skin![v] === 1;
+          else if (outer)
+            for (const [dx, dy] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
+              if (!voidT(tx + dx, ty) || !voidT(tx, ty + dy) || !voidT(tx + dx, ty + dy)) continue;
+              const cx = dx < 0 ? lx : 5 - lx, cy = dy < 0 ? ly : 5 - ly;
+              if (cx + cy < 3) keep = false;
+            }
+          solid[v] = keep ? 2 : 0;
+        }
+    }
+  /** Hull plating seen from above: staggered plates in three tones, seams and rivets. */
+  const plating = (vx: number, vy: number): number => {
+    const row = Math.floor(vy / 9), sx = vx + (row & 1) * 7, px = sx % 14, py = vy % 9;
+    if (px === 0 || py === 0) return C_SEAM;
+    if ((px === 2 || px === 12) && (py === 2 || py === 7)) return C_CAPEDGE;
+    const h = hh(Math.floor(sx / 14), row);
+    return h < 0.35 ? C_ROOF + V_DIM : h < 0.82 ? C_ROOF : C_ROOF + V_LIT;
+  };
+  /** The hull's outer skin seen from the side: dark keel band, seams, a trim line, a row of lit ports. */
+  const skinSide = (u: number, z: number): number => {
+    if (z <= 1) return C_SEAM + V_SH;
+    if (z === 6) return C_CAPEDGE;
+    if ((z === 7 || z === 8) && u % 10 >= 4 && u % 10 <= 5) return C_GLOW;
+    if (u % 8 === 0) return C_SEAM;
+    return z >= 7 ? C_WA : C_WB + V_DIM;
+  };
+  const rimAt = (vx: number, vy: number) =>
+    vx <= 0 || vy <= 0 || vx >= VW - 1 || vy >= VH - 1 || solid[vy * VW + vx - 1] < 2 || solid[vy * VW + vx + 1] < 2 || solid[(vy - 1) * VW + vx] < 2 || solid[(vy + 1) * VW + vx] < 2;
+  // Fins and spars: low plating where the footprint covers open grid.
+  const FIN = 4;
+  for (let vy = 0; vy < VH; vy++)
+    for (let vx = 0; vx < VW; vx++) {
+      if (solid[vy * VW + vx] !== 1) continue;
+      const rim = vx <= 0 || vy <= 0 || vx >= VW - 1 || vy >= VH - 1 || !solid[vy * VW + vx - 1] || !solid[vy * VW + vx + 1] || !solid[(vy - 1) * VW + vx] || !solid[(vy + 1) * VW + vx];
+      const top = plating(vx, vy);
+      for (let z = 0; z <= FIN; z++) put(wl, vx, vy, z, z === FIN ? (rim ? C_CAPEDGE : top === C_ROOF ? C_ROOF + V_DIM : top) : z === 0 ? C_SEAM : C_WB);
+    }
+
+  // Walls: motif faces, a room-coloured light strip and cap edge, hull plating over solid masses, the outer skin.
   for (let ty = 0; ty < H; ty++)
     for (let tx = 0; tx < W; tx++) {
       const i = ty * W + tx;
       if (tile[i] !== T_WALL) continue;
       const rW = floorRegion(tx - 1, ty), rE = floorRegion(tx + 1, ty), rS = floorRegion(tx, ty - 1), rN = floorRegion(tx, ty + 1);
-      let buried = true;
-      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) if (!wallish(tx + dx, ty + dy)) buried = false;
+      const buried = allWall(tx, ty);
+      let deep = true;
+      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) if (voidT(tx + dx, ty + dy) || !wallish(tx + dx, ty + dy)) deep = false;
       const hot = [rW, rE, rS, rN].some((r) => r >= 0 && (rooms[r].kind === K_ENGINES || rooms[r].kind === K_REACTOR));
       const isHatch = i === d.hatch;
       if (breach.has(i)) {
@@ -1351,16 +1924,20 @@ export function paintDeck(d: Deck, race: number): DeckModels {
           }
         continue;
       }
+      // Greebles on solid hull: a vent grille, a hatch box, a beacon, a pipe run.
+      const g = deep ? hh(tx * 5 + 1, ty * 7 + 3) : 1;
       for (let ly = 0; ly < TILE; ly++)
         for (let lx = 0; lx < TILE; lx++) {
           const vx = tx * TILE + lx, vy = ty * TILE + ly;
+          if (solid[vy * VW + vx] !== 2) continue;
           let fr = -1, u = 0, faced = false;
           if (lx === 0 && rW !== -1) { fr = rW; u = vy; faced = true; }
           else if (lx === 5 && rE !== -1) { fr = rE; u = vy; faced = true; }
           else if (ly === 0 && rS !== -1) { fr = rS; u = vx; faced = true; }
           else if (ly === 5 && rN !== -1) { fr = rN; u = vx; faced = true; }
+          const ext = !faced && (vy === 0 || solid[(vy - 1) * VW + vx] < 2);
           for (let z = 0; z < WALL_Z; z++) {
-            let c = faced ? wallMotif(motif, u, z) : C_WA;
+            let c = faced ? wallMotif(motif, u, z) : ext ? skinSide(vx, z) : C_WA;
             if (faced) {
               if (z <= 2) c = C_WB + (z <= 1 ? V_SH : 0);
               const k = kindOf(fr);
@@ -1370,7 +1947,8 @@ export function paintDeck(d: Deck, race: number): DeckModels {
               else if (z === 3 && c < V_N) c += V_DIM;
             }
             if (z === WALL_Z - 1) {
-              c = buried ? (((vx >> 1) + (vy >> 2)) % 4 === 0 ? C_SEAM : C_ROOF) : C_CAP;
+              c = buried ? (rimAt(vx, vy) ? C_CAPEDGE : plating(vx, vy)) : (lx === 0 && wallish(tx - 1, ty)) || (ly === 0 && wallish(tx, ty - 1)) ? C_CAP + V_DIM : C_CAP;
+              if (g < 0.1 && lx >= 1 && lx <= 4 && ly >= 1 && ly <= 4) c = lx === 1 || lx === 4 ? C_SEAM : ly % 2 ? C_SHADOW : C_SUB;
               if (faced) c = fr >= 0 ? C_ACC + kindOf(fr) : C_CAPEDGE;
               if (isHatch) c = (((vx + vy) >> 1) & 1) ? C_HAZY : C_HAZD;
             }
@@ -1381,7 +1959,10 @@ export function paintDeck(d: Deck, race: number): DeckModels {
             const rr = Math.hypot(lx - 2.5, ly - 2.5);
             if (rr > 1.4 && rr < 2.9) put(wl, vx, vy, WALL_Z, C_HATCH);
             else if (rr <= 1.4) put(wl, vx, vy, WALL_Z, C_HATCHD);
-          } else if (!buried && motif === 'chitin' && (vx % 4 === 0 || vy % 4 === 0) && !faced) put(wl, vx, vy, WALL_Z, C_CAP);
+          } else if (g >= 0.1 && g < 0.17 && lx >= 1 && lx <= 3 && ly >= 2 && ly <= 3) put(wl, vx, vy, WALL_Z, lx === 3 ? C_MD : C_MM);
+          else if (g >= 0.17 && g < 0.21 && lx === 2 && ly === 2) put(wl, vx, vy, WALL_Z, C_GLOW);
+          else if (g >= 0.21 && g < 0.27 && ly === 3) put(wl, vx, vy, WALL_Z, vx % 6 === 0 ? C_PIPEB : C_PIPE);
+          else if (!buried && motif === 'chitin' && (vx % 4 === 0 || vy % 4 === 0) && !faced) put(wl, vx, vy, WALL_Z, C_CAP);
           else if (!buried && hot && !faced) {
             const along = rS >= 0 || rN >= 0 ? ly : lx;
             const run = rS >= 0 || rN >= 0 ? vx : vy;

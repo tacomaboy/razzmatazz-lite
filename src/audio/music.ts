@@ -43,14 +43,18 @@ interface Kit {
   hat: { hp: number; len: number; gain: number; openLen: number; openGain: number };
   /** Clap: the band its noise sits in (Hz). */
   clap: number;
+  /** Bass: its two waves (the second may be none), filter resonance, sub level, and whether it growls. */
+  bass: { a: OscillatorType; b: OscillatorType | null; q: number; sub: number; growl: boolean };
+  /** The wave the chord stabs are built from. */
+  stab: OscillatorType;
 }
 const KITS: Record<Song, Kit> = {
-  title: { kick: { f0: 165, f1: 48, sweep: 0.1, decay: 0.42, gain: 0.85, click: 0.25, drive: false }, hat: { hp: 8000, len: 0.04, gain: 0.3, openLen: 0.26, openGain: 0.36 }, clap: 1500 },
-  flight: { kick: { f0: 140, f1: 50, sweep: 0.12, decay: 0.38, gain: 0.75, click: 0.08, drive: false }, hat: { hp: 7000, len: 0.03, gain: 0.24, openLen: 0.2, openGain: 0.28 }, clap: 1300 },
-  port: { kick: { f0: 185, f1: 55, sweep: 0.06, decay: 0.26, gain: 0.85, click: 0.32, drive: false }, hat: { hp: 9500, len: 0.045, gain: 0.34, openLen: 0.22, openGain: 0.32 }, clap: 1700 },
-  bar: { kick: { f0: 120, f1: 48, sweep: 0.1, decay: 0.3, gain: 0.6, click: 0.05, drive: false }, hat: { hp: 3200, len: 0.075, gain: 0.2, openLen: 0.25, openGain: 0.2 }, clap: 1100 },
-  boarding: { kick: { f0: 210, f1: 58, sweep: 0.05, decay: 0.2, gain: 0.8, click: 0.45, drive: false }, hat: { hp: 10000, len: 0.015, gain: 0.32, openLen: 0.12, openGain: 0.22 }, clap: 1900 },
-  combat: { kick: { f0: 130, f1: 36, sweep: 0.14, decay: 0.75, gain: 0.95, click: 0.18, drive: true }, hat: { hp: 6000, len: 0.03, gain: 0.26, openLen: 0.3, openGain: 0.3 }, clap: 1100 },
+  title: { kick: { f0: 165, f1: 48, sweep: 0.1, decay: 0.42, gain: 0.85, click: 0.25, drive: false }, hat: { hp: 8000, len: 0.04, gain: 0.3, openLen: 0.26, openGain: 0.36 }, clap: 1500, bass: { a: 'sawtooth', b: 'square', q: 7, sub: 0.9, growl: true }, stab: 'sawtooth' },
+  flight: { kick: { f0: 140, f1: 50, sweep: 0.12, decay: 0.38, gain: 0.75, click: 0.08, drive: false }, hat: { hp: 7000, len: 0.03, gain: 0.24, openLen: 0.2, openGain: 0.28 }, clap: 1300, bass: { a: 'triangle', b: 'sine', q: 2, sub: 0.8, growl: false }, stab: 'triangle' },
+  port: { kick: { f0: 185, f1: 55, sweep: 0.06, decay: 0.26, gain: 0.85, click: 0.32, drive: false }, hat: { hp: 9500, len: 0.045, gain: 0.34, openLen: 0.22, openGain: 0.32 }, clap: 1700, bass: { a: 'square', b: 'sawtooth', q: 10, sub: 0.6, growl: false }, stab: 'square' },
+  bar: { kick: { f0: 120, f1: 48, sweep: 0.1, decay: 0.3, gain: 0.6, click: 0.05, drive: false }, hat: { hp: 3200, len: 0.075, gain: 0.2, openLen: 0.25, openGain: 0.2 }, clap: 1100, bass: { a: 'triangle', b: null, q: 1, sub: 0.5, growl: false }, stab: 'triangle' },
+  boarding: { kick: { f0: 210, f1: 58, sweep: 0.05, decay: 0.2, gain: 0.8, click: 0.45, drive: false }, hat: { hp: 10000, len: 0.015, gain: 0.32, openLen: 0.12, openGain: 0.22 }, clap: 1900, bass: { a: 'square', b: null, q: 5, sub: 1, growl: true }, stab: 'sawtooth' },
+  combat: { kick: { f0: 130, f1: 36, sweep: 0.14, decay: 0.75, gain: 0.95, click: 0.18, drive: true }, hat: { hp: 6000, len: 0.03, gain: 0.26, openLen: 0.3, openGain: 0.3 }, clap: 1100, bass: { a: 'sawtooth', b: 'sawtooth', q: 6, sub: 1, growl: true }, stab: 'sawtooth' },
 };
 
 // ---- one song's sound: drums straight to its bus, the rest through a sidechain duck ------------------
@@ -189,19 +193,23 @@ class Instruments {
     g.gain.linearRampToValueAtTime(0.42 * v, t + 0.004);
     g.gain.setValueAtTime(0.42 * v, t + dur * 0.85);
     g.gain.exponentialRampToValueAtTime(0.0001, t + dur + 0.04);
-    for (const [type, det] of [['sawtooth', -6], ['square', 6]] as [OscillatorType, number][]) {
+    const B = this.kit.bass;
+    f.Q.value = B.q;
+    for (const [type, det] of (B.b ? [[B.a, -6], [B.b, 6]] : [[B.a, 0]]) as [OscillatorType, number][]) {
       const o = ac.createOscillator();
       o.type = type; o.frequency.value = hz(m); o.detune.value = det;
       o.connect(f); o.start(t); o.stop(t + dur + 0.06);
     }
     const sub = ac.createOscillator(), sg = ac.createGain();
-    sub.type = 'sine'; sub.frequency.value = hz(m - 12); sg.gain.value = 0.9;
+    sub.type = 'sine'; sub.frequency.value = hz(m - 12); sg.gain.value = B.sub;
     sub.connect(sg).connect(g); sub.start(t); sub.stop(t + dur + 0.06);
     f.connect(g);
-    // Through a soft clipper into the pumped part of the mix.
-    const sh = ac.createWaveShaper();
-    sh.curve = this.growl;
-    g.connect(sh).connect(bus.duck);
+    // Through a soft clipper (for the songs whose bass growls) into the pumped part of the mix.
+    if (B.growl) {
+      const sh = ac.createWaveShaper();
+      sh.curve = this.growl;
+      g.connect(sh).connect(bus.duck);
+    } else g.connect(bus.duck);
   }
 
   /** Chopped filter-disco chord stab: detuned saws per note through a closing filter. */
@@ -216,7 +224,7 @@ class Instruments {
     g.gain.exponentialRampToValueAtTime(0.0001, t + dur + 0.06);
     for (const m of notes) for (const det of [-9, 9]) {
       const o = ac.createOscillator();
-      o.type = 'sawtooth'; o.frequency.value = hz(m); o.detune.value = det;
+      o.type = this.kit.stab; o.frequency.value = hz(m); o.detune.value = det;
       o.connect(f); o.start(t); o.stop(t + dur + 0.08);
     }
     f.connect(g).connect(bus.duck);
@@ -374,6 +382,24 @@ class Instruments {
     a.connect(g); b.connect(bg).connect(g);
     g.connect(bus.duck);
     a.start(t); b.start(t); a.stop(t + 0.5); b.stop(t + 0.2);
+  }
+
+  /** A glassy FM bell: a bright strike that rings down to a pure tone. */
+  bell(bus: Bus, t: number, m: number, dur: number, v = 1): void {
+    const ac = this.ac, f0 = hz(m), car = ac.createOscillator(), mod = ac.createOscillator(), mg = ac.createGain();
+    const ring = Math.max(0.6, dur + 0.5), g = this.env(t, 0.002, 0.075 * v, ring);
+    car.type = 'sine'; car.frequency.value = f0;
+    mod.type = 'sine'; mod.frequency.value = f0 * 3.5;
+    mg.gain.setValueAtTime(f0 * 3.2, t);
+    mg.gain.exponentialRampToValueAtTime(f0 * 0.15, t + 0.7);
+    mod.connect(mg).connect(car.frequency);
+    // A quiet octave above for air.
+    const oct = ac.createOscillator(), og = this.env(t, 0.002, 0.018 * v, ring * 0.5);
+    oct.type = 'sine'; oct.frequency.value = f0 * 2;
+    car.connect(g); oct.connect(og);
+    g.connect(bus.duck); og.connect(bus.duck);
+    car.start(t); mod.start(t); oct.start(t);
+    car.stop(t + ring + 0.1); mod.stop(t + ring + 0.1); oct.stop(t + ring * 0.5 + 0.1);
   }
 
   /** A bongo: high or low skin. */
@@ -564,8 +590,8 @@ const FLIGHT: SongDef = {
       if (s % 2 === 0) k.pluck(bus, t, c.tones[order[(s / 2) % 8]] + 12, s % 4 === 0 ? 0.7 : 0.5);
     }
     if (s === 0 && i % 4 === 0) k.pad(bus, t, c.tones.map((m) => m - 12), BAR * 4, 0.6, 700);
-    if (sec === 'lead') each(F_LEAD1, i, s, ([, m, len]) => k.lead(bus, t, m, len * STEP * 0.95, 0.85));
-    if (sec === 'full') each(F_LEAD2, i, s, ([, m, len]) => k.lead(bus, t, m, len * STEP * 0.95, 0.9));
+    if (sec === 'lead') each(F_LEAD1, i, s, ([, m, len]) => k.bell(bus, t, m + 12, len * STEP, 0.9));
+    if (sec === 'full') each(F_LEAD2, i, s, ([, m, len]) => k.bell(bus, t, m + 12, len * STEP, 1));
     if (i === n - 1 && sec !== 'coast') fill(q);
   },
 };
@@ -583,7 +609,7 @@ const CLAV_B = [3, -1, 2, -1, 1, 2, -1, 0, 3, -1, 2, 3, -1, 1, 0, -1];
 
 const PORT: SongDef = {
   prog: P_PROG,
-  form: [['intro', 4], ['strut', 8], ['clav', 8], ['hook', 8], ['break', 4]],
+  form: [['intro', 4], ['strut', 8], ['clav', 8], ['hook', 8], ['strings', 8], ['break', 4], ['hook2', 8]],
   play(q) {
     const { k, bus, s, t, c, next, sec, i, n } = q;
     if (sec === 'break') {
@@ -597,19 +623,29 @@ const PORT: SongDef = {
     }
     kit(q, FOUR, sec === 'intro' ? '' : '....x.......x...', 'xxxxxxxxxxxxxxxx', '..X...X...X...X.', sec === 'intro' ? 0.8 : 1);
     if (sec !== 'intro' && (s === 4 || s === 12)) k.snare(bus, t, 0.35);
-    if ((sec === 'strut' || sec === 'hook') && s % 2 === 1) k.hat(bus, t, 0.55, false);
+    if ((sec === 'strut' || sec === 'hook' || sec === 'hook2') && s % 2 === 1) k.hat(bus, t, 0.55, false);
     if (i === 0 && s === 0 && sec !== 'intro') k.crash(bus, t, 0.6);
     // Octave disco bass, a walk into the next chord at the end of the bar.
     if (s % 2 === 0) k.bass(bus, t, c.root + (s % 4 === 2 ? 12 : 0), STEP * 1.5, s % 4 === 0 ? 1 : 0.75, 0.55);
     if (s === 15) k.bass(bus, t, next.root + (next.root > c.root ? -1 : 1), STEP * 0.8, 0.7, 0.5);
-    if (sec === 'strut' || sec === 'hook') {
-      const hv = hit('x.....x...x.....', s);
+    if (sec === 'strut' || sec === 'hook' || sec === 'hook2') {
+      const hv = hit(sec === 'hook2' ? '..x...x...x.x...' : 'x.....x...x.....', s);
       if (hv) k.horn(bus, t, c.tones[3] + 12, STEP * 1.2, hv * 0.8);
       if (s === 0) k.pad(bus, t, c.tones, BAR, 0.6, 1800);
     }
-    if (sec === 'clav' || sec === 'hook') {
-      const riff = i % 4 < 2 ? CLAV_A : CLAV_B;
+    if (sec === 'clav' || sec === 'hook' || sec === 'hook2') {
+      const riff = (i % 4 < 2) !== (sec === 'hook2') ? CLAV_A : CLAV_B;
       if (riff[s] >= 0) k.clav(bus, t, c.tones[riff[s]] + 12, s % 4 === 0 ? 1 : 0.75);
+    }
+    if (sec === 'strings') {
+      // Strings: swelling chords, a slow brass line over them, the electric piano answering.
+      if (s === 0) k.pad(bus, t, c.tones.map((m) => m + 12), BAR, 1.2, 2600);
+      if (s === 0 && i % 2 === 0) k.horn(bus, t, c.tones[3] + 12, BAR * 1.8, 0.7, 0.6);
+      if (s === 6 || s === 11) k.ep(bus, t, c.tones, STEP * 4, 0.6);
+    }
+    if (sec === 'hook2') {
+      each(P_HOOK, i, s, ([, m, len]) => k.horn(bus, t, m + 12, len * STEP * 0.95, 0.9, 1.2));
+      if (s === 0) k.pad(bus, t, c.tones.map((m) => m + 12), BAR, 0.7, 2200);
     }
     if (sec === 'hook') {
       each(P_HOOK, i, s, ([, m, len]) => k.horn(bus, t, m, len * STEP * 0.95, 1));
@@ -661,27 +697,52 @@ const BAR_SONG: SongDef = {
 const D_PROG = [ch(33, 57, 60, 64), ch(33, 57, 60, 64), ch(34, 58, 62, 65), ch(33, 57, 60, 64),
   ch(29, 57, 60, 65), ch(28, 56, 59, 64), ch(33, 57, 60, 64), ch(33, 57, 60, 64)];
 const D_MOTIF = bars('0:57:4 6:58:2 8:57:6 | | 0:52:4 6:53:2 8:52:6 |');
+/** The alarm: a two-note wail, a tritone apart. */
+const D_SIREN = bars('0:57:8 8:63:8 | 0:57:8 8:63:8 | 0:57:4 4:63:4 8:57:4 12:63:4 | 0:57:16');
 
 const BOARDING: SongDef = {
   prog: D_PROG,
-  form: [['stalk', 8], ['pulse', 8], ['tension', 8], ['stalk2', 8]],
+  form: [['stalk', 8], ['creep', 8], ['alarm', 8], ['chase', 8], ['drift', 4], ['return', 4]],
   play(q) {
-    const { k, bus, s, t, c, sec, i, n } = q;
-    if (s === 0 || s === 8 || (s === 11 && i % 2)) k.kick(bus, t, 0.9);
-    if (s === 12) sec === 'stalk' ? k.rim(bus, t, 0.6) : k.snare(bus, t, 0.5);
-    k.hat(bus, t, s % 4 === 2 ? 0.28 : 0.12);
-    if (sec === 'pulse' || sec === 'tension') {
-      const pv = hit('X.x.x.X.x.x.X.x.', s);
-      if (pv) k.bass(bus, t, c.root + 12, STEP * 1.4, pv * 0.85, 0.15);
-      if (s === 6 || s === 14) k.bongo(bus, t, true, 0.35);
-    } else if (s % 2 === 0) k.bass(bus, t, c.root + 12, STEP * 1.6, s % 8 === 0 ? 0.9 : 0.55, 0.1);
-    if (s === 0 && i % 2 === 0) k.pad(bus, t, [c.root + 24, c.root + 31, c.root + 37], BAR * 2, 0.9, 600);
-    if (sec !== 'stalk') each(D_MOTIF, i, s, ([, m, len]) => k.horn(bus, t, m, len * STEP * 0.95, 0.7, 0.5));
-    if (sec === 'tension') {
-      if (s === 0) k.reese(bus, t, c.root + 12, BAR * 0.95, 0.5, 400);
-      if (s % 2 === 0 && i >= 4) k.pluck(bus, t, (s % 4 === 0 ? 81 : 82), 0.25);
+    const { k, bus, s, t, c, sec, i, n, cycle } = q;
+    if (sec === 'drift') {
+      // The floor drops away: a drone, distant knocks, the ticking.
+      if (s === 0) { k.pad(bus, t, [c.root + 24, c.root + 31, c.root + 37], BAR, 1, 450); k.reese(bus, t, c.root + 12, BAR * 0.98, 0.45, 300); }
+      if (s % 4 === 2) k.hat(bus, t, 0.18);
+      if (s === 6 || s === 13) k.tom(bus, t, 40 + (i % 2) * 3, 0.35);
+      return;
     }
-    if (sec === 'stalk2' && s === 6 && i % 4 === 3) k.stab(bus, t, [c.root + 24, c.root + 25], STEP * 2, 0.6, 1400);
+    if (sec === 'return') {
+      if (s % 4 === 0) k.kick(bus, t, 0.6 + i * 0.1);
+      if (i >= 2 && (i === 3 || s % 2 === 0)) k.snare(bus, t, 0.25 + (i * 16 + s) / 110);
+      if (i === 3 && s === 0) k.riser(bus, t, BAR, 0.7);
+      k.hat(bus, t, s % 2 ? 0.12 : 0.22);
+      if (s % 2 === 0) k.bass(bus, t, c.root + 12, STEP * 1.5, 0.7, 0.1 + i * 0.1);
+      return;
+    }
+    // Kick: half-time while stalking and creeping, four on the floor in the alarm and the chase.
+    const drive = sec === 'alarm' || sec === 'chase';
+    if (drive ? s % 4 === 0 || (sec === 'chase' && s === 14 && i % 2 === 1) : s === 0 || s === 8 || (s === 11 && i % 2)) k.kick(bus, t, 0.9);
+    if (s === 12 || (drive && s === 4)) sec === 'stalk' ? k.rim(bus, t, 0.6) : k.snare(bus, t, 0.5);
+    k.hat(bus, t, s % 4 === 2 ? 0.28 : sec === 'chase' ? 0.2 : 0.12);
+    if (sec === 'creep' && hit('...x..x....x..x.', s)) k.rim(bus, t, 0.45);
+    // The bass: a low pulse, a sixteenth throb from the creep on, a reese in the chase.
+    if (sec === 'chase') { if (s % 2 === 0) k.reese(bus, t, c.root + 12 + (s % 8 === 6 ? 12 : 0), STEP * 1.6, s % 4 === 0 ? 0.9 : 0.7, 700); }
+    else if (sec === 'creep' || sec === 'alarm') { const pv = hit('X.x.x.X.x.x.X.x.', s); if (pv) k.bass(bus, t, c.root + 12, STEP * 1.4, pv * 0.85, 0.15); }
+    else if (s % 2 === 0) k.bass(bus, t, c.root + 12, STEP * 1.6, s % 8 === 0 ? 0.9 : 0.55, 0.1);
+    if (s === 0 && i % 2 === 0 && sec !== 'chase') k.pad(bus, t, [c.root + 24, c.root + 31, c.root + 37], BAR * 2, 0.9, 600);
+    // A dark sequence that opens up through the creep and climbs an octave in the chase.
+    if (sec === 'creep' || sec === 'chase') {
+      const order = [0, 1, 2, 1, 0, 2, 1, 2];
+      k.arp(bus, t, c.tones[order[s % 8]] - 12 + (sec === 'chase' ? 12 : 0), 0.6, 350 + (i * 16 + s) * (sec === 'chase' ? 12 : 9));
+    }
+    if (sec === 'creep' && (i === 2 || i === 6)) each(D_MOTIF, 0, s, ([, m, len]) => k.horn(bus, t, m, len * STEP * 0.95, 0.6, 0.45));
+    if (sec === 'alarm') {
+      each(D_SIREN, i, s, ([, m, len]) => k.horn(bus, t, m + (cycle % 2 ? 12 : 0), len * STEP * 0.98, 0.75, 0.8));
+      if (s === 2 || s === 10) k.stab(bus, t, [c.root + 24, c.root + 25, c.root + 30], STEP * 1.5, 0.55, 1600);
+    }
+    if (sec === 'chase') each(D_MOTIF, i, s, ([, m, len]) => k.horn(bus, t, m, len * STEP * 0.95, 0.85, 0.7));
+    if (sec === 'stalk' && s === 6 && i % 4 === 3) k.stab(bus, t, [c.root + 24, c.root + 25], STEP * 2, 0.6, 1400);
     if (i === n - 1) fill(q, true);
   },
 };

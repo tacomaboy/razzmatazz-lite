@@ -116,3 +116,33 @@ export function voxelSize(id: string): [number, number, number] | null {
   const f = files.get(id);
   return f ? [f.sx - 3, f.sy - 3, f.sz - 3] : null;
 }
+
+/** Register a model file that was read some other way (the headless gallery tools read public/models from disk). */
+export function addVoxelFile(json: string): void {
+  const f = JSON.parse(json) as VoxelFile;
+  files.set(f.id, f);
+}
+
+const footprints = new Map<string, { sx: number; sy: number; cols: Uint8Array }>();
+
+/**
+ * A hull's plan seen from above: how many solid voxels each (x, y) column holds (x across the
+ * beam, port to starboard; y along the hull, stern to bow). Null if the model is not loaded.
+ */
+export function voxelFootprint(id: string): { sx: number; sy: number; cols: Uint8Array } | null {
+  const cached = footprints.get(id);
+  if (cached) return cached;
+  const f = files.get(id);
+  if (!f) return null;
+  const plane = f.sx * f.sy, cols = new Uint8Array(plane);
+  const bin = atob(f.rle);
+  let p = 0;
+  for (let i = 0; i < bin.length; i += 2) {
+    const n = bin.charCodeAt(i), v = bin.charCodeAt(i + 1);
+    if (v) for (let k = 0; k < n; k++) { const c = (p + k) % plane; if (cols[c] < 255) cols[c]++; }
+    p += n;
+  }
+  const out = { sx: f.sx, sy: f.sy, cols };
+  footprints.set(id, out);
+  return out;
+}

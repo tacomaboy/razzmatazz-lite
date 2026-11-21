@@ -54,133 +54,429 @@ export const FX_DEBRIS = ramp(0x8a8a96, 0x6a6a76, 0x4a4a54, 0x34343c);
 // Figures
 // --------------------------------------------------------------------------------------------
 
+/**
+ * Figures are painted at twice the deck's resolution: drawn at this scale one of their texels is
+ * half a voxel, about one screen pixel, so faces, helmets and guns get real detail.
+ */
+export const FIG_SCALE = 0.5;
+/** Frames in a walk cycle: FigureSet.walk[1..WALK_FRAMES] (walk[0] is standing). */
+export const WALK_FRAMES = 8;
+/** World distance one full walk cycle (two strides) covers. */
+export const STRIDE = 15;
+
 /** Colours and build of one kind of figure. */
 export interface Look {
   boot: number;
   suit: number;
   armor: number;
   helm: number;
+  /** Second helmet / head tone (crests, chitin bands, hair, facets). */
+  helm2: number;
   pad: number;
   trim: number;
   visor: number;
   gun: number;
+  /** Muzzle emitter. */
   glow: number;
   mark: number;
   pack: number;
+  /** Bare skin or face. */
+  skin: number;
+  /** Lit eyes, lenses and visor bands. */
+  eye: number;
+  /** Capes, coats, hoods and tendrils. */
+  cloth: number;
+  /** Head style: pilot, scav, or a race key (helios, nadir, vex, ossar, thyren, kaelos, morvak, dreyne, ixara). */
+  head: string;
   bulky: boolean;
   officer: boolean;
 }
 
-/** Every model one figure needs: walk[0] standing, walk[1..2] stride frames, hands up, dead. */
+/** Every model one figure needs: walk[0] standing, walk[1..WALK_FRAMES] the walk cycle, hands up, dead. */
 export interface FigureSet {
   walk: StackModel[];
   up: StackModel;
   dead: StackModel;
 }
 
-/** Muzzle position in model space (texels from the foot pivot): right, forward, up. */
-export function muzzleOffset(bulky: boolean): [number, number, number] {
-  return [bulky ? 3 : 2, 5, 7.5];
+/** Muzzle position in world units from the figure's foot (right, forward, up) for a gun type: 0 rifle, 1 heavy gun, 2 pistol. */
+export function muzzleOffset(type: number): [number, number, number] {
+  return type === 1 ? [1.75, 5.25, 7.75] : type === 2 ? [1.75, 3.75, 8.25] : [1.5, 5.25, 7.75];
 }
 
-const F_BOOT = 0, F_SUIT = 1, F_ARMOR = 2, F_TRIM = 3, F_VISOR = 4, F_GUN = 5, F_GLOW = 6, F_MARK = 7, F_PACK = 8, F_DARK = 9, F_HELM = 10, F_PAD = 11;
+const RACE_HEAD = ['helios', 'nadir', 'vex', 'ossar', 'thyren', 'kaelos', 'morvak', 'dreyne', 'ixara'];
 
-function figurePalette(k: Look): number[] {
-  return [k.boot, k.suit, k.armor, k.trim, k.visor, k.gun, k.glow, k.mark, k.pack, 0x16181e, k.helm, k.pad];
-}
+/** How each race's crew look: armour, undersuit, head colours, eye light, cloth. */
+const RACE_LOOK: { armor: number; suit: number; helm: number; helm2: number; visor: number; eye: number; skin: number; cloth: number; boot: number; pack: number }[] = [
+  { armor: 0xf2eadb, suit: 0x7a6a4c, helm: 0xe8b848, helm2: 0xfff6e2, visor: 0x2a1c10, eye: 0xffd070, skin: 0xe0b088, cloth: 0xb83028, boot: 0x4a3a28, pack: 0xc8b890 }, // Helios: ivory armour, gold crested helms
+  { armor: 0x3a3a4a, suit: 0x1e1e28, helm: 0xdcdce8, helm2: 0x8a8aa2, visor: 0x101018, eye: 0xbfe6ff, skin: 0xd0d0dc, cloth: 0x26262f, boot: 0x101018, pack: 0x4c4c5e }, // Nadir: pale helms on dark plate, a glowing visor band
+  { armor: 0x8a2228, suit: 0x3a0c12, helm: 0xd8483e, helm2: 0x6a1820, visor: 0x24080c, eye: 0xffb030, skin: 0xa83434, cloth: 0x701c26, boot: 0x24080c, pack: 0x5a161e }, // Vex: red chitin heads, antennae, dark carapace
+  { armor: 0x6e6254, suit: 0x4a4238, helm: 0xa4a29a, helm2: 0x66645e, visor: 0x1a1a1a, eye: 0x4ad8e0, skin: 0xa4a29a, cloth: 0x544c42, boot: 0x34302a, pack: 0x8a7a5a }, // Ossar: grey stone heads, brass-trimmed plate
+  { armor: 0x2e2840, suit: 0x1a1426, helm: 0xb486e6, helm2: 0x7a52a6, visor: 0x1e1028, eye: 0x6af0b0, skin: 0xb486e6, cloth: 0x9a62c0, boot: 0x120c1a, pack: 0x3a2e52 }, // Thyren: violet heads and tendrils over dark hide
+  { armor: 0x2a4880, suit: 0x16284a, helm: 0xb0e4ff, helm2: 0x5a8ee0, visor: 0x061226, eye: 0x6ff3ff, skin: 0xb0e4ff, cloth: 0x23406e, boot: 0x0e1a32, pack: 0x34548e }, // Kaelos: blue crystal heads on navy armour
+  { armor: 0x5e5e3a, suit: 0x3e3424, helm: 0x8a6440, helm2: 0x5a4028, visor: 0x1a120a, eye: 0xffa040, skin: 0xc8a080, cloth: 0x8e6842, boot: 0x281c12, pack: 0x4a4a2c }, // Morvak: brown hoods, goggles, olive gear
+  { armor: 0x7a3a5a, suit: 0x38182e, helm: 0x2a1420, helm2: 0x140810, visor: 0x160c16, eye: 0xfff0c0, skin: 0xead2d8, cloth: 0x5a2846, boot: 0x200c1a, pack: 0x582844 }, // Dreyne: plum coats, gilt, pale faces
+  { armor: 0xc8d6d4, suit: 0x7a8a8a, helm: 0xfafffe, helm2: 0xb4c6c4, visor: 0x08201c, eye: 0x5af0d0, skin: 0xfafffe, cloth: 0xb4c6c4, boot: 0x4e5c5c, pack: 0xa8bab8 }, // Ixara: white domes, teal band
+];
 
-/** A standing figure facing +y (pose 0 stand, 1/2 stride, 3 hands up). */
-function figure(name: string, k: Look, pose: number): StackModel {
-  const c = new StackCanvas(9, 9, 14);
-  const b = k.bulky ? 1 : 0;
-  const step = pose === 1 ? 1 : pose === 2 ? -1 : 0;
-  // Legs and boots; the stride swings one foot forward and the other back.
-  for (const side of [-1, 1]) {
-    const xa = side < 0 ? 2 - b : 5, xb = side < 0 ? 3 : 6 + b;
-    const off = side < 0 ? step : -step;
-    c.box(xa, 3 + off, 0, xb, 5 + off, 0, F_BOOT);
-    c.box(xa, 3 + off, 1, xb, 4 + off, 1, F_BOOT);
-    for (let z = 2; z <= 4; z++) {
-      const o = Math.round((off * (5 - z)) / 3);
-      c.box(xa, 3 + o, z, xb, 4 + o, z, F_SUIT);
-    }
-  }
-  // Hips, torso with a chest plate, backpack behind.
-  c.box(2 - b, 3, 5, 6 + b, 4, 5, F_DARK);
-  c.box(2 - b, 2, 6, 6 + b, 4, 8, F_ARMOR);
-  c.box(3, 5, 6, 5, 5, 7, F_ARMOR);
-  c.box(4, 5, 6, 4, 5, 7, F_TRIM);
-  c.box(3 - b, 0, 5, 5 + b, 1, 8, F_PACK);
-  c.box(4, 0, 8, 4, 0, 8, F_TRIM);
-  // Broad pauldrons standing proud of the head: the shoulder line reads from above.
-  const shoulder = k.officer ? F_MARK : F_PAD;
-  c.box(1 - b, 2, 8, 2, 4, 9, shoulder);
-  c.box(6, 2, 8, 7 + b, 4, 9, shoulder);
-  if (k.officer) for (let x = 3; x <= 5; x++) c.set(x, 5, 6 + (x - 3), F_MARK);
-  // Neck and a rounded helmet set forward over the chest, visor slit across the front.
-  c.box(3, 3, 9, 5, 4, 9, F_DARK);
-  c.box(3, 3, 10, 5, 5, 11, F_HELM);
-  c.box(4, 3, 12, 4, 5, 12, F_HELM);
-  c.box(3, 4, 12, 5, 4, 12, F_HELM);
-  c.box(3, 5, 11, 5, 5, 11, F_VISOR);
-  c.set(4, 5, 12, F_VISOR);
-  if (k.officer) c.box(4, 3, 13, 4, 4, 13, F_MARK);
-  if (pose === 3) {
-    c.box(1 - b, 3, 9, 1 - b, 4, 12, F_SUIT);
-    c.box(7 + b, 3, 9, 7 + b, 4, 12, F_SUIT);
-    c.box(1 - b, 3, 13, 1 - b, 4, 13, F_BOOT);
-    c.box(7 + b, 3, 13, 7 + b, 4, 13, F_BOOT);
-  } else {
-    const swing = pose === 0 ? 0 : step;
-    c.box(1 - b, 3 + swing, 5, 1 - b, 4 + swing, 7, F_SUIT);
-    c.set(1 - b, 5, 7, F_SUIT);
-    c.box(1 - b, 6, 7, 5 + b, 6, 7, F_SUIT);
-    c.box(7 + b, 3, 6, 7 + b, 5, 7, F_SUIT);
-    // The gun, held level in front: barrel along +y, glowing emitter at the tip.
-    c.box(6 + b, 4, 7, 6 + 2 * b, 8, 7, F_GUN);
-    c.box(6 + b, 4, 8, 6 + b, 6, 8, F_GUN);
-    c.set(6 + b, 4, 6, F_GUN);
-    c.set(6 + b, 8, 7, F_GLOW);
-    if (b) c.set(7 + b, 8, 7, F_GLOW);
-  }
-  return new StackModel(name, c, { colors: figurePalette(k), emissive: [F_VISOR, F_GLOW], pivot: [4.5, 3.5, 0] });
-}
-
-/** The same figure lying on its back (feet toward -y, head toward +y). */
-function body(name: string, k: Look): StackModel {
-  const c = new StackCanvas(9, 15, 4);
-  const b = k.bulky ? 1 : 0;
-  c.box(2, 0, 0, 3, 1, 1, F_BOOT);
-  c.box(5, 1, 0, 6, 2, 1, F_BOOT);
-  c.box(2, 2, 0, 3, 5, 1, F_SUIT);
-  c.box(5, 3, 0, 6, 5, 1, F_SUIT);
-  c.box(2, 6, 0, 6, 6, 1, F_DARK);
-  c.box(2 - b, 7, 0, 6 + b, 10, 2, F_ARMOR);
-  c.box(4, 7, 2, 4, 10, 2, F_TRIM);
-  c.box(1 - b, 9, 0, 1, 10, 2, k.officer ? F_MARK : F_PAD);
-  c.box(7, 9, 0, 7 + b, 10, 2, k.officer ? F_MARK : F_PAD);
-  c.box(0, 7, 0, 0, 9, 0, F_SUIT);
-  c.box(8, 10, 0, 8, 12, 0, F_SUIT);
-  c.box(3, 11, 0, 5, 13, 2, F_HELM);
-  c.box(3, 12, 2, 5, 13, 2, F_DARK);
-  c.box(8, 1, 0, 8, 5, 0, F_GUN);
-  return new StackModel(name, c, { colors: figurePalette(k), emissive: [F_GLOW], pivot: [4.5, 7.5, 0] });
-}
-
-/** Build every pose of one kind of figure. */
-export function buildFigureSet(name: string, k: Look): FigureSet {
+/** A boarded race's crewman of a type (0 guard, 1 heavy, 2 officer). */
+export function crewLook(race: number, type: number): Look {
+  const st = STYLES[race], r = RACE_LOOK[race];
+  const heavy = type === 1, officer = type === 2;
+  const mark = race === 0 ? 0xff5040 : race === 7 ? 0xf0d080 : mixRGB(st.trim, 0xffffff, 0.25);
+  const armor = heavy ? mixRGB(r.armor, 0x5a6068, 0.42) : r.armor;
   return {
-    walk: [figure(`${name}-0`, k, 0), figure(`${name}-1`, k, 1), figure(`${name}-2`, k, 2)],
-    up: figure(`${name}-up`, k, 3),
-    dead: body(`${name}-dead`, k),
+    boot: r.boot, suit: r.suit, armor, helm: heavy ? mixRGB(r.helm, 0x707880, 0.3) : r.helm, helm2: r.helm2, pad: officer ? mark : heavy ? mixRGB(armor, 0x30343c, 0.3) : mixRGB(armor, 0xffffff, 0.14),
+    trim: st.trim, visor: r.visor, gun: 0x26282e, glow: 0xff4030, mark: officer ? mark : st.trim, pack: r.pack, skin: r.skin, eye: r.eye,
+    cloth: officer ? (race === 0 ? 0xb83028 : race === 7 ? 0x3a1430 : mixRGB(r.cloth, mark, 0.35)) : r.cloth, head: RACE_HEAD[race], bulky: heavy, officer,
   };
 }
 
-/** A dithered drop shadow that sits on the floor under a figure. */
+/** Scavengers picking over a derelict: dull browns and greys, gas masks, one bright stolen-colour marking. */
+export function scavLook(bulky: boolean, stolen: number): Look {
+  return {
+    boot: 0x2e2a26, suit: 0x4a4238, armor: bulky ? 0x5e6064 : 0x6a5a48, helm: bulky ? 0x6a6660 : 0x7a6a52, helm2: 0x3a342c, pad: bulky ? 0x4a4c50 : 0x56504a,
+    trim: stolen, visor: 0x121216, gun: 0x26282e, glow: 0xff4030, mark: stolen, pack: 0x3e3830, skin: 0xa08060, eye: 0xc04030, cloth: 0x5a4a38,
+    head: 'scav', bulky, officer: false,
+  };
+}
+
+/** The boarder: white hardsuit, gold pads and trim, a big cyan visor, cyan-lit pack. */
+export function pilotLook(): Look {
+  return {
+    boot: 0x4a4e5c, suit: 0xb8bcc8, armor: 0xf4f6fa, helm: 0xffffff, helm2: 0xf2c14e, pad: 0xf2c14e, trim: 0xf2c14e, visor: 0x203040, gun: 0x34384a,
+    glow: 0xffe08a, mark: 0xf2c14e, pack: 0xd8dce6, skin: 0xe0b088, eye: 0x6ff3ff, cloth: 0x6ff3ff, head: 'pilot', bulky: false, officer: false,
+  };
+}
+
+const F_BOOT = 0, F_SUIT = 1, F_ARMOR = 2, F_TRIM = 3, F_VISOR = 4, F_GUN = 5, F_GLOW = 6, F_MARK = 7, F_PACK = 8, F_DARK = 9, F_HELM = 10, F_PAD = 11;
+const F_SKIN = 12, F_EYE = 13, F_HELM2 = 14, F_METAL = 15, F_CLOTH = 16, F_ARMOR2 = 17;
+
+function figurePalette(k: Look): number[] {
+  return [
+    k.boot, k.suit, k.armor, k.trim, k.visor, k.gun, k.glow, k.mark, k.pack, 0x16181e, k.helm, k.pad,
+    k.skin, k.eye, k.helm2, mixRGB(k.gun, 0xb0b8c8, 0.5), k.cloth, mixRGB(k.armor, 0x101018, 0.3),
+  ];
+}
+
+/** Figure canvas (texels): x across, y forward, z up; the foot pivot sits at (11, 11). Big heads read best this small. */
+const FW = 22, FD = 22, FH = 34;
+
+/** One frame's posture: stride offset of the left foot (the right mirrors it), foot lifts, body bob. */
+interface Pose {
+  step: number;
+  liftL: number;
+  liftR: number;
+  bob: number;
+}
+
+function posture(frame: number): Pose {
+  if (frame <= 0) return { step: 0, liftL: 0, liftR: 0, bob: 0 };
+  const a = ((frame - 1) / WALK_FRAMES) * Math.PI * 2;
+  const s = Math.sin(a), c = Math.cos(a);
+  return { step: Math.round(s * 3), liftL: c > 0.3 ? 1 : 0, liftR: c < -0.3 ? 1 : 0, bob: Math.abs(s) < 0.5 ? 1 : 0 };
+}
+
+/** A line of voxels between two points, `r` texels thick (0 = single). */
+function seg(c: StackCanvas, x0: number, y0: number, z0: number, x1: number, y1: number, z1: number, col: number, r = 0): void {
+  const n = Math.max(1, Math.ceil(Math.max(Math.abs(x1 - x0), Math.abs(y1 - y0), Math.abs(z1 - z0))) * 2);
+  for (let i = 0; i <= n; i++) {
+    const t = i / n, x = x0 + (x1 - x0) * t, y = y0 + (y1 - y0) * t, z = z0 + (z1 - z0) * t;
+    if (r <= 0) c.set(x, y, z, col);
+    else c.box(Math.round(x), Math.round(y), Math.round(z), Math.round(x + r), Math.round(y + r), Math.round(z), col);
+  }
+}
+
+/** Head and headgear for a style, on top of the neck (z0 = first head layer); the face looks along +y. Head block x 7..14, y 8..15. */
+function paintHead(c: StackCanvas, k: Look, z0: number): void {
+  const E = (cx: number, cy: number, cz: number, rx: number, ry: number, rz: number, f: (x: number, y: number, z: number) => number) => c.ellipsoid(cx, cy, cz, rx, ry, rz, f);
+  switch (k.head) {
+    case 'pilot':
+    default: {
+      // Round hardsuit helmet, a wide cyan visor wrapping the front, a gold stripe over the crown, an antenna.
+      E(10.5, 11.3, z0 + 3, 3.9, 3.9, 3.5, (x, y, z) => (y >= 13 && z >= z0 + 1 && z <= z0 + 4 && Math.abs(x - 10.5) < 3.4 ? F_EYE : (x === 10 || x === 11) && z >= z0 + 5 ? F_TRIM : F_HELM));
+      c.box(6, 10, z0 + 2, 6, 12, z0 + 3, F_HELM2);
+      c.box(15, 10, z0 + 2, 15, 12, z0 + 3, F_HELM2);
+      c.box(14, 9, z0 + 5, 14, 9, z0 + 8, F_METAL);
+      c.set(14, 9, z0 + 9, F_EYE);
+      break;
+    }
+    case 'scav': {
+      // A ragged hood over a gas mask: two dull lenses, a filter can at the chin, the hood hanging down the back.
+      E(10.5, 11, z0 + 3, 4, 4.2, 3.7, (_x, y, z) => (y >= 14 && z <= z0 + 4 ? F_DARK : F_CLOTH));
+      c.box(8, 15, z0 + 2, 9, 15, z0 + 3, F_EYE);
+      c.box(12, 15, z0 + 2, 13, 15, z0 + 3, F_EYE);
+      c.box(10, 15, z0, 11, 16, z0 + 1, F_METAL);
+      c.box(8, 6, z0 - 5, 13, 7, z0 + 1, F_CLOTH);
+      break;
+    }
+    case 'helios': {
+      // Ivory helm with a dark T-slit, gold cheek guards and a tall gold crest from brow to nape.
+      E(10.5, 11.5, z0 + 3, 3.7, 3.8, 3.4, (x, y, z) => (y >= 14 && ((z === z0 + 3 && x >= 8 && x <= 13) || ((x === 10 || x === 11) && z <= z0 + 3 && z >= z0 + 1)) ? F_VISOR : F_HELM));
+      c.box(7, 13, z0, 7, 14, z0 + 2, F_HELM2);
+      c.box(14, 13, z0, 14, 14, z0 + 2, F_HELM2);
+      for (let y = 7; y <= 15; y++) {
+        const h = y <= 8 ? 2 : y >= 14 ? 1 : y <= 11 ? 4 : 3;
+        c.box(10, y, z0 + 6, 11, y, z0 + 6 + h, F_HELM2);
+      }
+      if (k.officer) c.box(10, 8, z0 + 10, 11, 11, z0 + 11, F_MARK);
+      break;
+    }
+    case 'nadir': {
+      // Pale skull helm, a glowing visor band right round the front and sides, a rebreather under it.
+      E(10.5, 11.5, z0 + 3, 3.7, 3.8, 3.7, (x, y, z) => (z >= z0 + 2 && z <= z0 + 3 && y >= 10 ? F_EYE : z >= z0 + 6 && (x === 10 || x === 11) ? F_HELM2 : F_HELM));
+      c.box(9, 15, z0, 12, 15, z0 + 1, F_DARK);
+      c.box(10, 16, z0, 11, 16, z0 + 1, F_HELM2);
+      if (k.officer) c.box(7, 9, z0 + 6, 14, 10, z0 + 6, F_MARK);
+      break;
+    }
+    case 'vex': {
+      // Insect head: a long red chitin skull banded dark, compound amber eyes, mandibles, swept-back antennae.
+      E(10.5, 12.5, z0 + 2.6, 3.3, 4.5, 2.9, (_x, y, z) => ((y + z) % 3 === 0 ? F_HELM2 : F_HELM));
+      c.box(7, 14, z0 + 2, 8, 15, z0 + 4, F_EYE);
+      c.box(13, 14, z0 + 2, 14, 15, z0 + 4, F_EYE);
+      seg(c, 9, 16, z0 + 1, 9.5, 18, z0, F_HELM2);
+      seg(c, 12, 16, z0 + 1, 11.5, 18, z0, F_HELM2);
+      seg(c, 9, 13, z0 + 5, 6, 6, z0 + 10, F_HELM2);
+      seg(c, 12, 13, z0 + 5, 15, 6, z0 + 10, F_HELM2);
+      c.set(6, 5, z0 + 10, F_EYE);
+      c.set(15, 5, z0 + 10, F_EYE);
+      if (k.officer) c.box(10, 10, z0 + 5, 11, 13, z0 + 6, F_MARK);
+      break;
+    }
+    case 'ossar': {
+      // A stone head sunk between the shoulders: a craggy block, heavy brow, two cyan eye slits.
+      for (let z = z0 - 1; z <= z0 + 4; z++)
+        for (let y = 9; y <= 15; y++)
+          for (let x = 7; x <= 14; x++) {
+            const corner = (x === 7 || x === 14) && (y === 9 || y === 15 || z === z0 + 4);
+            if (corner && vh(x, y, z) < 0.7) continue;
+            c.set(x, y, z, vh(x * 3, y, z) < 0.28 ? F_HELM2 : F_HELM);
+          }
+      c.box(7, 15, z0 + 3, 14, 16, z0 + 3, F_HELM2);
+      c.box(8, 16, z0 + 2, 9, 16, z0 + 2, F_EYE);
+      c.box(12, 16, z0 + 2, 13, 16, z0 + 2, F_EYE);
+      c.box(9, 16, z0, 12, 16, z0, F_HELM2);
+      if (k.officer) c.box(9, 10, z0 + 5, 12, 13, z0 + 5, F_MARK);
+      break;
+    }
+    case 'thyren': {
+      // Violet head, glowing eyes; tendrils sweep back off the crown down to the shoulders, more hang from the chin.
+      E(10.5, 12, z0 + 3, 3.4, 3.6, 3.5, (x, y, z) => (y >= 14 && z >= z0 + 3 && z <= z0 + 4 && (x === 8 || x === 9 || x === 12 || x === 13) ? F_EYE : F_HELM));
+      for (const [x, dz] of [[7, 0], [9, 1], [12, 1], [14, 0]] as const) {
+        const ox = x < 10.5 ? -1 : 1;
+        seg(c, x, 10, z0 + 5 + dz, x, 7, z0 + 4, F_CLOTH);
+        seg(c, x, 7, z0 + 4, x + ox, 6, z0 - 3 - dz, F_CLOTH);
+        c.set(x + ox, 6, z0 - 4 - dz, F_EYE);
+      }
+      seg(c, 10, 15, z0, 10, 16, z0 - 3, F_CLOTH);
+      seg(c, 11, 15, z0, 11, 16, z0 - 3, F_CLOTH);
+      if (k.officer) c.box(9, 10, z0 + 6, 12, 12, z0 + 6, F_MARK);
+      break;
+    }
+    case 'kaelos': {
+      // A faceted crystal for a head, shards rising out of it with lit tips, cyan light at its heart.
+      for (let z = z0; z <= z0 + 6; z++) {
+        const r = 3.6 - Math.abs(z - (z0 + 2.5)) * 0.6;
+        for (let y = 7; y <= 16; y++)
+          for (let x = 6; x <= 15; x++) {
+            if (Math.abs(x - 10.5) + Math.abs(y - 11.5) * 0.9 > r + 1) continue;
+            c.set(x, y, z, (x + y + z) % 3 === 0 ? F_HELM2 : F_HELM);
+          }
+      }
+      for (const [x, y, h] of [[9, 10, 5], [12, 11, 6], [11, 14, 3], [8, 13, 3], [13, 9, 4]] as const) {
+        c.box(x, y, z0 + 5, x, y, z0 + 4 + h, F_HELM);
+        c.set(x, y, z0 + 5 + h, F_EYE);
+      }
+      c.box(10, 15, z0 + 2, 11, 15, z0 + 3, F_EYE);
+      if (k.officer) c.box(9, 11, z0 + 6, 12, 12, z0 + 6, F_MARK);
+      break;
+    }
+    case 'morvak': {
+      // A deep brown hood draped down the back, the face in shadow, round orange goggles with brass rims, a scarf.
+      E(10.5, 11, z0 + 3, 4, 4.2, 3.7, (_x, y, z) => (y >= 14 && z <= z0 + 4 ? F_DARK : F_CLOTH));
+      c.box(8, 6, z0 - 5, 13, 7, z0 + 1, F_CLOTH);
+      for (const x of [8, 12]) {
+        c.box(x, 15, z0 + 2, x + 1, 15, z0 + 3, F_EYE);
+        c.box(x, 14, z0 + 4, x + 1, 15, z0 + 4, F_TRIM);
+      }
+      c.box(8, 15, z0 - 1, 13, 15, z0, F_MARK);
+      if (k.officer) c.box(9, 9, z0 + 6, 12, 12, z0 + 6, F_MARK);
+      break;
+    }
+    case 'dreyne': {
+      // A pale aristocratic face under dark slicked hair, a gilt high collar, a gleaming monocle; officers in a tall hat.
+      E(10.5, 12, z0 + 3, 3.3, 3.5, 3.4, (_x, y, z) => (y >= 12 && z <= z0 + 4 ? F_SKIN : F_HELM));
+      c.set(12, 15, z0 + 3, F_EYE);
+      c.set(9, 15, z0 + 3, F_HELM2);
+      c.box(7, 9, z0 - 1, 14, 15, z0 - 1, F_TRIM);
+      c.box(7, 9, z0, 7, 14, z0 + 2, F_TRIM);
+      c.box(14, 9, z0, 14, 14, z0 + 2, F_TRIM);
+      if (k.officer) {
+        c.box(7, 8, z0 + 6, 14, 15, z0 + 6, F_HELM2);
+        c.box(8, 9, z0 + 7, 13, 14, z0 + 10, F_HELM2);
+        c.box(8, 9, z0 + 7, 13, 14, z0 + 7, F_MARK);
+      }
+      break;
+    }
+    case 'ixara': {
+      // A smooth white dome of a head with a teal eye band right round the front.
+      E(10.5, 11.5, z0 + 2, 4, 4, 5, (_x, y, z) => (z >= z0 + 2 && z <= z0 + 3 && y >= 11 ? F_EYE : F_HELM));
+      c.box(10, 11, z0 + 7, 11, 11, z0 + 7, F_HELM2);
+      if (k.officer) c.box(9, 9, z0 + 6, 12, 10, z0 + 7, F_MARK);
+      break;
+    }
+  }
+}
+
+/** A standing or walking figure facing +y (frame 0 stands, 1..WALK_FRAMES walk), or with its hands up. */
+function figure(name: string, k: Look, frame: number, up = false): StackModel {
+  const c = new StackCanvas(FW, FD, FH);
+  const p = posture(frame);
+  const broad = k.bulky || k.head === 'ossar' ? 1 : 0;
+  const slim = k.officer && !broad ? 1 : 0;
+  const x0 = 7 - broad + slim, x1 = 14 + broad - slim;
+  const lb = p.bob;
+  // Legs and boots: the stride swings each foot forward and back, lifting it on its way through.
+  for (const side of [-1, 1]) {
+    const la = side < 0 ? x0 : 12, lz = side < 0 ? 9 : x1;
+    const off = side < 0 ? p.step : -p.step, lift = side < 0 ? p.liftL : p.liftR;
+    c.box(la, 10 + off, lift, lz, 13 + off, lift, F_BOOT);
+    c.box(la, 10 + off, lift + 1, lz, 12 + off, lift + 1, F_BOOT);
+    const top = 11 + lb;
+    for (let z = lift + 2; z <= top; z++) {
+      const t = (z - 2) / (top - 2), o = Math.round(off * (1 - t));
+      c.box(la, 10 + o, z, lz, 11 + o, z, F_SUIT);
+    }
+    const kn = Math.round(off * 0.55);
+    c.box(la, 12 + kn, 5 + lift, lz, 12 + kn, 6 + lift, F_ARMOR2);
+  }
+  const zh = 12 + lb, zt = zh + 2;
+  // Long coat tails behind the legs (Dreyne).
+  if (k.head === 'dreyne') {
+    c.box(x0, 8, 4 + lb, x1, 9, zh, F_CLOTH);
+    c.box(x0, 10, 7 + lb, x0, 12, zh, F_CLOTH);
+    c.box(x1, 10, 7 + lb, x1, 12, zh, F_CLOTH);
+  }
+  // Belt and buckle, torso, chest plate with a trim line and badge, the pack on the back.
+  const coat = k.head === 'dreyne';
+  c.box(x0, 9, zh, x1, 12, zh + 1, F_DARK);
+  c.box(10, 13, zh, 11, 13, zh + 1, F_TRIM);
+  c.box(x0, 9, zt, x1, 12, zt + 7, coat ? F_CLOTH : F_SUIT);
+  c.box(x0, 9, zt + 3, x1, 12, zt + 7, coat ? F_CLOTH : F_ARMOR);
+  c.box(x0 + 1, 13, zt + 1, x1 - 1, 13, zt + 6, F_ARMOR);
+  c.box(x0 + 1, 13, zt + 3, x1 - 1, 13, zt + 3, F_ARMOR2);
+  c.box(10, 14, zt + 4, 11, 14, zt + 5, F_MARK);
+  if (coat) c.box(10, 13, zt, 11, 13, zt + 6, F_TRIM);
+  if (k.head === 'vex') for (let z = zt; z <= zt + 7; z += 2) c.box(x0, 9, z, x1, 12, z, F_ARMOR2);
+  c.box(x0 + 1, 7, zt, x1 - 1, 8, zt + 6, F_PACK);
+  if (k.head === 'pilot') {
+    c.box(x0 + 1, 6, zt + 2, x0 + 1, 6, zt + 5, F_EYE);
+    c.box(x1 - 1, 6, zt + 2, x1 - 1, 6, zt + 5, F_EYE);
+  } else {
+    c.box(x0 + 2, 6, zt + 1, x0 + 2, 6, zt + 6, F_ARMOR2);
+    c.box(x1 - 2, 6, zt + 1, x1 - 2, 6, zt + 6, F_ARMOR2);
+  }
+  // Capes on officers of the empire, the deep and the hive.
+  if (k.officer && (k.head === 'helios' || k.head === 'ixara' || k.head === 'nadir')) c.box(x0, 6, zt - 6, x1, 6, zt + 7, F_CLOTH);
+  c.box(9, 10, zt + 8, 12, 11, zt + 8, F_DARK);
+  // Pauldrons standing proud: the shoulder line reads from above.
+  const pw = k.bulky ? 3 : 2, pz = k.bulky ? 1 : 0;
+  c.box(x0 - pw, 9, zt + 5, x0 - 1, 12, zt + 7 + pz, F_PAD);
+  c.box(x1 + 1, 9, zt + 5, x1 + pw, 12, zt + 7 + pz, F_PAD);
+  c.box(x0 - pw, 9, zt + 7 + pz, x0 - 1, 9, zt + 7 + pz, F_ARMOR2);
+  c.box(x1 + 1, 9, zt + 7 + pz, x1 + pw, 9, zt + 7 + pz, F_ARMOR2);
+  if (k.officer) {
+    c.box(x0 - pw, 12, zt + 7, x0 - 1, 12, zt + 7, F_TRIM);
+    c.box(x1 + 1, 12, zt + 7, x1 + pw, 12, zt + 7, F_TRIM);
+  }
+  const ax = x0 - 2, bx = x1 + 1;
+  if (up) {
+    // Hands up: arms straight up beside the head, empty-handed.
+    c.box(ax, 10, zt + 4, ax + 1, 11, zt + 15, F_SUIT);
+    c.box(bx, 10, zt + 4, bx + 1, 11, zt + 15, F_SUIT);
+    c.box(ax, 10, zt + 16, ax + 1, 11, zt + 17, F_BOOT);
+    c.box(bx, 10, zt + 16, bx + 1, 11, zt + 17, F_BOOT);
+  } else {
+    c.box(ax, 10, zt + 1, ax + 1, 11, zt + 5, F_SUIT);
+    c.box(bx, 10, zt + 1, bx + 1, 11, zt + 5, F_SUIT);
+    const gx = 13, gz = zt + 1;
+    if (k.officer) {
+      // A pistol in the right hand; the left arm hangs.
+      seg(c, bx, 11, zt + 1, 14, 14, gz, F_SUIT, 1);
+      c.box(ax, 10, zt - 3, ax + 1, 11, zt, F_SUIT);
+      c.box(14, 13, gz, 15, 17, gz + 1, F_GUN);
+      c.box(14, 14, gz + 2, 15, 15, gz + 2, F_METAL);
+      c.box(14, 13, gz - 2, 14, 13, gz - 1, F_GUN);
+      c.box(14, 18, gz, 15, 18, gz, F_GLOW);
+    } else {
+      // Both hands on a long gun: stock under the arm, receiver and sight rail, magazine, barrel, emitter.
+      seg(c, bx, 11, zt + 1, 14, 13, gz, F_SUIT, 1);
+      seg(c, ax + 1, 11, zt + 1, 12, 16, gz, F_SUIT, 1);
+      c.box(12, 16, gz, 12, 16, gz, F_BOOT);
+      const w = k.bulky ? 1 : 0;
+      c.box(gx, 9, gz - 1, gx + 1 + w, 12, gz, F_GUN);
+      c.box(gx, 13, gz - 1, gx + 1 + w, 17, gz + 1, F_GUN);
+      c.box(gx, 13, gz + 2, gx + 1, 15, gz + 2, F_METAL);
+      c.box(gx, 14, gz - 2 - w, gx + 1, 15, gz - 2, w ? F_METAL : F_GUN);
+      c.box(gx, 18, gz - w, gx + 1 + w, 20, gz, F_GUN);
+      c.box(gx, 18, gz + 1, gx, 19, gz + 1, F_METAL);
+      c.box(gx, 21, gz - w, gx + 1 + w, 21, gz, F_GLOW);
+      if (k.bulky) c.box(gx - 1, 13, gz - 3, gx + 3, 16, gz - 2, F_METAL);
+    }
+  }
+  paintHead(c, k, zt + 9);
+  return new StackModel(name, c, { colors: figurePalette(k), emissive: [F_GLOW, F_EYE], pivot: [FW / 2, FD / 2, 0] });
+}
+
+/** The same figure sprawled on its back in a dark pool (feet toward -y, head toward +y), its gun dropped. */
+function body(name: string, k: Look): StackModel {
+  const c = new StackCanvas(24, 32, 6);
+  const b = k.bulky || k.head === 'ossar' ? 1 : 0;
+  c.layer(0, (x, y) => {
+    const d = ((x - 11.5) / 10) ** 2 + ((y - 16) / 13) ** 2;
+    return d < 1 && (d < 0.6 || vh(x, y, 9) < 0.5) ? F_DARK : -1;
+  });
+  // Legs splayed in a V, boots up.
+  seg(c, 9, 12, 1, 5, 3, 1, F_SUIT, 1);
+  seg(c, 14, 12, 1, 18, 3, 1, F_SUIT, 1);
+  c.box(4, 1, 1, 6, 3, 3, F_BOOT);
+  c.box(17, 1, 1, 19, 3, 3, F_BOOT);
+  c.box(8 - b, 12, 1, 15 + b, 13, 2, F_DARK);
+  // Torso on its back, chest plate up, pauldrons at the sides, arms flung out.
+  c.box(8 - b, 14, 1, 15 + b, 20, 2, F_ARMOR);
+  c.box(9, 15, 3, 14, 19, 3, F_ARMOR2);
+  c.box(11, 16, 3, 12, 17, 3, F_MARK);
+  c.box(5 - b, 18, 1, 7, 21, 3, F_PAD);
+  c.box(16, 18, 1, 18 + b, 21, 3, F_PAD);
+  seg(c, 5, 19, 1, 1, 13, 1, F_SUIT, 1);
+  seg(c, 18, 20, 1, 22, 25, 1, F_SUIT, 1);
+  // The head, face up, lights out.
+  c.ellipsoid(11.5, 24.5, 2, 3.6, 3.4, 2.4, (x, y, z) => (z >= 3 && y >= 24 && y <= 26 && (x === 10 || x === 13) ? F_HELM2 : k.head === 'dreyne' && z >= 3 ? F_SKIN : F_HELM));
+  if (k.head === 'vex') { seg(c, 10, 27, 2, 7, 31, 1, F_HELM2); seg(c, 13, 27, 2, 16, 31, 1, F_HELM2); }
+  if (k.head === 'thyren') for (const x of [9, 12, 14]) seg(c, x, 27, 1, x + 1, 31, 1, F_CLOTH);
+  if (k.head === 'morvak' || k.head === 'scav') c.box(8, 27, 1, 15, 29, 2, F_CLOTH);
+  // The gun, dropped beside the body.
+  c.box(19, 7, 1, 20, 15, 2, F_GUN);
+  c.box(19, 16, 1, 20, 16, 1, F_METAL);
+  return new StackModel(name, c, { colors: figurePalette(k), emissive: [], pivot: [12, 16, 0] });
+}
+
+/** Build every pose of one kind of figure (drawn at FIG_SCALE). */
+export function buildFigureSet(name: string, k: Look): FigureSet {
+  const walk = [figure(`${name}-0`, k, 0)];
+  for (let f = 1; f <= WALK_FRAMES; f++) walk.push(figure(`${name}-${f}`, k, f));
+  return { walk, up: figure(`${name}-up`, k, 0, true), dead: body(`${name}-dead`, k) };
+}
+
+/** A soft dithered shadow on the deck under a figure (drawn at FIG_SCALE). */
 export function buildShadow(): StackModel {
-  const c = new StackCanvas(9, 9, 1);
-  c.layer(0, (x, y) => (((x - 4) / 4.2) ** 2 + ((y - 4) / 3.6) ** 2 <= 1 && ((x + y) & 1) === 0 ? 0 : -1));
-  return new StackModel('shadow', c, { colors: [0x050508], emissive: [0], pivot: [4.5, 4.5, 0] });
+  const c = new StackCanvas(16, 14, 1);
+  c.layer(0, (x, y) => {
+    const d = ((x - 7.5) / 7.5) ** 2 + ((y - 6.5) / 6.5) ** 2;
+    return d <= 1 && (d < 0.35 ? ((x + y) & 1) === 0 || (x & 1) === 0 : ((x + y) & 1) === 0) ? 0 : -1;
+  });
+  return new StackModel('shadow', c, { colors: [0x08080c], emissive: [0], pivot: [8, 7, 0] });
 }
 
 // --------------------------------------------------------------------------------------------
@@ -278,12 +574,42 @@ export function buildEmergencyLamp(color: number): StackModel {
 
 /** A medkit: white case with a glowing red cross. */
 export function buildMedkit(): StackModel {
-  const c = new StackCanvas(5, 5, 3);
-  c.box(0, 0, 0, 4, 4, 1, 0);
-  c.box(2, 0, 2, 2, 4, 2, 1);
-  c.box(0, 2, 2, 4, 2, 2, 1);
-  c.box(0, 0, 2, 0, 0, 2, 0);
-  return new StackModel('medkit', c, { colors: [0xe8ecf0, 0xff3040], emissive: [1], pivot: [2.5, 2.5, 0] });
+  // White case, grey seam and corners, a glowing red cross on the lid, a dark carry handle (drawn at FIG_SCALE).
+  const c = new StackCanvas(12, 10, 7);
+  const CASE = 0, CROSS = 1, EDGE = 2, HANDLE = 3;
+  c.box(0, 0, 0, 11, 9, 4, CASE);
+  c.box(0, 0, 0, 11, 9, 0, EDGE);
+  c.box(0, 0, 2, 11, 9, 2, EDGE);
+  for (const [x, y] of [[0, 0], [11, 0], [0, 9], [11, 9]]) c.box(x, y, 0, x, y, 4, EDGE);
+  c.box(5, 1, 5, 6, 8, 5, CROSS);
+  c.box(2, 4, 5, 9, 5, 5, CROSS);
+  c.box(3, 0, 5, 3, 0, 6, HANDLE);
+  c.box(8, 0, 5, 8, 0, 6, HANDLE);
+  c.box(3, 0, 6, 8, 0, 6, HANDLE);
+  return new StackModel('medkit', c, { colors: [0xf0f4f6, 0xff3040, 0x8a94a4, 0x3a3e48], emissive: [CROSS], pivot: [6, 5, 0] });
+}
+
+/** Credit chips: stacks of gold coins with a lit top edge, one stack or a heap (drawn at FIG_SCALE). */
+export function buildCredits(heap: boolean): StackModel {
+  const c = new StackCanvas(12, 12, 9);
+  const GOLD = 0, DARK = 1, LIT = 2;
+  const stack = (cx: number, cy: number, n: number): void => {
+    for (let k = 0; k < n; k++) {
+      const z = k * 2;
+      c.cone(cx, cy, z, z, 2.4, 2.4, DARK);
+      c.cone(cx, cy, z + 1, z + 1, 2.4, 2.4, (x, y) => (Math.hypot(x - cx, y - cy) < 1.2 && k === n - 1 ? LIT : GOLD));
+    }
+  };
+  if (heap) {
+    stack(3.5, 3.5, 4);
+    stack(7.5, 5, 3);
+    stack(4, 8, 2);
+    c.cone(8.5, 9, 0, 0, 1.6, 1.6, GOLD);
+  } else {
+    stack(4.5, 5, 3);
+    c.cone(8, 7, 0, 1, 1.8, 1.8, (_x, _y, z) => (z === 1 ? GOLD : DARK));
+  }
+  return new StackModel(heap ? 'credits-heap' : 'credits', c, { colors: [0xf2c14e, 0x9a6a1c, 0xfff2b0], emissive: [LIT], pivot: [6, 6, 0] });
 }
 
 // --------------------------------------------------------------------------------------------
@@ -556,10 +882,13 @@ export function buildCommandConsole(p: MachinePalette, state: 'live' | 'captured
 
 /** A dithered ring of pale light on the deck under the pilot, so the figure reads on busy floors. */
 export function buildPilotRing(): StackModel {
-  const c = new StackCanvas(13, 13, 1);
+  // Drawn at FIG_SCALE: a fine dotted ring with brighter ticks fore, aft and abeam.
+  const c = new StackCanvas(28, 28, 1);
   c.layer(0, (x, y) => {
-    const d = Math.hypot(x - 6, (y - 6) * 1.15);
-    return d > 3.6 && d < 6.2 && ((x + y) & 1) === 0 ? 0 : -1;
+    const dx = x - 13.5, dy = (y - 13.5) * 1.1, d = Math.hypot(dx, dy);
+    if (d < 9.6 || d > 12.6) return -1;
+    const tick = Math.abs(dx) < 1.2 || Math.abs(dy) < 1.3;
+    return tick ? 1 : d > 10.6 && d < 11.8 && ((x + y) & 1) === 0 ? 0 : -1;
   });
-  return new StackModel('pilot-ring', c, { colors: [0x8ff0ff], emissive: [0], pivot: [6.5, 6.5, 0] });
+  return new StackModel('pilot-ring', c, { colors: [0x8ff0ff, 0xd8fcff], emissive: [0, 1], pivot: [14, 14, 0] });
 }

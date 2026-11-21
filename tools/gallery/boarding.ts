@@ -3,6 +3,7 @@
  * dreadnought in turn: where the boarder comes aboard, each system room and the bridge;
  * plus three derelicts by helmet lamp.
  */
+import { readdirSync, readFileSync } from 'node:fs';
 import { ScriptInput, saveManifest, savePng, type Shot } from './common';
 import { FrameBuffer } from '../../src/render/framebuffer';
 import { Camera } from '../../src/render/camera';
@@ -10,6 +11,10 @@ import { StackRenderer } from '../../src/render/stack';
 import { Boarding, type BoardingSetup } from '../../src/game/boarding';
 import { TILE } from '../../src/game/boardingDeck';
 import { RACES, CLASSES } from '../../src/game/races';
+import { addVoxelFile } from '../../src/game/shipModels';
+
+// The ships' voxel models, read from disk as the game fetches them at boot: each deck takes its hull's shape.
+for (const f of readdirSync('public/models')) if (f.endsWith('.json')) addVoxelFile(readFileSync(`public/models/${f}`, 'utf8'));
 
 const W = 480, H = 270;
 const fb = new FrameBuffer();
