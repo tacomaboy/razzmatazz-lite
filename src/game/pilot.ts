@@ -113,6 +113,15 @@ export class Pilot {
   readonly boardSeq: BoardSeq = { phase: 0, t: 0, dur: 0, ship: null, side: 1, along: 0, fromX: 0, fromY: 0, fromH: 0 };
   /** The fight inside a boarded ship, while this pilot is aboard her. */
   boarding: Boarding | null = null;
+  /**
+   * Crewing a friend's warship: the ship this pilot is a gunner aboard (their own is stowed in her,
+   * out of space, until they launch). Their seat is their place in her `crew` list.
+   */
+  crewOf: Ship | null = null;
+  /** A friend's warship close alongside with a free gunner's seat: Enter joins her crew. */
+  crewPrompt: Ship | null = null;
+  /** Gunner: seconds a launch order still stands (the launchers fire on the next hi-hat inside it). */
+  crewMissile = 0;
 
   /** False while the cursor is outside the arc the fixed guns can bear on (they fire along its edge). */
   aimInArc = true;
@@ -149,9 +158,9 @@ export class Pilot {
     ship.pilot = this;
   }
 
-  /** Docked, in the hands of the docking / landing / boarding autopilot, or aboard another ship: nobody shoots at the pilot. */
+  /** Docked, in the hands of the docking / landing / boarding autopilot, aboard another ship, or crewing a friend's: nobody shoots at the pilot. */
   get berthed(): boolean {
-    return this.docked !== null || this.dockSeq.phase !== 0 || this.boardSeq.phase !== 0 || this.boarding !== null;
+    return this.docked !== null || this.dockSeq.phase !== 0 || this.boardSeq.phase !== 0 || this.boarding !== null || this.crewOf !== null;
   }
 
   /** True while the pilot's ship is down on a planet (it is not drawn). */

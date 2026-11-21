@@ -65,6 +65,46 @@ export interface Mount {
   target: Ship | null;
   retarget: number;
   inst: StackInstance | null;
+  /** On a mirror: the bearing the host last said this turret has (it eases onto it). */
+  want?: number;
+}
+
+/** A warship's batteries: who works a mount. The helm is the owner's; the rest are gunners' seats, filled in this order. */
+export const B_HELM = 0, B_PORT = 1, B_STARBOARD = 2, B_PD = 3;
+export const BATTERY_NAMES = ['HELM', 'PORT BATTERY', 'STARBOARD BATTERY', 'POINT DEFENCE AND LAUNCHERS'];
+export const BATTERY_SHORT = ['HELM', 'PORT', 'STBD', 'PD'];
+/** Gunners' seats by hull class (none below a frigate). */
+export const CREW_SEATS = [0, 0, 0, 0, 1, 2, 2, 3, 3, 3];
+
+/**
+ * The battery a mount belongs to: flak and launchers are point defence; the spinal rail, anything on
+ * the centreline and anything that bears within 45 degrees of the bow are the helm's forward guns;
+ * the rest go by the side of the hull they sit on.
+ */
+export function mountBattery(m: Mount): number {
+  if (m.weapon === W_FLAK || m.weapon === W_MISSILE) return B_PD;
+  if (m.weapon === W_RAIL || Math.abs(m.hp.side) < 0.05 || Math.abs(m.hp.arc) <= Math.PI / 4 + 1e-6) return B_HELM;
+  return m.hp.side < 0 ? B_PORT : B_STARBOARD;
+}
+
+/** The gunners' seats a warship has, as the batteries they work, in the order they fill: only batteries with a gun in them, as many as her class seats. */
+export function crewSeats(s: Ship): number[] {
+  const out: number[] = [];
+  for (const b of [B_PORT, B_STARBOARD, B_PD]) if (s.mounts.some((m) => m.weapon >= 0 && mountBattery(m) === b)) out.push(b);
+  return out.slice(0, CREW_SEATS[s.cls] ?? 0);
+}
+
+/** The battery a crewing pilot works (B_HELM if they are not at a gunner's seat). */
+export function seatOf(pilot: Pilot): number {
+  const s = pilot.crewOf;
+  return s ? crewSeats(s)[s.crew.indexOf(pilot)] ?? B_HELM : B_HELM;
+}
+
+/** The gunner at a mount's battery, or null (the helm has it, or it is on automatic). */
+export function gunnerOf(s: Ship, m: Mount): Pilot | null {
+  if (!s.crew.length) return null;
+  const k = crewSeats(s).indexOf(mountBattery(m));
+  return k >= 0 ? s.crew[k] ?? null : null;
 }
 
 export class Ship {
@@ -124,6 +164,10 @@ export class Ship {
   aiThrust = 0;
   /** The pilot who flies this ship (null: the AI does). */
   pilot: Pilot | null = null;
+  /** Friends aboard as gunners, in the order they took their seats (see crewSeats). */
+  crew: Pilot[] = [];
+  /** Her pilot is crewing a friend's warship and she is stowed aboard: in the world's list still, but not in space (not drawn, flown, shot at or shoved). */
+  stowed = false;
   /** Seconds this lawful ship stays angry after a pilot shot at it, and at which pilot. */
   provoked = 0;
   provokedBy: Pilot | null = null;
@@ -359,6 +403,8 @@ interface Bolt {
   k: number;
   /** A session's guests have been told of it (see takeBolts). */
   sent?: boolean;
+  /** The gunner who fired it from a friend's warship: the hit, the kill and its bounty are theirs, not her owner's. */
+  by?: Pilot | null;
 }
 
 export interface Pickup {
@@ -441,12 +487,12 @@ export type ShipWire = [number, number, number, number, number, number, number, 
 export type RockWire = number[];
 /** A pickup: id, kind (0 crate, 1 ore, 2 weapon crate, 3 a job's pod), x, y, vx, vy. */
 export type PickupWire = number[];
-/** A shot: owner's id, what fired it (Bolt.k), x, y, z, vx, vy, vz, life x100, streak x1000, thick, core and glow (BOLT_COLORS), target's id. */
+/** A shot: owner's id, what fired it (Bolt.k), x, y, z, vx, vy, vz, life x100, streak x1000, thick, core and glow (BOLT_COLORS), target's id, and the id + 1 of the gunner who fired it from a friend's warship (0: her own pilot, or nobody). */
 export type BoltWire = number[];
 /** The sector as it stands: which, the world's clock and wave, how the stations and wrecks are turned, wrecks on sensors, the gate jump. */
 export interface SectorWire { i: number; t: number; wave: number; yaws: number[]; wrecks: number[]; found: string[]; jump: [number, number] }
-/** A pilot: id, name, colour, their ship's id. */
-export type PilotWire = [number, string, number, number];
+/** A pilot: id, name, colour, their ship's id, the id of the friend's warship they crew (0: none) and their place among her gunners. */
+export type PilotWire = [number, string, number, number, number, number];
 /** What is a pilot's own and changes now and then (their purse, hold, standing, guns). */
 export interface OwnWire { credits: number; kills: number; fuel: number; warpCool: number; cargo: number[]; cargoCost: number[]; standing: number[]; armory: Fit[]; fits: (Fit | null)[] }
 /**
@@ -625,6 +671,9 @@ export class World implements StoryHost {
     if (i <= 0) return;
     for (const m of pilot.missions) m.failed = true;
     this.pruneMissions(pilot);
+    // Out of a friend's crew, and their own gunners back in their own ships.
+    if (pilot.crewOf) this.unseat(pilot);
+    this.clearCrew(pilot.ship, 'launch', `${pilot.name} HAS LEFT - YOU ARE LAUNCHED`);
     this.pilots.splice(i, 1);
     const s = pilot.ship;
     s.alive = false;
@@ -806,6 +855,8 @@ export class World implements StoryHost {
    */
   pilotState(pilot: Pilot): PilotSave {
     const p = pilot.ship;
+    // Crewing a friend's warship is not kept: they are saved in their own ship, alongside her.
+    const at = pilot.crewOf ? this.alongside(pilot.crewOf, p, pilot.crewOf.crew.indexOf(pilot)) : p;
     return {
       name: pilot.name,
       race: p.race,
@@ -817,8 +868,8 @@ export class World implements StoryHost {
       cargo: [...pilot.cargo],
       cargoCost: [...pilot.cargoCost],
       fuel: pilot.fuel,
-      x: p.x,
-      y: p.y,
+      x: at.x,
+      y: at.y,
       heading: p.heading,
       dockedAt: pilot.docked ? pilot.docked.index : -1,
       lastDock: pilot.lastDock ? pilot.lastDock.index : -1,
@@ -1403,6 +1454,8 @@ export class World implements StoryHost {
     const busy = isPlayer && (pilot.berthed || this.jumping(pilot) || (pilot.warp.phase > 0 && pilot.warp.phase < 4));
     // Boarders took out fire control (or the whole ship): the turrets still ride the hull, silent.
     const silent = s.captured || s.overloadT >= 0 || s.down.includes('weapons');
+    // Friends aboard work their batteries; the rest is the helm's or on automatic, as ever.
+    const seats = s.crew.length ? crewSeats(s) : null;
     for (const m of s.mounts) {
       if (m.weapon < 0) continue; // an empty hardpoint
       const spec = WEAPONS[m.weapon], half = this.mountHalf(m);
@@ -1411,7 +1464,29 @@ export class World implements StoryHost {
       const mx = this.tmp.x, my = this.tmp.y, mz = this.tmp.z;
       let tx = 0, ty = 0, aiming = false, want = false;
       let tgt: Ship | null = null;
-      if (isPlayer && m.weapon !== W_FLAK && m.weapon !== W_MISSILE) {
+      const gunner = seats ? s.crew[seats.indexOf(mountBattery(m))] ?? null : null;
+      if (gunner && this.mirror && gunner !== this.local) {
+        // A mirror flying this ship: a friend's battery turns as the host says it does.
+        this.mirrorMount(s, m, dt);
+        continue;
+      }
+      if (gunner && m.weapon === W_MISSILE) {
+        // A gunner's launchers fire at the gunner's own lock, when they give the word.
+        tgt = m.target = gunner.lock && gunner.lock.alive ? gunner.lock : null;
+        if (tgt) {
+          const lead = Math.hypot(tgt.x - mx, tgt.y - my) / spec.speed;
+          tx = tgt.x + tgt.vx * lead;
+          ty = tgt.y + tgt.vy * lead;
+          aiming = true;
+          want = !busy && gunner.crewMissile > 0;
+        }
+      } else if (gunner) {
+        // A gunner's battery follows the gunner's aim and fires on their trigger (at rest it looks along its arc).
+        if (gunner.paimValid) { tx = gunner.paimX; ty = gunner.paimY; }
+        else { tx = mx + Math.sin(s.heading + m.hp.arc) * 1000; ty = my + Math.cos(s.heading + m.hp.arc) * 1000; }
+        aiming = true;
+        want = gunner.pfire && !busy;
+      } else if (isPlayer && m.weapon !== W_FLAK && m.weapon !== W_MISSILE) {
         // The main battery follows the pilot's aim and fires on the trigger.
         if (pilot.paimValid) { tx = pilot.paimX; ty = pilot.paimY; }
         else { tx = mx + Math.sin(s.heading) * 1000; ty = my + Math.cos(s.heading) * 1000; }
@@ -1448,8 +1523,8 @@ export class World implements StoryHost {
         const inRange = isPlayer || Math.hypot(tx - mx, ty - my) < spec.range * s.rangeMul;
         if (onTarget && inRange) {
           m.cd = spec.cd * (isPlayer ? 1 : s.role === ROLE_BOSS ? 1.1 : 1.5) * (0.85 + this.rnd() * 0.3);
-          if (m.weapon === W_MISSILE) this.fireMissile(s, tgt, m);
-          else this.fireMount(s, m, spec, mx, my, mz);
+          if (m.weapon === W_MISSILE) this.fireMissile(s, tgt, m, gunner);
+          else this.fireMount(s, m, spec, mx, my, mz, gunner);
         }
       }
       // The turret model rides the hull.
@@ -1463,7 +1538,7 @@ export class World implements StoryHost {
     }
   }
 
-  private fireMount(s: Ship, m: Mount, spec: WeaponSpec, mx: number, my: number, mz: number): void {
+  private fireMount(s: Ship, m: Mount, spec: WeaponSpec, mx: number, my: number, mz: number, by: Pilot | null = null): void {
     sfx('cannon', { x: mx, y: my, size: s.length, at: this.sfxAt });
     const a0 = s.heading + m.yaw;
     const muzzle = 5 * (m.inst ? m.inst.scale : s.scale);
@@ -1479,6 +1554,7 @@ export class World implements StoryHost {
         life: (spec.range * s.rangeMul) / spec.speed, dmg: spec.dmg * TIER_DMG[m.tier], pen: spec.pen, thick: spec.thick, len: spec.len,
         owner: s, core, glow, missile: null, target: null, k: k === 0 ? 3 : 4,
       });
+      if (by) this.bolts[this.bolts.length - 1].by = by;
     }
     for (let i = 0; i < (spec.thick ? 6 : 3); i++)
       this.particles.spawn(x0, y0, mz, Math.sin(a0) * 40 + (this.rnd() - 0.5) * 30, Math.cos(a0) * 40 + (this.rnd() - 0.5) * 30, (this.rnd() - 0.5) * 20, 0.15, 2 + s.scale, SPARK, 0, 6);
@@ -1510,7 +1586,7 @@ export class World implements StoryHost {
 
   /** Capital hulls are solid: smaller craft are pushed out of them. */
   private capitalCollisions(): void {
-    for (const c of this.ships) if (c.alive && c.length >= CAPITAL_LEN) this.shoveOff(c);
+    for (const c of this.ships) if (c.alive && c.length >= CAPITAL_LEN && !c.stowed) this.shoveOff(c);
     // Dead hulls are just as solid.
     for (const c of this.wrecks) this.shoveOff(c);
   }
@@ -1617,6 +1693,11 @@ export class World implements StoryHost {
     return (s.provoked > 0 && (s.provokedBy === null || s.provokedBy === pilot)) || pilot.standing[s.race] <= -50;
   }
 
+  /** How far ship `p`'s centre is from ship `s`'s hull. */
+  hullGap(s: Ship, p: Ship): number {
+    return this.hullDist(s, p.x, p.y);
+  }
+
   /** Distance from a point to the ship's hull capsule (negative = inside). */
   private hullDist(s: Ship, px: number, py: number): number {
     const fx = Math.sin(s.heading), fy = Math.cos(s.heading);
@@ -1665,6 +1746,8 @@ export class World implements StoryHost {
   /** Swap a pilot into a new hull, keeping position. */
   private setPilotShip(pilot: Pilot, race: number, cls: number): void {
     const old = pilot.ship;
+    // (Gunners aboard the old hull are back in their own ships.)
+    this.clearCrew(old, 'launch', `${pilot.name} IS CHANGING SHIPS - YOU ARE LAUNCHED`);
     const n = this.makeShip(race, cls, ROLE_PLAYER);
     n.x = old.x; n.y = old.y; n.heading = old.heading;
     this.ships[this.ships.indexOf(old)] = n;
@@ -1789,17 +1872,42 @@ export class World implements StoryHost {
   // Pilot input
   // ------------------------------------------------------------------------------------------
 
+  /**
+   * What a pilot's missile lock would build on, from ship `p` (their own, or the warship they are a
+   * gunner aboard): the selected ship if it is hostile and in reach, else the hostile nearest the cursor.
+   */
+  private lockCandidate(pilot: Pilot, p: Ship, aimX: number, aimY: number, aimValid: boolean): Ship | null {
+    let cand: Ship | null = null;
+    if (!pilot.jammed) {
+      const reach = 2200 + p.length;
+      const sel = pilot.selected;
+      if (sel && sel.alive && this.hostile(p, sel) && Math.hypot(sel.x - p.x, sel.y - p.y) < reach && this.sector.nebulaAt(sel.x, sel.y) <= 70) cand = sel;
+      else {
+        let best = 160 + p.length * 0.5;
+        for (const e of this.ships) {
+          if (e === p || !this.hostile(p, e) || this.sector.nebulaAt(e.x, e.y) > 70) continue;
+          // Distance from the cursor to the target's hull, so big ships are easy to pick.
+          const d = (aimValid ? Math.hypot(e.x - aimX, e.y - aimY) : Math.hypot(e.x - p.x, e.y - p.y) * 0.4) - e.rad;
+          if (d < best && Math.hypot(e.x - p.x, e.y - p.y) < reach) { best = d; cand = e; }
+        }
+      }
+    }
+    return cand;
+  }
+
   /** A pilot's flight controls for this frame (once a frame, before the update). */
   control(pilot: Pilot, c: Controls): void {
     const { steer, thrust, boost, fire, missile, aimX, aimY, aimValid } = c;
     const p = pilot.ship;
     pilot.pfire = pilot.pmissile = false;
     if (!p.alive || pilot.berthed || this.jumping(pilot) || (pilot.warp.phase > 0 && pilot.warp.phase < 4)) {
+      pilot.steerCmd.steer = 0;
+      pilot.steerCmd.thrust = 0;
+      // At a gunner's seat aboard a friend's warship: the aim, the trigger and the lock are still theirs.
+      if (pilot.crewOf && this.gunnerControl(pilot, c)) return;
       pilot.lock = null;
       pilot.lockOn = null;
       pilot.lockT = 0;
-      pilot.steerCmd.steer = 0;
-      pilot.steerCmd.thrust = 0;
       return;
     }
     const wasBoosting = p.boosting;
@@ -1820,21 +1928,7 @@ export class World implements StoryHost {
     pilot.steerCmd.thrust = thrust;
     // Missile lock candidate: the selected ship if it is hostile and in reach, else the
     // hostile nearest the cursor. Nebulae jam it. The lock itself builds up in update().
-    let cand: Ship | null = null;
-    if (!pilot.jammed) {
-      const reach = 2200 + p.length;
-      const sel = pilot.selected;
-      if (sel && sel.alive && this.hostile(p, sel) && Math.hypot(sel.x - p.x, sel.y - p.y) < reach && this.sector.nebulaAt(sel.x, sel.y) <= 70) cand = sel;
-      else {
-        let best = 160 + p.length * 0.5;
-        for (const e of this.ships) {
-          if (e === p || !this.hostile(p, e) || this.sector.nebulaAt(e.x, e.y) > 70) continue;
-          // Distance from the cursor to the target's hull, so big ships are easy to pick.
-          const d = (aimValid ? Math.hypot(e.x - aimX, e.y - aimY) : Math.hypot(e.x - p.x, e.y - p.y) * 0.4) - e.rad;
-          if (d < best && Math.hypot(e.x - p.x, e.y - p.y) < reach) { best = d; cand = e; }
-        }
-      }
-    }
+    const cand = this.lockCandidate(pilot, p, aimX, aimY, aimValid);
     if (cand !== pilot.lockOn) {
       if (pilot.lock) this.hear(pilot, 'lockLost');
       pilot.lockOn = cand;
@@ -1910,11 +2004,178 @@ export class World implements StoryHost {
   }
 
   // ------------------------------------------------------------------------------------------
+  // Crewing a friend's warship
+  // ------------------------------------------------------------------------------------------
+  //
+  // A pilot alongside a friend's frigate or bigger joins her crew: their own ship is stowed aboard
+  // (it stays in `ships`, flagged `stowed` and carried with her, so every list of pilots and ships
+  // holds as it was) and they take the next gunner's seat. The owner keeps the helm and every gun
+  // no gunner has. Launching puts the gunner's ship back alongside.
+
+  /** Whether a pilot could join this ship's crew now (alongside or not): a friend's warship in flight, bigger than their own, with a seat free. */
+  crewable(pilot: Pilot, s: Ship): boolean {
+    const o = s.pilot;
+    if (!o || o === pilot || o.auto || !s.alive || s.stowed || s.cls < C_FRIGATE || pilot.ship.length >= s.length) return false;
+    if (o.berthed || this.jumping(o) || o.warp.phase !== 0) return false;
+    return s.crew.length < crewSeats(s).length;
+  }
+
+  /** Join a friend's crew (Enter at the prompt): the pilot's ship is stowed aboard her and they take the next free seat. */
+  joinCrew(pilot: Pilot, s: Ship): void {
+    const p = pilot.ship;
+    if (pilot.crewOf || pilot.berthed || !p.alive || this.jumping(pilot) || pilot.warp.phase !== 0 || !this.crewable(pilot, s)) return;
+    // A mirror asks; the host seats the pilot and tells everyone.
+    if (this.mirror) { this.ask?.('crew', s.netId); return; }
+    // Gunners of the pilot's own go back to their ships first.
+    this.clearCrew(p, 'launch', `${pilot.name} IS JOINING A CREW - YOU ARE LAUNCHED`);
+    const owner = s.pilot!;
+    pilot.crewOf = s;
+    s.crew.push(pilot);
+    p.stowed = true;
+    p.boosting = false;
+    p.throttle = 0;
+    pilot.maneuver = null;
+    pilot.lock = pilot.lockOn = null;
+    pilot.lockT = 0;
+    pilot.pfire = pilot.pmissile = false;
+    pilot.crewMissile = 0;
+    pilot.dockPrompt = pilot.boardPrompt = pilot.commandPrompt = pilot.crewPrompt = null;
+    this.stow(pilot);
+    const seat = BATTERY_NAMES[seatOf(pilot)];
+    this.hear(pilot, 'dockClamp');
+    this.hear(owner, 'comm');
+    this.tell(pilot, `ABOARD ${owner.name}'S ${s.def.name}: GUNNER - ${seat}`, C.cyan);
+    this.tell(owner, `${pilot.name} JOINS YOUR CREW: ${seat}`, C.cyan);
+  }
+
+  /** Launch from a friend's warship (Enter, or the pause menu): the pilot's own ship is back alongside her, going her way. */
+  leaveCrew(pilot: Pilot): void {
+    const s = pilot.crewOf;
+    if (!s) return;
+    if (this.mirror) { this.ask?.('launch'); return; }
+    // (In the gate's transit there is nowhere to launch into.)
+    if (this.jump.phase >= 2) return;
+    this.unseat(pilot, 'launch');
+    this.hear(pilot, 'launch');
+    this.tell(pilot, `LAUNCHED FROM ${s.pilot ? `${s.pilot.name}'S ` : ''}${s.def.name}`, C.cyan);
+    if (s.pilot) this.tell(s.pilot, `${pilot.name} HAS LAUNCHED`, C.cyan);
+  }
+
+  /**
+   * A pilot is out of their gunner's seat. `how`: 'launch' puts their ship alongside her, 'thrown'
+   * throws it clear of her wreck, damaged; with neither it stays where it is (the pilot is leaving the
+   * world). The gunners behind them move up a seat.
+   */
+  private unseat(pilot: Pilot, how?: 'launch' | 'thrown'): void {
+    const s = pilot.crewOf;
+    if (!s) return;
+    const k = s.crew.indexOf(pilot), p = pilot.ship;
+    if (how) {
+      const at = this.alongside(s, p, Math.max(0, k));
+      p.x = clamp(at.x, 150, SECTOR - 150);
+      p.y = clamp(at.y, 150, SECTOR - 150);
+      p.heading = s.heading;
+      p.vx = s.vx;
+      p.vy = s.vy;
+      p.angVel = 0;
+      p.z = 0;
+      p.inst.scale = p.scale;
+      if (how === 'thrown') {
+        // Blown out of her as she goes: shields gone, the hull scorched, tumbling away from the blast.
+        const dx = p.x - s.x, dy = p.y - s.y, l = Math.hypot(dx, dy) || 1;
+        p.vx += (dx / l) * 140;
+        p.vy += (dy / l) * 140;
+        p.angVel = (k % 2 ? -1 : 1) * 1.5;
+        p.shield = 0;
+        p.shieldDelay = 3;
+        p.hull = Math.max(1, Math.min(p.hull, p.hullMax * 0.65));
+        p.hitT = 0;
+      }
+    }
+    if (k >= 0) s.crew.splice(k, 1);
+    pilot.crewOf = null;
+    p.stowed = false;
+    pilot.lock = pilot.lockOn = null;
+    pilot.lockT = 0;
+    pilot.pfire = pilot.pmissile = false;
+    pilot.crewMissile = 0;
+    // Seats re-balance: whoever sat behind them has a new battery.
+    const seats = crewSeats(s);
+    if (s.alive) for (let i = Math.max(0, k); i < s.crew.length; i++) this.tell(s.crew[i], `YOU HAVE THE ${BATTERY_NAMES[seats[i] ?? B_HELM]}`, C.cyan);
+  }
+
+  /** Every gunner out of a ship: launched alongside (she is docking, boarding, changing hands) or thrown clear (she is destroyed). */
+  private clearCrew(s: Ship, how: 'launch' | 'thrown', why = ''): void {
+    if (!s.crew.length) return;
+    const crew = [...s.crew];
+    // (Each comes out where their seat was: nobody on top of anybody.)
+    for (let k = crew.length - 1; k >= 0; k--) {
+      const q = crew[k];
+      this.unseat(q, how);
+      if (how === 'thrown') { this.hear(q, 'shieldDown'); this.tell(q, `${s.label} IS LOST - YOU ARE THROWN CLEAR`, C.red); }
+      else { this.hear(q, 'launch'); this.tell(q, why || 'LAUNCHED', C.cyan); }
+    }
+  }
+
+  private readonly sidePos = { x: 0, y: 0 };
+  /** Where gunner `k`'s own ship comes out beside a warship: off her beam, starboard and port in turn, further aft for each pair. */
+  private alongside(s: Ship, p: Ship, k: number): { x: number; y: number } {
+    const side = k % 2 ? -1 : 1, row = k >> 1;
+    const off = s.rad + p.rad + 45, back = row * (p.length + 40);
+    const fx = Math.sin(s.heading), fy = Math.cos(s.heading);
+    this.sidePos.x = s.x + fy * side * off - fx * back;
+    this.sidePos.y = s.y - fx * side * off - fy * back;
+    return this.sidePos;
+  }
+
+  /** A stowed ship rides in the warship her pilot crews. */
+  private stow(pilot: Pilot): void {
+    const s = pilot.crewOf, p = pilot.ship;
+    if (!s) return;
+    p.x = s.x; p.y = s.y; p.z = s.z;
+    p.vx = s.vx; p.vy = s.vy;
+    p.heading = s.heading;
+    p.angVel = 0;
+    p.inst.x = p.x; p.inst.y = p.y; p.inst.z = p.z; p.inst.yaw = p.heading;
+  }
+
+  /**
+   * A gunner's controls for the frame: where their battery aims, the trigger, the word to the
+   * launchers and the lock those fire at. False if they have no say just now (she is in the gate or
+   * in warp).
+   */
+  private gunnerControl(pilot: Pilot, c: Controls): boolean {
+    const s = pilot.crewOf!, owner = s.pilot;
+    pilot.pfire = pilot.pmissile = false;
+    if (!s.alive || !owner || this.jumping(owner) || (owner.warp.phase > 0 && owner.warp.phase < 4)) return false;
+    const cand = this.lockCandidate(pilot, s, c.aimX, c.aimY, c.aimValid);
+    if (cand !== pilot.lockOn) {
+      if (pilot.lock) this.hear(pilot, 'lockLost');
+      pilot.lockOn = cand;
+      pilot.lockT = 0;
+      pilot.lock = null;
+    }
+    pilot.pfire = c.fire;
+    pilot.pmissile = c.missile && !!pilot.lock;
+    // The word to the launchers stands until the next hi-hat or two.
+    if (pilot.pmissile) pilot.crewMissile = 0.3;
+    else if (c.missile && seatOf(pilot) === B_PD && s.mounts.some((m) => m.weapon === W_MISSILE) && this.time - pilot.maneuverSaid > 0.6) {
+      pilot.maneuverSaid = this.time;
+      this.tell(pilot, pilot.lockOn ? 'NO MISSILE LOCK YET' : 'NO TARGET TO LOCK', C.orange);
+    }
+    pilot.paimX = c.aimX;
+    pilot.paimY = c.aimY;
+    pilot.paimValid = c.aimValid;
+    return true;
+  }
+
+  // ------------------------------------------------------------------------------------------
   // Docking, trading, shipyard, missions
   // ------------------------------------------------------------------------------------------
 
   dock(pilot: Pilot, st: Station): void {
     const p = pilot.ship;
+    this.clearCrew(p, 'launch', `${pilot.name} IS IN PORT - YOU ARE LAUNCHED`);
     pilot.docked = st;
     pilot.lastDock = st;
     pilot.lastDockSector = this.sectorIndex;
@@ -2017,6 +2278,8 @@ export class World implements StoryHost {
     if (d.phase !== 0 || pilot.docked || !p.alive) return;
     // A mirror asks: the host docks the pilot, and says how the approach goes.
     if (this.mirror) { this.ask?.('dock', st.index); return; }
+    // Her gunners launch before she docks: each makes port (or not) in their own ship.
+    this.clearCrew(p, 'launch', `${pilot.name} IS ${st.planet ? 'LANDING' : 'DOCKING'} - YOU ARE LAUNCHED`);
     d.st = st;
     d.phase = 1;
     d.t = 0;
@@ -2372,6 +2635,8 @@ export class World implements StoryHost {
       this.tell(pilot, `${s.label}: ANOTHER PARTY IS ALREADY ABOARD`, C.orange);
       return;
     }
+    // (Her gunners do not ride a boarding: they launch.)
+    this.clearCrew(p, 'launch', `${pilot.name} IS BOARDING - YOU ARE LAUNCHED`);
     q.ship = s;
     q.phase = 1;
     q.t = 0;
@@ -2852,7 +3117,10 @@ export class World implements StoryHost {
 
   /** Put a gun (or nothing) in hardpoint `i` of the pilot's ship, turret model and all. */
   private setFit(pilot: Pilot, i: number, f: Fit | null): void {
-    const p = pilot.ship;
+    this.setShipFit(pilot.ship, i, f);
+  }
+
+  private setShipFit(p: Ship, i: number, f: Fit | null): void {
     if (p.mounts.length) {
       const m = p.mounts[i];
       if (!m) return;
@@ -3298,7 +3566,7 @@ export class World implements StoryHost {
     let best: Ship | null = null, bd = Infinity;
     for (const list of [this.ships, this.wrecks])
       for (const s of list) {
-        if (s === pilot.ship || !s.alive) continue;
+        if (s === pilot.ship || !s.alive || s.stowed) continue;
         const d = this.hullDist(s, x, y);
         if (d < bd) { bd = d; best = s; }
       }
@@ -3499,6 +3767,8 @@ export class World implements StoryHost {
 
     for (const s of this.ships) {
       const pilot = s.pilot;
+      // (Stowed aboard a friend's warship: she is carried, below.)
+      if (s.stowed) continue;
       if (pilot) {
         if (s.alive) this.fly(s, pilot.steerCmd.steer, pilot.steerCmd.thrust, dt);
       } else {
@@ -3511,6 +3781,7 @@ export class World implements StoryHost {
       if (s.alive && s.mounts.length) this.updateMounts(s, dt);
       if (s.alive && s.cls === C_CARRIER) this.carrierWing(s, dt);
     }
+    for (const pilot of this.pilots) if (pilot.crewOf) { this.stow(pilot); pilot.crewMissile -= dt; }
     this.capitalCollisions();
     this.updateBooms(dt);
     for (const pilot of this.pilots) this.updateDock(pilot, dt);
@@ -3565,9 +3836,21 @@ export class World implements StoryHost {
           if (this.hullDist(s, p.x, p.y) < p.half + 90 && Math.hypot(p.vx - s.vx, p.vy - s.vy) < 90) pilot.commandPrompt = s;
         }
       }
+      // A friend's warship close alongside, going the same way, with a gunner's seat free.
+      pilot.crewPrompt = null;
+      if (this.pilots.length > 1 && !pilot.berthed && !this.jumping(pilot) && pilot.warp.phase === 0) {
+        for (const o of this.pilots) {
+          const s = o.ship;
+          if (o === pilot || !this.crewable(pilot, s)) continue;
+          if (this.hullDist(s, p.x, p.y) < p.half + 90 && Math.hypot(p.vx - s.vx, p.vy - s.vy) < 90) pilot.crewPrompt = s;
+        }
+      }
+      // Aboard a friend's warship there is nothing to dock at.
+      if (pilot.crewOf) pilot.dockPrompt = null;
     } else {
       pilot.boardPrompt = null;
       pilot.commandPrompt = null;
+      pilot.crewPrompt = null;
       pilot.deadTimer -= dt;
       if (pilot.deadTimer <= 0 && !this.mirror) this.respawnPilot(pilot, true);
     }
@@ -4207,7 +4490,7 @@ export class World implements StoryHost {
       this.particles.spawn(this.tmp.x, this.tmp.y, this.tmp.z, vx * 0.05 + (this.rnd() - 0.5) * 20, vy * 0.05 + (this.rnd() - 0.5) * 20, (this.rnd() - 0.5) * 10, 0.12, 1.6, SPARK, 0, 6);
   }
 
-  private fireMissile(s: Ship, target: Ship | null, from?: Mount): void {
+  private fireMissile(s: Ship, target: Ship | null, from?: Mount, by: Pilot | null = null): void {
     sfx('missile', { x: s.x, y: s.y, size: s.length, at: this.sfxAt });
     if (from) this.stacks.localToWorld(s.inst, from.lx, from.ly, from.lz + 2, this.tmp);
     else this.stacks.localToWorld(s.inst, 0, s.texLen * 0.1, -2, this.tmp);
@@ -4221,6 +4504,7 @@ export class World implements StoryHost {
       vx: fx * 160 + s.vx, vy: fy * 160 + s.vy, vz: 0,
       life: from ? 6 : 3.6, dmg: 45, pen: 0.04, thick: false, len: 0, owner: s, core: 0, glow: 0, missile: inst, target, k: 5,
     });
+    if (by) this.bolts[this.bolts.length - 1].by = by;
   }
 
   private canHit(owner: Ship, s: Ship): boolean {
@@ -4279,7 +4563,7 @@ export class World implements StoryHost {
           if (!this.canHit(b.owner, s)) continue;
           if (Math.abs(b.x - s.x) > s.half + s.rad || Math.abs(b.y - s.y) > s.half + s.rad) continue;
           if (this.hullDist(s, b.x, b.y) > 0) continue;
-          this.damage(s, b.dmg, b.x, b.y, b.z, b.owner, b.pen);
+          this.damage(s, b.dmg, b.x, b.y, b.z, b.owner, b.pen, b.by ?? null);
           dead = true;
           if (b.missile) this.explode(b.x, b.y, b.z, 0.7, null);
           break;
@@ -4289,7 +4573,7 @@ export class World implements StoryHost {
     }
   }
 
-  private damage(s: Ship, dmg: number, x: number, y: number, z: number, attacker: Ship | null, pen = 0): void {
+  private damage(s: Ship, dmg: number, x: number, y: number, z: number, attacker: Ship | null, pen = 0, gunner: Pilot | null = null): void {
     if (this.mirror) {
       // The host keeps the score; a hit here only shows and sounds.
       if (this.replaying) return;
@@ -4302,8 +4586,8 @@ export class World implements StoryHost {
     s.inst.flash = s.length >= CAPITAL_LEN ? 0.35 : 1;
     s.shieldDelay = Math.max(s.shieldDelay, 2.5);
     s.hitT = 0;
-    /** The pilot whose shot this was, if it was one's. */
-    const by = attacker ? attacker.pilot : null;
+    /** The pilot whose shot this was, if it was one's (a gunner's own, from a friend's warship). */
+    const by = gunner ?? (attacker ? attacker.pilot : null);
     // Penetrating weapons put part of every hit straight into the hull.
     let rest = dmg * (1 - pen);
     const hadShield = s.shield > 0;
@@ -4334,12 +4618,14 @@ export class World implements StoryHost {
         if (o.role === ROLE_PATROL && o.race === s.race && Math.hypot(o.x - s.x, o.y - s.y) < 800) { o.provoked = 25; o.provokedBy = by; }
     }
     if (s.target === null && attacker && attacker !== s && s.role !== ROLE_PLAYER && this.hostile(s, attacker)) s.target = attacker;
-    if (s.hull <= 0 && s.alive) this.kill(s, attacker);
+    if (s.hull <= 0 && s.alive) this.kill(s, attacker, gunner);
   }
 
-  private kill(s: Ship, killer: Ship | null): void {
+  private kill(s: Ship, killer: Ship | null, gunner: Pilot | null = null): void {
     s.alive = false;
     this.tap?.killed(s);
+    // Her gunners are thrown clear in their own ships rather than dying with her.
+    this.clearCrew(s, 'thrown');
     const size = clamp(0.7 + s.length / 70, 0.8, 8);
     this.explode(s.x, s.y, s.z, size, s);
     if (s.length >= CAPITAL_LEN) {
@@ -4365,7 +4651,7 @@ export class World implements StoryHost {
       return;
     }
     // The kill, its bounty and what the locals think of it belong to the pilot whose shot it was.
-    const pilot = killer ? killer.pilot : null;
+    const pilot = gunner ?? (killer ? killer.pilot : null);
     const byPlayer = pilot !== null;
     const hostileShip = s.role >= ROLE_PIRATE;
     if (hostileShip && (byPlayer || s.tag)) this.story.onKill(s.tag, 'destroyed');
@@ -4605,7 +4891,7 @@ export class World implements StoryHost {
   }
 
   pilotWire(): PilotWire[] {
-    return this.pilots.map((q) => [q.id, q.name, q.color, q.ship.inst.id]);
+    return this.pilots.map((q) => [q.id, q.name, q.color, q.ship.inst.id, q.crewOf ? q.crewOf.inst.id : 0, q.crewOf ? q.crewOf.crew.indexOf(q) : 0]);
   }
 
   ownWire(pilot: Pilot): OwnWire {
@@ -4661,9 +4947,14 @@ export class World implements StoryHost {
     };
   }
 
-  /** What may change about a ship after guests have been told of her: her label (a prize) and the systems boarders knocked out. */
+  /**
+   * What may change about a ship after guests have been told of her: her label (a prize), the systems
+   * boarders knocked out and, for a pilot's warship, the guns on her mounts (her gunners' batteries
+   * and their arcs hang on them).
+   */
   shipState(s: Ship): string {
-    return s.down.length ? `${s.label}|${s.down.join(',')}` : s.label;
+    const fit = s.pilot && s.mounts.length ? `|${s.mounts.map((m) => (m.weapon < 0 ? '-' : `${m.weapon}.${m.tier}`)).join(',')}` : '';
+    return s.down.length || fit ? `${s.label}|${s.down.join(',')}${fit}` : s.label;
   }
 
   /** The shots fired since this was last asked, each once. */
@@ -4676,7 +4967,7 @@ export class World implements StoryHost {
       out.push([
         b.owner.inst.id, b.k, Math.round(b.x), Math.round(b.y), Math.round(b.z), Math.round(b.vx), Math.round(b.vy), Math.round(b.vz),
         Math.round(b.life * 100), Math.round(b.len * 1000), b.thick ? 1 : 0, Math.max(0, BOLT_COLORS.indexOf(b.core)), Math.max(0, BOLT_COLORS.indexOf(b.glow)),
-        b.target ? b.target.inst.id : 0,
+        b.target ? b.target.inst.id : 0, b.by ? b.by.id + 1 : 0,
       ]);
     }
   }
@@ -4761,7 +5052,18 @@ export class World implements StoryHost {
       }
       next.push(q);
     }
-    for (const [id, q] of this.mPilots) if (!next.includes(q)) { this.mPilots.delete(id); if (q.ship.pilot === q) q.ship.pilot = null; }
+    for (const [id, q] of this.mPilots) if (!next.includes(q)) { this.mPilots.delete(id); if (q.ship.pilot === q) q.ship.pilot = null; q.crewOf = null; }
+    // Who crews whose warship, each ship's gunners in the order of their seats.
+    for (const sh of this.ships) { sh.crew.length = 0; sh.stowed = false; }
+    for (const q of next) { q.ship.stowed = false; q.crewOf = null; }
+    for (const [id, , , , cid, seat] of [...list].sort((a, b) => (a[5] ?? 0) - (b[5] ?? 0))) {
+      const q = this.mPilots.get(id), sh = cid ? this.mShips.get(cid) : undefined;
+      if (!q || !sh || !next.includes(q) || sh === q.ship) continue;
+      void seat;
+      q.crewOf = sh;
+      sh.crew.push(q);
+      q.ship.stowed = true;
+    }
     if (!next.length) return;
     this.pilots.length = 0;
     for (const q of next) this.pilots.push(q);
@@ -4899,9 +5201,24 @@ export class World implements StoryHost {
    * the mirror fired those itself, on its own controls.
    */
   mirrorBolt(w: BoltWire, at: number | undefined): void {
-    const [oid, k, x, y, z, vx, vy, vz, life, len, thick, ci, gi, tid] = w;
+    const [oid, k, x, y, z, vx, vy, vz, life, len, thick, ci, gi, tid, by] = w;
     const s = this.mShips.get(oid);
-    if (!s || s === this.local.ship) return;
+    // (A gunner's shot from the local pilot's own warship is not one the mirror fired.)
+    if (!s || (s === this.local.ship && !by)) return;
+    // The mount it came from: reloading now, and (if the host does not say how it is turned) swung onto the shot.
+    if (k >= 3 && s.mounts.length) {
+      let best: Mount | null = null, bd = Infinity;
+      for (const m of s.mounts) {
+        if (m.weapon < 0 || (m.weapon === W_MISSILE) !== (k === 5)) continue;
+        this.stacks.localToWorld(s.inst, m.lx, m.ly, m.lz, this.tmp);
+        const d = Math.hypot(this.tmp.x - x, this.tmp.y - y);
+        if (d < bd) { bd = d; best = m; }
+      }
+      if (best) {
+        if (k === 3 || k === 5) best.cd = WEAPONS[best.weapon].cd;
+        if (k !== 5 && best.want === undefined) best.yaw = wrapAngle(Math.atan2(vx - s.vx, vy - s.vy) - s.heading);
+      }
+    }
     let missile: StackInstance | null = null;
     if (k === 5) {
       missile = makeInstance(this.models.missile, this.id());
@@ -4910,16 +5227,6 @@ export class World implements StoryHost {
       sfx('missile', { x: s.x, y: s.y, size: s.length, at });
     } else {
       if (k !== 4) sfx(k === 0 || k === 1 ? 'laser' : 'cannon', { x: s.x, y: s.y, size: k === 2 ? s.length * 6 : s.length, at });
-      if (k >= 3 && s.mounts.length) {
-        // The turret nearest the muzzle swings onto the shot.
-        let best: Mount | null = null, bd = Infinity;
-        for (const m of s.mounts) {
-          if (!m.inst) continue;
-          const d = Math.hypot(m.inst.x - x, m.inst.y - y);
-          if (d < bd) { bd = d; best = m; }
-        }
-        if (best) best.yaw = wrapAngle(Math.atan2(vx - s.vx, vy - s.vy) - s.heading);
-      }
       for (let i = 0; i < 3; i++)
         this.particles.spawn(x, y, z, vx * 0.05 + (this.rnd() - 0.5) * 20, vy * 0.05 + (this.rnd() - 0.5) * 20, (this.rnd() - 0.5) * 10, 0.12, 1.6, SPARK, 0, 6);
     }
@@ -5034,9 +5341,49 @@ export class World implements StoryHost {
   mirrorShipState(id: number, state: string): void {
     const s = this.mShips.get(id);
     if (!s) return;
-    const [label, down] = state.split('|');
+    const [label, down, fit] = state.split('|');
     s.label = label;
     s.down = down ? (down.split(',') as ShipSystem[]) : [];
+    // A friend's warship refitted: her mounts carry what the host says they do.
+    if (fit) fit.split(',').forEach((t, i) => {
+      const m = s.mounts[i];
+      if (!m) return;
+      const [wp, tier] = t === '-' ? [-1, 1] : t.split('.').map(Number);
+      if (!(wp >= -1 && wp < WEAPONS.length) || (m.weapon === wp && m.tier === tier)) return;
+      this.setShipFit(s, i, wp < 0 ? null : { weapon: wp, tier: tier || 1 });
+    });
+  }
+
+  /** How the host has a pilot's warship's turrets turned (hundredths of a radian, mount by mount): they ease onto it. */
+  mirrorYaws(id: number, yaws: number[]): void {
+    const s = this.mShips.get(id);
+    if (!s) return;
+    for (let i = 0; i < s.mounts.length && i < yaws.length; i++) s.mounts[i].want = yaws[i] / 100;
+  }
+
+  /**
+   * One turret on a mirror: the local gunner's own battery follows their aim at once (the host fires
+   * it); any other turns to where the host last had it; and the model rides the hull.
+   */
+  private mirrorMount(s: Ship, m: Mount, dt: number): void {
+    this.stacks.localToWorld(s.inst, m.lx, m.ly, m.lz, this.tmp);
+    const mx = this.tmp.x, my = this.tmp.y, mz = this.tmp.z, me = this.local;
+    if (m.weapon >= 0 && m.weapon !== W_MISSILE && me.crewOf === s && gunnerOf(s, m) === me) {
+      const spec = WEAPONS[m.weapon], half = this.mountHalf(m);
+      if (spec.traverse > 0) {
+        const rel = me.paimValid ? wrapAngle(Math.atan2(me.paimX - mx, me.paimY - my) - s.heading) : m.hp.arc;
+        const goal = m.hp.arc + clamp(wrapAngle(rel - m.hp.arc), -half, half);
+        const step = spec.traverse * dt;
+        m.yaw += clamp(wrapAngle(goal - m.yaw), -step, step);
+      }
+    } else if (m.want !== undefined) m.yaw += wrapAngle(m.want - m.yaw) * (1 - Math.exp(-dt / 0.06));
+    if (m.inst) {
+      m.inst.x = mx; m.inst.y = my; m.inst.z = mz;
+      m.inst.yaw = s.inst.yaw + m.yaw;
+      m.inst.roll = s.inst.roll;
+      m.inst.pitch = s.inst.pitch;
+      m.inst.flash = s.inst.flash;
+    }
   }
 
   /** A line from the host for the local pilot's feed. */
@@ -5122,7 +5469,11 @@ export class World implements StoryHost {
     const c = this.corr, k = 1 - Math.exp(-dt / 0.05);
     own.x += c.x * k; own.y += c.y * k; own.heading = wrapAngle(own.heading + c.h * k);
     c.x -= c.x * k; c.y -= c.y * k; c.h -= c.h * k;
+    // Ships stowed aboard a friend's warship ride in her.
+    for (const q of this.pilots) if (q.crewOf) this.stow(q);
+    if (me.crewOf) c.x = c.y = c.h = 0;
     for (const s of this.ships) {
+      if (s.stowed) continue;
       if (s === own && s.alive && !this.mirrorAuto) {
         this.fly(s, me.steerCmd.steer, me.steerCmd.thrust, dt);
         if (s.mounts.length) this.updateMounts(s, dt);
@@ -5138,13 +5489,8 @@ export class World implements StoryHost {
         s.mRoll = s.xRoll; s.mPitch = s.xPitch;
       }
       for (const m of s.mounts) {
-        if (!m.inst) continue;
-        this.stacks.localToWorld(s.inst, m.lx, m.ly, m.lz, this.tmp);
-        m.inst.x = this.tmp.x; m.inst.y = this.tmp.y; m.inst.z = this.tmp.z;
-        m.inst.yaw = s.inst.yaw + m.yaw;
-        m.inst.roll = s.inst.roll;
-        m.inst.pitch = s.inst.pitch;
-        m.inst.flash = s.inst.flash;
+        m.cd -= dt;
+        this.mirrorMount(s, m, dt);
       }
     }
     this.updateBooms(dt);
@@ -5163,7 +5509,7 @@ export class World implements StoryHost {
       // Drawn in by a pilot's ship, as on the host (which says when it is taken).
       for (const q of this.pilots) {
         const s = q.ship;
-        if (!s.alive) continue;
+        if (!s.alive || s.stowed) continue;
         const dx = s.x - p.x, dy = s.y - p.y, d = Math.hypot(dx, dy), reach = 90 + s.rad + s.half * 0.5;
         if (d < reach && d > 0.1) { const pull = (1 - d / reach) * 240 * dt; p.x += (dx / d) * pull; p.y += (dy / d) * pull; }
       }

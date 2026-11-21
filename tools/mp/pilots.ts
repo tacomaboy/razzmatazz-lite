@@ -13,7 +13,7 @@ import { Camera } from '../../src/render/camera';
 import { StackRenderer } from '../../src/render/stack';
 import { addVoxelFile } from '../../src/game/shipModels';
 import { buildModels } from '../../src/game/models';
-import { ROLE_MERCHANT, World, type Controls, type Pilot, type Ship } from '../../src/game/world';
+import { B_PD, B_PORT, B_STARBOARD, B_HELM, ROLE_MERCHANT, World, crewSeats, gunnerOf, mountBattery, seatOf, type Controls, type Pilot, type Ship } from '../../src/game/world';
 import { journalEntries } from '../../src/game/quests';
 import type { SaveData } from '../../src/game/save';
 
@@ -370,6 +370,229 @@ console.log('A multiplayer world:');
   check(mp.sectorIndex === dest && mp.jump.phase === 0, `the jump lands in sector ${dest}`);
   check(mp.ships.includes(host.ship) && mp.ships.includes(guest.ship), 'and the whole party arrives');
   check(Math.hypot(guest.ship.x - mp.gate.x, guest.ship.y - mp.gate.y) < 1500 && Math.hypot(host.ship.x - guest.ship.x, host.ship.y - guest.ship.y) > 20, 'together at the far gate, not on top of each other');
+}
+
+// ---- crewing a friend's warship ------------------------------------------------------------------------
+console.log('Crewing a friend\'s warship:');
+{
+  type Shot = { owner: Ship; by?: Pilot | null; missile: unknown; target: Ship | null; x: number; y: number; vx: number; vy: number };
+  const cw = new World(models, stacks, { multiplayer: true });
+  quiet(cw);
+  const shots = (): Shot[] => cw.bolts as unknown as Shot[];
+  const cap = cw.host, ann = cw.addPilot({ name: 'ANN' }), ben = cw.addPilot({ name: 'BEN' }), cyd = cw.addPilot({ name: 'CYD' });
+  const [x, y] = openSpace(cw);
+  /** A hull from the yard, free of charge. */
+  const give = (p: Pilot, cls: number): void => { const c = p.credits; p.credits = 1e8; cw.buyShip(p, 0, cls); p.credits = c; };
+  const beside = (p: Pilot, s: Ship, side = 1, back = 0): void => put(p.ship, s.x + side * (s.rad + p.ship.rad + 30), s.y - back);
+  const away = (...ps: Pilot[]): void => ps.forEach((p, k) => put(p.ship, x + 2500 + k * 300, y + 2500));
+  const state = (p: Pilot): string => { const d = cw.pilotState(p); return JSON.stringify([d.race, d.cls, d.hull, d.cargo, d.cargoCost, d.fits, d.armory, d.fuel, d.missions]); };
+  const tell = (p: Pilot, t: string): boolean => said(p, t);
+
+  // A light hull offers no seat; a frigate offers one.
+  put(cap.ship, x, y);
+  beside(ann, cap.ship);
+  away(ben, cyd);
+  run(cw, 3);
+  check(ann.crewPrompt === null && cap.crewPrompt === null, 'alongside a friend\'s light hull there is no crew to join');
+  give(cap, 4);
+  put(cap.ship, x, y);
+  beside(ann, cap.ship);
+  ann.ship.hull -= 7;
+  ann.cargo[0] = 3;
+  run(cw, 3);
+  check(ann.crewPrompt === cap.ship && cap.crewPrompt === null, 'alongside a friend\'s frigate, slow: the pilot is offered her crew (the owner is offered nothing)');
+  put(ann.ship, cap.ship.x + 600, y);
+  run(cw, 3);
+  check(ann.crewPrompt === null, 'not from a distance');
+  beside(ann, cap.ship);
+  run(cw, 3);
+  const annBefore = state(ann);
+  cw.joinCrew(ann, cap.ship);
+  check(ann.crewOf === cap.ship && cap.ship.crew.length === 1 && cap.ship.crew[0] === ann && ann.ship.stowed && ann.berthed, 'Enter: the pilot is aboard, their own ship stowed');
+  check(cw.ships.includes(ann.ship) && ann.ship.alive && ann.ship.pilot === ann, 'the stowed ship is still theirs');
+  check(seatOf(ann) === B_PORT && crewSeats(cap.ship).length === 1 && tell(ann, 'GUNNER - PORT BATTERY') && tell(cap, 'ANN JOINS YOUR CREW'), 'a frigate has one gunner\'s seat, the port battery; both are told');
+  beside(ben, cap.ship, -1);
+  run(cw, 3);
+  cw.joinCrew(ben, cap.ship);
+  check(ben.crewPrompt === null && ben.crewOf === null && cap.ship.crew.length === 1, 'with her one seat taken nobody else is offered it');
+  away(ben);
+  // She carries the stowed ship; the gunner has no helm.
+  run(cw, 120, (p) => (p === cap ? { thrust: 1 } : p === ann ? { thrust: 1, steer: 1 } : null));
+  check(cap.ship.y > y + 60 && ann.ship.x === cap.ship.x && ann.ship.y === cap.ship.y && Math.abs(cap.ship.heading) < 0.01, 'the owner flies; the gunner\'s ship rides aboard and their flight keys do nothing');
+  check(ann.dockPrompt === null && ann.gatePrompt === false && ann.crewPrompt === null, 'the gunner is offered no dock, gate or other crew');
+  put(cap.ship, x, y);
+  run(cw, 2);
+
+  // The port battery: the gunner's aim, the gunner's trigger, the gunner's kill.
+  const portMounts = cap.ship.mounts.filter((m) => mountBattery(m) === B_PORT), stbdMounts = cap.ship.mounts.filter((m) => mountBattery(m) === B_STARBOARD), helmMounts = cap.ship.mounts.filter((m) => mountBattery(m) === B_HELM);
+  check(portMounts.length === 1 && stbdMounts.length === 1 && helmMounts.length === 1 && gunnerOf(cap.ship, portMounts[0]) === ann && gunnerOf(cap.ship, stbdMounts[0]) === null && gunnerOf(cap.ship, helmMounts[0]) === null,
+    'the frigate\'s port laser is the gunner\'s; her bow cannon and starboard laser stay the helm\'s');
+  const prey = hid(cw).spawnPirates(1, x - 420, y, null, [0])[0];
+  prey.captured = true; // adrift: a target that holds still
+  const purse = { ann: ann.credits, cap: cap.credits, annKills: ann.kills, capKills: cap.kills };
+  let byAnn = 0, byHelm = 0, wrongMount = 0;
+  const count = (): void => {
+    for (const b of shots()) {
+      if (b.owner !== cap.ship || (b as { seen?: boolean }).seen) continue;
+      (b as { seen?: boolean }).seen = true;
+      if (b.by === ann) { byAnn++; if (b.vx - cap.ship.vx > 0) wrongMount++; } else byHelm++;
+    }
+  };
+  for (let i = 0; i < 1500 && prey.alive; i++) {
+    put(prey, x - 420, y);
+    run(cw, 1, (p) => (p === ann ? { fire: true, aimX: prey.x, aimY: prey.y, aimValid: true } : null), count);
+  }
+  check(!prey.alive && byAnn > 3 && byHelm === 0 && wrongMount === 0, `the gunner fires the port battery at a target to port and destroys it (${byAnn} shots, none from the helm's guns)`);
+  check(ann.kills === purse.annKills + 1 && ann.credits > purse.ann && cap.kills === purse.capKills && cap.credits === purse.cap && tell(ann, 'DESTROYED'), `the kill and its bounty are the gunner's (+${ann.credits - purse.ann} cr), not the owner's`);
+  // Each mount follows whoever has it; the gunner's cannot bear to starboard.
+  byAnn = byHelm = 0;
+  run(cw, 150, (p) => (p === ann ? { fire: true, aimX: x - 400, aimY: y - 150, aimValid: true } : p === cap ? { fire: true, aimX: x + 400, aimY: y + 150, aimValid: true } : null), count);
+  const yawTo = (m: typeof portMounts[0], tx: number, ty: number): number => Math.abs(Math.atan2(Math.sin(Math.atan2(tx - (m.inst?.x ?? x), ty - (m.inst?.y ?? y)) - cap.ship.heading - m.yaw), Math.cos(Math.atan2(tx - (m.inst?.x ?? x), ty - (m.inst?.y ?? y)) - cap.ship.heading - m.yaw)));
+  check(yawTo(portMounts[0], x - 400, y - 150) < 0.05 && yawTo(stbdMounts[0], x + 400, y + 150) < 0.05, 'the port turret points where the gunner aims while the starboard one follows the helm');
+  check(byAnn > 2 && byHelm > 2, `both fire, each on their own trigger (${byAnn} from the gunner, ${byHelm} from the helm)`);
+  byAnn = 0;
+  run(cw, 120, (p) => (p === ann ? { fire: true, aimX: x + 500, aimY: y, aimValid: true } : null), count);
+  check(byAnn === 0, 'aimed to starboard, outside its arc, the port battery holds its fire');
+
+  // Launching: the ship is back alongside, going her way, as it was.
+  run(cw, 90, (p) => (p === cap ? { thrust: 1 } : null));
+  cw.leaveCrew(ann);
+  const gap = Math.hypot(ann.ship.x - cap.ship.x, ann.ship.y - cap.ship.y);
+  check(ann.crewOf === null && !ann.ship.stowed && cap.ship.crew.length === 0 && !ann.berthed && tell(ann, 'LAUNCHED FROM') && tell(cap, 'ANN HAS LAUNCHED'), 'LAUNCH: the gunner is back in their own ship');
+  check(gap > cap.ship.rad + ann.ship.rad && gap < cap.ship.rad + ann.ship.rad + 120 && ann.ship.vx === cap.ship.vx && ann.ship.vy === cap.ship.vy && ann.ship.heading === cap.ship.heading && cap.ship.speed > 20,
+    `alongside (${Math.round(gap)} units off her beam), matching her speed and heading`);
+  check(state(ann) === annBefore && ann.ship.hull === ann.ship.hullMax - 7 && ann.cargo[0] === 3, 'in the state it was stowed in: hull damage, cargo, guns, fuel');
+  const ax = ann.ship.x;
+  run(cw, 60, (p) => (p === ann ? { steer: 1 } : null));
+  check(Math.abs(ann.ship.heading - cap.ship.heading) > 0.3 && Math.abs(ann.ship.x - ax) < 200, 'and it answers its own helm again');
+
+  // A dreadnought: three seats, filled in order, re-balanced when one leaves.
+  give(cap, 9);
+  put(cap.ship, x, y);
+  check(crewSeats(cap.ship).join() === `${B_PORT},${B_STARBOARD},${B_PD}`, 'a dreadnought seats three gunners: port, starboard, point defence and launchers');
+  [ann, ben, cyd].forEach((p, k) => beside(p, cap.ship, k % 2 ? -1 : 1, k * 40));
+  run(cw, 3);
+  check(ann.crewPrompt === cap.ship && ben.crewPrompt === cap.ship && cyd.crewPrompt === cap.ship, 'three friends alongside are all offered her crew');
+  for (const p of [ann, ben, cyd]) cw.joinCrew(p, cap.ship);
+  check(seatOf(ann) === B_PORT && seatOf(ben) === B_STARBOARD && seatOf(cyd) === B_PD && cap.ship.crew.length === 3, 'the seats fill in order: port, starboard, point defence');
+  const dm = cap.ship.mounts;
+  check(dm.filter((m) => gunnerOf(cap.ship, m) === ann).length === 2 && dm.filter((m) => gunnerOf(cap.ship, m) === ben).length === 2 && dm.filter((m) => gunnerOf(cap.ship, m) === cyd).length === 3 && dm.filter((m) => gunnerOf(cap.ship, m) === null).length === 1,
+    'two guns to port, two to starboard, two launchers and the flak to point defence; the spinal rail is the helm\'s');
+  cw.leaveCrew(ann);
+  check(seatOf(ben) === B_PORT && seatOf(cyd) === B_STARBOARD && tell(ben, 'YOU HAVE THE PORT BATTERY') && tell(cyd, 'YOU HAVE THE STARBOARD BATTERY'), 'one launches and the others move up: port and starboard manned');
+  check(dm.filter((m) => mountBattery(m) === B_PD).every((m) => gunnerOf(cap.ship, m) === null), 'the point defence is back on automatic');
+  run(cw, 3);
+  cw.joinCrew(ann, cap.ship);
+  check(seatOf(ann) === B_PD && cap.ship.crew.join() === [ben, cyd, ann].join() && cap.ship.crew[2] === ann, 'coming back aboard they take the free seat');
+
+  // Point defence and launchers: the gunner's own lock.
+  const raider = hid(cw).spawnPirates(1, x + 900, y - 300, null, [3])[0];
+  let lockedAt = -1, missiles = 0, flak = 0;
+  for (let i = 0; i < 900 && missiles < 2; i++) {
+    put(raider, x + 900, y - 300);
+    raider.hull = raider.hullMax;
+    run(cw, 1, (p) => (p === ann ? { aimX: raider.x, aimY: raider.y, aimValid: true, missile: ann.lock === raider } : null), () => {
+      if (ann.lock === raider && lockedAt < 0) lockedAt = i;
+      for (const b of shots()) {
+        if ((b as { seen?: boolean }).seen || b.owner !== cap.ship) continue;
+        (b as { seen?: boolean }).seen = true;
+        if (b.missile && b.by === ann && b.target === raider) missiles++;
+        else if (b.by === ann) flak++;
+      }
+    });
+  }
+  check(lockedAt > 0 && missiles >= 2 && flak === 0 && !shots().some((b) => b.missile && b.owner === cap.ship && b.by !== ann), `the gunner locks a raider and the launchers fire at that lock on their word (locked after ${lockedAt} frames, ${missiles} missiles, the flak silent without the trigger)`);
+  raider.alive = false;
+  run(cw, 5);
+
+  // The owner warps: the crew ride along.
+  cap.fuel = cap.fuelMax;
+  cw.startWarp(cap, { label: 'A POINT', x: x + 3500, y, stop: 200, kind: 'objective' });
+  check(cap.warp.phase === 1, 'the owner spools the warp drive with a full crew');
+  for (let i = 0; i < 3000 && cap.warp.phase !== 0; i++) run(cw, 1, (p) => (p !== cap ? { fire: true, aimX: x, aimY: y - 500, aimValid: true } : null));
+  check(cap.warp.phase === 0 && Math.hypot(cap.ship.x - x - 3500, cap.ship.y - y) < 900 && [ann, ben, cyd].every((p) => p.crewOf === cap.ship && p.ship.x === cap.ship.x && p.ship.y === cap.ship.y), 'and arrives with all three still aboard');
+
+  // Saved as they are: each in their own ship, alongside.
+  const ss = cw.sessionState();
+  const sa = ss.pilots.find((q) => q.name === 'ANN')!, sb = ss.pilots.find((q) => q.name === 'BEN')!;
+  const off = (q: { x: number; y: number }): number => Math.hypot(q.x - cap.ship.x, q.y - cap.ship.y);
+  check(off(sa) > cap.ship.rad && off(sa) < cap.ship.rad + 400 && off(sb) > cap.ship.rad && Math.hypot(sa.x - sb.x, sa.y - sb.y) > 40, 'a session saved with a crew aboard keeps each gunner in their own ship beside her');
+  {
+    const lw = new World(models, stacks, { multiplayer: true });
+    lw.loadSession(JSON.parse(JSON.stringify(ss)) as typeof ss);
+    const ra = lw.rejoin('ANN')!;
+    check(ra.crewOf === null && !ra.ship.stowed && lw.host.ship.crew.length === 0 && Math.hypot(ra.ship.x - sa.x, ra.ship.y - sa.y) < 1 && ra.cargo[0] === 3, 'loaded, the crew are back in their own ships alongside (seats are not kept)');
+  }
+
+  // Docking: her gunners launch first.
+  const stn = cw.stations.find((s) => s.lawful && !s.planet)!;
+  put(cap.ship, stn.x + stn.dockRange - 40, stn.y);
+  run(cw, 3);
+  cw.beginDock(cap, stn);
+  check(cap.dockSeq.phase === 1 && cap.ship.crew.length === 0 && [ann, ben, cyd].every((p) => p.crewOf === null && !p.ship.stowed && !p.berthed) && tell(ann, 'DOCKING - YOU ARE LAUNCHED'), 'the owner docks: every gunner is launched first, in their own ship');
+  const spread = [ann, ben, cyd].map((p) => p.ship);
+  check(Math.hypot(spread[0].x - spread[1].x, spread[0].y - spread[1].y) > 30 && Math.hypot(spread[1].x - spread[2].x, spread[1].y - spread[2].y) > 30 && Math.hypot(spread[0].x - spread[2].x, spread[0].y - spread[2].y) > 30, 'not on top of each other');
+  for (let i = 0; i < 1500 && !cap.docked; i++) run(cw, 1);
+  cw.undock(cap);
+  for (let i = 0; i < 600 && cap.berthed; i++) run(cw, 1);
+
+  // Destroyed: the crew are thrown clear.
+  put(cap.ship, x, y);
+  [ann, ben, cyd].forEach((p, k) => beside(p, cap.ship, k % 2 ? -1 : 1, k * 40));
+  run(cw, 3);
+  for (const p of [ann, ben, cyd]) { p.ship.hull = p.ship.hullMax; p.ship.shield = p.ship.shieldMax; cw.joinCrew(p, cap.ship); }
+  check(cap.ship.crew.length === 3, 'three aboard again');
+  const wreckAt = { x: cap.ship.x, y: cap.ship.y };
+  hid(cw).kill(cap.ship, null);
+  check(!cap.ship.alive && cap.deadTimer > 0 && [ann, ben, cyd].every((p) => p.crewOf === null && !p.ship.stowed && p.ship.alive && cw.ships.includes(p.ship)), 'the warship is destroyed: her owner is down, her gunners are alive in their own ships');
+  check([ann, ben, cyd].every((p) => p.ship.shield === 0 && p.ship.hull <= p.ship.hullMax * 0.65 + 1e-6 && p.ship.hull >= 1 && Math.hypot(p.ship.x - wreckAt.x, p.ship.y - wreckAt.y) > 60 && p.ship.speed > 100 && said(p, 'THROWN CLEAR')),
+    'thrown clear of her: shields gone, hulls scorched, tumbling away');
+  run(cw, 300);
+  check(cap.ship.alive && [ann, ben, cyd].every((p) => p.ship.alive && p.deadTimer <= 0), 'the owner comes back as anyone does; the crew were never down');
+
+  // The party's jump with a crew aboard.
+  put(cap.ship, cw.gate.x, cw.gate.y);
+  beside(ann, cap.ship);
+  away(ben, cyd);
+  run(cw, 5);
+  cw.joinCrew(ann, cap.ship);
+  run(cw, 2);
+  check(ann.crewOf === cap.ship && cap.gatePrompt && !ann.gatePrompt, 'in the gate\'s ring with a gunner aboard');
+  const dest = cw.gate.links[0];
+  cw.startJump(cap, dest);
+  run(cw, 300);
+  check(cw.sectorIndex === dest && cw.jump.phase === 0 && ann.crewOf === cap.ship && ann.ship.stowed && ann.ship.x === cap.ship.x && ann.ship.y === cap.ship.y && cw.ships.includes(ann.ship), 'the host jumps and the gunner arrives aboard, in the next sector');
+  check(!ben.ship.stowed && Math.hypot(ben.ship.x - cap.ship.x, ben.ship.y - cap.ship.y) > 20, 'the others come through in their own ships');
+
+  // A guest's warship, a gunner aboard, and the owner leaves the session.
+  cw.leaveCrew(ann);
+  give(ben, 4);
+  put(ben.ship, cap.ship.x + 1500, cap.ship.y);
+  beside(ann, ben.ship);
+  put(cap.ship, ben.ship.x - 60 - cap.ship.rad - ben.ship.rad, ben.ship.y);
+  run(cw, 3);
+  check(cap.crewPrompt === null, 'a bigger ship cannot be stowed aboard a smaller one');
+  cw.joinCrew(ann, ben.ship);
+  check(ann.crewOf === ben.ship && seatOf(ann) === B_PORT, 'any pilot\'s warship can be crewed, not only the host\'s');
+  cw.removePilot(ben);
+  check(ann.crewOf === null && !ann.ship.stowed && ann.ship.alive && cw.ships.includes(ann.ship) && !cw.ships.includes(ben.ship), 'her owner leaves the session: the gunner is launched and flies on');
+  give(cyd, 4);
+  beside(ann, cyd.ship);
+  run(cw, 3);
+  cw.joinCrew(ann, cyd.ship);
+  cw.removePilot(ann);
+  check(cyd.ship.crew.length === 0 && !cw.pilots.includes(ann) && !cw.ships.includes(ann.ship), 'a gunner leaves the session: their seat is free and their ship goes with them');
+
+  // Single player: the debug wingman's warship is not one to crew.
+  const sp = new World(models, stacks);
+  talk(sp);
+  quiet(sp);
+  const wing = sp.addPilot({ auto: 'wingman', cls: 4 });
+  put(sp.host.ship, wing.ship.x + wing.ship.rad + sp.host.ship.rad + 30, wing.ship.y);
+  wing.ship.vx = wing.ship.vy = 0;
+  sp.control(sp.host, IDLE);
+  sp.update(1 / 60);
+  check(wing.ship.cls === 4 && sp.host.crewPrompt === null, 'single player: the wingman\'s frigate offers no crew prompt');
 }
 
 // ---- single player has not moved: saves ----------------------------------------------------------------

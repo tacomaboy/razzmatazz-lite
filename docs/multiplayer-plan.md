@@ -1,9 +1,10 @@
 # Multiplayer plan
 
-Status: **phases 1 (the multi-pilot world), 2 (lobby and connection) and 3 (ports, travel and
-saves) are built**; see "As built" under each for where they differ from this plan. Phase 2 has been
-played in two tabs over both transports; phase 3 has been tested headless (`npm run test:net`) and
-still needs playing in two browsers. Nothing has been tried on two machines yet.
+Status: **phases 1 (the multi-pilot world), 2 (lobby and connection), 3 (ports, travel and saves)
+and 4 (crewing capital ships) are built**; see "As built" under each for where they differ from this
+plan. Phase 2 has been played in two tabs over both transports; phases 3 and 4 have been tested
+headless (`npm run test:mp`, `npm run test:net`) and still need playing in two browsers. Nothing
+has been tried on two machines yet.
 
 ## Goal
 
@@ -379,6 +380,112 @@ Not done in phase 3, for later:
 - A guest's standing with a race going hostile while docked is not specially handled.
 - Boarding, prizes and crewing for guests (phases 4 and 5).
 
+## Crewing capital ships (phase 4): as built
+
+Files: the "Crewing a friend's warship" section of `src/game/world.ts` (`crewable`, `joinCrew`,
+`leaveCrew`, `unseat`, `clearCrew`, `gunnerControl`), the batteries at its head (`mountBattery`,
+`crewSeats`, `seatOf`, `gunnerOf`), `Ship.crew` / `Ship.stowed`, `Pilot.crewOf` / `crewPrompt`,
+the manned branch of `updateMounts`, `mirrorMount` / `mirrorYaws` on the mirror, the `'crew'` and
+`'launch'` requests and the turret yaws in `src/net/session.ts` and `protocol.ts` (protocol 3), the
+prompt, controls, arcs and crew panel in `src/main.ts` and `src/ui/hud.ts`, LAUNCH in
+`src/ui/gameMenu.ts`.
+
+- **Joining.** A pilot within 90 units of a friend's warship's hull (frigate or bigger), within 90
+  of her speed, in a hull shorter than hers, with a seat free and her owner in flight (not docking,
+  boarding, warping or in the gate), has `crewPrompt` and reads ENTER - JOIN <NAME>'S CREW. It
+  comes before the dock, board and command prompts. `joinCrew` on the host seats them; on a mirror
+  it asks (`['r', 'crew', ship id]`), and the host checks the pilot is really there, with room for
+  the line's delay. Nobody can switch crew joining off, and the debug wingman's ship cannot be
+  crewed (so single player never sees the prompt).
+- **The stowed ship stays in `world.ships`**, flagged `stowed` and put where the warship is every
+  frame. Taking it out of the list would have meant a second kind of pilot (one without a ship in
+  the world) everywhere a pilot's ship is read: saves, snapshots, the mirror's pilots, the gate's
+  roll call. Instead `Pilot.berthed` counts crewing, which already keeps a ship from being shot,
+  chased, shoved, offered a dock or a gate and from picking things up; the update loop, the
+  renderer, the minimap, the chart, the ship bars, target picking and the snapshot skip `stowed`.
+  So the stowed ship is exactly as it was when its pilot launches: hull, shields, guns, cargo, fuel.
+- **Seats.** `CREW_SEATS`: frigate 1, destroyer and cruiser 2, battlecruiser, carrier and
+  dreadnought 3. A mount's battery (`mountBattery`): flak and launchers are POINT DEFENCE AND
+  LAUNCHERS; the spinal rail, anything on the centreline and anything bearing within 45 degrees of
+  the bow are the HELM's; the rest are PORT or STARBOARD by the side of the hull they sit on. The
+  seats are the batteries that have a gun in them, in the order port, starboard, point defence, up
+  to the class's number (`crewSeats`), and a gunner's seat is their place in `ship.crew`, so when
+  one leaves the rest move up and are told their new battery. With the standard fits: a frigate
+  seats one (her port laser), a destroyer two (her stern launcher stays with the helm), a cruiser
+  two, a battlecruiser and a dreadnought three, and **a carrier one**, not three: she carries only
+  flak and launchers, which is one battery.
+- **Who fires what.** In `updateMounts` a mount with a gunner takes the gunner's aim point and
+  trigger (a launcher: the gunner's own lock, on their missile key, which stands for 0.3 s so it
+  catches the next hi-hat); every other mount is as it was, the helm's or automatic. So the owner
+  still fires everything nobody has taken, not only the forward guns. Shots keep the hi-hat grid
+  and the mount's arc and traverse. A gunner's shot carries `by`; the hit, the kill, the bounty,
+  the bounty contract's count and the standing (or the blame for shooting a lawful ship) are the
+  gunner's, not the owner's. Unmanned batteries are unchanged, and nothing here runs for a ship
+  with no crew: `npm run trace:sp` is identical (sha1 `9b663ff3547d2c1ff301ac063cf0bd88e35557e1`).
+- **Launch.** Enter while crewing, or LAUNCH on the Esc menu (`leaveCrew`; a guest asks). The ship
+  comes out off the warship's beam (starboard and port in turn by seat, further aft for each pair),
+  on her heading at her velocity. Not during the gate's transit.
+- **The rules chosen.**
+  - *Docking:* the crew are launched automatically, each in their own ship, the moment the owner
+    begins to dock or land (and are told why). Staying aboard would have meant a port screen for a
+    pilot who is not docked. The same when the owner boards a ship, takes a prize, changes hulls or
+    leaves the session.
+  - *Warp and the gate:* the crew ride along (the stowed ships go where she goes; the far sector is
+    described to the mirrors with the crew still aboard). Guns are silent while she warps or jumps.
+  - *Destroyed:* the crew are thrown clear in their own ships, alive: shields gone, the hull at 65%
+    of its full strength at most, moving out from the wreck at 140 and tumbling.
+  - *Kill credit:* to the gunner whose shot it was, with the bounty.
+  - *Saves:* seats are not kept. A session saved with a crew aboard stores each gunner in their own
+    ship at the place they would launch to, so loading (or rejoining) puts them alongside.
+- **Network.** The controls message is unchanged: the aim point, the trigger and the missile key
+  every pilot already sends are a gunner's too (the host flies a berthed pilot on none of them, and
+  now hands them to `gunnerControl`). New: the two requests; `PilotWire` carries the warship
+  crewed and the place among her gunners (sent with the pilots whenever it changes); a shot carries
+  its gunner's id, so the owner's mirror, which does not draw the host's copies of its own shots,
+  does draw its gunners'; a ship's state (`'s~'`) carries a pilot's warship's fitted guns, so the
+  batteries are the same on every machine (this closes "a friend's fitted guns are not sent" from
+  phase 3, for warships); and each snapshot has a seventh part, the turret yaws of every pilot's
+  warship (the guest's own only while friends work some of its guns), sent when they change, three
+  times over, and once a second. Turret yaws were not sent before: phase 2 only swung a turret onto
+  the shots it fired. A mirror eases turrets onto the host's yaws, turns the local gunner's own
+  battery at once on the local aim (`mirrorMount`), and on the owner's mirror leaves a friend's
+  battery to the host. A gunner's shots are not predicted: they come from the host, on the beat.
+- **The view and HUD.** The local pilot's view ship is `me.crewOf ?? me.ship`: the camera, the
+  cockpit, the ship panel's hull and shields, the minimap, the shield alarm, the engine sound and
+  the combat music follow the warship. Top left: GUNNER - <BATTERY>, the helm and each seat with
+  its pilot's name in their colour, and under the gunner's own seat each of their mounts with a
+  reload bar; the owner sees the same list under YOUR CREW. Each of a gunner's mounts has its arc
+  drawn from the turret (two dotted edges and a dotted sweep, orange while the cursor is outside
+  it) and a line along the barrel that grows as it reloads. On a mirror the reload is counted from
+  the shots the host reports.
+
+Checked by `npm run test:mp` (45 new checks in one world: the prompt and its conditions, one seat
+on a frigate, the port battery firing only inside its arc on the gunner's aim while the helm's guns
+follow the helm, the gunner's kill and bounty, launching alongside in the same state, three gunners
+on a dreadnought filling port, starboard and point defence and moving up when one leaves, the
+launchers firing at the gunner's lock, a warp and a gate jump with the crew aboard, a session saved
+and loaded with a crew aboard, the launch before docking, the crew thrown clear, a guest's warship,
+owner or gunner leaving the session, the wingman's ship not offered) and `npm run test:net` (43
+new checks over the lossy line: a guest joins the host's frigate from their mirror and kills with
+her port battery, both mirrors show the turrets where the host has them (0.001 to 0.002 rad out), the gunner's own
+predicted turret too, the mount's reload on the gunner's mirror, launching, two gunners on a dreadnought
+re-balancing on every mirror, a warp, the dreadnought destroyed, the party's jump with a gunner
+aboard, then a guest's frigate with the host and with another guest at her guns, the owner's mirror
+drawing its gunner's shots beside its own, and the gunner launched when the owner docks).
+
+Not done in phase 4, for later:
+- Not played in a browser: the prompt, the arcs, the crew panel, the gunner's view and LAUNCH on
+  the Esc menu were type-checked and their world and session sides tested headless, not seen.
+- A carrier seats one gunner (see Seats). Launching from a carrier as one of its wing fighters and
+  docking again to repair, from the plan, is not built.
+- A gunner's shots wait for the host (about a round trip, then the next sixteenth); only their
+  turret is predicted.
+- A gunner's arcs are drawn in the top, iso and third-person views, not in the cockpit view; aim
+  is still limited to 1400 units from the warship's centre, as the owner's is.
+- A light hull's refitted nose guns are still not sent to other mirrors (they do not show).
+- The crew prompt comes before the dock prompt, so beside a friend's warship inside a station's
+  ring Enter joins her crew rather than docking.
+
 ## What changes in multiplayer
 
 | Feature | Multiplayer |
@@ -391,6 +498,7 @@ Not done in phase 3, for later:
 | Gates | The host leads: the gate prompt for guests reads "THE HOST TAKES THE PARTY THROUGH". When the host jumps, everyone in the sector jumps with them. |
 | Warp drive | Per pilot. |
 | Boarding | Space keeps running; see phase 5. |
+| Crewing a friend's warship | Enter alongside a friend's frigate or bigger: your ship is stowed aboard and you work a battery; Enter again launches. See phase 4, as built. |
 | Taking command of a prize | Whoever asks first while alongside. |
 | Death | The pilot respawns at their last dock as now; the others play on. |
 | Difficulty | Ambushes, raids and wave sizes scale with the party's combined combat rating. |

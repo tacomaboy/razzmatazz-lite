@@ -41,6 +41,11 @@ export interface HudState {
   /** e.g. "HELIOS SHUTTLE" and "3/12". */
   shipLabel: string;
   hold: string;
+  /**
+   * Aboard a crewed warship: the seat the pilot has (or YOUR CREW, for her owner) and who is at each,
+   * a gunner's own mounts under their seat with how far each has reloaded (0..1).
+   */
+  crew?: { title: string; lines: { text: string; color: number; bar?: number }[] } | null;
   messages: HudMessage[];
   docked: boolean;
   jammed: boolean;
@@ -139,6 +144,18 @@ export function drawHud(fb: FrameBuffer, s: HudState): void {
   bar(fb, 26, H - 15, 64, s.fuelMax > 0 ? s.fuel / s.fuelMax : 0, hex(0xc890ff));
   for (let i = 1; i < s.fuelMax; i++) fillRect(fb, 26 + Math.round((64 * i) / s.fuelMax), H - 15, 1, 3, INK);
   drawText(fb, `SPD ${Math.round(s.speed)}  HOLD ${s.hold}`, 6, H - 8, DIM);
+  }
+
+  // 3b. The crew of a warship, top left under the view's name.
+  if (s.crew) {
+    let y = s.debug ? 34 + s.debug.length * 7 : 32;
+    textShadow(fb, s.crew.title, 4, y, CYAN);
+    y += 8;
+    for (const l of s.crew.lines) {
+      textShadow(fb, l.text, 4, y, l.color);
+      if (l.bar !== undefined) bar(fb, 8 + textWidth(l.text), y + 1, 24, l.bar, l.bar >= 1 ? CYAN : DIM);
+      y += 7;
+    }
   }
 
   // 4. Minimap (in the cockpit it is on the nav screen instead).
@@ -246,6 +263,7 @@ export function drawHud(fb: FrameBuffer, s: HudState): void {
       'S S  REVERSE KICK   A D A  JINK + FLARES',
       'ENTER  BOARD (WARSHIP, SHIELDS DOWN, CLOSE + SLOW)',
       'ENTER  TAKE COMMAND OF A CAPTURED SHIP (ALONGSIDE)',
+      "ENTER  JOIN A FRIEND'S WARSHIP AS A GUNNER / LAUNCH",
       'M  NAV COMPUTER - WARP (BURNS FUEL, NEEDS TO COOL)',
       'J  JOURNAL: STORY, CONTRACTS, SIDE JOBS, TRACKING',
       'N  SOUND ON/OFF     - / =  VOLUME     B  MUSIC ON/OFF',

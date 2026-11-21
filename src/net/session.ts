@@ -13,6 +13,11 @@
  * kept on the world's bench, so the same name coming back (in this session, or one loaded from its
  * save) gets them again.
  *
+ * Crewing (phase 4): a guest asks to join a friend's warship's crew, or to launch from it, and the
+ * host seats or launches their pilot; who crews whom travels with the list of pilots. A gunner's aim,
+ * trigger and missile key are the ones in their controls; a shot says which gunner fired it; and each
+ * snapshot says how the turrets of every pilot's warship are turned.
+ *
  * GuestSession sits beside a guest's mirror World (World with { mirror: true }): it builds the
  * sector the host describes, keeps the other ships where the host had them a tenth of a second ago
  * (drawn between snapshots), sends the local pilot's controls and lets the mirror fly their ship on
@@ -74,6 +79,8 @@ interface Guest {
   out: Event[];
   /** What this guest was last told of each ship's hull and shield, and how many more snapshots repeat it. */
   hp: Map<number, [number, number, number]>;
+  /** What this guest was last told of each pilot's warship's turrets, and how many more snapshots repeat it. */
+  yaws: Map<number, [string, number]>;
   /** What this guest was last told of their own state, their contracts and the port they are in. */
   own: string;
   mine: string;
@@ -170,7 +177,7 @@ export class HostSession implements WorldTap {
   private joined(link: Link): void {
     const g: Guest = {
       link, pilot: null, ctl: { ...NEUTRAL }, seq: -1, at: -1e9, fresh: false, ack: -1, held: 0, missile: false,
-      mseq: 0, mdone: 0, mkind: 0, mdir: 1, out: [], hp: new Map(), own: '', mine: '', port: '', snap: 0,
+      mseq: 0, mdone: 0, mkind: 0, mdir: 1, out: [], hp: new Map(), yaws: new Map(), own: '', mine: '', port: '', snap: 0,
     };
     this.guests.push(g);
     link.onMessage = (m) => this.receive(g, m);
@@ -228,8 +235,8 @@ export class HostSession implements WorldTap {
     const w = this.world;
     // Kept as they are, should they come back (and for the session's save).
     w.benched.set(g.pilot.name, w.benchState(g.pilot));
-    // Their ship jumps out.
-    if (g.pilot.ship.alive) w.departFx(g.pilot.ship);
+    // Their ship jumps out (unless it is stowed aboard a friend's).
+    if (g.pilot.ship.alive && !g.pilot.crewOf) w.departFx(g.pilot.ship);
     w.removePilot(g.pilot);
     for (const o of this.guests) if (o.pilot) this.sendLobby(o);
     this.onLobby?.();
@@ -261,6 +268,16 @@ export class HostSession implements WorldTap {
       this.diffOwn(g, true);
       g.out.push(['pr', id, r.text, r.ok ? 1 : 0]);
       this.flushOne(g);
+    } else if (m[1] === 'crew') {
+      // Enter alongside a friend's warship: the host seats the pilot, if they are where they say (with room for the line's delay).
+      const cap = this.knownShips.get(num(m[2])), s = pilot.ship;
+      if (cap && w.crewable(pilot, cap) && w.hullGap(cap, s) < s.half + 220 && Math.hypot(s.vx - cap.vx, s.vy - cap.vy) < 150) w.joinCrew(pilot, cap);
+      this.diffShips();
+      this.flushOne(g);
+    } else if (m[1] === 'launch') {
+      w.leaveCrew(pilot);
+      this.diffShips();
+      this.flushOne(g);
     } else if (m[1] === 'chat') w.chat(pilot, String(m[2] ?? ''));
   }
 
@@ -273,13 +290,14 @@ export class HostSession implements WorldTap {
     const w = this.world, p = g.pilot;
     if (!p) return;
     g.hp.clear();
+    g.yaws.clear();
     g.out.length = 0;
     const msg: SectorMsg = ['S', w.sectorWire(), w.ships.filter((s) => s.alive || s.pilot).map((s) => w.shipWire(s)), w.pilotWire(), p.id];
     g.link.send(msg);
     for (let i = 0; i < w.rocks.length; i += ROCK_CHUNK) g.link.send(['R', ...w.rocks.slice(i, i + ROCK_CHUNK).map((r) => w.rockWire(r))]);
     for (const c of w.pickups) g.out.push(['p+', w.pickupWire(c)]);
     // Ships that have changed since they were made, pilots in port, and what is this pilot's own.
-    for (const s of w.ships) if ((s.alive || s.pilot) && s.down.length) g.out.push(['s~', s.inst.id, w.shipState(s)]);
+    for (const s of w.ships) if ((s.alive || s.pilot) && w.shipState(s) !== s.label) g.out.push(['s~', s.inst.id, w.shipState(s)]);
     for (const q of w.pilots) if (dockSig(q) !== NO_DOCK) g.out.push(['d', w.dockWire(q)]);
     g.own = g.mine = g.port = '';
     this.diffOwn(g, true);
@@ -375,7 +393,7 @@ export class HostSession implements WorldTap {
       this.knownShips.delete(id);
       this.states.delete(id);
       this.all(['-', id]);
-      for (const g of this.guests) g.hp.delete(id);
+      for (const g of this.guests) { g.hp.delete(id); g.yaws.delete(id); }
     }
     const ps = JSON.stringify(w.pilotWire());
     if (ps !== this.pilotsSig) { this.pilotsSig = ps; this.all(['P', w.pilotWire()]); }
@@ -476,7 +494,19 @@ export class HostSession implements WorldTap {
       pilot.warp.phase, Math.round(pilot.warp.t * 100), Math.round(pilot.warp.dur * 100),
     ];
     const ships: ShipRec[] = [];
+    const yaws: number[][] = [];
     for (const s of w.ships) {
+      // (A ship stowed aboard a friend's warship is wherever she is.)
+      if (s.stowed) continue;
+      // How a pilot's warship's turrets are turned, when it changes (said three times) and once a second: the
+      // guest's own only while friends work some of them (the rest it turns itself).
+      if (s.pilot && s.alive && s.mounts.length && (s !== me || s.crew.length)) {
+        const rec = [s.inst.id, ...s.mounts.map((m) => Math.round(wrapAngle(m.yaw) * 100))], sig = rec.join();
+        let e = g.yaws.get(s.inst.id);
+        if (!e) { e = ['', 0]; g.yaws.set(s.inst.id, e); }
+        if (e[0] !== sig) { e[0] = sig; e[1] = 3; }
+        if (e[1] > 0 || (s.inst.id + t) % 20 === 0) { yaws.push(rec); if (e[1] > 0) e[1]--; }
+      }
       if (s === me || (!s.alive && !s.pilot)) continue;
       const id = s.inst.id;
       const near = s.pilot !== null || (Math.abs(s.x - me.x) < NEAR + s.half && Math.abs(s.y - me.y) < NEAR + s.half);
@@ -505,7 +535,7 @@ export class HostSession implements WorldTap {
       if (!rec || rec[0] !== at) { rec = [at]; fired.push(rec); }
       rec.push(b.w);
     }
-    return ['s', ++g.snap, Math.round(now * 10) / 10, own, ships, fired];
+    return ['s', ++g.snap, Math.round(now * 10) / 10, own, ships, fired, yaws];
   }
 }
 
@@ -709,7 +739,7 @@ export class GuestSession {
   }
 
   private snapshot(m: SnapshotMsg): void {
-    const [, seq, at, own, ships, fired] = m;
+    const [, seq, at, own, ships, fired, yaws] = m;
     if (seq <= this.lastSnap && this.lastSnap - seq < 1000) return;
     this.lastSnap = seq;
     const w = this.world, me = w.local, mine = me.ship;
@@ -776,6 +806,9 @@ export class GuestSession {
       list.push(smp);
       if (list.length > 6) list.shift();
     }
+
+    // The turrets of pilots' warships.
+    if (Array.isArray(yaws)) for (const r of yaws) w.mirrorYaws(r[0], r.slice(1));
 
     // Shots: each sounds on this machine's own sixteenth (its hi-hat, if the song has one there), the first still to come.
     const now = this.opts.now();

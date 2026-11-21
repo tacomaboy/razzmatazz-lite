@@ -6,10 +6,13 @@
  * Guest to host
  *   ['h', PROTOCOL, name, hull]                reliable    hello: the pilot's name and the light hull picked
  *   ['c', seq, steer, thrust, flags, aimX, aimY, mseq, mkind, mdir]
- *                                              unreliable  the frame's controls (about 35 bytes, every frame)
+ *                                              unreliable  the frame's controls (about 35 bytes, every frame); at a gunner's
+ *                                                          seat aboard a friend's warship the aim, the trigger and the missile
+ *                                                          key in them work that gunner's battery
  *   ['r', name, ...args]                       reliable    a request: 'warp' (a nav target), 'sel' (a ship id), 'dock' (a station),
  *                                                          'port' (a number for the answer, a port action and its arguments: game/port.ts),
- *                                                          'chat' (a line)
+ *                                                          'chat' (a line), 'crew' (a friend's warship's id: join her crew),
+ *                                                          'launch' (leave it, in one's own ship)
  *   {t:'ping', c}                              unreliable  clock sync (clock.ts)
  *
  * Host to guest
@@ -18,8 +21,9 @@
  *   ['S', sector, ships, pilots, yourId]       reliable    the sector as it stands (on joining, and when the party jumps)
  *   ['R', ...rocks]                            reliable    its rocks, some 150 to a message
  *   ['e', hostMs, ...events]                   reliable    what happened since the last (see Event), about 20 a second at most
- *   ['s', seq, hostMs, own, ships, fired]      unreliable  a snapshot, 20 a second: the guest's own ship, the ships near
- *                                                          them (the far ones in turn, twice a second), and shots fired
+ *   ['s', seq, hostMs, own, ships, fired, yaws] unreliable a snapshot, 20 a second: the guest's own ship, the ships near
+ *                                                          them (the far ones in turn, twice a second), shots fired, and
+ *                                                          how the turrets of pilots' warships are turned
  *   {t:'pong', c, h, e}                        unreliable  clock sync, with the host's beat epoch
  *
  * Reliable messages arrive in order; a snapshot or a frame of controls that is lost is simply
@@ -29,7 +33,7 @@ import type { Controls } from '../game/pilot';
 import type { ManeuverKind } from '../game/maneuvers';
 import type { BoltWire, DockWire, MissionsWire, OwnWire, PickupWire, PilotWire, PortWire, RockWire, SectorWire, ShipWire } from '../game/world';
 
-export const PROTOCOL = 2;
+export const PROTOCOL = 3;
 export const MAX_PILOTS = 4;
 /** Snapshots a second. */
 export const SNAP_HZ = 20;
@@ -96,7 +100,10 @@ export const OF_MANEUVER = 8;
 /** Shots fired on one line of the beat grid: when that line sounds on the host's clock (ms), then the shots. */
 export type FiredRec = [number, ...BoltWire[]];
 
-export type SnapshotMsg = ['s', number, number, OwnRec, ShipRec[], FiredRec[]];
+/** A pilot's warship's turrets: her id, then each mount's bearing off the nose, x100. */
+export type YawRec = number[];
+
+export type SnapshotMsg = ['s', number, number, OwnRec, ShipRec[], FiredRec[], YawRec[]];
 
 /** Something that happened, in an 'e' message. */
 export type Event =

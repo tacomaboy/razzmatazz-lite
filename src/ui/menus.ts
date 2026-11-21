@@ -1277,9 +1277,10 @@ const projTmp = { sx: 0, sy: 0, zc: 0, scale: 0 };
  * anything recently hit, hunting the pilot, or part of the story.
  */
 export function drawShipBars(fb: FrameBuffer, cam: Camera, world: World): void {
-  const p = world.local.ship;
+  // (Aboard a friend's warship, she is the pilot's ship here; ships stowed aboard another are not in space.)
+  const p = world.local.crewOf ?? world.local.ship;
   for (const s of world.ships) {
-    if (s === p || !s.alive) continue;
+    if (s === p || !s.alive || s.stowed) continue;
     const locked = s === world.local.lock;
     const sel = s === world.local.selected;
     const charge = s.escortOf !== null || (s.job !== null && s.lead);

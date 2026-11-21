@@ -13,6 +13,12 @@
  * session, a new host loads it, and a guest who joins under the same name has their pilot back
  * while a new name starts fresh.
  *
+ * Phase 4: a guest joins the crew of the host's frigate and fires her port battery (the gunner's
+ * kill), the mirrors show the turret where the gunner aims, launching puts their ship back alongside,
+ * two gunners on a dreadnought take and re-balance their seats, the crew ride a warp and the party's
+ * jump, are thrown clear when she is destroyed and launched when she docks; and the same with a
+ * guest's warship and the host (or another guest) at her guns.
+ *
  *   npm run test:net
  */
 import { readdirSync, readFileSync } from 'node:fs';
@@ -21,7 +27,7 @@ import { Camera } from '../../src/render/camera';
 import { StackRenderer } from '../../src/render/stack';
 import { addVoxelFile } from '../../src/game/shipModels';
 import { buildModels } from '../../src/game/models';
-import { World, type Controls, type Pilot, type Ship } from '../../src/game/world';
+import { B_PORT, B_STARBOARD, World, mountBattery, seatOf, type Controls, type Pilot, type Ship } from '../../src/game/world';
 import type { PortResult, PortVerb } from '../../src/game/port';
 import { fits, stockAt } from '../../src/game/outfit';
 import { jobPos, journalEntries } from '../../src/game/quests';
@@ -742,6 +748,232 @@ const adaSaved = { credits: 0, race: 0, cls: 0, cargo: '', fits: '', armory: '',
   Object.assign(adaSaved, { credits: p1.credits, race: p1.ship.race, cls: p1.ship.cls, cargo: p1.cargo.join(), fits: JSON.stringify(p1.fitsState()), armory: JSON.stringify(p1.armory), missions: p1.missions.filter((m) => m.kind !== 'escort' && m.kind !== 'distress').length, x: p1.ship.x, y: p1.ship.y });
 }
 
+// ---- 11b. crewing a friend's warship (phase 4) --------------------------------------------------------
+
+console.log('Crewing a friend\'s warship');
+{
+  quiet();
+  const w = hostWorld, hp = w.host, p1 = pilotOf(g1), p2 = pilotOf(g2);
+  const m1 = (): Pilot => g1.world.local, m2 = (): Pilot => g2.world.local;
+  const [cx, cy] = openSpace();
+  const give = (p: Pilot, race: number, cls: number): void => { const c = p.credits; p.credits = 1e8; w.buyShip(p, race, cls); p.credits = c; };
+  const hull0 = { race: hp.ship.race, cls: hp.ship.cls }, hull2 = { race: p2.ship.race, cls: p2.ship.cls };
+  const beside = (p: Pilot, s: Ship, side = 1, back = 0): void => place(p.ship, s.x + side * (s.rad + p.ship.rad + 30), s.y - back);
+  const told = (g: G, re: RegExp): boolean => g.world.local.messages.some((m) => re.test(m.text));
+  const ang = (a: number): number => Math.abs(Math.atan2(Math.sin(a), Math.cos(a)));
+  /** A pilot's ship as a mirror has it. */
+  const on = (g: G, s: Ship): Ship => g.world.mirrorShipOf(s.inst.id)!;
+
+  // The host in a frigate; a guest comes alongside and joins her crew from their own machine.
+  give(hp, 0, 4);
+  place(hp.ship, cx, cy);
+  beside(p1, hp.ship);
+  place(p2.ship, cx + 1500, cy + 300);
+  p1.ship.hull -= 9;
+  const stowHull = p1.ship.hull;
+  run(1.5);
+  const cap = hp.ship;
+  check(on(g1, cap) !== null && on(g1, cap).cls === 4 && m1().crewPrompt === on(g1, cap), 'alongside the host\'s frigate, the guest\'s mirror offers her crew');
+  check(m2().crewPrompt === null && hp.crewPrompt === null, 'a guest far off is offered nothing, nor is the owner');
+  g1.world.joinCrew(m1(), m1().crewPrompt!);
+  check(m1().crewOf === null, 'Enter on a mirror only asks');
+  run(0.5);
+  check(p1.crewOf === cap && cap.crew[0] === p1 && p1.ship.stowed && seatOf(p1) === B_PORT, 'the host seats them: gunner, port battery, their ship stowed');
+  check(m1().crewOf === on(g1, cap) && m1().ship.stowed && seatOf(m1()) === B_PORT && told(g1, /GUNNER - PORT BATTERY/), 'their mirror has them aboard, at that seat, and says so');
+  const ada2 = g2.world.pilots.find((q) => q.name === 'ADA')!;
+  check(ada2.crewOf === on(g2, cap) && ada2.ship.stowed && on(g2, cap).crew[0] === ada2, 'the other guest\'s mirror knows who crews whom');
+  check(hp.messages.some((m) => /ADA JOINS YOUR CREW/.test(m.text)) && cap.crew.map((q) => q.name).join() === 'ADA', 'the owner is told, and has the name for the crew panel');
+
+  // The owner flies; the gunner's view goes with her.
+  hostFly = () => ({ thrust: 1 });
+  let ride = 0;
+  each = () => { ride = Math.max(ride, dist(m1().ship, on(g1, cap))); };
+  run(2);
+  each = null;
+  hostFly = () => ({});
+  check(cap.y > cy + 80 && p1.ship.x === cap.x && p1.ship.y === cap.y && ride === 0, 'the owner flies off and the gunner rides: on the mirror their ship (and so their camera) is on hers');
+  place(cap, cx, cy);
+  run(1.2);
+
+  // The port battery, from the guest's mouse and trigger.
+  const [prey] = hid(w).spawnPirates(1, cx - 420, cy, null, [0]);
+  prey.captured = true;
+  const k = cap.mounts.findIndex((m) => mountBattery(m) === B_PORT), ks = cap.mounts.findIndex((m) => mountBattery(m) === B_STARBOARD);
+  const before = { k1: p1.kills, c1: p1.credits, kh: hp.kills, ch: hp.credits };
+  let seenByGunner = 0, seenByOther = 0, byGunner = 0, byOther = 0, reload = 0;
+  g1.fly = () => ({ fire: prey.alive, aimX: cx - 420, aimY: cy, aimValid: true });
+  each = () => {
+    place(prey, cx - 420, cy);
+    for (const b of w.bolts as unknown as { owner: Ship; by?: Pilot | null }[]) if (b.owner === cap) { if (b.by === p1) byGunner++; else byOther++; }
+    seenByGunner = Math.max(seenByGunner, g1.world.bolts.filter((b) => (b as unknown as { owner: Ship }).owner === on(g1, cap)).length);
+    seenByOther = Math.max(seenByOther, g2.world.bolts.filter((b) => (b as unknown as { owner: Ship }).owner === on(g2, cap)).length);
+    reload = Math.max(reload, on(g1, cap).mounts[k].cd);
+  };
+  for (let i = 0; i < 20 && prey.alive; i++) run(1);
+  run(0.5);
+  each = null;
+  check(!prey.alive && byGunner > 0 && byOther === 0, 'the guest fires the host\'s port battery at a raider to port and destroys it');
+  check(p1.kills === before.k1 + 1 && p1.credits > before.c1 && hp.kills === before.kh && hp.credits === before.ch, `the kill and the bounty are the gunner's (+${p1.credits - before.c1} cr), not the owner's`);
+  check(m1().kills === p1.kills && m1().credits === p1.credits && told(g1, /DESTROYED/), 'and their HUD has both');
+  check(seenByGunner > 0 && seenByOther > 0 && reload > 0.2, `the shots fly on the gunner's mirror and on the other guest's, and the gunner's mount shows its reload (${reload.toFixed(2)} s)`);
+
+  // Mirrors show the gunner's turret where the gunner aims; the helm's follows the helm.
+  g1.fly = () => ({ aimX: cx - 380, aimY: cy - 200, aimValid: true });
+  hostFly = () => ({ aimX: cx + 400, aimY: cy + 250, aimValid: true });
+  run(1.5);
+  const want = Math.atan2(cx - 380 - cap.mounts[k].inst!.x, cy - 200 - cap.mounts[k].inst!.y) - cap.heading;
+  check(ang(cap.mounts[k].yaw - want) < 0.03 && ang(cap.mounts[ks].yaw - Math.atan2(cx + 400 - cap.mounts[ks].inst!.x, cy + 250 - cap.mounts[ks].inst!.y) + cap.heading) < 0.03, 'on the host the port turret is on the gunner\'s aim, the starboard one on the helm\'s');
+  check(ang(on(g2, cap).mounts[k].yaw - cap.mounts[k].yaw) < 0.04 && ang(on(g2, cap).mounts[ks].yaw - cap.mounts[ks].yaw) < 0.04, `the other guest's mirror shows both turrets as the host has them (${ang(on(g2, cap).mounts[k].yaw - cap.mounts[k].yaw).toFixed(3)} rad out)`);
+  check(ang(on(g1, cap).mounts[k].yaw - cap.mounts[k].yaw) < 0.04 && ang(on(g1, cap).mounts[ks].yaw - cap.mounts[ks].yaw) < 0.04, 'the gunner\'s mirror too (its own turret turned there at once, ahead of the host)');
+  g1.fly = () => ({});
+  hostFly = () => ({});
+
+  // LAUNCH, from the gunner's machine.
+  hostFly = () => ({ thrust: 1 });
+  run(1);
+  hostFly = () => ({});
+  run(0.2);
+  g1.world.leaveCrew(m1());
+  run(0.6);
+  const gap = dist(p1.ship, cap);
+  check(p1.crewOf === null && !p1.ship.stowed && cap.crew.length === 0 && m1().crewOf === null && !m1().ship.stowed && told(g1, /LAUNCHED FROM/), 'LAUNCH: the gunner is back in their own ship, on the host and on their mirror');
+  check(gap > cap.rad + p1.ship.rad && gap < cap.rad + p1.ship.rad + 160 && p1.ship.hull === stowHull && stowHull < p1.ship.hullMax && cap.speed > 20 && Math.hypot(p1.ship.vx - cap.vx, p1.ship.vy - cap.vy) < 25, `alongside her (${gap.toFixed(0)} off), with her speed, the hull as it was stowed`);
+  run(0.6);
+  check(dist(m1().ship, p1.ship) < 6 && !ada2.ship.stowed && ada2.crewOf === null && dist(ada2.ship, p1.ship) < 40, `the mirrors have the ship where the host put it (${dist(m1().ship, p1.ship).toFixed(1)} out on its own)`);
+  g1.fly = () => ({ thrust: 1, steer: 0.5 });
+  run(1);
+  g1.fly = () => ({});
+  check(dist(p1.ship, cap) > gap + 5 || Math.abs(p1.ship.heading - cap.heading) > 0.2, 'and it flies on its own controls again');
+
+  // A dreadnought, two gunners: the seats fill in order and re-balance, as every mirror sees.
+  give(hp, 0, 9);
+  const dn = hp.ship;
+  place(dn, cx, cy);
+  beside(p1, dn, 1);
+  beside(p2, dn, -1);
+  run(1.5);
+  check(m1().crewPrompt === on(g1, dn) && m2().crewPrompt === on(g2, dn), 'the host in a dreadnought: both guests are offered her crew');
+  g1.world.joinCrew(m1(), m1().crewPrompt!);
+  run(0.4);
+  g2.world.joinCrew(m2(), m2().crewPrompt!);
+  run(0.5);
+  check(seatOf(p1) === B_PORT && seatOf(p2) === B_STARBOARD && seatOf(m1()) === B_PORT && seatOf(m2()) === B_STARBOARD, 'port, then starboard: on the host and on each gunner\'s mirror');
+  g1.world.leaveCrew(m1());
+  run(0.6);
+  check(seatOf(p2) === B_PORT && seatOf(m2()) === B_PORT && told(g2, /YOU HAVE THE PORT BATTERY/) && on(g1, dn).crew.length === 1, 'one launches: the other moves up to the port battery, and is told');
+  beside(p1, dn, 1);
+  run(1);
+  g1.world.joinCrew(m1(), m1().crewPrompt!);
+  run(0.5);
+  check(seatOf(p1) === B_STARBOARD && seatOf(m1()) === B_STARBOARD && dn.crew.map((q) => q.name).join() === 'BO,ADA', 'and coming back aboard they take the starboard seat');
+
+  // The owner warps with her crew aboard.
+  hp.fuel = hp.fuelMax;
+  w.startWarp(hp, { label: 'A POINT', x: cx + 3200, y: cy, stop: 200, kind: 'objective' });
+  for (let i = 0; i < 40 && hp.warp.phase !== 0; i++) run(1);
+  run(0.5);
+  check(hp.warp.phase === 0 && Math.hypot(dn.x - cx - 3200, dn.y - cy) < 900 && p1.crewOf === dn && p2.crewOf === dn, 'the owner warps: the crew ride along');
+  check(dist(m1().ship, dn) < 30 && dist(m2().ship, dn) < 30 && m1().crewOf === on(g1, dn) && dist(on(g1, dn), dn) < 30, `and their mirrors arrive with her (${dist(m1().ship, dn).toFixed(1)} out)`);
+
+  // She is destroyed: the crew are thrown clear.
+  for (const p of [p1, p2]) { p.ship.hull = p.ship.hullMax; p.ship.shield = p.ship.shieldMax; }
+  hid(w).kill(dn, null);
+  run(0.6);
+  check(!dn.alive && [p1, p2].every((p) => p.crewOf === null && p.ship.alive && !p.ship.stowed && p.ship.shield < p.ship.shieldMax * 0.5 && p.ship.hull <= p.ship.hullMax * 0.65 + 1e-6), 'the dreadnought is destroyed: her gunners are alive in their own ships, thrown clear and damaged');
+  check(m1().crewOf === null && m1().ship.alive && !m1().ship.stowed && told(g1, /THROWN CLEAR/) && m2().crewOf === null && told(g2, /THROWN CLEAR/), 'their mirrors have them out, and say why');
+  run(1);
+  check(dist(m1().ship, p1.ship) < 12 && dist(m2().ship, p2.ship) < 12 && m1().ship.hull === Math.round(p1.ship.hull), `each mirror has its own ship where the host threw it (${dist(m1().ship, p1.ship).toFixed(1)} and ${dist(m2().ship, p2.ship).toFixed(1)} out)`);
+  run(4);
+  check(hp.ship.alive, 'the owner comes back as anyone does');
+
+  // The party's jump with a gunner aboard.
+  const gate = w.gate, dn2 = hp.ship;
+  place(dn2, gate.x, gate.y);
+  place(p1.ship, gate.x + gate.ny * (dn2.rad + p1.ship.rad + 30), gate.y - gate.nx * (dn2.rad + p1.ship.rad + 30));
+  place(p2.ship, gate.x + 2500, gate.y + 600);
+  run(1.2);
+  g1.world.joinCrew(m1(), m1().crewPrompt!);
+  run(0.5);
+  const from = w.sectorIndex, dest = gate.links[0];
+  check(p1.crewOf === dn2 && hp.gatePrompt, 'in the gate\'s ring with a gunner aboard');
+  w.startJump(hp, dest);
+  run(5.5);
+  check(w.sectorIndex === dest && dest !== from && g1.world.sectorIndex === dest && g2.world.sectorIndex === dest, 'the host jumps');
+  check(p1.crewOf === dn2 && p1.ship.stowed && m1().crewOf === on(g1, dn2) && m1().ship.stowed && dist(m1().ship, dn2) < 30, 'the gunner arrives aboard her in the next sector, on the host and on their mirror');
+  check(!p2.ship.stowed && dist(p2.ship, dn2) > 30 && g2.world.pilots.find((q) => q.name === 'ADA')!.crewOf === on(g2, dn2), 'the other guest comes through in their own ship, and still sees who is aboard');
+  g1.world.leaveCrew(m1());
+  run(0.6);
+  check(p1.crewOf === null && m1().crewOf === null, 'and launches there');
+
+  // A guest's warship with the host at her guns.
+  quiet();
+  give(hp, hull0.race, hull0.cls);
+  give(p2, 0, 4);
+  const [gx, gy] = openSpace();
+  const fr = p2.ship;
+  place(fr, gx, gy);
+  beside(hp, fr);
+  place(p1.ship, gx + 1500, gy + 400);
+  run(1.5);
+  check(hp.crewPrompt === fr && m2().ship.cls === 4, 'a guest in a frigate: the host alongside is offered her crew');
+  w.joinCrew(hp, fr);
+  run(0.5);
+  const myFr = (): Ship => m2().ship;
+  check(hp.crewOf === fr && seatOf(hp) === B_PORT && myFr().crew.length === 1 && myFr().crew[0].name === 'HOSTESS' && told(g2, /HOSTESS JOINS YOUR CREW/), 'the host takes the port battery; the owner\'s mirror has them at that seat');
+  const [prey2] = hid(w).spawnPirates(1, gx - 420, gy, null, [0]);
+  prey2.captured = true;
+  const b2 = { kh: hp.kills, k2: p2.kills, c2: p2.credits };
+  let drawn = 0, helm = 0;
+  hostFly = () => ({ fire: prey2.alive, aimX: gx - 420, aimY: gy, aimValid: true });
+  // (The owner aims and fires to starboard meanwhile: their own guns, on their own mirror.)
+  g2.fly = () => ({ fire: true, aimX: gx + 400, aimY: gy + 100, aimValid: true });
+  let yawOut = 0;
+  each = () => {
+    place(prey2, gx - 420, gy);
+    place(fr, gx, gy);
+    // On the owner's mirror: shots going to port are the gunner's (told by the host), to starboard or ahead their own.
+    for (const b of g2.world.bolts as unknown as { owner: Ship; vx: number; seen?: boolean }[]) {
+      if (b.owner !== myFr() || b.seen) continue;
+      b.seen = true;
+      if (b.vx < -200) drawn++; else helm++;
+    }
+    if (hostNow() % 1000 < 20) yawOut = Math.max(yawOut, ang(myFr().mounts[k].yaw - fr.mounts[k].yaw));
+  };
+  for (let i = 0; i < 20 && prey2.alive; i++) run(1);
+  run(0.5);
+  each = null;
+  hostFly = () => ({});
+  g2.fly = () => ({});
+  check(!prey2.alive && hp.kills === b2.kh + 1 && p2.kills === b2.k2 && p2.credits === b2.c2, 'the host, as gunner, destroys a raider with the guest\'s port battery: the host\'s kill');
+  check(drawn > 0 && helm > 0, `the owner's mirror shows the gunner's shots beside its own (${drawn} and ${helm})`);
+  check(yawOut < 0.08 && ang(fr.mounts[k].yaw - Math.atan2(gx - 420 - fr.mounts[k].inst!.x, gy - fr.mounts[k].inst!.y) + fr.heading) < 0.05, `and the port turret where the gunner aims, not where the owner does (${yawOut.toFixed(3)} rad out at worst)`);
+  w.leaveCrew(hp);
+  run(0.5);
+  check(hp.crewOf === null && !hp.ship.stowed && myFr().crew.length === 0, 'the host launches');
+  // Another guest at a guest's guns.
+  beside(p1, fr);
+  place(hp.ship, gx - 1500, gy);
+  run(1.2);
+  g1.world.joinCrew(m1(), m1().crewPrompt!);
+  run(0.5);
+  check(p1.crewOf === fr && myFr().crew[0]?.name === 'ADA' && m1().crewOf === on(g1, fr), 'a guest joins another guest\'s crew just the same');
+  // The owner docks: the gunner is launched first.
+  const sti = w.stations.findIndex((s) => s.lawful && !s.planet), stn = w.stations[sti];
+  place(fr, stn.x + 40, stn.y + 30);
+  run(1);
+  g2.world.beginDock(m2(), m2().dockPrompt!);
+  run(0.6);
+  check(p2.dockSeq.phase !== 0 && p1.crewOf === null && !p1.ship.stowed && m1().crewOf === null && told(g1, /DOCKING - YOU ARE LAUNCHED/), 'the owner docks: their gunner is launched first, and told');
+  run(9);
+  g2.world.local.dockedEvent = null;
+  g2.world.undock(m2());
+  run(3);
+  // As they were for what follows.
+  give(p2, hull2.race, hull2.cls);
+  run(1);
+  check(!p2.berthed && p2.ship.cls === hull2.cls && hp.ship.cls === hull0.cls && w.ships.every((s) => !s.stowed && s.crew.length === 0), 'everyone is back in their own light hulls, nobody aboard anybody');
+}
+
 // ---- 12. a full session, leaving and coming back, the end -------------------------------------------
 
 console.log('A full session');
@@ -768,7 +1000,8 @@ console.log('A full session');
   hostWorld.loadSector(next, true);
   run(2);
   check(g1.world.sectorIndex === next && g3.world.sectorIndex === next, 'when the host jumps, the mirrors change sector');
-  check(g1.world.rocks.length === hostWorld.rocks.length && g1.world.ships.length === hostWorld.ships.length, `with the new sector's rocks and ships (${g1.world.rocks.length} rocks, ${g1.world.ships.length} ships)`);
+  // (A patrol that left its base in the last tenth of a second is still on its way down the line, as in the party's jump above.)
+  check(g1.world.rocks.length === hostWorld.rocks.length && Math.abs(g1.world.ships.length - hostWorld.ships.length) <= 1, `with the new sector's rocks and ships (${g1.world.rocks.length} rocks, ${g1.world.ships.length} ships; the host has ${hostWorld.ships.length})`);
   check(dist(g1.world.local.ship, pilotOf(g1).ship) < 3, 'and their own ship where the host brought it out');
 
   // Nothing arrives for a while (a guest's tab asleep): the host lets their controls go.

@@ -25,6 +25,8 @@ import { CODE_ALPHABET, CODE_LENGTH } from '../net/code';
 export type MenuAction =
   | { type: 'continue' } | { type: 'new' } | { type: 'load'; slot: SlotId } | { type: 'save'; slot: SlotId }
   | { type: 'resume' } | { type: 'quit' }
+  // Crewing a friend's warship: launch back out in one's own ship.
+  | { type: 'crew-launch' }
   // Multiplayer: open a session as host, join one, launch it (host), or leave the lobby.
   // (`hull`: which of the starter ships the pilot flies; `load`: host this saved session again rather than a new one.)
   | { type: 'host'; name: string; hull: number; load?: SlotId } | { type: 'join'; code: string; name: string; hull: number } | { type: 'launch' } | { type: 'leave' };
@@ -89,6 +91,8 @@ export class GameMenu {
   hullSel = 0;
   /** In a session (the pause menu then offers leaving it rather than saving and loading). */
   session: 'host' | 'guest' | null = null;
+  /** Crewing a friend's warship (the pause menu then offers LAUNCH, with this line under it); '' if not. */
+  crewing = '';
 
   constructor(readonly mode: 'title' | 'pause', private opts: MenuOptions) {}
 
@@ -110,12 +114,13 @@ export class GameMenu {
     switch (this.page) {
       case 'main': {
         // The host saves the whole session: the world and every pilot in it.
+        const launch: Item[] = this.crewing ? [{ id: 'crew-launch', label: 'LAUNCH', detail: this.crewing }] : [];
         if (this.mode === 'pause' && this.session === 'host') return [
-          { id: 'resume', label: 'RESUME' }, { id: 'save', label: 'SAVE GAME', detail: 'THE WHOLE SESSION: THE WORLD AND EVERY PILOT' },
+          { id: 'resume', label: 'RESUME' }, ...launch, { id: 'save', label: 'SAVE GAME', detail: 'THE WHOLE SESSION: THE WORLD AND EVERY PILOT' },
           { id: 'options', label: 'OPTIONS' }, { id: 'quit', label: 'CLOSE SESSION' },
         ];
         if (this.mode === 'pause' && this.session) return [
-          { id: 'resume', label: 'RESUME' }, { id: 'options', label: 'OPTIONS' }, { id: 'quit', label: 'LEAVE SESSION' },
+          { id: 'resume', label: 'RESUME' }, ...launch, { id: 'options', label: 'OPTIONS' }, { id: 'quit', label: 'LEAVE SESSION' },
         ];
         if (this.mode === 'pause') return [
           { id: 'resume', label: 'RESUME' }, { id: 'save', label: 'SAVE GAME' }, { id: 'load', label: 'LOAD GAME' },
@@ -344,6 +349,7 @@ export class GameMenu {
       case 'save': this.go('save'); return null;
       case 'options': this.go('options'); return null;
       case 'resume': return { type: 'resume' };
+      case 'crew-launch': return { type: 'crew-launch' };
       case 'quit': this.go('quit'); return null;
       case 'quit-yes': return { type: 'quit' };
       case 'mp': this.go('mp'); return null;

@@ -35,7 +35,9 @@ import { sharpTextBegin, sharpTextDraw, sharpTextOn, sharpTextResolve, sharpText
 import { SECTOR, SECTORS, STATION_MODEL } from './world/sector';
 import { buildSectorImage } from './render/sectorImage';
 import { buildModels } from './game/models';
-import { ROLE_MERCHANT, ROLE_PATROL, World } from './game/world';
+import { BATTERY_NAMES, BATTERY_SHORT, B_HELM, ROLE_MERCHANT, ROLE_PATROL, World, crewSeats, gunnerOf, seatOf } from './game/world';
+import { WEAPONS } from './game/weapons';
+import { arcOf } from './game/outfit';
 import { CameraRig, VIEW_FIRST, VIEW_NAMES, VIEW_THIRD } from './game/cameraRig';
 import { drawCockpit, type CockpitView } from './ui/cockpit';
 import { CLASSES, RACES, topSpeed } from './game/races';
@@ -346,6 +348,8 @@ async function boot(): Promise<void> {
       return false;
     }
     if (a.type === 'resume') return true;
+    // Out of a friend's crew, back in one's own ship (a guest asks the host).
+    if (a.type === 'crew-launch') { world.leaveCrew(world.local); return true; }
     if (a.type === 'quit') { toTitle(); return false; }
     return false;
   };
@@ -382,7 +386,7 @@ async function boot(): Promise<void> {
 
   /** What the cockpit or bridge instruments show this frame. */
   function cockpitView(time: number): CockpitView {
-    const me = world.local, pl = me.ship;
+    const me = world.local, pl = me.crewOf ?? me.ship;
     const range = pl.length >= 120 ? 6000 : 3000;
     const hs = Math.sin(pl.heading), hc = Math.cos(pl.heading);
     const blips: CockpitView['blips'] = [];
@@ -395,7 +399,7 @@ async function boot(): Promise<void> {
     add(world.gate.x, world.gate.y, blipColor.gate);
     for (const w of world.wrecks) if (world.wreckKnown(w)) add(w.x, w.y, blipColor.wreck);
     for (const s of world.ships) {
-      if (s === pl || !s.alive) continue;
+      if (s === pl || !s.alive || s.stowed) continue;
       const c = s.pilot ? hex(s.pilot.color) : s.tag ? blipColor.objective : s.mother === pl ? hex(0x6ff3ff) : s.role === ROLE_MERCHANT ? blipColor.merchant : s.role === ROLE_PATROL ? blipColor.patrol : blipColor.pirate;
       add(s.x, s.y, c);
     }
@@ -426,7 +430,8 @@ async function boot(): Promise<void> {
     guestS?.before();
     // The pilot this machine flies and shows: the camera, HUD, menus, music and sounds are theirs.
     const me = world.local;
-    const p = me.ship;
+    // The ship the pilot is in: their own, or the friend's warship they crew (the camera, the instruments and the sounds are hers).
+    let p = me.crewOf ?? me.ship;
     const jump = world.jump;
     const warp = me.warp;
     const story = world.story;
@@ -584,6 +589,9 @@ async function boot(): Promise<void> {
       if (input.pressed('Enter') || clicked === 'comms') {
         if (world.story.talking) world.story.advance();
         else if (me.gatePrompt) world.requestJump(me);
+        // Aboard a friend's warship Enter launches; alongside one with a seat free it joins her crew (a guest asks the host).
+        else if (me.crewOf) world.leaveCrew(me);
+        else if (me.crewPrompt && p.alive) world.joinCrew(me, me.crewPrompt);
         // A guest docks by asking the host (the mirror world does); boarding and prizes are the host's for now.
         else if (guestS && me.dockPrompt && p.alive) world.beginDock(me, me.dockPrompt);
         else if (guestS) { if ((me.commandPrompt || me.boardPrompt) && p.alive) world.tell(me, HOST_ONLY, hex(0x9aa4c8)); }
@@ -594,7 +602,7 @@ async function boot(): Promise<void> {
       // With friends in the world it does not stop: the menu opens over it and the ship flies on, controls at rest.
       // In a session, T opens a line of chat.
       if ((hostS || guestS) && input.pressed('KeyT')) { chat = ''; sfx('uiSelect'); }
-      if (input.pressed('Escape')) { pauseMenu.reset(); pausedMenu = true; paused = !world.multiplayer; sfx('uiSelect'); }
+      if (input.pressed('Escape')) { pauseMenu.reset(); pauseMenu.crewing = me.crewOf ? `LEAVE ${me.crewOf.pilot ? `${me.crewOf.pilot.name}'S` : 'THE'} CREW IN YOUR ${me.ship.def.name}` : ''; pausedMenu = true; paused = !world.multiplayer; sfx('uiSelect'); }
     }
     // (While a line of chat is being typed the keys are letters, not commands.)
     if (!typing) {
@@ -640,10 +648,12 @@ async function boot(): Promise<void> {
       const steer = flying ? (input.down('KeyD') || input.down('ArrowRight') ? 1 : 0) - (input.down('KeyA') || input.down('ArrowLeft') ? 1 : 0) : 0;
       const thrust = flying ? (input.down('KeyW') || input.down('ArrowUp') ? 1 : 0) - (input.down('KeyS') || input.down('ArrowDown') ? 0.6 : 0) : 0;
       // A click that landed on a menu or the comms panel is not a trigger pull.
-      const fire = flying && ((input.mouseDown(0) && !hitAt(mx, my)) || input.down('Space'));
+      // (A gunner aboard a friend's warship has the aim, the trigger, the missile key and the target pick, not the helm.)
+      const gunning = me.crewOf !== null && !menuOpen && !overlay && !typing;
+      const fire = (flying || gunning) && ((input.mouseDown(0) && !hitAt(mx, my)) || input.down('Space'));
       // Middle mouse (or F) fires missiles at a completed lock; the right button selects a target.
-      const missile = flying && (input.mousePressed(1) || input.pressed('KeyF'));
-      if (flying && input.mousePressed(2) && aimValid) world.selectAt(me, aimX, aimY);
+      const missile = (flying || gunning) && (input.mousePressed(1) || input.pressed('KeyF'));
+      if ((flying || gunning) && input.mousePressed(2) && aimValid) world.selectAt(me, aimX, aimY);
       // Quick rhythms on the flight keys call evasive maneuvers (maneuvers.ts).
       const call = combos.read(input, now / 1000, flying);
       const ctl: Controls = { steer, thrust, boost: !typing && (input.down('ShiftLeft') || input.down('ShiftRight')), fire, missile, aimX, aimY, aimValid };
@@ -668,6 +678,8 @@ async function boot(): Promise<void> {
         me.dockedEvent = null;
       }
     }
+    // (They may have joined a crew or launched this frame.)
+    p = me.crewOf ?? me.ship;
     const gfx = sectorGfx(world.sectorIndex);
     if (!paused) gfx.planets.update(dt);
     if (world.sectorIndex !== shownSector) {
@@ -677,7 +689,7 @@ async function boot(): Promise<void> {
     titleLeft = Math.max(0, titleLeft - dtRaw);
 
     // ---- camera --------------------------------------------------------------------------
-    const params = rig.update(dtRaw, me.ship, fb.height);
+    const params = rig.update(dtRaw, p, fb.height);
     cam.set(params);
     cam.update(fb.width, fb.height);
     const thirdWeight = rig.weight[VIEW_THIRD];
@@ -753,7 +765,7 @@ async function boot(): Promise<void> {
     stackStats.splats = 0;
     gfx.backdrop.begin(cam);
 
-    const pl0 = me.ship;
+    const pl0 = p;
     // Only when the eye is really inside: every seat is within half a hull length of the centre.
     const eyeInHull = cam.k > 0 && Math.hypot(cam.eyeX - pl0.x, cam.eyeY - pl0.y) < pl0.half + 2 && Math.abs(cam.eyeZ - pl0.z) < pl0.length * 0.2 + 20;
     instances.length = 0;
@@ -762,7 +774,7 @@ async function boot(): Promise<void> {
     for (const r of world.rocks) instances.push(r.inst);
     for (const s of world.ships) {
       // (A pilot down on a planet is out of sight, whoever they are.)
-      if (!s.alive || (s === pl0 && (eyeInHull || me.landed)) || (s.pilot !== null && s.pilot !== me && s.pilot.landed)) continue;
+      if (!s.alive || s.stowed || (s === pl0 && (eyeInHull || me.landed)) || (s.pilot !== null && s.pilot !== me && s.pilot.landed)) continue;
       instances.push(s.inst);
       for (const m of s.mounts) if (m.inst) instances.push(m.inst);
     }
@@ -781,7 +793,7 @@ async function boot(): Promise<void> {
 
     gfx.planets.draw(fb, cam);
     // Keep a clear window in the gas around the player's ship.
-    const pl = me.ship;
+    const pl = p;
     let hx = fb.width / 2, hy = fb.height / 2, shipPx = 40;
     if (pl.alive && projectPoint(cam, pl.x, pl.y, pl.z, proj)) { hx = proj.sx; hy = proj.sy; shipPx = pl.length * proj.scale; }
     gfx.nebula.draw(fb, cam, lerp(0.62, 0.7, thirdWeight), fpw > 0.5 ? 0 : Math.min(200, Math.max(40, shipPx * 0.7)), hx, hy);
@@ -821,6 +833,31 @@ async function boot(): Promise<void> {
             }
         }
       });
+    }
+    // A gunner's battery: each mount's arc as two dotted lines from the turret and a dotted sweep between them
+    // (orange while the cursor is outside it), and along the barrel a line that grows as the gun reloads.
+    const seatB = me.crewOf ? seatOf(me) : B_HELM;
+    if (me.crewOf && seatB !== B_HELM && pl.alive && fpw < 0.5) {
+      const dot = (x: number, y: number, c: number): void => {
+        if (!projectPoint(cam, x, y, pl.z, proj)) return;
+        const sx = Math.round(proj.sx), sy = Math.round(proj.sy);
+        if (sx >= 0 && sy >= 0 && sx < fb.width && sy < fb.height) fb.color[sy * fb.width + sx] = c;
+      };
+      for (const m of pl.mounts) {
+        if (m.weapon < 0 || !m.inst || gunnerOf(pl, m) !== me) continue;
+        const spec = WEAPONS[m.weapon], half = Math.min(m.hp.half, arcOf(m.weapon));
+        const ox = m.inst.x, oy = m.inst.y, mid = pl.heading + m.hp.arc;
+        const off = aimValid ? Math.atan2(aimX - ox, aimY - oy) - mid : 0;
+        const inArc = !aimValid || Math.abs(Math.atan2(Math.sin(off), Math.cos(off))) <= half + 0.02;
+        const c = hex(inArc ? 0x3a6a8a : 0xff7a3a), r0 = 16, r1 = 140 + pl.length * 0.12;
+        for (const side of [-1, 1]) {
+          const a = mid + side * half;
+          for (let r = r0; r <= r1; r += 9) dot(ox + Math.sin(a) * r, oy + Math.cos(a) * r, c);
+        }
+        for (let a = -half; a <= half; a += 0.09) dot(ox + Math.sin(mid + a) * r1, oy + Math.cos(mid + a) * r1, hex(0x2c4a5e));
+        const ready = Math.max(0, Math.min(1, 1 - m.cd / spec.cd)), b = pl.heading + m.yaw;
+        for (let r = r0; r <= r0 + (r1 - r0 - 12) * ready; r += 4) dot(ox + Math.sin(b) * r, oy + Math.cos(b) * r, hex(ready >= 1 ? 0xeef2f6 : 0x8a94a8));
+      }
     }
     // The sector's edge: a grid on the barrier near the pilot, rippling where she hits it.
     if (pl.alive && !me.berthed && !me.docked) {
@@ -895,7 +932,7 @@ async function boot(): Promise<void> {
     const gc = Math.floor(t * 2) % 2 ? blipColor.gate : blipColor.gateDim;
     for (const [ox, oy] of [[0, -1], [-1, 0], [1, 0], [0, 1]]) blips.push({ x: gx + ox, y: gy + oy, color: gc });
     for (const s of world.ships) {
-      if (s === me.ship || !s.alive) continue;
+      if (s === p || !s.alive || s.stowed) continue;
       const c = s.pilot ? hex(s.pilot.color) : s.role === ROLE_MERCHANT ? blipColor.merchant : s.role === ROLE_PATROL ? blipColor.patrol : blipColor.pirate;
       blips.push({ x: s.x * mm, y: MINI - s.y * mm, color: c });
     }
@@ -908,6 +945,19 @@ async function boot(): Promise<void> {
     const obj = world.objectivePos();
     if (obj && Math.floor(performance.now() / 300) % 2 === 0) blips.push({ x: obj.x * mm - 0.5, y: MINI - obj.y * mm - 0.5, color: blipColor.objective });
 
+    // Who is at which seat: the gunner's own (with each of their mounts' reload), and the owner's crew.
+    let crewPanel: HudState['crew'] = null;
+    if (p.crew.length && p.pilot) {
+      const seats = crewSeats(p);
+      const lines: NonNullable<HudState['crew']>['lines'] = [{ text: `HELM  ${p.pilot.name}`, color: hex(p.pilot.color) }];
+      seats.forEach((b, k) => {
+        const q = p.crew[k];
+        lines.push({ text: `${BATTERY_SHORT[b].padEnd(4)}  ${q ? q.name : '-'}`, color: q ? hex(q.color) : hex(0x6b7288) });
+        if (q === me) for (const m of p.mounts) if (m.weapon >= 0 && gunnerOf(p, m) === me)
+          lines.push({ text: `  ${WEAPONS[m.weapon].name}`, color: hex(0xeef2f6), bar: Math.max(0, Math.min(1, 1 - m.cd / WEAPONS[m.weapon].cd)) });
+      });
+      crewPanel = { title: me.crewOf ? `GUNNER - ${BATTERY_NAMES[seatB]}` : 'YOUR CREW', lines };
+    }
     const hud: HudState = {
       viewIndex: rig.mode,
       viewNames: VIEW_NAMES,
@@ -920,7 +970,8 @@ async function boot(): Promise<void> {
       credits: me.credits, kills: me.kills, wave: world.wave,
       speed: p.speed,
       shipLabel: p.label,
-      hold: `${me.cargoUsed()}/${p.def.cargo}`,
+      hold: `${me.cargoUsed()}/${me.ship.def.cargo}`,
+      crew: crewPanel,
       messages: me.messages,
       docked: false,
       jammed: me.jammed && p.alive,
@@ -977,6 +1028,7 @@ async function boot(): Promise<void> {
           // The host takes the party through; a guest waits in the ring.
           drawPrompt(fb, me !== world.host ? `${world.host.name} TAKES THE PARTY THROUGH` : links.length > 1 ? 'ENTER - OPEN JUMP ROUTES' : `ENTER - JUMP TO ${SECTORS[links[0]].name}`, hex(0xc890ff), promptY);
         } else if (me.gateTooFast) drawPrompt(fb, 'SLOW DOWN TO JUMP', hex(0xc890ff), promptY);
+        else if (me.crewPrompt && me.crewPrompt.pilot) drawPrompt(fb, `ENTER - JOIN ${me.crewPrompt.pilot.name}'S CREW`, hex(0x6ff3ff), promptY);
         else if (guestS && me.dockPrompt && me.scanning <= 0) drawPrompt(fb, me.dockPrompt.planet ? `ENTER - LAND ON ${me.dockPrompt.def.name}` : `ENTER - DOCK AT ${me.dockPrompt.def.name}`, undefined, promptY);
         else if (guestS && (me.commandPrompt || me.boardPrompt)) drawPrompt(fb, HOST_ONLY, hex(0x7a84a8), promptY);
         else if (me.commandPrompt) drawPrompt(fb, `ENTER - TAKE COMMAND  (YOUR ${me.ship.def.name} SELLS FOR ${me.hullSale()} CR)`, hex(0xffd166), promptY);
@@ -984,6 +1036,8 @@ async function boot(): Promise<void> {
         else if (me.scanning > 0) drawPrompt(fb, `SCANNING ${Math.round(me.scanning * 100)}% - HOLD STILL`, hex(0x6ff3ff), promptY);
         else if (me.dockPrompt) drawPrompt(fb, me.dockPrompt.planet ? `ENTER - LAND ON ${me.dockPrompt.def.name}` : `ENTER - DOCK AT ${me.dockPrompt.def.name}`, undefined, promptY);
       }
+      // A gunner can always go back to their own ship.
+      if (me.crewOf && p.alive && !world.story.talking && !jump.menu && !warp.menu && jump.phase === 0) drawPrompt(fb, `ENTER - LAUNCH YOUR ${me.ship.def.name}`, hex(0x4a8aa0), promptY);
       const bq = me.boardSeq;
       if (bq.phase !== 0 && p.alive) drawPrompt(fb, `AUTOPILOT - ${bq.phase === 1 ? 'COMING ALONGSIDE' : bq.phase === 2 ? 'CUTTING IN' : 'CASTING OFF'}`, hex(0xff9a4a), promptY);
       // The docking autopilot says what it is doing.
