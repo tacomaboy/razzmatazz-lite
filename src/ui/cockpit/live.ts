@@ -83,9 +83,10 @@ const rect = (x: number, y: number, w: number, h: number, c: number): void => {
 };
 /** Small text at the current layer offset. */
 const txt = (s: string, x: number, y: number, c: number): void => drawText(FB, s, x + OX, y + OY, c);
-const bar = (x: number, y: number, w: number, f: number, c: number): void => {
-  rect(x, y, w, 2, P.dim);
-  rect(x, y, Math.round(w * Math.max(0, Math.min(1, f))), 2, c);
+const segBar = (x: number, y: number, w: number, f: number, onC: number, offC: number): void => {
+  const segs = Math.max(1, Math.floor(w / 3));
+  const fill = Math.round(segs * Math.max(0, Math.min(1, f)));
+  for (let i = 0; i < segs; i++) rect(x + i * 3, y, 2, 3, i < fill ? onC : offC);
 };
 /** Integer line. */
 const ln = (x0: number, y0: number, x1: number, y1: number, c: number): void => {
@@ -195,37 +196,38 @@ function widget(s: Widget, v: CockpitView): void {
 
 /** Round radar: ring, range ticks, fading sweep, contacts. */
 function radar(s: Widget, v: CockpitView): void {
-  const r = s.w / 2, cx = s.x + r, cy = s.y + r, dim = ALARM ? mix(P.dim, ALERT, 0.4) : P.dim, glow = P.glow;
-  for (let a = 0; a < 48; a++) put(cx + Math.cos((a / 48) * 6.283) * (r - 1), cy + Math.sin((a / 48) * 6.283) * (r - 1), dim);
-  for (let a = 0; a < 24; a++) put(cx + Math.cos((a / 24) * 6.283) * (r * 0.5), cy + Math.sin((a / 24) * 6.283) * (r * 0.5), dim);
+  const r = Math.min(s.w, s.h) / 2, cx = s.x + s.w / 2, cy = s.y + s.h / 2, dim = ALARM ? mix(P.dim, ALERT, 0.4) : P.dim, glow = P.glow;
+  for (let a = 0; a < 32; a++) put(cx + Math.cos((a / 32) * 6.283) * (r - 1), cy + Math.sin((a / 32) * 6.283) * (r - 1), dim);
   for (let t = -r + 2; t < r - 2; t += 2) { put(cx + t, cy, dim); put(cx, cy + t, dim); }
-  const sw = T * 2.2;
+  const sw = T * 2.5;
   for (let k = 3; k >= 0; k--) {
-    const ang = sw - k * 0.12, c = k === 0 ? mix(glow, dim, 0.35) : mix(dim, P.dark, k * 0.22);
-    for (let t = 0; t < r - 2; t++) put(cx + Math.cos(ang) * t, cy + Math.sin(ang) * t, c);
+    const ang = sw - k * 0.15, c = k === 0 ? mix(glow, dim, 0.35) : mix(dim, P.dark, k * 0.22);
+    for (let t = 0; t < r - 1; t++) put(cx + Math.cos(ang) * t, cy + Math.sin(ang) * t, c);
   }
   for (let i = 0; i < v.blips.length; i++) {
     const bl = v.blips[i];
     const bx = cx + (bl.r / v.range) * (r - 2), by = cy - (bl.f / v.range) * (r - 2);
     if ((bx - cx) ** 2 + (by - cy) ** 2 > (r - 2) ** 2) continue;
-    put(bx, by, bl.c);
-    put(bx + 1, by, bl.c);
+    rect(bx - 1, by - 1, 3, 3, bl.c);
+    put(bx, by, WHITE);
   }
-  put(cx, cy - 1, glow); put(cx - 1, cy, glow); put(cx + 1, cy, glow);
+  put(cx, cy, WHITE);
 }
 
 /** Hull / shield / boost bars. */
 function status(s: Widget, v: CockpitView): void {
   const w = s.w - 8, lowHull = v.hull < v.hullMax * 0.3;
-  txt('HUL', s.x + 2, s.y + 2, lowHull && Math.floor(T * 4) % 2 ? ALERT : P.glow);
-  bar(s.x + 16, s.y + 4, w - 14, v.hull / v.hullMax, lowHull ? ALERT : P.glow);
+  const blink = lowHull && Math.floor(T * 4) % 2 === 0;
+  const hc = blink ? ALERT : lowHull ? P.dim : P.glow;
+  txt('HUL', s.x + 2, s.y + 2, hc);
+  segBar(s.x + 16, s.y + 2, w - 14, v.hull / v.hullMax, hc, P.dim);
   if (s.h >= 15) {
     txt('SHD', s.x + 2, s.y + 9, CYAN);
-    bar(s.x + 16, s.y + 11, w - 14, v.shieldMax > 0 ? v.shield / v.shieldMax : 0, CYAN);
+    segBar(s.x + 16, s.y + 9, w - 14, v.shieldMax > 0 ? v.shield / v.shieldMax : 0, CYAN, mix(CYAN, P.dark, 0.6));
   }
   if (s.h >= 22) {
     txt('BST', s.x + 2, s.y + 16, P.glow);
-    bar(s.x + 16, s.y + 18, w - 14, v.boost, P.glow);
+    segBar(s.x + 16, s.y + 16, w - 14, v.boost, P.glow, P.dim);
   }
 }
 
@@ -234,7 +236,14 @@ function speed(s: Widget, v: CockpitView): void {
   const t = `${Math.round(v.speed)}`;
   txt('SPD', s.x + 2, s.y + 2, P.dim);
   txt(t, s.x + s.w - 2 - textWidth(t), s.y + 2, P.glow);
-  if (s.h > 9) bar(s.x + 2, s.y + s.h - 3, s.w - 4, v.speed / Math.max(1, v.top), P.glow);
+  if (s.h > 9) {
+    const f = v.speed / Math.max(1, v.top);
+    const y = s.y + s.h - 3, w = s.w - 4;
+    rect(s.x + 2, y + 1, w, 1, P.dim);
+    for (let i = 0; i <= 4; i++) put(s.x + 2 + Math.round((w - 1) * i / 4), y + 1, P.dim);
+    const nx = s.x + 2 + Math.round((w - 2) * Math.max(0, Math.min(1, f)));
+    rect(nx, y, 2, 3, P.glow);
+  }
 }
 
 /** Target label, distance and hull. */
@@ -249,7 +258,7 @@ function target(s: Widget, v: CockpitView): void {
   if (s.h > 9) {
     const d = `${(v.target.dist / 1000).toFixed(1)}K`;
     txt(d, s.x + s.w - 2 - textWidth(d), s.y + s.h - 6, P.glow);
-    bar(s.x + 2, s.y + s.h - 3, Math.max(4, s.w - 6 - textWidth(d)), v.target.hull, ALERT);
+    segBar(s.x + 2, s.y + s.h - 3, Math.max(4, s.w - 6 - textWidth(d)), v.target.hull, ALERT, mix(ALERT, P.dark, 0.6));
   }
 }
 

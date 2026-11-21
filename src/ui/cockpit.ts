@@ -4,7 +4,7 @@
  *
  * The frame is painted once per (race, class, screen size) onto a transparent layer:
  * the whole screen is plated, the windows are cut out of it, the race's materials and
- * details go on top (see `cockpit/`), light and shade are dithered over the lot, and a
+ * details go on top (see `cockpit/`), the surfaces catch light from the glass, and a
  * handful of faint glass effects are recorded for the draw. Small craft get a canopy (a
  * fighter's bubble opens wide; a freighter's flight deck has a three-pane windshield and
  * an overhead panel); capital ships get a panoramic bridge window, a console row with
@@ -118,7 +118,7 @@ function build(race: number, cls: number, W: number, H: number): Built {
   shadeAll(ctx, far, 1);
   shadeAll(ctx, mid, 1.15);
   shadeAll(ctx, near, 1.4);
-  haze(far, 0.14, hz);
+  haze(far, 0.07, hz);
   haze(mid, 0.04, hz);
   haze(near, 0.2, hex(0x04050a));
 
@@ -167,16 +167,16 @@ function hudRing(ctx: Ctx): void {
 /** Canopy: A-pillars converging toward the roof, optional side glass and mullions. */
 function cockpitWindow(st: Style, cls: number, W: number, H: number): WindowShape {
   // fighter, shuttle, transport, freighter, frigate
-  const roofV = [-0.2, 0.08, 0.1, 0.13, 0.1][cls];
-  const pb = [0.13, 0.1, 0.07, 0.05, 0.08][cls]; // pillar foot (u)
-  const pt = [0.36, 0.28, 0.22, 0.16, 0.24][cls]; // pillar head (u)
-  const pw = ([0.012, 0.022, 0.03, 0.036, 0.028][cls] * (st.motif === 'slit' ? 1.8 : st.motif === 'rivet' ? 1.4 : 1)) * W;
-  const mullions = [[], [], [0.5], [0.38, 0.62], [0.36, 0.64]][cls];
-  const side = [true, true, true, false, true][cls];
-  const dashC = [0.71, 0.7, 0.69, 0.67, 0.68][cls], dashS = dashC - 0.09;
-  const dashV = (u: number) => dashC + (dashS - dashC) * ((u - 0.5) * 2) ** 2;
-  const roofY = (u: number) => (roofV + 0.06 * ((u - 0.5) * 2) ** 2) * H;
-  const asym = st.motif === 'chitin' ? 1.6 : 1;
+  const roofV = [-0.18, 0.05, 0.067, 0.082, 0.058][cls];
+  const pb = [0.09, 0.065, 0.045, 0.036, 0.064][cls]; // pillar foot
+  const pt = [0.29, 0.22, 0.19, 0.14, 0.21][cls]; // pillar head
+  const gauge = st.motif === 'slit' ? 1.25 : st.motif === 'rivet' ? 1.15 : 1;
+  const pw = Math.max(1.5, [0.007, 0.01, 0.011, 0.014, 0.012][cls] * Math.min(W, H * 1.65) * gauge);
+  const quarterLight = [0, 0, 0.24, 0.28, 0.23][cls];
+  const lip = dashLip(cls, W, H);
+  const dashS = lip(0) / H;
+  const roofY = (u: number) => (roofV + 0.047 * ((u - 0.5) * 2) ** 2) * H;
+  const asym = st.motif === 'chitin' ? 1.3 : 1;
   const pillarX = (side: -1 | 1, y: number) => {
     const t = Math.max(0, Math.min(1, (dashS * H - y) / Math.max(1, dashS * H - roofV * H)));
     const u = pb + (pt - pb) * t;
@@ -184,41 +184,45 @@ function cockpitWindow(st: Style, cls: number, W: number, H: number): WindowShap
   };
   const inside = (x: number, y: number): boolean => {
     const u = x / W;
-    if (y >= (dashV(u) - 0.012) * H) return false;
+    if (y >= lip(x) - 2) return false;
     if (y <= roofY(u)) return false;
     const lx = pillarX(-1, y), rx = pillarX(1, y);
     const lw = pw * asym, rw = pw;
     if (Math.abs(x - lx) < lw || Math.abs(x - rx) < rw) return false;
     if (x < lx || x > rx) {
       // Side glass, framed against the cockpit wall.
-      if (!side) return false;
-      const edge = 0.025 * W;
+      if (cls === 3) return false;
+      const edge = 0.018 * W;
       if (x < edge || x > W - edge) return false;
-      return y > roofY(u) + 0.08 * H && y < (dashV(u) - 0.05) * H;
+      return y > roofY(u) + 0.05 * H && y < lip(x) - 0.032 * H;
     }
-    for (const m of mullions) if (Math.abs(u - m) * W < pw * 0.6) return false;
+    if (quarterLight && Math.abs(Math.min(u, 1 - u) - quarterLight) * W < pw * 0.45) return false;
     // A fighter's bubble canopy has a thin bow across it.
     if (cls === 0 && Math.abs(y - (0.04 + 0.22 * ((u - 0.5) * 2) ** 2) * H) < 1.2) return false;
     return true;
   };
   const struts = [pb * W, dashS * H, pt * W, roofV * H, (1 - pb) * W, dashS * H, (1 - pt) * W, roofV * H];
-  return { inside, sill: dashC * H, struts, roof: Math.max(0, roofV * H) };
+  return { inside, sill: lip(W / 2), struts, roof: Math.max(0, roofV * H) };
 }
 
 /** Bridge: a panoramic window of N panes under the ceiling, shaped by the race. */
 function bridgeWindow(st: Style, cls: number, W: number, H: number): WindowShape {
   const k = cls - 5; // destroyer .. dreadnought
-  const panes = [3, 4, 5, 5, 6][k];
-  const ceil = [0.12, 0.11, 0.1, 0.1, 0.08][k] * H;
-  const sill = [0.55, 0.56, 0.58, 0.57, 0.6][k] * H;
-  const u0 = 0.05 * W, u1 = 0.95 * W;
-  const mull = (st.motif === 'slit' ? 0.045 : st.motif === 'rivet' ? 0.022 : 0.014) * W;
-  const archH = 0.07 * H;
-  const span = (u1 - u0) / panes;
+  const ceil = [0.075, 0.073, 0.065, 0.085, 0.055][k] * H;
+  const sill = [0.61, 0.625, 0.635, 0.62, 0.65][k] * H;
+  // Put structural posts beside the pilot's sight line. Larger bridges have clerestory-like
+  // side panes, with a single uninterrupted piece of glass above the command aisle.
+  const outer = 0.028, shoulder = [0.22, 0.25, 0.27, 0.24, 0.28][k];
+  const wing = W / H > 1.35 && k >= 2;
+  const posts = (wing ? [outer, 0.12, shoulder, 1 - shoulder, 0.88, 1 - outer]
+    : [outer, shoulder, 1 - shoulder, 1 - outer]).map(u => u * W);
+  const halfPost = Math.max(2, Math.min(W, H * 1.6) * (st.motif === 'slit' ? 0.009 : 0.006));
+  const archH = 0.055 * H;
   const inside = (x: number, y: number): boolean => {
-    if (x < u0 || x >= u1 || y >= sill || y <= ceil) return false;
-    const i = Math.min(panes - 1, Math.floor((x - u0) / span));
-    const a = u0 + i * span + mull / 2, b = u0 + (i + 1) * span - mull / 2;
+    if (x < posts[0] || x >= posts[posts.length - 1] || y >= sill || y <= ceil) return false;
+    let i = 0;
+    while (x >= posts[i + 1]) i++;
+    const a = posts[i] + halfPost, b = posts[i + 1] - halfPost;
     if (x < a || x > b) return false;
     const xm = ((x - a) / (b - a)) * 2 - 1; // -1..1 across the pane
     let top = ceil;
@@ -236,8 +240,8 @@ function bridgeWindow(st: Style, cls: number, W: number, H: number): WindowShape
     return y > top;
   };
   const struts: number[] = [];
-  for (let i = 1; i < panes; i++) {
-    const x = u0 + i * span;
+  for (let i = 1; i < posts.length - 1; i++) {
+    const x = posts[i];
     struts.push(x, ceil, x, sill);
   }
   return { inside, sill, struts, roof: ceil };
@@ -304,14 +308,7 @@ function motifs(L: Layer, st: Style, cls: number, W: number, H: number, R: numbe
       break;
     }
     case 'facet': {
-      // Crystal: the structure broken into triangular facets, each lit its own way.
-      L.fill(solid, (x, y) => {
-        const gx = Math.floor(x / 14), gy = Math.floor(y / 12);
-        const upper = (x % 14) / 14 + (y % 12) / 12 < 1;
-        const t = h32(gx * 2 + (upper ? 1 : 0), gy);
-        const c = L.get(x, y);
-        return t > 0.7 ? mix(c, R[3], 0.45) : t < 0.25 ? mix(c, R[0], 0.4) : c;
-      });
+      // The polished spine catches light along each crystal post.
       for (let i = 0; i < win.struts.length; i += 4) L.line(win.struts[i], win.struts[i + 1], win.struts[i + 2], win.struts[i + 3], 1, (x, y) => (solid(x, y) ? hex(st.glow) : 0));
       break;
     }
@@ -343,17 +340,9 @@ function motifs(L: Layer, st: Style, cls: number, W: number, H: number, R: numbe
       break;
     }
     case 'hex': {
-      // Honeycomb over the structure, some cells glowing.
-      const r = 6;
-      L.fill(solid, (x, y) => {
-        const qy = y / (r * 1.5), row = Math.floor(qy);
-        const qx = x / (r * 1.732) - (row & 1) * 0.5, col = Math.floor(qx);
-        const fx = qx - col - 0.5, fy = qy - row - 0.5;
-        const edge = Math.abs(fx) > 0.44 || Math.abs(fy) > 0.4;
-        const c = L.get(x, y);
-        if (edge) return mix(c, R[0], 0.35);
-        return h32(col, row) > 0.93 ? mix(c, hex(st.glow), 0.6) : c;
-      });
+      // The wall already has hexagonal cells. Keep the frames in smooth white enamel.
+      for (let i = 0; i < win.struts.length; i += 4)
+        L.line(win.struts[i], win.struts[i + 1], win.struts[i + 2], win.struts[i + 3], 2, R[3], true);
       break;
     }
   }
