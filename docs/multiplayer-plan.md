@@ -100,7 +100,8 @@ times elsewhere, and the pilot's state is world fields. Phase 1 moves that state
 `missions`, `tracked`, `armory`, fits, `fuel`, `warpCool`, `docked`, `dockPrompt`, `dockedEvent`,
 `lastDock`, `lastDockSector`, `deadTimer`, `selected`, `lock`, `lockOn`, `lockT`, `lockTickT`,
 `boostSpent`, `gatePrompt`, `gateTooFast`, `warp`, `dockSeq`, `boardPrompt`, `commandPrompt`,
-`boardSeq`, `aimInArc`, `edgeHit` (and its touch state), the gun and missile control state (`pfire`,
+`boardSeq`, `aimInArc`, `edgeHit` (and its touch state), the evasive `maneuver` and its cooldowns (and each
+guest's combo reader runs on their own client, sending the maneuver it calls as a request), the gun and missile control state (`pfire`,
 `gunHeld`, `slotNext`, `slotLast`, `pmissile`, `paimX/Y/Valid`, `steerCmd`), and `messages` addressed to
 that pilot. Plus `id`, `name` and a colour.
 

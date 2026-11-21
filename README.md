@@ -32,6 +32,10 @@ npm run typecheck
 | Thrust / reverse                | W / S                              |
 | Turn                            | A / D                              |
 | Boost                           | Shift                              |
+| Barrel roll left / right        | A A / D D (quick double tap)       |
+| Fast 180                        | W W S (quick taps)                 |
+| Reverse kick                    | S S (quick double tap)             |
+| Jink and flares                 | A D A / D A D (quick taps)         |
 | Aim                             | Mouse                              |
 | Fire lasers                     | Left mouse / Space (inside the gun arc) |
 | Select a target (details panel) | Right mouse                        |
@@ -140,6 +144,15 @@ A new hull comes with its class's standard guns, and the guns on the old one go 
 ### Warships and combat
 
 Light hulls fire their fixed guns toward the cursor, but only within an arc off the nose (about 29 degrees either side on a fighter, 34 on a shuttle, 43 on a transport, 60 on a freighter): two dotted lines show its edges, turning orange when the cursor is outside them, and the guns then fire along the nearer edge. Those are the lasers' arcs; a cannon bears two thirds as far, and with one of each fitted a fainter, sparser pair of lines shows the cannon's. To shoot at something abeam or astern you turn the ship. From the frigate up, warships carry turret batteries ported from the original game's hardpoint layouts: three mounts on a frigate up to eight on a dreadnought, each with its own weapon and firing arc, so a port turret never fires through its own hull; the gun narrows the arc further (see Weapons and outfitting). Lasers are fast and light, cannons steady, flak is short-range point defence, plasma is a slow shield-breaker, the battlecruiser's and dreadnought's spinal rail gun fires one heavy slug straight off the bow, and launchers fire homing missiles. Part of each plasma, cannon or rail hit goes straight through shields. The turrets sit on the hull's top surface and turn toward their targets, and the bigger the hull the further they reach (half again as far on a dreadnought).
+
+Light hulls (fighter to freighter) can fly evasive maneuvers, called with quick taps on the flight keys (holding a key to steer or thrust never calls one). Each burns some of the boost meter, takes half a second or so (longer on heavier hulls), and the stick goes light while it runs:
+
+- **Barrel roll** (A A or D D): a full roll with a hard sideways dodge; shots pass through the ship through the middle of it.
+- **Fast 180** (W W S): a half loop that brings the nose round in a moment, keeping most of the speed, so the ship heads back the way it came; shots pass through over the top.
+- **Reverse kick** (S S): a burst of the retros straight back, out of the line of fire ahead.
+- **Jink** (A D A or D A D): a quick weave that throws out flares twice; each missile locked on the ship has a four-in-five chance of losing its track. The flares take a few seconds to reload.
+
+Warships are too heavy for any of them.
 
 Flying a warship, the main battery follows the cursor and fires on the trigger, flak defends the ship on its own, and launchers fire at the locked target (F or middle mouse). Carriers launch a wing of up to four fighters when a fight starts, yours included. Capital hulls are solid to smaller craft and shove asteroids aside, and a dying capital goes up in a chain of secondary blasts.
 

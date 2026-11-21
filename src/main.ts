@@ -29,6 +29,7 @@ import { music, type Song } from './audio/music';
 import { Intro } from './ui/intro';
 import { GameMenu, type MenuAction } from './ui/gameMenu';
 import { Opening } from './ui/opening';
+import { ComboReader } from './game/maneuvers';
 import { latestSave, readSave, writeSave, type SaveData } from './game/save';
 import { sharpTextBegin, sharpTextDraw, sharpTextOn, sharpTextResolve, sharpTextToggle } from './ui/font';
 import { SECTOR, SECTORS, STATION_MODEL } from './world/sector';
@@ -162,6 +163,8 @@ async function boot(): Promise<void> {
   let pausedMenu = false;
   /** A new game's opening scenes (Razz's cabin, the attorney's call, the starter ship); null once Razz launches. */
   let opening: Opening | null = null;
+  /** Reads the key rhythms that call evasive maneuvers. */
+  const combos = new ComboReader();
   /** Every new or loaded world autosaves when the pilot docks or arrives in a sector. */
   const adopt = (w: typeof world): void => {
     world = w;
@@ -463,6 +466,9 @@ async function boot(): Promise<void> {
       // Middle mouse (or F) fires missiles at a completed lock; the right button selects a target.
       const missile = flying && (input.mousePressed(1) || input.pressed('KeyF'));
       if (flying && input.mousePressed(2) && aimValid) world.selectAt(aimX, aimY);
+      // Quick rhythms on the flight keys call evasive maneuvers (maneuvers.ts).
+      const call = combos.read(input, now / 1000, flying);
+      if (call) world.startManeuver(call.kind, call.dir);
       world.control(steer, thrust, input.down('ShiftLeft') || input.down('ShiftRight'), fire, missile, aimX, aimY, aimValid);
       // Build the destination's sky and planets while the screen is white (one-off per sector).
       if (jump.phase === 2 && jump.t > 0.48) sectorGfx(jump.dest);

@@ -32,6 +32,7 @@ import {
 import { voxelEngines, voxelModel, voxelModelTinted, voxelModelWreck, voxelSize } from './shipModels';
 import { GOODS, G_CONTRABAND, G_FUEL, G_MINERALS, G_TECH, G_WEAPONS, Market, ST_DEN, ST_MILITARY, ST_MINING, ST_REFINERY, generateMissions, type Mission } from './economy';
 import { Story, spawnTag, type Spawn, type StoryHost } from './story';
+import { MANEUVER_COST, MANEUVER_DUR, MANEUVER_NAME, type ManeuverKind } from './maneuvers';
 import { ARMORY_MAX, FIXED, MAX_TIER, SIZE_NAMES, SZ_LIGHT, TIER_DMG, arcOf, fits, gunName, gunPrice, mountSize, noseArc, resale, type Fit } from './outfit';
 import { SAVE_VERSION, type SaveData } from './save';
 import { Boarding, type BoardingSetup, type ShipSystem } from './boarding';
@@ -87,6 +88,9 @@ export class Ship {
   vx = 0; vy = 0;
   heading = 0;
   angVel = 0;
+  /** Roll and pitch an evasive maneuver added to the model last frame (taken off again before the bank eases). */
+  mRoll = 0;
+  mPitch = 0;
   throttle = 0;
   hull: number;
   hullMax: number;
@@ -472,6 +476,11 @@ export class World implements StoryHost {
   readonly cargoCost: number[] = GOODS.map(() => 0);
   /** False while the cursor is outside the arc the pilot's fixed guns can bear on (they fire along its edge). */
   aimInArc = true;
+  /** An evasive maneuver in progress (light hulls; see maneuvers.ts): time into it, length, side, and where it started. */
+  maneuver: { kind: ManeuverKind; t: number; dur: number; dir: number; h0: number; v0x: number; v0y: number } | null = null;
+  private maneuverCool = 0;
+  private flareCool = 0;
+  private maneuverSaid = -1e9;
   /** Where (and when, on the world clock) the pilot last ran into the sector's edge, for the barrier grid. */
   edgeHit: { x: number; y: number; t: number; power: number } | null = null;
   private edgeTouching = false;
@@ -1974,6 +1983,60 @@ export class World implements StoryHost {
     return s.alive && s !== this.player && s.cls >= C_FRIGATE && !s.captured && s.shield <= 0 && s.overloadT < 0 && this.hostile(this.player, s);
   }
 
+  /**
+   * Start an evasive maneuver (see maneuvers.ts) if the hull, the boost meter and the moment allow:
+   * light hulls only, not while docking, jumping, warping or boarding. Returns whether it started.
+   */
+  startManeuver(kind: ManeuverKind, dir: number): boolean {
+    const p = this.player;
+    if (!p.alive || this.berthed || this.docked || this.jump.phase > 0 || this.warp.phase > 0 || this.dockSeq.phase > 0 || this.boardSeq.phase !== 0 || this.boarding) return false;
+    if (this.maneuver || this.maneuverCool > 0) return false;
+    const note = (text: string): void => {
+      if (this.time - this.maneuverSaid > 3) { this.maneuverSaid = this.time; this.say(text, C.orange); }
+    };
+    if (p.cls >= C_FRIGATE) { note('TOO HEAVY FOR STUNTS - WARSHIPS DO NOT ROLL'); return false; }
+    if (kind === 'jink' && this.flareCool > 0) { note(`FLARES RELOADING (${Math.ceil(this.flareCool)} S)`); return false; }
+    const cost = MANEUVER_COST[kind];
+    if (p.boost < cost) { note('NOT ENOUGH BOOST FOR THAT'); return false; }
+    p.boost -= cost;
+    // Heavier light hulls are slower and push less hard.
+    const heavy = [1, 1.1, 1.25, 1.6][p.cls] ?? 1.6;
+    if (kind === 'flip') dir = p.angVel < -0.05 ? -1 : 1;
+    this.maneuver = { kind, t: 0, dur: MANEUVER_DUR[kind] * heavy, dir, h0: p.heading, v0x: p.vx, v0y: p.vy };
+    const fx = Math.sin(p.heading), fy = Math.cos(p.heading), rx = Math.cos(p.heading), ry = -Math.sin(p.heading);
+    if (kind === 'roll') { p.vx += rx * dir * (340 / Math.sqrt(heavy)); p.vy += ry * dir * (340 / Math.sqrt(heavy)); }
+    if (kind === 'kick') { p.vx -= fx * (270 / Math.sqrt(heavy)); p.vy -= fy * (270 / Math.sqrt(heavy)); }
+    if (kind === 'jink') {
+      this.flareCool = 4.5;
+      this.dropFlares(p);
+    }
+    sfx('boost');
+    this.say(MANEUVER_NAME[kind], hex(0x9ad8ff));
+    return true;
+  }
+
+  /** Flares: bright decoys thrown out astern; each missile locked on the ship may lose its track. */
+  private dropFlares(p: Ship): void {
+    const fx = Math.sin(p.heading), fy = Math.cos(p.heading);
+    for (let i = 0; i < 14; i++) {
+      const side = i % 2 ? 1 : -1, a = (this.rnd() - 0.5) * 0.9, sp = 90 + this.rnd() * 140;
+      const vx = -fx * sp + Math.cos(p.heading) * side * (60 + this.rnd() * 80) + a * 40;
+      const vy = -fy * sp - Math.sin(p.heading) * side * (60 + this.rnd() * 80) + a * 40;
+      this.particles.spawn(p.x, p.y, p.z, p.vx * 0.3 + vx, p.vy * 0.3 + vy, (this.rnd() - 0.3) * 30, 1.1 + this.rnd() * 0.6, 2.6, FIRE, 0, 1.2);
+    }
+    let fooled = 0;
+    for (const b of this.bolts) if (b.missile && b.target === p && this.rnd() < 0.8) { b.target = null; fooled++; }
+    if (fooled) this.say(`${fooled} MISSILE${fooled > 1 ? 'S' : ''} DECOYED`, C.cyan);
+  }
+
+  /** The pilot is mid-roll or over the top of a fast 180: shots pass through. */
+  get dodging(): boolean {
+    const m = this.maneuver;
+    if (!m) return false;
+    const e = m.t / m.dur;
+    return (m.kind === 'roll' && e > 0.1 && e < 0.8) || (m.kind === 'flip' && e > 0.2 && e < 0.7);
+  }
+
   /** A prize the pilot can take the helm of: captured, still whole, her reactor not counting down. */
   commandable(s: Ship): boolean {
     return s.alive && s !== this.player && s.captured && !s.derelict && s.overloadT < 0;
@@ -3215,8 +3278,21 @@ export class World implements StoryHost {
     s.cd1 -= dt;
     s.cd2 -= dt;
     if (s.provoked > 0) s.provoked -= dt;
+    // An evasive maneuver steers for the pilot while it runs.
+    const man = s === this.player ? this.maneuver : null;
+    const me = man ? Math.min(1, (man.t + dt) / man.dur) : 0, ms = me * me * (3 - 2 * me);
+    if (man) {
+      if (man.kind === 'flip') { steer = 0; thrust = 0; }
+      else if (man.kind === 'kick') { steer *= 0.3; thrust = -1; }
+      else steer *= 0.5;
+    }
     s.angVel = damp(s.angVel, steer * c.turn, c.turnResp, dt);
     s.heading = wrapAngle(s.heading + s.angVel * dt);
+    if (man && man.kind === 'flip') {
+      // A half loop: the nose comes round through 180 degrees.
+      s.heading = wrapAngle(man.h0 + man.dir * Math.PI * ms);
+      s.angVel = 0;
+    }
     const fx = Math.sin(s.heading), fy = Math.cos(s.heading);
     let accel = c.accel;
     if (s.boosting) {
@@ -3242,6 +3318,28 @@ export class World implements StoryHost {
     lx *= ld; ly *= ld;
     s.vx = fwd * fd * fx + lx;
     s.vy = fwd * fd * fy + ly;
+    if (man) {
+      if (man.kind === 'flip') {
+        // The way she was going turns with her, losing a little speed over the top.
+        const a = man.dir * Math.PI * ms, ca = Math.cos(a), sa = Math.sin(a), keep = 1 - 0.15 * ms;
+        s.vx = (man.v0x * ca + man.v0y * sa) * keep;
+        s.vy = (-man.v0x * sa + man.v0y * ca) * keep;
+      } else if (man.kind === 'jink') {
+        // A quick weave: out to one side and back across.
+        const push = man.dir * 1500 * Math.cos(2 * Math.PI * me) * dt;
+        s.vx += Math.cos(s.heading) * push;
+        s.vy -= Math.sin(s.heading) * push;
+        if (me > 0.45 && (man.t / man.dur) <= 0.45) this.dropFlares(s);
+      }
+      man.t += dt;
+      if (man.t >= man.dur) {
+        this.maneuver = null;
+        this.maneuverCool = 0.3;
+      }
+    } else if (s === this.player) {
+      this.maneuverCool = Math.max(0, this.maneuverCool - dt);
+    }
+    if (s === this.player) this.flareCool = Math.max(0, this.flareCool - dt);
     s.x += s.vx * dt;
     s.y += s.vy * dt;
     // The sector's edge: a soft push back over the last stretch, then a wall nothing gets past.
@@ -3291,8 +3389,19 @@ export class World implements StoryHost {
     const inst = s.inst;
     inst.x = s.x; inst.y = s.y; inst.z = s.z + Math.sin(this.time * 1.7 + inst.id) * 0.8;
     inst.yaw = s.heading;
-    inst.roll = damp(inst.roll, clamp(s.angVel / c.turn, -1, 1) * c.bankMax, 6, dt);
-    inst.pitch = damp(inst.pitch, thrust * 0.05 - (s.boosting ? 0.04 : 0), 4, dt);
+    let xRoll = 0, xPitch = 0;
+    const mm = s === this.player ? this.maneuver : null;
+    if (mm) {
+      const e = Math.min(1, mm.t / mm.dur), es = e * e * (3 - 2 * e);
+      if (mm.kind === 'roll') xRoll = mm.dir * Math.PI * 2 * es;
+      else if (mm.kind === 'flip') { xPitch = -Math.sin(Math.PI * e) * 1.15; xRoll = mm.dir * Math.sin(Math.PI * e) * 0.9; }
+      else if (mm.kind === 'kick') xPitch = -Math.sin(Math.PI * e) * 0.5;
+      else xRoll = mm.dir * Math.sin(2 * Math.PI * e) * 0.9;
+    }
+    inst.roll = damp(inst.roll - s.mRoll, clamp(s.angVel / c.turn, -1, 1) * c.bankMax, 6, dt) + xRoll;
+    inst.pitch = damp(inst.pitch - s.mPitch, thrust * 0.05 - (s.boosting ? 0.04 : 0), 4, dt) + xPitch;
+    s.mRoll = xRoll;
+    s.mPitch = xPitch;
     inst.flash = Math.max(0, inst.flash - dt * 4);
 
     // Retro thrusters: reversing (or braking hard), the nose nozzles fire forward in short bursts.
@@ -3688,7 +3797,7 @@ export class World implements StoryHost {
 
   private canHit(owner: Ship, s: Ship): boolean {
     if (s === owner || !s.alive) return false;
-    if (s === this.player && this.berthed) return false;
+    if (s === this.player && (this.berthed || this.dodging)) return false;
     if (owner === this.player) return true; // the pilot can shoot anyone (and live with it)
     return this.hostile(owner, s);
   }
