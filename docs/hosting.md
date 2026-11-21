@@ -30,6 +30,8 @@ line tool, runs through `npx` (it is downloaded the first time).
    npx wrangler login
    ```
 
+   `npx wrangler whoami` shows the account Wrangler is logged in to.
+
 4. **Deploy**:
 
    ```
@@ -37,13 +39,42 @@ line tool, runs through `npx` (it is downloaded the first time).
    ```
 
    Wrangler uploads `dist/` and the Worker, creates the signaling rooms' Durable Object, and prints the
-   game's address, `https://razzmatazz-lite.<your-account>.workers.dev`. That address is the game.
+   game's address, `https://razzmatazz-lite.<subdomain>.workers.dev`, where `<subdomain>` is the
+   account's workers.dev subdomain (Workers & Pages in the dashboard shows it, and can change it).
+   This account's is `razzmatazz-lite`, so the game is at
+   https://razzmatazz-lite.razzmatazz-lite.workers.dev (first deployed 21 November 2026, commit
+   b3cbfa8).
 
-5. **(Optional) your own domain.** In the Cloudflare dashboard: Workers & Pages > razzmatazz-lite >
-   Settings > Domains & Routes > Add > Custom domain. The domain has to be on Cloudflare.
+   Wrangler keeps some local state in a `.wrangler/` folder in the project; git ignores it.
+
+   Right after the first deployment on a new account, the address takes a little while to answer.
+   For about three minutes, until Cloudflare has issued its certificate, browsers report a
+   secure-connection error. A home router that looked the name up before it existed keeps saying it
+   does not exist for up to 30 minutes (workers.dev lets routers remember that answer that long): wait,
+   or try from a phone on mobile data.
+
+5. **Check the live game**:
+
+   - Open the address: the title screen appears and the browser console shows no errors.
+   - The security headers are on the page: `curl -I https://razzmatazz-lite.razzmatazz-lite.workers.dev/`
+     lists Content-Security-Policy, X-Frame-Options and the others from public/_headers.
+   - The signaling API refuses other sites: `curl -H "Origin: https://example.com"
+     "https://razzmatazz-lite.razzmatazz-lite.workers.dev/signal/answer?code=ABCDEF&id=00000000"`
+     answers 403 with {"error":"wrong site"}.
+   - Host a session on one device and join it from another on a different network (for example a
+     phone on mobile data).
 
 To update the game later: `npm run build`, then `npx wrangler deploy` again. Sessions open at that
 moment are dropped (the rooms live in memory); players host again.
+
+Deploy only committed work: if `git status` shows changes in `src/` or `public/` that are not finished,
+build from the last commit instead (for example `git archive HEAD` into a temporary folder that links
+to the project's `node_modules`, then build and deploy from there).
+
+`npx wrangler deployments list` shows past deployments, and `npx wrangler rollback` puts the previous
+one back.
+
+`npx wrangler delete` takes the game offline (it deletes the Worker).
 
 ## What protects what
 
@@ -61,8 +92,10 @@ moment are dropped (the rooms live in memory); players host again.
 - Player names and chat are filtered to letters, digits and punctuation and drawn on the canvas, so
   they cannot inject anything into the page.
 
-Optional extra layer: Cloudflare's free plan includes one WAF rate-limiting rule. One on the path
-`/signal/` (for example 300 requests per 10 seconds per IP) stops floods before they reach the Worker.
+Optional extra layer, once the game is on your own domain: Cloudflare's free plan includes one WAF
+rate-limiting rule. One on the path `/signal/` (for example 300 requests per 10 seconds per IP) stops
+floods before they reach the Worker. WAF rules belong to a domain (zone) on your Cloudflare account;
+the workers.dev address is in Cloudflare's own zone, where they cannot be added.
 
 ## The free plan's budget
 

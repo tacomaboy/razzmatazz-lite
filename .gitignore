@@ -10,3 +10,6 @@ dist/
 # Blender build leftovers: previews and Codex run logs (tools/models/)
 /tools/models/out/*.png
 /tools/models/out/codex/
+
+# Wrangler's local state (npx wrangler deploy)
+.wrangler/
