@@ -50,6 +50,8 @@ export interface Maneuver { kind: ManeuverKind; t: number; dur: number; dir: num
 export class Pilot {
   /** Flown by the world rather than by controls: a wingman who follows the host and fights (a debug stand-in for a second player). */
   auto: 'wingman' | null = null;
+  /** How Razz looks (picked at the start of a new game; none is today's look). Saved with the pilot. */
+  razzLook?: 'm' | 'f';
   credits = 1500;
   kills = 0;
   /** Standing with each race, -100..100 (hostile at -50). */

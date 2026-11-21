@@ -2,7 +2,8 @@
  * Razz, the pilot: the one figure used wherever Razz is seen (asleep in the cabin in the opening,
  * at the sim cabinet in the arcade, standing about in the port scenes), so Razz looks the same
  * everywhere: the dark crop with its teal streak, the orange jacket over the grey tee, dark
- * trousers and boots.
+ * trousers and boots. A new game picks one of two looks (setRazzLook): that one, or hair tied
+ * back in a tail, a teal top under the open jacket and a slighter build.
  *
  * Razz is drawn in profile facing right at full size (RAZZ_H pixels, the cabin's size) or scaled
  * down for a room; below about twenty pixels the limbs would blur into each other, so a small
@@ -14,6 +15,7 @@
 import { hex, mix, shade } from '../../render/color';
 import { INK, Sp, type Rect, type Surf } from './kit';
 import type { Stage } from './stage';
+import { CONTACT_LOOKS } from '../portraits';
 
 const H_ = hex;
 
@@ -22,6 +24,27 @@ export const RAZZ = {
   skin: H_(0xb07a52), hair: H_(0x2a1e2a), streak: H_(0x3ad8c8), tee: H_(0x8a909c), jacket: H_(0xd8742c), jacketLo: H_(0xa0541e),
   pants: H_(0x3a4050), boots: H_(0x24242c), case: H_(0x3a3e4a), caseTrim: H_(0xb08a3a),
 };
+
+/** Razz's look, picked at the start of a new game: 'm' (today's look, and every old save's) or 'f'. */
+export type RazzLookId = 'm' | 'f';
+export let razzLook: RazzLookId = 'm';
+
+/**
+ * Dress Razz in a look everywhere Razz is drawn: the figure's colours, its build and hair (read
+ * by the pen as it draws), and the comms portrait. Both looks keep the orange jacket and the teal
+ * streak, so Razz reads as Razz either way.
+ */
+export function setRazzLook(look: RazzLookId | undefined): void {
+  razzLook = look === 'f' ? 'f' : 'm';
+  const f = razzLook === 'f';
+  // A teal top under the jacket to match the streak, and a warmer cut of the same orange jacket.
+  RAZZ.tee = f ? H_(0x3f9c96) : H_(0x8a909c);
+  RAZZ.jacket = f ? H_(0xe0702e) : H_(0xd8742c);
+  RAZZ.jacketLo = f ? H_(0xa44c22) : H_(0xa0541e);
+  const p = CONTACT_LOOKS.razz;
+  p.hairStyle = f ? 'long' : 'short';
+  p.trim = f ? 0x3f9c96 : 0x5a3a24;
+}
 
 /** Feet to the top of the hair at full size, in pixels. */
 export const RAZZ_H = 53;
@@ -127,12 +150,15 @@ export class RazzPen {
     limbL(q(-1), q(-14), far[0], far[1], lw, shade(top, 0.6), shade(top, 0.5));
     limbL(far[0], far[1], far[2], far[3], lw, shade(top, 0.6), shade(top, 0.5));
     rectL(far[2] - 1, far[3], one(2), one(2), skinD);
-    // Torso: back to chest, hips to shoulders; the chest rises as Razz breathes.
+    // Torso: back to chest, hips to shoulders; the chest rises as Razz breathes. The 'f' look is
+    // narrower across the back and in at the waist.
+    const fem = razzLook === 'f';
     for (let y = q(-16); y <= 0; y++) {
-      const w0 = y < q(-12) ? q(-4) : q(-3), w1 = (y < q(-6) ? q(4) : q(3)) + (y < q(-8) && y > q(-14) ? o.breath : 0);
+      const w0 = y < q(-12) ? q(fem ? -3.5 : -4) : q(-3);
+      const w1 = (y < q(-6) ? q(4) : fem && y < q(-2) ? q(2.5) : q(3)) + (y < q(-8) && y > q(-14) ? o.breath : 0);
       for (let x = w0; x <= w1; x++) put2(x, y, x <= w0 + 1 ? topD : top);
     }
-    if (o.jacket) { rectL(q(-4), q(-16), q(9), one(2), shade(top, 1.15)); rectL(q(3), q(-15), 1, q(13), H_(0x2a2a30)); rectL(q(-2), q(-10), one(2), one(2), H_(0x3a6a9a)); }
+    if (o.jacket) { rectL(q(-4), q(-16), q(9), one(2), shade(top, 1.15)); rectL(q(3), q(-15), 1, q(13), H_(0x2a2a30)); rectL(q(-2), q(-10), one(2), one(2), H_(0x3a6a9a)); if (fem) rectL(q(3), q(-15), one(2), q(8), RAZZ.tee); }
     else rectL(q(1), q(-16), q(3), 1, RAZZ.skin);
     rectL(q(-3), q(-1), q(7), one(2), RAZZ.pants);
     // Neck and head, facing right.
@@ -149,6 +175,13 @@ export class RazzPen {
       const crown = y <= q(-3) && x <= q(4) - (y + q(3) < 0 ? 0 : 1);
       if (back || crown) put2(hc[0] + x, hc[1] + y, RAZZ.hair);
     }
+    if (fem) {
+      // Hair to the nape, tied back in a tail (a teal tie to match the streak), a fringe swept forward.
+      for (let y = q(1); y <= q(5); y++) for (let x = q(-5) + (y > q(3) ? 1 : 0); x <= q(-2) - (y > q(2) ? 1 : 0); x++) put2(hc[0] + x, hc[1] + y, RAZZ.hair);
+      put2(hc[0] + q(-6), hc[1] + q(-3), RAZZ.streak); put2(hc[0] + q(-6), hc[1] + q(-2), RAZZ.streak);
+      limbL(hc[0] + q(-7), hc[1] + q(-3), hc[0] + q(-9), hc[1] + q(3), Math.max(2, q(2.4)), RAZZ.hair, shade(RAZZ.hair, 0.7));
+      put2(hc[0] + q(4), hc[1] + q(-3), RAZZ.hair); put2(hc[0] + q(5), hc[1] + q(-3), RAZZ.hair);
+    }
     for (const [x, y] of [[-4, -8], [-1, -8], [2, -8], [-6, -5], [4, -7]]) put2(hc[0] + q(x), hc[1] + q(y), RAZZ.hair);
     for (const [x, y] of [[1, -7], [2, -6], [3, -5], [3, -4]]) put2(hc[0] + q(x), hc[1] + q(y), RAZZ.streak);
     put2(hc[0] - 1, hc[1], skinD); put2(hc[0] - 1, hc[1] + 1, skinD);
@@ -156,11 +189,11 @@ export class RazzPen {
     const ex = hc[0] + q(3), ey = hc[1] - q(1) + (o.look === 2 ? 1 : 0);
     if (o.eyes === 0) { put2(ex, ey + 1, H_(0x5a3a2a)); put2(ex + 1, ey + 1, H_(0x5a3a2a)); }
     else if (o.eyes === 1) { put2(ex, ey + 1, H_(0x1a1418)); put2(ex + 1, ey + 1, skinD); }
-    else { put2(ex, ey, H_(0x1a1418)); put2(ex, ey + 1, H_(0x1a1418)); put2(ex + 1, ey, H_(0xf0ece0)); }
+    else { put2(ex, ey, H_(0x1a1418)); put2(ex, ey + 1, H_(0x1a1418)); put2(ex + 1, ey, H_(0xf0ece0)); if (fem) put2(ex + 2, ey - 1, H_(0x1a1418)); }
     const by = ey - Math.max(2, q(2));
     put2(ex - 1, by, RAZZ.hair); put2(ex, by, RAZZ.hair); put2(ex + 1, by, RAZZ.hair);
     put2(hc[0] + q(6), hc[1], RAZZ.skin); put2(hc[0] + q(6), hc[1] + 1, skinD);
-    put2(hc[0] + q(4), hc[1] + q(4), H_(0x6a3a2a));
+    put2(hc[0] + q(4), hc[1] + q(4), fem ? H_(0xa84a44) : H_(0x6a3a2a));
     if (o.mouth) put2(hc[0] + q(4), hc[1] + q(5), H_(0x3a1018));
     // The near arm, by what it is doing.
     const sh: [number, number] = [q(1), q(-14)];
@@ -282,6 +315,8 @@ export function razzSmall(sp: Sp, t: number, shift: number, look: boolean): void
   if (t) sp.add(-f + shift, hy - hh + 2, RAZZ.hair);
   sp.add(shift, hy - hh, RAZZ.streak);
   sp.add(f + shift, hy - hh + 1 + t, H_(0x1a1418));
+  // The 'f' look's tail, at the back of the head.
+  if (razzLook === 'f') { sp.add(-2 * f + shift, hy - hh + 1, RAZZ.hair); sp.add(-2 * f + shift, hy - hh + 2, RAZZ.hair); }
 }
 
 /** Full-size pixels from the feet to the top of a small Razz. */

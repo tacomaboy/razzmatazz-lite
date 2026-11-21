@@ -16,6 +16,7 @@ import { StackRenderer } from '../../src/render/stack';
 import { BaseScene, type SceneContext } from '../../src/ui/baseScene';
 import { RoomScene, type RoomId } from '../../src/ui/roomScene';
 import { drawHull } from '../../src/ui/scenes/hull';
+import { setRazzLook } from '../../src/ui/scenes/razz';
 import { CLASSES, RACES, modelId } from '../../src/game/races';
 import { STATION_TYPE_NAMES } from '../../src/game/economy';
 import { addVoxelFile } from '../../src/game/shipModels';
@@ -133,6 +134,15 @@ for (const [W, H, tag] of [[300, 216, 'phone'], [507, 234, 'phonewide'], [640, 2
   shootRoom(`${tag}_repair_fighter`, stationCtx(2, 0, 0), 'repair', where, { room: 'repair', size: tag }, W, H, `size_${tag}`);
   shootRoom(`${tag}_repair_carrier`, stationCtx(2, 0, 8), 'repair', where, { room: 'repair', size: tag }, W, H, `size_${tag}`);
 }
+
+// Razz's other look (picked at the start of a new game): hair tied back, a teal top under the jacket.
+setRazzLook('f');
+for (const [race, type] of [[0, 0], [4, 2]] as [number, number][]) {
+  const ctx = stationCtx(race, type, 1), where = `a ${RACES[race].name} ${STATION_TYPE_NAMES[type].toLowerCase()}, Razz in the female look`;
+  shootConcourse(`f_${RACES[race].key}_concourse`, ctx, where, { room: 'concourse', look: 'f' }, 480, 270, 'look_f');
+  for (const room of ['bar', 'repair'] as RoomId[]) shootRoom(`f_${RACES[race].key}_${room}`, ctx, room, where, { room, look: 'f' }, 480, 270, 'look_f');
+}
+setRazzLook('m');
 
 // Contact sheets: three across, at game pixels.
 for (const [name, list] of sheets) {

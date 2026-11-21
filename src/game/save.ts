@@ -41,6 +41,8 @@ export interface PilotSave {
   fits?: ({ weapon: number; tier: number } | null)[];
   /** Spare guns in the armory. */
   armory?: { weapon: number; tier: number }[];
+  /** The player's look choice (older saves have none, defaulting to today's look). */
+  razzLook?: 'm' | 'f';
 }
 
 export interface SaveData extends PilotSave {

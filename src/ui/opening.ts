@@ -1,6 +1,8 @@
 /**
  * A new game's opening scenes, before flight begins and before Mara Vann's first call.
  *
+ *   0. How Razz looks: two cards side by side (today's look first and picked), the story the same
+ *      either way.
  *   1. Razz asleep in the bunk of a cramped courier cabin, docked at Kestrel Haven: night lights,
  *      the alarm blinking unanswered, clutter that says Razz scrapes by hauling other people's cargo.
  *   2. A call comes in. Razz stirs, grumbles and sits up, and the cabin lights come on.
@@ -29,7 +31,7 @@ import { CONTACTS } from '../game/story';
 import { CLASSES, RACES, modelId, topSpeed } from '../game/races';
 import { voxelModel } from '../game/shipModels';
 import { INK, bayer, disc, glow, line, poly, put, rect, type Surf } from './scenes/kit';
-import { RAZZ, RazzPen, drawCase, type RazzArm } from './scenes/razz';
+import { RAZZ, RazzPen, drawCase, drawRazz, razzLook, setRazzLook, type RazzArm, type RazzLookId } from './scenes/razz';
 
 const H_ = hex;
 const WHITE = H_(0xeef2f6), GOLD = H_(0xf2d36b), DIM = H_(0x6b7288), SEL = H_(0x2a3150), HOVER = H_(0x222842), CYAN = H_(0x6ff3ff), RED = H_(0xff5d5d);
@@ -71,7 +73,7 @@ export const STARTERS: Starter[] = [
   { race: 3, cls: 2, role: 'THE HAULER', blurb: 'A SECOND-HAND OSSAR TRANSPORT BUILT LIKE A VAULT. SLOW TO TURN, BUT TOUGH, AND SHE CARRIES THIRTY.', flag: 'ship_transport' },
 ];
 
-type Phase = 'sleep' | 'ring' | 'grumble' | 'wake' | 'answer' | 'connect' | 'call' | 'hangup' | 'think' | 'leave' | 'fade' | 'ship' | 'done';
+type Phase = 'look' | 'sleep' | 'ring' | 'grumble' | 'wake' | 'answer' | 'connect' | 'call' | 'hangup' | 'think' | 'leave' | 'fade' | 'ship' | 'done';
 /** Seconds the timed phases take (the talking ones wait for the player). */
 const DUR: Partial<Record<Phase, number>> = { sleep: 5.5, ring: 2.6, wake: 1.7, connect: 1.0, hangup: 0.8, leave: 6.4, fade: 0.8 };
 
@@ -104,7 +106,9 @@ function dark(c: number): number {
 const ZED = ['11111', '00010', '00100', '01000', '11111'];
 
 export class Opening {
-  phase: Phase = 'sleep';
+  phase: Phase = 'look';
+  /** The look picked on the first page (the default is today's). */
+  look: RazzLookId = 'm';
   /** Seconds into the current phase, and into the whole opening. */
   pt = 0;
   t = 0;
@@ -190,6 +194,7 @@ export class Opening {
 
   /** Enter or a click: finish the line, the next line, or the rest of a timed moment. */
   advance(): void {
+    if (this.phase === 'look') { this.confirmLook(); return; }
     if (this.phase === 'ship' || this.phase === 'done') return;
     if (this.asking) return;
     if (this.cur) {
@@ -219,8 +224,29 @@ export class Opening {
   /** Esc: past the scenes, straight to the ship. */
   skip(): void {
     if (this.phase === 'ship' || this.phase === 'done') return;
+    if (this.phase === 'look') this.dress();
     sfx('uiBack');
     this.go('ship');
+  }
+
+  pickLook(l: RazzLookId): void {
+    if (this.phase !== 'look' || l === this.look) return;
+    this.look = l;
+    sfx('uiMove');
+  }
+
+  /** Into the cabin as the picked Razz. */
+  confirmLook(): void {
+    if (this.phase !== 'look') return;
+    sfx('uiSelect');
+    this.dress();
+    this.go('sleep');
+  }
+
+  /** Razz's figure and portrait in the picked look, for the rest of the game. */
+  private dress(): void {
+    setRazzLook(this.look);
+    this.razz = new Portrait({ ...CONTACT_LOOKS.razz });
   }
 
   pickShip(i: number): void {
@@ -240,6 +266,17 @@ export class Opening {
   /** Keys and last frame's click (an id from menus' click regions). */
   handle(input: OpeningInput, clicked: string | null): void {
     const ok = input.pressed('Enter') || input.pressed('Space');
+    if (this.phase === 'look') {
+      if (input.pressed('KeyA') || input.pressed('ArrowLeft') || input.pressed('KeyW') || input.pressed('ArrowUp') || input.pressed('Digit1')) this.pickLook('m');
+      if (input.pressed('KeyD') || input.pressed('ArrowRight') || input.pressed('KeyS') || input.pressed('ArrowDown') || input.pressed('Digit2')) this.pickLook('f');
+      if (clicked && clicked.startsWith('op:look:')) {
+        const l = clicked.slice(8) as RazzLookId;
+        if (l === this.look) this.confirmLook(); else this.pickLook(l);
+      }
+      if (ok || clicked === 'op:lookok') this.confirmLook();
+      else if (input.pressed('Escape') || clicked === 'op:skip') this.skip();
+      return;
+    }
     if (this.phase === 'ship') {
       if (input.pressed('KeyA') || input.pressed('ArrowLeft') || input.pressed('KeyW') || input.pressed('ArrowUp')) this.pickShip((this.shipSel + 2) % 3);
       if (input.pressed('KeyD') || input.pressed('ArrowRight') || input.pressed('KeyS') || input.pressed('ArrowDown')) this.pickShip((this.shipSel + 1) % 3);
@@ -300,6 +337,10 @@ export class Opening {
     if (fb.width !== this.W || fb.height !== this.H) this.build(fb.width, fb.height);
     const W = this.W, Hh = this.H;
     region(0, 0, W, Hh, 'op:scene');
+    if (this.phase === 'look') {
+      this.drawLooks(fb);
+      return;
+    }
     if (this.phase === 'ship' || this.phase === 'done') {
       this.drawShips(fb, stacks);
       return;
@@ -875,17 +916,9 @@ export class Opening {
   // ---- the ship ------------------------------------------------------------------------------------
 
   private drawShips(fb: FrameBuffer, stacks: StackRenderer | null): void {
-    const W = this.W, H = this.H, px = fb.color, t = this.t;
+    const W = this.W, H = this.H, t = this.t;
     // A dark deck, a grid, stars through the canopy.
-    for (let y = 0; y < H; y++) {
-      const c = mix(H_(0x0a0c18), H_(0x161a2c), y / H);
-      px.fill(c, y * W, y * W + W);
-    }
-    for (let i = 0; i < 90; i++) {
-      const x = (i * 97 + Math.floor(t * (1 + (i % 3)) * 4)) % W, y = (i * 53) % Math.max(1, H - 40);
-      px[y * W + x] = i % 4 ? H_(0x3a4060) : H_(0x9aa4c8);
-    }
-    for (let y = H - 40; y < H; y += 6) px.fill(H_(0x1e2440), y * W, y * W + W);
+    this.backdrop(fb);
     const head = "RAZZ'S SHIP";
     text(fb, head, (W - textWidth(head)) >> 1, 8, GOLD);
     const sub = 'WHICH HULL HAS RAZZ BEEN SCRAPING BY IN? ANY SHIPYARD WILL TRADE IT IN LATER.';
@@ -944,6 +977,70 @@ export class Opening {
     fillRect(fb, lx, ly, lw, 12, hot ? H_(0x5a4a1a) : H_(0x2a2410));
     border(fb, lx, ly, lw, 12, GOLD);
     text(fb, lb, lx + 5, ly + 3, hot || Math.floor(t * 2) % 2 === 0 ? WHITE : GOLD);
+  }
+
+  /** The first page: Razz in each look, standing about, with the comms portrait in the corner. */
+  private drawLooks(fb: FrameBuffer): void {
+    const W = this.W, H = this.H, t = this.t, out = fb as unknown as Surf;
+    this.backdrop(fb);
+    const head = 'RAZZ';
+    text(fb, head, (W - textWidth(head)) >> 1, 8, GOLD);
+    const sub = "A COURIER PILOT, SCRAPING BY ON OTHER PEOPLE'S CARGO. HOW DOES RAZZ LOOK? THE STORY IS THE SAME EITHER WAY.";
+    const subs = wrap(sub, W - 20);
+    subs.forEach((l, i) => text(fb, l, (W - textWidth(l)) >> 1, 17 + i * 7, DIM));
+    const gap = 8, cw = Math.min(150, Math.floor((W - 16 - gap) / 2));
+    const x0 = (W - (cw * 2 + gap)) >> 1, cy = 22 + subs.length * 7, ch = H - cy - 26;
+    const looks: [RazzLookId, string, string][] = [['m', 'MALE', 'A MESSY CROP, THE JACKET ZIPPED'], ['f', 'FEMALE', 'HAIR TIED BACK, A TEAL TOP']];
+    const was = razzLook;
+    looks.forEach(([id, name, blurb], i) => {
+      const x = x0 + i * (cw + gap), sel = id === this.look;
+      const hot = region(x, cy, cw, ch, `op:look:${id}`);
+      fillRect(fb, x, cy, cw, ch, sel ? H_(0x161c34) : hot ? H_(0x121628) : H_(0x0e1120));
+      border(fb, x, cy, cw, ch, sel ? GOLD : hot ? H_(0x9aa4c8) : H_(0x3a4060));
+      text(fb, `${i + 1}  ${name}`, x + 5, cy + 4, sel ? GOLD : WHITE);
+      // Each card dresses Razz in its own look while it draws (the picked one is put back after).
+      setRazzLook(id);
+      // The comms portrait at twice size in the corner, and Razz standing about on a lit spot.
+      const pf = this.lookFace[i] ??= new Portrait({ ...CONTACT_LOOKS.razz });
+      this.off2.color.fill(0);
+      pf.draw(this.off2 as unknown as FrameBuffer, 1, 1, sel ? GOLD : H_(0x3a4060), 0, t, '', 0);
+      const fx = x + 5, fy = cy + 13, ow = this.off2.width;
+      for (let y = 0; y < this.off2.height; y++) for (let xx = 0; xx < ow; xx++) {
+        const c = this.off2.color[y * ow + xx];
+        if (c) for (let k = 0; k < 4; k++) put(out, fx + xx * 2 + (k & 1), fy + y * 2 + (k >> 1), c);
+      }
+      const floor = cy + ch - 14, fh = Math.max(30, Math.min(112, floor - cy - 12));
+      const rx = x + Math.round(cw * 0.7);
+      fillRect(fb, rx - 18, floor + 1, 36, 2, sel ? H_(0x3a3420) : H_(0x1e2440));
+      drawRazz(out, rx, floor, fh, -1, t + i * 3.1);
+      text(fb, blurb, x + 5, cy + ch - 9, sel ? H_(0xc8d0e8) : H_(0x8a92b0));
+    });
+    setRazzLook(was);
+    const hint = 'A/D OR 1-2 CHOOSE   ENTER CONFIRM';
+    text(fb, hint, x0, H - 15, DIM);
+    const lb = "THAT'S RAZZ";
+    const lw = textWidth(lb) + 10, lx = x0 + cw * 2 + gap - lw, ly = H - 18;
+    const hot = region(lx, ly, lw, 12, 'op:lookok');
+    fillRect(fb, lx, ly, lw, 12, hot ? H_(0x5a4a1a) : H_(0x2a2410));
+    border(fb, lx, ly, lw, 12, GOLD);
+    text(fb, lb, lx + 5, ly + 3, hot || Math.floor(t * 2) % 2 === 0 ? WHITE : GOLD);
+  }
+
+  /** The look page's two portraits, built on first use. */
+  private lookFace: Portrait[] = [];
+
+  /** The deck, its grid and the stars through the canopy (the look and ship pages). */
+  private backdrop(fb: FrameBuffer): void {
+    const W = this.W, H = this.H, px = fb.color, t = this.t;
+    for (let y = 0; y < H; y++) {
+      const c = mix(H_(0x0a0c18), H_(0x161a2c), y / H);
+      px.fill(c, y * W, y * W + W);
+    }
+    for (let i = 0; i < 90; i++) {
+      const x = (i * 97 + Math.floor(t * (1 + (i % 3)) * 4)) % W, y = (i * 53) % Math.max(1, H - 40);
+      px[y * W + x] = i % 4 ? H_(0x3a4060) : H_(0x9aa4c8);
+    }
+    for (let y = H - 40; y < H; y += 6) px.fill(H_(0x1e2440), y * W, y * W + W);
   }
 
   /** A hull turning slowly in its box (as the shipyard shows them). */
