@@ -1,5 +1,5 @@
 """
-The catalogue of Razzmatazz Lite's sound effects: one entry per name the game asks for
+The catalogue of Razzmatazz's sound effects: one entry per name the game asks for
 (src/audio/sound.ts, SfxName), plus the loops it plays continuously.
 
 Each entry:

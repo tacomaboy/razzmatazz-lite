@@ -1,4 +1,4 @@
-# Hosting Razzmatazz Lite
+# Hosting Razzmatazz
 
 The game goes online as **one Cloudflare Worker** (free plan):
 
@@ -140,9 +140,10 @@ Not legal advice; the terms below are as published in November 2026.
 - **The ships and the jump gate** are this game's own builds in Blender (the gate since commit
   8c7f968, which replaced one generated with Tencent Hunyuan3D-2, whose licence excluded the EU, UK
   and South Korea; the fleet since commit 0039c2e, which replaced ships made with Meshy).
-- **Some stations were made with Meshy.** On a paid Meshy plan you own them. On the free plan they
-  are CC BY 4.0: commercial use is allowed with credit to Meshy, which the game's credits (OPTIONS >
-  CREDITS) give.
+- **Stations.** The military outpost, sensor array and shipyard were built in Blender; the others may
+  have been made with Meshy (the trading post's origin is not known). On a paid Meshy plan you own
+  what you made. On the free plan it is CC BY 4.0: commercial use is allowed with credit to Meshy,
+  which the game's credits (OPTIONS > CREDITS) give.
 - **Sound effects made with ElevenLabs.** Every shipped sound was generated on 21 November 2026 under
   a paid subscription (Creator), whose commercial licence covers sound effects used in a game and
   stays with content made while subscribed (ElevenLabs help centre: "Can I publish the content I

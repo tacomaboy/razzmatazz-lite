@@ -1,5 +1,5 @@
 """
-Make Razzmatazz Lite's sound effects: generate takes with ElevenLabs, judge every take with a
+Make Razzmatazz's sound effects: generate takes with ElevenLabs, judge every take with a
 local audio model, re-take what the judge rejects, and write the winners to public/sfx/.
 
 THE JUDGE is CLAP (laion/clap-htsat-unfused, run locally on the GPU): it puts audio and text
