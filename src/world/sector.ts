@@ -243,10 +243,10 @@ export const SECTORS: SectorDef[] = [
 /**
  * A station's look comes from its TYPE, as in the original (Resources/Stations/"Station_" +
  * type), dressed in its owner's colors: trading post, military outpost, research station,
- * shipyard, refinery, sensor array, mining platform, pirate den. Refinery, mining platform
- * and den are built procedurally (models.ts); the rest are voxelized from the original GLBs.
+ * shipyard, refinery, sensor array, mining platform, pirate den. All eight are this game's own
+ * Blender models (tools/models/stations/), voxelized; the den is never tinted (models.ts).
  */
-export const STATION_MODEL: (string | null)[] = ['station_trading', 'station_military', 'station_research', 'station_shipyard', null, 'station_sensor', null, null];
+export const STATION_MODEL: (string | null)[] = ['station_trading', 'station_military', 'station_research', 'station_shipyard', 'station_refinery', 'station_sensor', 'station_mining', 'station_den'];
 
 // Planets are worlds, not props. Each body is drawn several times the size it was first
 // laid out at (gas giants, already the biggest, a little less), with its rings and any

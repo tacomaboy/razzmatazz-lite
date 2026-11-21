@@ -1,7 +1,7 @@
 // Razzmatazz GLB -> sprite-stack voxel converter (offline build step).
 //
 // Usage:
-//   node tools/voxelize.mjs [--assets <Razzmatazz/Assets dir>] [--only <substring>] [--preview <dir>]
+//   node tools/voxelize.mjs [--assets <Razzmatazz/Assets dir>] [--only <substring>] [--preview <dir>] [--out <dir>]
 //
 // For each project-built ship, legacy ship or station, this parses the GLB,
 // applies the node hierarchy, scales the hull to a
@@ -29,7 +29,7 @@ const arg = (name, def) => {
 const ASSETS = resolve(arg('--assets', join(here, '../../Razzmatazz/Assets')));
 const ONLY = arg('--only', '');
 const PREVIEW = arg('--preview', '');
-const OUT = join(here, '../public/models');
+const OUT = resolve(arg('--out', join(here, '../public/models')));
 
 export const RACES = ['helios', 'nadir', 'vex', 'ossar', 'thyren', 'kaelos', 'morvak', 'dreyne', 'ixara'];
 export const CLASSES = ['fighter', 'shuttle', 'transport', 'freighter', 'frigate', 'destroyer', 'cruiser', 'battlecruiser', 'carrier', 'dreadnought'];
@@ -49,17 +49,20 @@ for (const race of RACES) {
     JOBS.push({ id, ...source, length: LENGTH[cls], kind: 'ship' });
   }
 }
-// Stations: one model per station TYPE, as the original loads them (Resources/Stations/
-// "Station_" + type). The FullSet "starbase" GLBs are capital-ship-like hulls and are not
-// used. Refinery and mining platform have no model in the original either; the game builds
-// them procedurally (models.ts), after the original's blockouts.
-JOBS.push({ id: 'station_trading', file: 'Resources/Stations/Station_TradingPost.glb', length: 250, kind: 'station' });
-JOBS.push({ id: 'station_military', file: 'Resources/Stations/Station_MilitaryOutpost.glb', length: 212, kind: 'station' });
-JOBS.push({ id: 'station_research', file: 'Resources/Stations/Station_ResearchStation.glb', length: 200, kind: 'station' });
-JOBS.push({ id: 'station_shipyard', file: 'Resources/Stations/Station_Shipyard.glb', length: 262, kind: 'station' });
-// The sensor array's thin spires break up at the stations' usual resolution: voxelized at twice it
-// (and drawn at half the scale: STATION_DETAIL in world.ts).
-JOBS.push({ id: 'station_sensor', file: 'Resources/Stations/Station_SensorArray.glb', length: 424, kind: 'station' });
+// Stations: one model per station TYPE (sector.ts STATION_MODEL). This project's own are built in
+// Blender by tools/models/stations/ at one texel per Blender unit and painted with authored swatches.
+// A type without one falls back to the original game's GLB (Resources/Stations/"Station_" + type),
+// scaled to a length. The den is built at twice the detail and drawn at half the scale (world.ts).
+const STATION_OUT = join(here, 'models/out/stations');
+const LEGACY_STATIONS = {
+  trading: ['Station_TradingPost', 250], military: ['Station_MilitaryOutpost', 212], research: ['Station_ResearchStation', 200],
+  shipyard: ['Station_Shipyard', 262], sensor: ['Station_SensorArray', 424],
+};
+for (const type of ['trading', 'military', 'research', 'shipyard', 'refinery', 'sensor', 'mining', 'den']) {
+  const id = `station_${type}`, src = join(STATION_OUT, id + '.glb');
+  if (existsSync(src)) JOBS.push({ id, src, texel: 1, authored: true, kind: 'station' });
+  else if (LEGACY_STATIONS[type]) JOBS.push({ id, file: `Resources/Stations/${LEGACY_STATIONS[type][0]}.glb`, length: LEGACY_STATIONS[type][1], kind: 'station' });
+}
 // The jump gate is this project's own, built in Blender by tools/models/jump_gate.py: a fixed frame
 // and an emitter ring the game turns inside it. It stands upright (its ring spans glTF X and Y; ships
 // pass along glTF Z). Both are voxelized at one texel per Blender unit (`texel`), so they line up.
@@ -382,7 +385,7 @@ function voxelize(job) {
   }
   // Snap mixed boundary texels to the yard's paint swatches. Median cut on flat
   // geometry would spend most entries on blends at grazing edges.
-  const palette = job.noseMinusX ? authoredPaint(tris)
+  const palette = job.noseMinusX || job.authored ? authoredPaint(tris)
     : medianCut(surf.map((s) => [s[1], s[2], s[3]]), job.kind === 'ship' ? 32 : 40);
   const emPal = medianCut(emis.map((s) => [s[1], s[2], s[3]]), 6).map(boostGlow);
   const grid = new Uint8Array(N);

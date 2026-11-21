@@ -14,3 +14,4 @@ dist/
 # Wrangler's local state (npx wrangler deploy)
 .wrangler/
 /tools/models/out/ships/
+/tools/models/out/stations/

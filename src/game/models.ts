@@ -8,6 +8,7 @@
 import { StackCanvas, StackModel } from '../render/stack';
 import { Noise2D, Noise3D, mulberry32 } from '../core/noise';
 import { RACES } from './races';
+import { voxelModel, voxelModelTinted } from './shipModels';
 
 export const ROCK_ROCK = 0, ROCK_IRON = 1, ROCK_ICE = 2, ROCK_CRYSTAL = 3;
 
@@ -28,8 +29,9 @@ export interface Models {
   gunCrate: StackModel;
   ore: StackModel;
   station: StackModel;
+  /** The pirate den: its voxel model (never tinted), else the code-built one. */
   den: StackModel;
-  /** Refinery and mining platform (no model in the original): built per owning race. */
+  /** Refinery and mining platform: the voxel models tinted for the owning race, else code-built per race. */
   refinery(race: number): StackModel;
   mining(race: number): StackModel;
   /** Asteroids by size class (0 small, 1 medium, 2 large). */
@@ -601,13 +603,17 @@ export function buildModels(): Models {
     gunCrate: buildGunCrate(),
     ore: buildOre(),
     station: buildStation(),
-    den: buildDen(),
+    den: voxelModel('station_den') ?? buildDen(),
     refinery: (race: number) => {
+      const v = voxelModelTinted('station_refinery', RACES[race].color);
+      if (v) return v;
       let m = refineries.get(race);
       if (!m) refineries.set(race, (m = buildRefinery(RACES[race].color)));
       return m;
     },
     mining: (race: number) => {
+      const v = voxelModelTinted('station_mining', RACES[race].color);
+      if (v) return v;
       let m = mines.get(race);
       if (!m) mines.set(race, (m = buildMiningPlatform(RACES[race].color, 900 + race)));
       return m;

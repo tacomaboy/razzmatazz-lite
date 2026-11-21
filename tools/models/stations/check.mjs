@@ -1,0 +1,156 @@
+// From the project root: node tools/models/stations/check.mjs [--models <dir>]
+// Audits the eight station voxel models (public/models/station_<type>.json by default):
+//   size     bounding radius and horizontal reach within 10% of the stations they replace
+//            (the original game's voxelized GLBs, and the code-built refinery, mining platform
+//            and den in src/game/models.ts), in world units at the scale world.ts draws them;
+//   deck     a landing deck (deck and marking colours, one height) of a good size, and the docking
+//            autopilot's pad (world.ts findPad, copied below) for a fighter, a freighter and a frigate,
+//            from eight bearings, always on it;
+//   berths   a capital ship's berth (findBerth) from sixteen bearings reaches the hull;
+//   specks   texels with at most one solid neighbour (detail that breaks up into dots);
+//   shapes   top-down and side silhouettes: no two types overlap more than 72% (IoU).
+import { readFileSync } from 'node:fs';
+
+const args = process.argv.slice(2);
+const DIR = args.includes('--models') ? args[args.indexOf('--models') + 1] : 'public/models';
+const TYPES = ['trading', 'military', 'research', 'shipyard', 'refinery', 'sensor', 'mining', 'den'];
+/** world.ts: STATION_SCALE and the den, built at twice the detail. */
+const SCALE = 4.5, DETAIL = { den: 2 };
+/** What they replace, in texels at 4.5 world units: [3D radius, horizontal reach, height]. */
+const WAS = {
+  trading: [126, 125, 73], military: [140, 132, 199], research: [135, 112, 156], shipyard: [132, 131, 21],
+  sensor: [150, 150, 278], refinery: [91, 82, 77], mining: [86, 80, 65], den: [19, 18, 26],
+};
+const DECK = new Set(['3a4152', 'ffd23c', '262b38', '22232b', 'f3c34a']);
+
+function load(type) {
+  const m = JSON.parse(readFileSync(`${DIR}/station_${type}.json`, 'utf8'));
+  const grid = new Uint8Array(m.sx * m.sy * m.sz);
+  const runs = Buffer.from(m.rle, 'base64');
+  let p = 0;
+  for (let i = 0; i < runs.length; i += 2) { grid.fill(runs[i + 1], p, p + runs[i]); p += runs[i]; }
+  return { ...m, grid, at: (x, y, z) => (x < 0 || y < 0 || z < 0 || x >= m.sx || y >= m.sy || z >= m.sz ? 0 : grid[(z * m.sy + y) * m.sx + x]) };
+}
+
+/** Height map in model texels about the pivot, as world.ts topMap (top colour kept too). */
+function topMap(m) {
+  const w = m.sx, h = m.sy, top = new Float32Array(w * h).fill(-Infinity), col = new Int32Array(w * h).fill(-1);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++)
+    for (let z = m.sz - 1; z >= 0; z--) { const c = m.at(x, y, z); if (c) { top[y * w + x] = z + 0.5 - m.sz / 2; col[y * w + x] = m.palette[c - 1]; break; } }
+  const x0 = Math.round(0.5 - m.sx / 2), y0 = Math.round(0.5 - m.sy / 2);
+  return { x0, y0, w, h, top, col };
+}
+
+function findPad(T, reach, lx, ly) {
+  const at = (x, y) => { const ix = Math.round(x) - T.x0, iy = Math.round(y) - T.y0; return ix < 0 || iy < 0 || ix >= T.w || iy >= T.h ? -Infinity : T.top[iy * T.w + ix]; };
+  const l = Math.hypot(lx, ly) || 1, R = Math.max(T.w, T.h) / 2;
+  let best = null, bestScore = -Infinity;
+  for (let y = T.y0 + reach; y <= T.y0 + T.h - 1 - reach; y += 2)
+    for (let x = T.x0 + reach; x <= T.x0 + T.w - 1 - reach; x += 2) {
+      const zc = at(x, y);
+      if (zc === -Infinity) continue;
+      let hi = zc, lo = zc, gaps = 0;
+      for (const [ox, oy] of [[-1, 0], [1, 0], [0, -1], [0, 1], [-1, -1], [1, 1], [-1, 1], [1, -1]]) {
+        const q = at(x + ox * reach, y + oy * reach);
+        if (q === -Infinity) { gaps++; continue; }
+        if (q > hi) hi = q;
+        if (q < lo) lo = q;
+      }
+      if (gaps > 3) continue;
+      const score = hi - (hi - lo) * 1.4 - gaps * 4 + ((x * lx + y * ly) / (l * R)) * 5;
+      if (score > bestScore) { bestScore = score; best = [x, y, hi]; }
+    }
+  return best;
+}
+
+function findBerth(T, lx, ly) {
+  const l = Math.hypot(lx, ly) || 1;
+  let r = Math.max(T.w, T.h) / 2 + 2;
+  for (; r > 4; r -= 1) {
+    const ix = Math.round((lx / l) * r) - T.x0, iy = Math.round((ly / l) * r) - T.y0;
+    if (ix >= 0 && iy >= 0 && ix < T.w && iy < T.h && T.top[iy * T.w + ix] !== -Infinity) break;
+  }
+  return r;
+}
+
+/** A silhouette (top: x-y, side: x-z, also y-z) resampled to N x N over the model's largest extent. */
+function silhouettes(m, N = 40) {
+  const L = Math.max(m.sx, m.sy, m.sz), out = { top: new Uint8Array(N * N), side: new Uint8Array(N * N) };
+  for (let z = 0; z < m.sz; z++) for (let y = 0; y < m.sy; y++) for (let x = 0; x < m.sx; x++) {
+    if (!m.at(x, y, z)) continue;
+    const u = (v, s) => Math.min(N - 1, Math.floor(((v - s / 2) / L + 0.5) * N));
+    out.top[u(y, m.sy) * N + u(x, m.sx)] = 1;
+    // Side: along the longer horizontal axis, so long shapes compare long side to long side.
+    const a = m.sy >= m.sx ? u(y, m.sy) : u(x, m.sx);
+    out.side[(N - 1 - u(z, m.sz)) * N + a] = 1;
+  }
+  return out;
+}
+const iou = (a, b) => { let i = 0, u = 0; for (let k = 0; k < a.length; k++) { i += a[k] & b[k]; u += a[k] | b[k]; } return i / Math.max(1, u); };
+
+let failed = 0;
+const fail = (type, msg) => { failed++; console.log(`  FAIL ${type}: ${msg}`); };
+const sil = {};
+for (const type of TYPES) {
+  const m = load(type);
+  const k = 1 / (DETAIL[type] ?? 1); // texels -> texels at 4.5 world units
+  let r2 = 0, h2 = 0, n = 0, specks = 0, zTop = -Infinity, zBot = Infinity;
+  for (let z = 0; z < m.sz; z++) for (let y = 0; y < m.sy; y++) for (let x = 0; x < m.sx; x++) {
+    if (!m.at(x, y, z)) continue;
+    n++;
+    const vx = x + 0.5 - m.sx / 2, vy = y + 0.5 - m.sy / 2, vz = z + 0.5 - m.sz / 2;
+    r2 = Math.max(r2, vx * vx + vy * vy + vz * vz); h2 = Math.max(h2, vx * vx + vy * vy);
+    zTop = Math.max(zTop, vz); zBot = Math.min(zBot, vz);
+    const nb = !!m.at(x - 1, y, z) + !!m.at(x + 1, y, z) + !!m.at(x, y - 1, z) + !!m.at(x, y + 1, z) + !!m.at(x, y, z - 1) + !!m.at(x, y, z + 1);
+    if (nb <= 1) specks++;
+  }
+  const radius = (Math.sqrt(r2) + 1) * k, reach = Math.sqrt(h2) * k, height = (zTop - zBot + 1) * k;
+  const [wr, wh] = WAS[type];
+  const dr = radius / WAS[type][0] - 1, dh = reach / wh - 1;
+  console.log(`${type.padEnd(9)} radius ${radius.toFixed(0)} (was ${wr}, ${(dr * 100).toFixed(0)}%)  reach ${reach.toFixed(0)} (was ${wh}, ${(dh * 100).toFixed(0)}%)  height ${height.toFixed(0)} (was ${WAS[type][2]})  specks ${specks} of ${n}`);
+  if (Math.abs(dr) > 0.1) fail(type, `radius ${(dr * 100).toFixed(0)}% off`);
+  if (Math.abs(dh) > 0.1) fail(type, `horizontal reach ${(dh * 100).toFixed(0)}% off`);
+  if (specks > n * 0.001) fail(type, `${specks} specks`);
+  // Pads: fighter / transport, freighter, frigate (ship.half * 0.7 / scale, at least 2 texels).
+  const T = topMap(m), scale = SCALE / (DETAIL[type] ?? 1);
+  const reaches = [...new Set([20, 56, 90].map((len) => Math.max(2, Math.round((len * 0.42 * 0.7) / scale))))];
+  // The deck: the highest level with a broad spread of deck-coloured columns (150 texels at 4.5
+  // world units: room for a freighter, 12 texels long, to turn on).
+  const hist = new Map();
+  T.col.forEach((c, i) => { if (DECK.has(c.toString(16).padStart(6, '0'))) hist.set(T.top[i], (hist.get(T.top[i]) ?? 0) + 1); });
+  const [deckZ, deckN] = [...hist].filter(([, n]) => n * k * k >= 150).sort((a, b) => b[0] - a[0])[0] ?? [NaN, 0];
+  const onDeck = (x, y) => {
+    for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) {
+      const i = (y + dy - T.y0) * T.w + (x + dx - T.x0);
+      if (i >= 0 && i < T.col.length && Math.abs(T.top[i] - deckZ) <= 1 && DECK.has(T.col[i].toString(16).padStart(6, '0'))) return true;
+    }
+    return false;
+  };
+  if (!deckN) fail(type, 'no landing deck of 150 texels');
+  const pads = new Set();
+  for (const r of reaches)
+    for (let b = 0; b < 8; b++) {
+      const a = (b / 8) * Math.PI * 2, p = findPad(T, r, Math.cos(a), Math.sin(a));
+      if (!p) { fail(type, `no pad for reach ${r}`); continue; }
+      const c = T.col[(p[1] - T.y0) * T.w + (p[0] - T.x0)].toString(16).padStart(6, '0');
+      if (Math.abs(p[2] - deckZ) > 1 || !onDeck(p[0], p[1])) fail(type, `pad (reach ${r}, bearing ${b}) at ${p.join(',')} lands on #${c}, not the deck (at ${deckZ})`);
+      if (zTop - p[2] > 70 * k * (DETAIL[type] ?? 1)) fail(type, `pad ${(zTop - p[2]).toFixed(0)} texels under the top`);
+      pads.add(`${p[2]}`);
+    }
+  const berths = [];
+  for (let b = 0; b < 16; b++) { const a = (b / 16) * Math.PI * 2; berths.push(findBerth(T, Math.cos(a), Math.sin(a))); }
+  if (Math.min(...berths) <= 4) fail(type, 'a berth bearing misses the hull');
+  console.log(`          deck ${deckN} texels at ${deckZ}, pads at ${[...pads].join('/')} (top ${zTop.toFixed(1)}); berths ${Math.min(...berths).toFixed(0)}..${Math.max(...berths).toFixed(0)} texels out`);
+  sil[type] = silhouettes(m);
+}
+let worst = [0, ''];
+for (let i = 0; i < TYPES.length; i++)
+  for (let j = i + 1; j < TYPES.length; j++) {
+    const a = sil[TYPES[i]], b = sil[TYPES[j]];
+    const s = Math.max(iou(a.top, b.top), iou(a.side, b.side));
+    if (s > worst[0]) worst = [s, `${TYPES[i]}/${TYPES[j]}`];
+    if (s > 0.72) fail(`${TYPES[i]}/${TYPES[j]}`, `silhouettes overlap ${(s * 100).toFixed(0)}%`);
+  }
+console.log(`shapes: most alike ${worst[1]} at ${(worst[0] * 100).toFixed(0)}% IoU`);
+console.log(failed ? `${failed} FAILED` : 'OK');
+process.exitCode = failed ? 1 : 0;
