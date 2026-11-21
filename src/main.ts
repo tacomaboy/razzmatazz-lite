@@ -68,6 +68,17 @@ const textCanvas = document.createElement('canvas');
 textCanvas.style.cssText = 'position:absolute;left:0;top:0;pointer-events:none;';
 canvas.after(textCanvas);
 const textCtx = textCanvas.getContext('2d')!;
+/**
+ * The system pointer, over the title and pause menus. Those are drawn on the text layer, above
+ * anything in the framebuffer, so the game's own pixel cursor would hide under their words; in
+ * flight the crosshair is the pointer, and port screens draw the pixel cursor.
+ */
+let pointerShown = false;
+function showPointer(on: boolean): void {
+  if (on === pointerShown) return;
+  pointerShown = on;
+  canvas.style.cursor = on ? 'default' : 'none';
+}
 const fb = new FrameBuffer();
 const cam = new Camera();
 let pixelScale = 4;
@@ -490,6 +501,7 @@ async function boot(): Promise<void> {
         sharpTextDraw(textCtx, pixelScale);
         intro.drawOverlay(textCtx, mp, now / 1000);
         if (intro.menuShown(mp)) titleMenu.draw(textCtx, mp, dtRaw, 0.6);
+        showPointer(intro.menuShown(mp));
         input.endFrame();
         anyKey = false;
         return;
@@ -512,6 +524,7 @@ async function boot(): Promise<void> {
       beginUi(ptr);
       opening.draw(fb, stacks, dtRaw);
       drawCursor(fb, ptr);
+      showPointer(false);
       sharpTextResolve(fb);
       ctx.putImageData(fb.image, 0, 0);
       sharpTextDraw(textCtx, pixelScale);
@@ -744,6 +757,7 @@ async function boot(): Promise<void> {
       // The logo zooming away over the first moments of the game.
       if (intro.active) intro.drawOverlay(textCtx, music.pos(), performance.now() / 1000);
       if (pausedMenu) pauseMenu.draw(textCtx, music.pos(), dtRaw, 0.36);
+      showPointer(pausedMenu);
       input.endFrame();
       const ms = performance.now() - tFrame;
       msSmooth = msSmooth * 0.95 + ms * 0.05;
@@ -774,7 +788,8 @@ async function boot(): Promise<void> {
       drawComms(fb, world, performance.now() / 1000, dtRaw);
       if (!journal.open && !pausedMenu) drawChat(fb, world, chat);
       if (journal.open) journal.draw(fb, world, dtRaw);
-      drawCursor(fb, ptr);
+      // (Under the pause menu the system pointer is the cursor.)
+      if (!pausedMenu) drawCursor(fb, ptr);
       finish();
       return;
     }
@@ -1083,7 +1098,7 @@ async function boot(): Promise<void> {
       if (!journal.open && !pausedMenu) drawChat(fb, world, chat);
     }
     if (journal.open) journal.draw(fb, world, dtRaw);
-    if (me.docked || jump.menu || warp.menu || story.choosing || journal.open) drawCursor(fb, ptr);
+    if ((me.docked || jump.menu || warp.menu || story.choosing || journal.open) && !pausedMenu) drawCursor(fb, ptr);
     finish();
   }
 
