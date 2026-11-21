@@ -154,8 +154,12 @@ Not legal advice; the terms below are as published in November 2026.
   --licensed`, see the README). The ElevenCreative Terms (Exhibit 4, Sound Effects) forbid
   distributing the sounds on their own, as a pack, sample or library: they ship inside the game only,
   so keep this repository private, or take `public/sfx/` out before publishing it.
-- The music is synthesized by the game's own code. The credits say that some 3D models and the sound
-  effects are AI-generated.
+- The music is synthesized by the game's own code. The credits say that the sound effects are
+  AI-generated (they are the only AI-generated assets left).
+- **No third-party code or fonts ship.** The game has no runtime dependencies (`package.json` lists
+  build tools only), so the bundle is entirely its own code and owes no licence notices. Text is
+  drawn with fonts already on the player's device (Consolas, Arial Black and fallbacks); no font
+  files are shipped.
 
 The game is © 2026 Jason Diaz, all rights reserved (`LICENSE`); the notice is on the title screen and
 in the credits.
