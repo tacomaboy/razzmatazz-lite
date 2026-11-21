@@ -33,14 +33,15 @@ import {
   C_DESTROYER, C_FIGHTER, C_FREIGHTER, C_FRIGATE, C_SHUTTLE, C_TRANSPORT, C_CRUISER, C_DREADNOUGHT, C_BATTLECRUISER, C_CARRIER,
   CLASSES, RACES, R_HELIOS, factionName, modelId, topSpeed, type ClassDef,
 } from './races';
-import { voxelEngines, voxelModel, voxelModelTinted, voxelModelWreck, voxelSize } from './shipModels';
+import { voxelEngines, voxelModel, voxelModelFinish, voxelModelTinted, voxelModelWreck, voxelSize } from './shipModels';
+import { FINISH_NAMES, FIN_CHROME, FIN_GOLD, FIN_STOCK } from '../render/metal';
 import { emitParts, makeParts, poseParts, type StationPart } from './stationParts';
 import { GOODS, G_CONTRABAND, G_FUEL, G_MINERALS, G_TECH, G_WEAPONS, Market, ST_DEN, ST_MILITARY, ST_MINING, ST_REFINERY, generateMissions, type Mission } from './economy';
 import { Story, spawnTag, type Spawn, type StoryHost } from './story';
 import { Tutorial } from './tutorial';
 import { MANEUVER_COST, MANEUVER_DUR, MANEUVER_NAME, type ManeuverKind } from './maneuvers';
 import { SPECIALS, Specials, makeDrone, specialOf, type SpecialDef } from './specials';
-import { ARMORY_MAX, FIXED, MAX_TIER, SIZE_NAMES, TIER_DMG, arcOf, fits, gunName, gunPrice, mountSize, resale, stockAt, type Fit } from './outfit';
+import { ARMORY_MAX, FIXED, MAX_TIER, SIZE_NAMES, TIER_DMG, arcOf, fits, gunName, gunPrice, mountSize, paintPrice, resale, stockAt, type Fit } from './outfit';
 import { PILOT_COLORS, Pilot, SCAN_TIME, noseArcFor, type Controls } from './pilot';
 import { SAVE_VERSION, type PilotSave, type SaveData, type SessionPilot, type SessionSave } from './save';
 import type { PortActions, PortResult, PortVerb } from './port';
@@ -238,6 +239,8 @@ export class Ship {
   /** A swarm drone her `mother` called, and the seconds until she leaves. */
   drone = false;
   droneT = 0;
+  /** Her finish (metal.ts): stock paint, GOLD or CHROME. Cosmetic by itself; World.elite makes a metal NPC tougher too. */
+  finish = FIN_STOCK;
 
   constructor(public race: number, public cls: number, public role: number, model: StackModel, id: number) {
     this.def = CLASSES[cls];
@@ -542,6 +545,18 @@ const WARP_HOT = 12, WARP_KNOCK = 1.5;
 const FUEL_RANGE = 3200;
 /** Hulls at least this long are capital ships: solid to smaller craft, shove rocks aside. */
 const CAPITAL_LEN = 120;
+/** The share of elite NPCs (big pirate hulls, Helios warships, merchants' freighters, wanted aces) that fly in GOLD or CHROME. */
+export const ELITE_ODDS = 0.06;
+/** A metal elite's hull and shields against a stock one's, and her bounty. */
+const ELITE_HULL = 1.3, ELITE_SHIELD = 1.2, ELITE_BOUNTY = 3;
+/** A number in 0..1 from a ship's id or a name: an elite's metal is decided without rolling the world's dice (which the story's tests replay). */
+function roll01(key: number | string): number {
+  let h = 0x9e3779b9;
+  const s = String(key);
+  for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 0x85ebca6b);
+  h ^= h >>> 13; h = Math.imul(h, 0xc2b2ae35); h ^= h >>> 16;
+  return (h >>> 0) / 4294967296;
+}
 const GRID = 128;
 const GN = SECTOR / GRID;
 const C = { gold: hex(0xf2d36b), cyan: hex(0x6ff3ff), red: hex(0xff5d5d), orange: hex(0xff7a3a), white: hex(0xeef2f6), green: hex(0x8fe08a) };
@@ -563,8 +578,8 @@ export interface WorldTap {
 /** Sounds a mirror works out for itself as its pilot flies, so the host does not send them. */
 export const PREDICTED_SFX: ReadonlySet<SfxName> = new Set<SfxName>(['boost', 'lockTick', 'lockOn', 'lockLost']);
 
-/** A ship: id, race, class, role, pilot id (-1), mother's id (0), hull, hull max, shield, shield max, x, y, heading x100, label; then 1 if she is a swarm drone. */
-export type ShipWire = [number, number, number, number, number, number, number, number, number, number, number, number, number, string, number?];
+/** A ship: id, race, class, role, pilot id (-1), mother's id (0), hull, hull max, shield, shield max, x, y, heading x100, label; then 1 if she is a swarm drone, and her finish (metal.ts) if she has one. */
+export type ShipWire = [number, number, number, number, number, number, number, number, number, number, number, number, number, string, number?, number?];
 /** A rock: id, x, y, z, vx x10, vy x10, size, model, scale x1000. */
 export type RockWire = number[];
 /** A pickup: id, kind (0 crate, 1 ore, 2 weapon crate, 3 a job's pod), x, y, vx, vy. */
@@ -581,7 +596,7 @@ export interface SectorWire { i: number; t: number; wave: number; yaws: number[]
  */
 export type PilotWire = [number, string, number, number, number, number, number, number, number, number, number];
 /** What is a pilot's own and changes now and then (their purse, hold, standing, guns). */
-export interface OwnWire { credits: number; kills: number; fuel: number; warpCool: number; cargo: number[]; cargoCost: number[]; standing: number[]; armory: Fit[]; fits: (Fit | null)[] }
+export interface OwnWire { credits: number; kills: number; fuel: number; warpCool: number; cargo: number[]; cargoCost: number[]; standing: number[]; armory: Fit[]; fits: (Fit | null)[]; paint: number }
 /**
  * A pilot's docking or landing as it stands: pilot id, the station docked at (-1), the sequence's
  * phase, t x100 and length x100, its station (-1), the pad x100 (three numbers), where it began
@@ -1013,6 +1028,8 @@ export class World implements StoryHost {
       missions: pilot.missions.filter((m) => !m.done && !m.failed && m.kind !== 'escort' && m.kind !== 'distress').map((m) => ({ ...m })),
       fits: pilot.fitsState(),
       armory: pilot.armory.map((f) => ({ ...f })),
+      // (Stock paint is not written: a save from before paint shops saves again as it was.)
+      ...(p.finish ? { paint: p.finish } : {}),
     };
   }
 
@@ -1041,6 +1058,9 @@ export class World implements StoryHost {
     d.cargo.forEach((v, i) => { pilot.cargo[i] = v; });
     d.cargoCost.forEach((v, i) => { pilot.cargoCost[i] = v; });
     if (pilot.ship.race !== d.race || pilot.ship.cls !== d.cls) this.setPilotShip(pilot, d.race, d.cls);
+    // (Saves from before paint shops: stock paint.)
+    const paint = d.paint === FIN_GOLD || d.paint === FIN_CHROME ? d.paint : FIN_STOCK;
+    if (pilot.ship.finish !== paint) this.paintShip(pilot.ship, paint);
   }
 
   /** The rest, once their sector is loaded: where they were (or the base they were docked at), hull damage, fittings, armory, fuel. */
@@ -1887,6 +1907,25 @@ export class World implements StoryHost {
     return new Ship(race, cls, role, model, this.id());
   }
 
+  /** Dress a ship in a finish: only her model changes (the variant is built once and kept). */
+  paintShip(s: Ship, finish: number): void {
+    s.finish = finish;
+    s.inst.model = voxelModelFinish(modelId(s.race, s.cls), finish) ?? s.inst.model;
+  }
+
+  /**
+   * Now and then an elite flies in metal: GOLD or CHROME in her name, a tougher hull, a fatter
+   * bounty. Call once her label is set. `key` decides it (her id, or a wanted ace's name, so she
+   * is the same each time she turns up).
+   */
+  private elite(s: Ship, finish: number, key: number | string = s.inst.id): void {
+    if (roll01(key) >= ELITE_ODDS) return;
+    this.paintShip(s, finish);
+    s.hullMax = s.hull = Math.round(s.hullMax * ELITE_HULL);
+    s.shieldMax = s.shield = Math.round(s.shieldMax * ELITE_SHIELD);
+    s.label = `${FINISH_NAMES[finish]} ${s.label}`;
+  }
+
   private placeShip(s: Ship, x: number, y: number, heading: number): Ship {
     s.x = clamp(x, 150, SECTOR - 150);
     s.y = clamp(y, 150, SECTOR - 150);
@@ -1976,6 +2015,8 @@ export class World implements StoryHost {
     this.clearCrew(old, 'launch', `${pilot.name} IS CHANGING SHIPS - YOU ARE LAUNCHED`);
     const n = this.makeShip(race, cls, ROLE_PLAYER);
     n.x = old.x; n.y = old.y; n.heading = old.heading;
+    // The paint was paid for: it goes onto the new hull.
+    if (old.finish) this.paintShip(n, old.finish);
     this.ships[this.ships.indexOf(old)] = n;
     old.pilot = null;
     n.pilot = pilot;
@@ -3552,6 +3593,18 @@ export class World implements StoryHost {
     return `PURCHASED ${RACES[race].name} ${def.name}`;
   }
 
+  /** The shipyard's paint shop: the pilot's hull in GOLD or CHROME (dear), or back in stock paint. It follows them into new hulls. */
+  paintHull(pilot: Pilot, finish: number): string {
+    const p = pilot.ship;
+    if (finish === p.finish) return finish ? `YOUR HULL IS ALREADY ${FINISH_NAMES[finish]}` : 'YOUR HULL IS ALREADY IN STOCK PAINT';
+    const cost = paintPrice(finish, p.cls);
+    if (pilot.credits < cost) return `NEED ${cost - pilot.credits} MORE CR`;
+    pilot.credits -= cost;
+    this.paintShip(p, finish);
+    this.tell(pilot, finish ? `YOUR HULL GLEAMS ${FINISH_NAMES[finish]}` : 'YOUR HULL IS BACK IN STOCK PAINT', C.gold);
+    return finish ? `PAINTED ${FINISH_NAMES[finish]}` : 'STOCK PAINT';
+  }
+
   acceptMission(pilot: Pilot, st: Station, i: number): string {
     const m = st.missions[i];
     if (!m) return '';
@@ -3645,6 +3698,7 @@ export class World implements StoryHost {
       case 'buy': if (good) text = this.buy(pilot, n(0), clamp(n(1), 1, 100)); break;
       case 'sell': if (good) text = this.sell(pilot, n(0), clamp(n(1), 1, 100)); break;
       case 'buyShip': if (st.def.yard.includes(n(0)) && CLASSES[n(1)]) text = this.buyShip(pilot, n(0), n(1)); break;
+      case 'paint': if (st.def.yard.length && n(0) >= FIN_STOCK && n(0) <= FIN_CHROME) text = this.paintHull(pilot, n(0)); break;
       case 'fitGun': if (sells(n(1), n(2))) text = this.fitGun(pilot, n(0), { weapon: n(1), tier: n(2) }); break;
       case 'buySpare': if (sells(n(0), n(1))) text = this.buySpare(pilot, { weapon: n(0), tier: n(1) }); break;
       case 'fitSpare': text = this.fitSpare(pilot, n(0), n(1)); break;
@@ -3695,6 +3749,8 @@ export class World implements StoryHost {
       q.hullMax = q.hull = Math.round(q.hullMax * 1.2);
       q.job = m;
       q.lead = true;
+      // A wanted ace: some fly chrome (the same ones every time they are met).
+      this.elite(q, FIN_CHROME, m.name);
       // She never flies alone.
       for (let k = 0; k < 2; k++) {
         const e = this.placeShip(this.makeShip(race, k === 0 && cls >= C_DESTROYER ? C_FRIGATE : C_FIGHTER, ROLE_PIRATE), m.x + 130 + k * 90, m.y - 110 + k * 170, 0);
@@ -4641,6 +4697,8 @@ export class World implements StoryHost {
     s.home = from;
     s.dest = to;
     s.label = `${RACES[race].name} ${s.def.name} (${factionName(race, 'civilian').toUpperCase()})`;
+    // A rich house's flagship.
+    if (cls === C_FREIGHTER) this.elite(s, FIN_GOLD);
   }
 
   /**
@@ -4681,6 +4739,8 @@ export class World implements StoryHost {
       const a = this.rnd() * TAU;
       this.placeShip(s, x + Math.sin(a) * (80 + i * 60), y + Math.cos(a) * (80 + i * 60), this.rnd() * TAU);
       s.label = `${fname} ${s.def.name}`;
+      // A captain's hull.
+      if (cls >= C_DESTROYER) this.elite(s, FIN_CHROME);
       s.target = prey;
       out.push(s);
     }
@@ -4715,6 +4775,8 @@ export class World implements StoryHost {
       this.placeShip(s, st.x + Math.sin(a) * (st.dockRange + 250 + s.half), st.y + Math.cos(a) * (st.dockRange + 250 + s.half), a + Math.PI / 2);
       s.home = st;
       s.label = `${RACES[st.def.race].name} ${s.def.name} (${factionName(st.def.race, 'military').toUpperCase()})`;
+      // The Helios crown's own escorts.
+      if (st.def.race === R_HELIOS && cls >= C_DESTROYER) this.elite(s, FIN_GOLD);
     }
     // Distress calls: now and then a merchant out in the lanes is jumped and calls for help.
     const flying = (q: Pilot): boolean => q.ship.alive && !q.berthed;
@@ -5316,7 +5378,7 @@ export class World implements StoryHost {
     if (s.job) this.jobShipLost(s, byPlayer);
     if (!pilot) return;
     if (hostileShip) {
-      const bounty = s.role === ROLE_BOSS ? 4000 : 30 + s.cls * 25 + (s.length >= CAPITAL_LEN ? Math.round(s.def.hull * 0.15) : 0);
+      const bounty = (s.role === ROLE_BOSS ? 4000 : 30 + s.cls * 25 + (s.length >= CAPITAL_LEN ? Math.round(s.def.hull * 0.15) : 0)) * (s.finish ? ELITE_BOUNTY : 1);
       pilot.kills++;
       this.waveKills++;
       pilot.credits += bounty;
@@ -5337,7 +5399,7 @@ export class World implements StoryHost {
         this.dropPickup(s.x, s.y, s.vx, s.vy, g, 2 + Math.floor(this.rnd() * 3), 15 + Math.floor(this.rnd() * 30));
       }
       // Now and then a gun survives the wreck in one piece: a weapon crate, more often from warships.
-      const gunOdds = s.role === ROLE_BOSS ? 1 : s.length >= CAPITAL_LEN ? 0.5 : s.cls >= C_FRIGATE ? 0.3 : 0.08 + this.sector.def.threat * 0.02;
+      const gunOdds = s.role === ROLE_BOSS || s.finish ? 1 : s.length >= CAPITAL_LEN ? 0.5 : s.cls >= C_FRIGATE ? 0.3 : 0.08 + this.sector.def.threat * 0.02;
       if (this.rnd() < gunOdds) this.dropGun(s);
       if (this.waveKills >= 4 + this.wave) {
         this.wave++;
@@ -5519,7 +5581,8 @@ export class World implements StoryHost {
 
   shipWire(s: Ship): ShipWire {
     const w: ShipWire = [s.inst.id, s.race, s.cls, s.role, s.pilot ? s.pilot.id : -1, s.mother ? s.mother.inst.id : 0, Math.round(s.hull), s.hullMax, Math.round(s.shield), s.shieldMax, Math.round(s.x), Math.round(s.y), Math.round(s.heading * 100), s.label];
-    if (s.drone) w.push(1);
+    if (s.drone || s.finish) w.push(s.drone ? 1 : 0);
+    if (s.finish) w.push(s.finish);
     return w;
   }
 
@@ -5584,7 +5647,7 @@ export class World implements StoryHost {
     return {
       credits: pilot.credits, kills: pilot.kills, fuel: pilot.fuel, warpCool: Math.ceil(pilot.warpCool),
       cargo: [...pilot.cargo], cargoCost: pilot.cargoCost.map((v) => Math.round(v)), standing: pilot.standing.map((v) => Math.round(v * 10) / 10),
-      armory: pilot.armory.map((g) => ({ ...g })), fits: pilot.fitsState(),
+      armory: pilot.armory.map((g) => ({ ...g })), fits: pilot.fitsState(), paint: pilot.ship.finish,
     };
   }
 
@@ -5775,6 +5838,7 @@ export class World implements StoryHost {
     if (had) return had;
     const s = this.makeShip(race, cls, role);
     if (w[14]) makeDrone(s);
+    if (w[15]) this.paintShip(s, w[15]);
     s.netId = id;
     s.label = label;
     s.hullMax = hullMax;
@@ -5950,6 +6014,7 @@ export class World implements StoryHost {
     me.armory = d.armory.map((g) => ({ ...g }));
     const now = me.fitsState();
     if (JSON.stringify(now) !== JSON.stringify(d.fits)) this.loadFits(me, d.fits);
+    if (me.ship.finish !== d.paint) this.paintShip(me.ship, d.paint);
   }
 
   /**

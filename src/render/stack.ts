@@ -133,6 +133,8 @@ export interface ModelOptions {
   emissive?: number[];
   /** Pivot in texel units; defaults to the footprint center at the bottom layer. */
   pivot?: [number, number, number];
+  /** A metal finish (metal.ts): its shade table, used instead of one built from `colors`, and each colour's glint. */
+  metal?: { shades: Uint32Array; glint: Uint32Array };
 }
 
 export class StackModel {
@@ -148,6 +150,8 @@ export class StackModel {
   readonly faces: Uint8Array;
   readonly shades: Uint32Array;
   readonly emissive: Uint8Array;
+  /** Polished metal: each colour's glint (null: paint, drawn with no mirror or sweep). */
+  readonly glint: Uint32Array | null;
   /** Bounding radius and height in texel units (relative to the pivot). */
   readonly radius: number;
   readonly height: number;
@@ -232,10 +236,11 @@ export class StackModel {
     const emissive = new Uint8Array(opts.colors.length);
     for (const e of opts.emissive ?? []) emissive[e] = 1;
     this.emissive = emissive;
-    this.shades = buildShadeTable(
+    this.shades = opts.metal?.shades ?? buildShadeTable(
       opts.colors.map(hex),
       Array.from(emissive, (e) => e === 1),
     );
+    this.glint = opts.metal?.glint ?? null;
   }
 }
 
@@ -274,6 +279,9 @@ export function makeInstance(model: StackModel, id: number): StackInstance {
   return { model, x: 0, y: 0, z: 0, yaw: 0, roll: 0, pitch: 0, scale: 1, id, bright: 1, flash: 0 };
 }
 
+/** A metal hull's glint: a band of light sweeps it once every GLINT_EVERY seconds, taking GLINT_RUN to cross. */
+const GLINT_EVERY = 4.5, GLINT_RUN = 0.9;
+
 /** What a ghost's colours are paled toward. */
 const GHOST_TINT = hex(0xcfeaff);
 
@@ -293,6 +301,8 @@ export class StackRenderer {
   light = 1;
   /** Shifts the dither ghosts are drawn with: step it a few times a second and they flicker. */
   ghostPhase = 0;
+  /** The world clock (s): metal hulls' glints sweep by it, so everyone sees them alike with nothing sent. */
+  time = 0;
 
   // Rotation matrix columns of the current instance (world space).
   private m00 = 1; private m10 = 0; private m20 = 0;
@@ -419,6 +429,20 @@ export class StackRenderer {
     const flash = inst.flash;
     const ghost = inst.ghost ?? 0, gx = (this.ghostPhase * 5) & 3, gy = (this.ghostPhase * 3) & 3;
     const sparse = ghost < 0.25, gseed = Math.imul(this.ghostPhase + 1, 83492791);
+    // Polished metal: where along the hull the sweeping band of light is (off it most of the time),
+    // offset by the ship's id so a squadron does not flash in step.
+    const glint = model.glint;
+    let band = 9;
+    const invR = 1 / model.radius;
+    // Halfway between the sun and the eye (model space): a texel facing it mirrors the sun straight at the eye.
+    let hx = 0, hy = 0, hz = 0;
+    if (glint) {
+      hx = lmx + emx; hy = lmy + emy; hz = lmz + emz;
+      const hl = Math.hypot(hx, hy, hz) || 1;
+      hx /= hl; hy /= hl; hz /= hl;
+      const t = (this.time + (id % 89) * 0.537) % GLINT_EVERY;
+      if (t < GLINT_RUN) band = -1.25 + (2.5 * t) / GLINT_RUN;
+    }
     let splats = 0;
     // Level of detail: when several texels share a pixel (a distant capital in the
     // third-person view), splat every 2nd-4th one; the 1-pixel minimum splat fills in.
@@ -454,10 +478,27 @@ export class StackRenderer {
       // Lighting: lambert on the texel normal, ambient occlusion, quantized to ramp levels.
       let ndl = nx[i] * lmx + ny[i] * lmy + nz[i] * lmz;
       if (ndl < 0) ndl = 0;
-      let lv = (0.25 + 0.75 * ndl) * ao[i] * bright * 5.5;
+      const lv = (0.25 + 0.75 * ndl) * ao[i] * bright * 5.5;
       let level = lv | 0;
-      if (level > SHADE_LEVELS - 1) level = SHADE_LEVELS - 1;
-      let c = shades[col[i] * SHADE_LEVELS + level];
+      let c: number;
+      if (glint !== null) {
+        // A mirror: follow the eye's ray off the texel. Bounced up it sees the bright sky, flat out the
+        // dark horizon, down the dim ground: on a curved hull that is the hard light-dark-light of chrome.
+        const nde = nx[i] * emx + ny[i] * emy + nz[i] * emz;
+        const rz = 2 * nde * nz[i] - emz;
+        // (It shines even under a dim sun: the sun sets less of its light than it does for paint.)
+        level = (lv * 0.55 + 2.6) | 0;
+        level += rz > 0.8 ? 1 : rz > 0.3 ? 0 : rz > -0.2 ? -2 : -1;
+        // The band runs diagonally across the hull: at its heart it flares, and so does wherever the sun is mirrored at the eye.
+        const u = (my + mx * 0.45 - mz * 0.3) * invR - band;
+        const spec = nx[i] * hx + ny[i] * hy + nz[i] * hz;
+        if ((u > -0.07 && u < 0.07) || spec > 0.985) level = 99;
+        else if ((u > -0.17 && u < 0.17) || spec > 0.95) level += 2;
+        c = level > SHADE_LEVELS ? glint[col[i]] : shades[col[i] * SHADE_LEVELS + (level < 0 ? 0 : level >= SHADE_LEVELS ? SHADE_LEVELS - 1 : level)];
+      } else {
+        if (level > SHADE_LEVELS - 1) level = SHADE_LEVELS - 1;
+        c = shades[col[i] * SHADE_LEVELS + level];
+      }
       if (flash > 0 && (flash > 0.55 || ((i + (sx | 0)) & 1) === 0)) c = 0xffffffff;
 
       splats++;

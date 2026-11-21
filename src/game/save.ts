@@ -41,6 +41,8 @@ export interface PilotSave {
   fits?: ({ weapon: number; tier: number } | null)[];
   /** Spare guns in the armory. */
   armory?: { weapon: number; tier: number }[];
+  /** The hull's finish from a shipyard's paint shop (metal.ts; older saves have none: stock paint). */
+  paint?: number;
 }
 
 export interface SaveData extends PilotSave {

@@ -1150,6 +1150,7 @@ async function boot(): Promise<void> {
     // A blink's afterimages.
     for (const g of world.specials.ghosts) instances.push(g.inst);
     stacks.ghostPhase = Math.floor(performance.now() / 110);
+    stacks.time = world.time;
     for (const w of world.wrecks) {
       instances.push(w.inst);
       for (const m of w.mounts) if (m.inst) instances.push(m.inst);

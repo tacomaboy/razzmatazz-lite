@@ -6,6 +6,7 @@
  */
 import { StackCanvas, StackModel } from '../render/stack';
 import { addParts, type PartsFile } from './stationParts';
+import { metalTables } from '../render/metal';
 
 interface VoxelFile {
   id: string;
@@ -81,6 +82,22 @@ export function voxelModelTinted(id: string, tint: number, amount = 0.22): Stack
     return (Math.round(r + (tr - r) * amount) << 16) | (Math.round(g + (tg - g) * amount) << 8) | Math.round(b + (tb - b) * amount);
   });
   const m = new StackModel(key, decode(f), { colors, emissive: f.emissive, pivot: [f.sx / 2, f.sy / 2, f.sz / 2] });
+  models.set(key, m);
+  return m;
+}
+
+/**
+ * The same model in a metal finish (metal.ts: FIN_GOLD, FIN_CHROME), built once and kept; FIN_STOCK
+ * is the model itself. The voxels are the model's own: only the colours and how light falls change.
+ */
+export function voxelModelFinish(id: string, finish: number): StackModel | null {
+  if (!finish) return voxelModel(id);
+  const key = `${id}#fin${finish}`;
+  const cached = models.get(key);
+  if (cached) return cached;
+  const f = files.get(id);
+  if (!f) return null;
+  const m = new StackModel(key, decode(f), { colors: f.palette, emissive: f.emissive, pivot: [f.sx / 2, f.sy / 2, f.sz / 2], metal: metalTables(f.palette, f.emissive, finish) });
   models.set(key, m);
   return m;
 }

@@ -42,7 +42,7 @@ import type { BoardEvent, BoardWire } from '../game/boarding';
 import type { PilotSave } from '../game/save';
 import type { BoltWire, DockWire, MissionsWire, OwnWire, PickupWire, PilotWire, PortWire, RockWire, SectorWire, ShipWire } from '../game/world';
 
-export const PROTOCOL = 8;
+export const PROTOCOL = 9;
 export const MAX_PILOTS = 4;
 /** Snapshots a second. */
 export const SNAP_HZ = 20;
@@ -96,6 +96,8 @@ export const SF_THROTTLE = 5;
 export const SF_HP = 256, SF_ATT = 512;
 /** Her special is in use (which one is her race's: cloaked, warded, guns hitting double...), and charging or winding up. */
 export const SF_SPECIAL = 1024, SF_CHARGE = 2048;
+/** Her finish (metal.ts: stock, gold, chrome) in two bits from here: a pilot may have their hull painted mid-session. */
+export const SF_FINISH = 12;
 
 /**
  * The guest's own ship in a snapshot: [ack, held ms, x*100, y*100, vx*10, vy*10, heading*10000,
