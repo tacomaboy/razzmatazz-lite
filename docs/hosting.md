@@ -77,6 +77,8 @@ days of registering, or it suspends the domain). A domain has to be on Cloudflar
 - A redirect rule sends `www.` to the plain address (dashboard: razzmatazzgame.com > Rules >
   Redirect Rules > the template "Redirect from WWW to root"). Saved games live in the browser under
   the address they were made on, so one address keeps every player's saves in one place.
+- **Always Use HTTPS** is on (razzmatazzgame.com > SSL/TLS > Edge Certificates). Without it the game
+  is also served unencrypted at `http://`; the redirect rule above only covers `https://`.
 - The workers.dev address is still on (`workers_dev = true` in `wrangler.toml`).
 
 To update the game later: `npm run build`, then `npx wrangler deploy` again. Sessions open at that
