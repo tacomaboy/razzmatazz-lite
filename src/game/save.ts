@@ -37,6 +37,10 @@ export interface SaveData {
   complete: boolean;
   routes: boolean[];
   missions: unknown[];
+  /** What is fitted to each hardpoint (older saves have none: the hull's defaults). */
+  fits?: ({ weapon: number; tier: number } | null)[];
+  /** Spare guns in the armory. */
+  armory?: { weapon: number; tier: number }[];
   wreckLoot: [string, number][];
   wreckFound: string[];
   /** For the slot list. */

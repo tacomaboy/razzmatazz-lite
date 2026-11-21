@@ -21,6 +21,7 @@ import { PlanetRenderer } from './render/planets';
 import { NebulaGas } from './render/nebula';
 import { outlinePass } from './render/post';
 import { drawBeam, projectPoint } from './render/particles';
+import { drawBarrier, drawShieldAlarm } from './render/barrier';
 import { drawWarp } from './render/warp';
 import { SunFx } from './render/sun';
 import { sfx, sound } from './audio/sound';
@@ -207,6 +208,8 @@ async function boot(): Promise<void> {
   let shownSector = world.sectorIndex, titleLeft = 0;
   /** 1 -> 0 after launching from a station: the dissolve back to space. */
   let cutFade = 0;
+  /** How strongly the shields-down red border shows (eases in and out). */
+  let shieldAlarm = 0;
   const ray: Ray = { ox: 0, oy: 0, oz: 0, dx: 0, dy: 0, dz: 0 };
   const proj = { sx: 0, sy: 0, zc: 0, scale: 0 };
   const instances: StackInstance[] = [];
@@ -570,18 +573,26 @@ async function boot(): Promise<void> {
     // The star's disc where the sky is still open, then its glare over whatever is in front.
     gfx.sun.drawBody(fb, cam, performance.now() / 1000);
     gfx.sun.drawGlare(fb, cam, performance.now() / 1000);
-    // The arc the pilot's fixed guns can bear on: a dotted line either side of the nose, out where the shots go.
-    const arc = world.gunArc;
-    if (arc > 0 && pl.alive && !world.berthed && fpw < 0.5 && mouseOn) {
-      const c = hex(world.aimInArc ? 0x3a6a8a : 0xff7a3a);
-      for (const side of [-1, 1]) {
-        const a = pl.heading + side * arc;
-        for (let r = pl.half + 26; r <= pl.half + 150; r += 9)
-          if (projectPoint(cam, pl.x + Math.sin(a) * r, pl.y + Math.cos(a) * r, pl.z, proj)) {
-            const x = Math.round(proj.sx), y = Math.round(proj.sy);
-            if (x >= 0 && y >= 0 && x < fb.width && y < fb.height) fb.color[y * fb.width + x] = c;
-          }
-      }
+    // The arcs the pilot's fixed guns can bear on: a dotted line either side of the nose, out where the
+    // shots go (the widest bright, a narrower gun's sparser and dimmer).
+    const arcs = world.gunArcs;
+    if (arcs.length && pl.alive && !world.berthed && fpw < 0.5 && mouseOn) {
+      arcs.forEach((arc, k) => {
+        const c = hex(k > 0 ? 0x2c4a5e : world.aimInArc ? 0x3a6a8a : 0xff7a3a);
+        for (const side of [-1, 1]) {
+          const a = pl.heading + side * arc;
+          for (let r = pl.half + 26; r <= pl.half + (k > 0 ? 110 : 150); r += k > 0 ? 14 : 9)
+            if (projectPoint(cam, pl.x + Math.sin(a) * r, pl.y + Math.cos(a) * r, pl.z, proj)) {
+              const x = Math.round(proj.sx), y = Math.round(proj.sy);
+              if (x >= 0 && y >= 0 && x < fb.width && y < fb.height) fb.color[y * fb.width + x] = c;
+            }
+        }
+      });
+    }
+    // The sector's edge: a grid on the barrier near the pilot, rippling where she hits it.
+    if (pl.alive && !world.berthed && !world.docked) {
+      const top = Math.min(1, Math.max(0, (params.pitch - 0.7) / 0.6));
+      drawBarrier(fb, cam, SECTOR, pl.x, pl.y, world.time, world.edgeHit, top);
     }
     const t = performance.now() / 1000;
     // Gate jumps and the in-sector warp drive share one effect.
@@ -706,6 +717,13 @@ async function boot(): Promise<void> {
     if (fpw > 0.55 && pl.alive && !world.docked) {
       cockpitMap = { img: gfx.minimap, size: MINI, px: p.x * mm, py: MINI - p.y * mm, blips };
       drawCockpit(fb, cockpitView(t), Math.min(1, (fpw - 0.55) / 0.35));
+    }
+    // Shields down: the borders glow red, throbbing every other beat.
+    const shieldsDown = pl.alive && !world.docked && !world.boarding && pl.shieldMax > 0 && pl.shield <= pl.shieldMax * 0.01;
+    shieldAlarm += ((shieldsDown ? 1 : 0) - shieldAlarm) * (1 - Math.exp(-dtRaw * (shieldsDown ? 5 : 2.5)));
+    if (shieldAlarm > 0.005) {
+      const beats = world.beatClock?.() ?? t * (116 / 60);
+      drawShieldAlarm(fb, shieldAlarm * (0.72 + 0.28 * Math.exp(-3 * (((beats % 2) + 2) % 2))));
     }
     drawHud(fb, hud);
     drawTarget(fb, world);

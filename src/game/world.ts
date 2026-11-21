@@ -17,7 +17,7 @@
  * in-sector warp drive (the original's WarpSystem) crosses the large sectors.
  */
 import { ROCK_SCALE, SECTOR, SECTORS, STATION_MODEL, Sector, type PlanetDef, type StationDef } from '../world/sector';
-import { LAYOUTS, TURRET_SIZE, WEAPONS, W_FLAK, W_MISSILE, mountPoints, turretFor, type Hardpoint, type WeaponSpec } from './weapons';
+import { LAYOUTS, TURRET_SIZE, WEAPONS, W_CANNON, W_FLAK, W_LASER, W_MISSILE, W_RAIL, mountPoints, turretFor, type Hardpoint, type WeaponSpec } from './weapons';
 import { ROCK_CRYSTAL, type Models, type RockModel } from './models';
 import { makeInstance, type StackInstance, type StackModel, type StackRenderer } from '../render/stack';
 import { Particles } from '../render/particles';
@@ -31,6 +31,7 @@ import {
 import { voxelEngines, voxelModel, voxelModelTinted, voxelModelWreck, voxelSize } from './shipModels';
 import { GOODS, G_CONTRABAND, G_FUEL, G_MINERALS, G_TECH, G_WEAPONS, Market, ST_DEN, ST_MILITARY, ST_MINING, ST_REFINERY, generateMissions, type Mission } from './economy';
 import { BEATS, Story, type StoryHost } from './story';
+import { ARMORY_MAX, FIXED, MAX_TIER, SIZE_NAMES, SZ_LIGHT, TIER_DMG, arcOf, fits, gunName, gunPrice, mountSize, noseArc, resale, type Fit } from './outfit';
 import { SAVE_VERSION, type SaveData } from './save';
 import { Boarding, type BoardingSetup, type ShipSystem } from './boarding';
 import { sfx } from '../audio/sound';
@@ -41,6 +42,11 @@ export const ROLE_PLAYER = 0, ROLE_MERCHANT = 1, ROLE_PATROL = 2, ROLE_PIRATE = 
 /** One turret on a warship. */
 export interface Mount {
   hp: Hardpoint;
+  /** The gun fitted here (-1: an empty hardpoint) and its Mk (1-3). The layout's gun is only the default. */
+  weapon: number;
+  tier: number;
+  /** The hardpoint's size (outfit.ts: light, medium, heavy, spinal). */
+  size: number;
   /** Where it sits, in hull-model texels. */
   lx: number; ly: number; lz: number;
   /** Turret bearing relative to the nose (radians, + = starboard). */
@@ -89,6 +95,8 @@ export class Ship {
   cd1 = 0;
   cd2 = 0;
   gunSide = 0;
+  /** Light hulls: what is fitted in each nose hardpoint (null: empty). Only the pilot's are used; others fire their class guns. */
+  fixed: (Fit | null)[] = [];
   alive = true;
   boost = 1;
   boosting = false;
@@ -154,6 +162,8 @@ export class Ship {
     this.retros = [-w * 0.2, l * 0.4, h * 0.15, w * 0.2, l * 0.4, h * 0.15];
     this.hullMax = this.hull = this.def.hull;
     this.shieldMax = this.shield = this.def.shield;
+    // Light hulls carry two light hardpoints in the nose, with Mk I lasers to start.
+    this.fixed = cls < C_FRIGATE ? [{ weapon: W_LASER, tier: 1 }, { weapon: W_LASER, tier: 1 }] : [];
     // Turret battery, sitting on the hull's top surface.
     this.mounts = [];
     const layout = LAYOUTS[cls];
@@ -164,7 +174,7 @@ export class Ship {
         // Turrets share the hull's id, so the outline pass treats them as one silhouette.
         const inst = tm ? makeInstance(tm, id) : null;
         if (inst) inst.scale = this.scale * TURRET_SIZE[cls];
-        this.mounts.push({ hp, lx: pts[k * 3], ly: pts[k * 3 + 1], lz: pts[k * 3 + 2], yaw: hp.arc, cd: k * 0.37, target: null, retarget: 0, inst });
+        this.mounts.push({ hp, weapon: hp.weapon, tier: 1, size: mountSize(hp.weapon), lx: pts[k * 3], ly: pts[k * 3 + 1], lz: pts[k * 3 + 2], yaw: hp.arc, cd: k * 0.37, target: null, retarget: 0, inst });
       });
     }
   }
@@ -323,6 +333,8 @@ export interface Pickup {
   inst: StackInstance;
   /** A side job's cargo pod: it counts toward the job, not the hold, and does not drift away. */
   job?: Mission;
+  /** A weapon crate: the gun goes into the armory. */
+  gun?: Fit;
 }
 
 export interface Message {
@@ -455,6 +467,12 @@ export class World implements StoryHost {
   readonly cargoCost: number[] = GOODS.map(() => 0);
   /** False while the cursor is outside the arc the pilot's fixed guns can bear on (they fire along its edge). */
   aimInArc = true;
+  /** Where (and when, on the world clock) the pilot last ran into the sector's edge, for the barrier grid. */
+  edgeHit: { x: number; y: number; t: number; power: number } | null = null;
+  private edgeTouching = false;
+  private edgeSaid = -1e9;
+  /** Spare guns carried (salvaged from wrecks or bought), up to ARMORY_MAX; fitted from the OUTFIT tab. */
+  armory: Fit[] = [];
   /** Top-surface height maps of station models (pads are found on them). */
   private tops = new Map<StackModel, { x0: number; y0: number; w: number; h: number; top: Float32Array }>();
   /** Delayed secondary blasts from dying capital ships. */
@@ -462,9 +480,10 @@ export class World implements StoryHost {
   /** The pilot's weapon inputs this frame (turret batteries read them). */
   private pfire = false;
   /** The first sixteenth line (music grid) the pilot's fixed guns may fire on again, the last they fired on, and whether the trigger was held last frame. */
-  private gunNextLine = -1e9;
-  private gunLastLine = -1e9;
   private gunHeld = false;
+  /** Per nose hardpoint: the first hat line it may fire on again, and the last it fired on. */
+  private slotNext: number[] = [];
+  private slotLast: number[] = [];
   private pmissile = false;
   private paimX = 0;
   private paimY = 0;
@@ -536,12 +555,17 @@ export class World implements StoryHost {
   /** Read the clock once a frame. */
   private tickBeat(): void {
     const b = this.beatClock?.() ?? (this.time * BEAT_HZ);
-    // Substeps of one frame read the same clock: keep the frame's window rather than emptying it.
-    if (b === this.beatNow) return;
+    if (b <= this.beatNow) {
+      // The reading can step back a hair (the audio clock moves in blocks while the look-ahead is
+      // smoothed): never move the window backwards, or lines would be crossed twice. Only a big jump
+      // back is a new transport (back to the title, a fresh game), which starts the grid again.
+      if (this.beatNow - b > 4) { this.beatPrev = this.beatNow = b; this.slotNext.length = 0; this.slotLast.length = 0; }
+      return;
+    }
     this.beatPrev = this.beatNow;
     this.beatNow = b;
-    // A new transport (back to the title, a fresh game) starts again from zero.
-    if (this.beatNow < this.beatPrev || this.beatNow - this.beatPrev > 2) { this.beatPrev = this.beatNow; this.gunNextLine = -1e9; }
+    // After a stall (a hidden tab), skip ahead rather than firing everything that fell in the gap.
+    if (this.beatNow - this.beatPrev > 2) this.beatPrev = this.beatNow;
   }
 
   /** Did this frame cross a grid line, `div` per beat (4 = sixteenths, 2 = eighths, 1 = beats)? Its index, or -1. */
@@ -572,10 +596,7 @@ export class World implements StoryHost {
     return shot;
   }
 
-  /** A hull's fixed guns on the grid: at most one shot every k sixteenths. */
-  private gunGrid(def: { gunCd: number }): { k: number } {
-    return { k: Math.max(1, Math.round(def.gunCd / SIXTEENTH)) };
-  }
+
 
   /** Called with every autosave-worthy moment (docking, arriving in a sector); main writes the slot. */
   onAutosave: (() => void) | null = null;
@@ -607,6 +628,8 @@ export class World implements StoryHost {
       routes: [...this.routesOpen],
       // Escorts and distress calls hang on ships that only exist while they fly: they are not kept.
       missions: this.missions.filter((m) => !m.done && !m.failed && m.kind !== 'escort' && m.kind !== 'distress').map((m) => ({ ...m })),
+      fits: this.fitsState(),
+      armory: this.armory.map((f) => ({ ...f })),
       wreckLoot: [...this.wreckLoot.entries()],
       wreckFound: [...this.wreckFound],
       chapter: this.story.complete ? 'THE INHERITANCE - COMPLETE' : `CH ${b.chapter} ${b.chapterTitle}`,
@@ -635,6 +658,8 @@ export class World implements StoryHost {
     this.respawnPlayer(false);
     const p = this.player;
     p.hull = Math.min(p.hullMax, d.hull);
+    if (d.fits) this.loadFits(d.fits);
+    this.armory = (d.armory ?? []).filter((f) => f && f.weapon >= 0 && f.weapon <= 5 && f.tier >= 1 && f.tier <= MAX_TIER).slice(0, ARMORY_MAX).map((f) => ({ ...f }));
     this.fuel = Math.min(this.fuelMax, d.fuel);
     if (d.dockedAt < 0) {
       p.x = d.x; p.y = d.y; p.heading = d.heading;
@@ -1030,9 +1055,14 @@ export class World implements StoryHost {
   // Warship batteries, carrier wings, capital hulls
   // ------------------------------------------------------------------------------------------
 
+  /** How far a mount's gun can swing either side of the mount's bearing: the narrower of the mount's arc and the gun's. */
+  private mountHalf(m: Mount): number {
+    return m.weapon < 0 ? m.hp.half : Math.min(m.hp.half, arcOf(m.weapon));
+  }
+
   private inArc(s: Ship, m: Mount, x: number, y: number, mx: number, my: number): boolean {
     const rel = wrapAngle(Math.atan2(x - mx, y - my) - s.heading);
-    return Math.abs(wrapAngle(rel - m.hp.arc)) <= m.hp.half + 0.02;
+    return Math.abs(wrapAngle(rel - m.hp.arc)) <= this.mountHalf(m) + 0.02;
   }
 
   /** The best target for one mount: the ship's own target (or the pilot's lock), else the nearest hostile it can bear on. */
@@ -1041,12 +1071,12 @@ export class World implements StoryHost {
       !!o && o.alive && o !== s && this.hostile(s, o) && !(o === this.player && this.berthed) &&
       Math.hypot(o.x - mx, o.y - my) - o.rad < spec.range * s.rangeMul && this.inArc(s, m, o.x, o.y, mx, my);
     const pref = s === this.player ? this.lock : s.target;
-    if (ok(pref) && !(m.hp.weapon === W_FLAK && pref.length >= CAPITAL_LEN)) return pref;
+    if (ok(pref) && !(m.weapon === W_FLAK && pref.length >= CAPITAL_LEN)) return pref;
     let best: Ship | null = null, bd = Infinity;
     for (const o of this.ships) {
       if (!ok(o)) continue;
       // Point defence prefers small craft.
-      const d = Math.hypot(o.x - mx, o.y - my) + (m.hp.weapon === W_FLAK && o.length >= CAPITAL_LEN ? 4000 : 0);
+      const d = Math.hypot(o.x - mx, o.y - my) + (m.weapon === W_FLAK && o.length >= CAPITAL_LEN ? 4000 : 0);
       if (d < bd) { bd = d; best = o; }
     }
     return best;
@@ -1058,13 +1088,14 @@ export class World implements StoryHost {
     // Boarders took out fire control (or the whole ship): the turrets still ride the hull, silent.
     const silent = s.captured || s.overloadT >= 0 || s.down.includes('weapons');
     for (const m of s.mounts) {
-      const spec = WEAPONS[m.hp.weapon];
+      if (m.weapon < 0) continue; // an empty hardpoint
+      const spec = WEAPONS[m.weapon], half = this.mountHalf(m);
       m.cd -= dt;
       this.stacks.localToWorld(s.inst, m.lx, m.ly, m.lz, this.tmp);
       const mx = this.tmp.x, my = this.tmp.y, mz = this.tmp.z;
       let tx = 0, ty = 0, aiming = false, want = false;
       let tgt: Ship | null = null;
-      if (isPlayer && m.hp.weapon !== W_FLAK && m.hp.weapon !== W_MISSILE) {
+      if (isPlayer && m.weapon !== W_FLAK && m.weapon !== W_MISSILE) {
         // The main battery follows the pilot's aim and fires on the trigger.
         if (this.paimValid) { tx = this.paimX; ty = this.paimY; }
         else { tx = mx + Math.sin(s.heading) * 1000; ty = my + Math.cos(s.heading) * 1000; }
@@ -1083,25 +1114,25 @@ export class World implements StoryHost {
           tx = tgt.x + tgt.vx * lead;
           ty = tgt.y + tgt.vy * lead;
           aiming = true;
-          want = !busy && (!isPlayer || m.hp.weapon === W_FLAK || this.pmissile);
+          want = !busy && (!isPlayer || m.weapon === W_FLAK || this.pmissile);
         }
       }
-      // Slew toward the aim point, held inside the mount's arc (rest at the arc centre).
+      // Slew toward the aim point, held inside the gun's arc on this mount (rest at the arc centre).
       const rel = aiming ? wrapAngle(Math.atan2(tx - mx, ty - my) - s.heading) : m.hp.arc;
       const off = wrapAngle(rel - m.hp.arc);
       if (spec.traverse > 0) {
-        const goal = m.hp.arc + clamp(off, -m.hp.half, m.hp.half);
+        const goal = m.hp.arc + clamp(off, -half, half);
         const step = spec.traverse * dt;
         m.yaw += clamp(wrapAngle(goal - m.yaw), -step, step);
       } else m.yaw = m.hp.arc;
       const mshot = this.hatShot();
       this.sfxAt = mshot?.at;
-      if (want && !silent && m.cd <= 0 && Math.abs(off) <= m.hp.half && mshot) {
-        const onTarget = Math.abs(wrapAngle(rel - m.yaw)) < (m.hp.weapon === W_MISSILE ? 0.6 : 0.05);
+      if (want && !silent && m.cd <= 0 && Math.abs(off) <= half && mshot) {
+        const onTarget = Math.abs(wrapAngle(rel - m.yaw)) < (m.weapon === W_MISSILE ? 0.6 : 0.05);
         const inRange = isPlayer || Math.hypot(tx - mx, ty - my) < spec.range * s.rangeMul;
         if (onTarget && inRange) {
           m.cd = spec.cd * (isPlayer ? 1 : s.role === ROLE_BOSS ? 1.1 : 1.5) * (0.85 + this.rnd() * 0.3);
-          if (m.hp.weapon === W_MISSILE) this.fireMissile(s, tgt, m);
+          if (m.weapon === W_MISSILE) this.fireMissile(s, tgt, m);
           else this.fireMount(s, m, spec, mx, my, mz);
         }
       }
@@ -1129,7 +1160,7 @@ export class World implements StoryHost {
       const sp = spec.speed * (spec.pellets > 1 ? 0.85 + this.rnd() * 0.3 : 1);
       this.bolts.push({
         x: x0, y: y0, z: mz, vx: Math.sin(a) * sp + s.vx, vy: Math.cos(a) * sp + s.vy, vz: -mz * 0.8,
-        life: (spec.range * s.rangeMul) / spec.speed, dmg: spec.dmg, pen: spec.pen, thick: spec.thick, len: spec.len,
+        life: (spec.range * s.rangeMul) / spec.speed, dmg: spec.dmg * TIER_DMG[m.tier], pen: spec.pen, thick: spec.thick, len: spec.len,
         owner: s, core, glow, missile: null, target: null,
       });
     }
@@ -1306,10 +1337,37 @@ export class World implements StoryHost {
     return COMBAT_RATING[this.player.cls] ?? 1;
   }
 
-  /** Half-angle of the pilot's gun arc, in radians (0 for a warship: its turrets have arcs of their own). */
-  get gunArc(): number {
+  /** Half-angle a nose gun bears off the nose on a light hull of this class. */
+  private noseArcFor(cls: number, weapon: number): number {
+    return noseArc(weapon, GUN_ARC[Math.min(cls, GUN_ARC.length - 1)]);
+  }
+
+  /** The different arcs the pilot's nose guns bear on, widest first (none for a warship: its turrets have arcs of their own). */
+  get gunArcs(): number[] {
     const p = this.player;
-    return p.mounts.length ? 0 : GUN_ARC[Math.min(p.cls, GUN_ARC.length - 1)];
+    if (p.mounts.length) return [];
+    const out: number[] = [];
+    for (const f of p.fixed) {
+      if (!f) continue;
+      const a = this.noseArcFor(p.cls, f.weapon);
+      if (!out.some((b) => Math.abs(b - a) < 1e-4)) out.push(a);
+    }
+    return out.sort((a, b) => b - a);
+  }
+
+  /** Half-angle of the pilot's widest gun arc, in radians (0 for a warship). */
+  get gunArc(): number {
+    return this.gunArcs[0] ?? 0;
+  }
+
+  /** The half-arc (radians) gun `weapon` would cover on the pilot's hardpoint `i`. */
+  arcOn(i: number, weapon: number): number {
+    const p = this.player;
+    if (p.mounts.length) {
+      const m = p.mounts[i];
+      return m ? Math.min(m.hp.half, arcOf(weapon)) : 0;
+    }
+    return this.noseArcFor(p.cls, weapon);
   }
 
   // ------------------------------------------------------------------------------------------
@@ -1465,7 +1523,7 @@ export class World implements StoryHost {
     }
     // Fixed guns bear only so far off the nose: past that they fire along the edge of their arc.
     this.aimInArc = true;
-    if (!p.mounts.length) {
+    if (!p.mounts.length && this.gunArc > 0) {
       const arc = this.gunArc;
       const off = wrapAngle(Math.atan2(ax, ay) - p.heading);
       if (Math.abs(off) > arc) {
@@ -1478,7 +1536,7 @@ export class World implements StoryHost {
     // Warships: the batteries read these in updateMounts (launchers only with a lock).
     this.pfire = fire;
     this.pmissile = missile && !!this.lock;
-    if (missile && !this.lock && p.mounts.some((m) => m.hp.weapon === W_MISSILE) && p.cd2 <= 0) {
+    if (missile && !this.lock && p.mounts.some((m) => m.weapon === W_MISSILE) && p.cd2 <= 0) {
       p.cd2 = 0.6;
       this.say(this.lockOn ? 'NO MISSILE LOCK YET' : 'NO TARGET TO LOCK', C.orange);
     }
@@ -1488,22 +1546,26 @@ export class World implements StoryHost {
     if (p.mounts.length) return;
     const held = this.gunHeld;
     this.gunHeld = fire;
-    if (fire && p.def.guns > 0) {
-      // On the hi-hats: a shot only where the music plays a hat (at its exact time, swing and all),
-      // never closer than the hull's k sixteenths; where the song has no hats, on the plain grid.
-      const g = this.gunGrid(p.def), shot = this.hatShot();
-      if (shot && shot.line >= this.gunNextLine) {
-        const line = shot.line, at = shot.at;
-        {
-          // Damage for the time since the last shot of a held burst, so sparse hats keep the damage per second.
-          const gap = held ? Math.max(g.k, Math.min(4, line - this.gunLastLine)) : g.k;
-          this.gunNextLine = line + g.k;
-          this.gunLastLine = line;
-          this.sfxAt = at;
-          this.fireGun(p, ax, ay, 560, p.def.gunDmg * (gap * SIXTEENTH) / p.def.gunCd, LASER_PLAYER, 0.02);
-          this.sfxAt = undefined;
-        }
-      }
+    if (fire && p.fixed.length && !p.mounts.length) {
+      // Each nose hardpoint fires its own gun on the hi-hats (at the hat's exact time, swing and all),
+      // never closer than that gun allows; where the song has no hats, on the plain grid.
+      const shot = this.hatShot();
+      if (shot) p.fixed.forEach((f, i) => {
+        if (!f) return;
+        const spec = FIXED[f.weapon], k = Math.max(1, Math.round(spec.cd / SIXTEENTH));
+        if (shot.line < (this.slotNext[i] ?? -1e9)) return;
+        // Damage for the time since the slot's last shot in a held burst, so sparse hats keep the damage per second.
+        const gap = held ? Math.max(k, Math.min(k + 2, shot.line - (this.slotLast[i] ?? -1e9))) : k;
+        this.slotNext[i] = shot.line + k;
+        this.slotLast[i] = shot.line;
+        // Each gun bears only as far as its own arc: past that it fires along the arc's edge.
+        let gx = ax, gy = ay;
+        const ga = this.noseArcFor(p.cls, f.weapon), goff = wrapAngle(Math.atan2(ax, ay) - p.heading);
+        if (Math.abs(goff) > ga) { const a = p.heading + Math.sign(goff) * ga; gx = Math.sin(a); gy = Math.cos(a); }
+        this.sfxAt = shot.at;
+        this.fireFixed(p, i, f, gx, gy, spec.dmg * TIER_DMG[f.tier] * (gap * SIXTEENTH) / spec.cd);
+        this.sfxAt = undefined;
+      });
     }
     const mhat = this.hatShot();
     if (missile && p.cd2 <= 0 && (mhat || p.def.missiles <= 0 || !this.lock)) {
@@ -2297,7 +2359,125 @@ export class World implements StoryHost {
 
   /** Current hull's trade-in value. */
   tradeIn(): number {
-    return Math.round(this.player.def.price * 0.6);
+    // The hull at sixty per cent, and whatever guns are fitted to it at half their price.
+    return Math.round(this.player.def.price * 0.6) + this.hardpoints().reduce((a, h) => a + (h.fit ? resale(h.fit.weapon, h.fit.tier) : 0), 0);
+  }
+
+  /** The pilot's hardpoints: their size, whether they are fixed nose guns, and what is fitted. */
+  hardpoints(): { size: number; fixed: boolean; fit: Fit | null }[] {
+    const p = this.player;
+    if (p.mounts.length) return p.mounts.map((m) => ({ size: m.size, fixed: false, fit: m.weapon >= 0 ? { weapon: m.weapon, tier: m.tier } : null }));
+    return p.fixed.map((f) => ({ size: SZ_LIGHT, fixed: true, fit: f ? { ...f } : null }));
+  }
+
+  /** Buy a gun and fit it to hardpoint `i`; whatever was there is sold back at half price. */
+  fitGun(i: number, f: Fit): string {
+    const h = this.hardpoints()[i];
+    if (!h) return '';
+    if (!fits(f.weapon, h.size)) return f.weapon === W_RAIL ? 'THE RAIL NEEDS A SPINAL MOUNT' : `TOO BIG FOR A ${SIZE_NAMES[h.size]} HARDPOINT`;
+    if (h.fit && h.fit.weapon === f.weapon && h.fit.tier === f.tier) return 'ALREADY FITTED';
+    const cost = gunPrice(f.weapon, f.tier) - (h.fit ? resale(h.fit.weapon, h.fit.tier) : 0);
+    if (this.credits < cost) return `NEED ${cost - this.credits} MORE CR`;
+    this.credits -= cost;
+    this.setFit(i, f);
+    return `FITTED ${gunName(f)}`;
+  }
+
+  /** Buy a gun into the armory as a spare. */
+  buySpare(f: Fit): string {
+    if (this.armory.length >= ARMORY_MAX) return `THE ARMORY IS FULL (${ARMORY_MAX} GUNS)`;
+    const cost = gunPrice(f.weapon, f.tier);
+    if (this.credits < cost) return `NEED ${cost - this.credits} MORE CR`;
+    this.credits -= cost;
+    this.armory.push({ ...f });
+    return `${gunName(f)} TO THE ARMORY`;
+  }
+
+  /** Fit spare `k` from the armory to hardpoint `i`; whatever was there goes into the armory in its place. */
+  fitSpare(i: number, k: number): string {
+    const h = this.hardpoints()[i], g = this.armory[k];
+    if (!h || !g) return '';
+    if (!fits(g.weapon, h.size)) return g.weapon === W_RAIL ? 'THE RAIL NEEDS A SPINAL MOUNT' : `TOO BIG FOR A ${SIZE_NAMES[h.size]} HARDPOINT`;
+    this.armory.splice(k, 1);
+    if (h.fit) this.armory.splice(k, 0, h.fit);
+    this.setFit(i, g);
+    return `FITTED ${gunName(g)}${h.fit ? `  - ${gunName(h.fit)} TO THE ARMORY` : ''}`;
+  }
+
+  /** Take the gun out of hardpoint `i` and keep it in the armory. */
+  storeGun(i: number): string {
+    const h = this.hardpoints()[i];
+    if (!h || !h.fit) return 'NOTHING FITTED THERE';
+    if (this.armory.length >= ARMORY_MAX) return `THE ARMORY IS FULL (${ARMORY_MAX} GUNS)`;
+    this.armory.push(h.fit);
+    this.setFit(i, null);
+    return `${gunName(h.fit)} TO THE ARMORY`;
+  }
+
+  /** Sell spare `k` at half its price. */
+  sellSpare(k: number): string {
+    const g = this.armory[k];
+    if (!g) return '';
+    const back = resale(g.weapon, g.tier);
+    this.armory.splice(k, 1);
+    this.credits += back;
+    return `SOLD ${gunName(g)} FOR ${back} CR`;
+  }
+
+  /** What upgrading a gun to the next Mk costs: the difference in price (0 if it is already Mk III). */
+  upgradeCost(f: Fit): number {
+    return f.tier >= MAX_TIER ? 0 : gunPrice(f.weapon, f.tier + 1) - gunPrice(f.weapon, f.tier);
+  }
+
+  /** Upgrade the gun on hardpoint `i` to the next Mk, if the port (selling `stock`) has it. */
+  upgradeGun(i: number, stock: Fit[]): string {
+    const h = this.hardpoints()[i];
+    if (!h || !h.fit) return 'NOTHING FITTED THERE';
+    const f = h.fit;
+    if (f.tier >= MAX_TIER) return `${gunName(f)} IS AS GOOD AS THEY COME`;
+    const next = { weapon: f.weapon, tier: f.tier + 1 };
+    if (!stock.some((g) => g.weapon === next.weapon && g.tier === next.tier)) return `NO ${gunName(next)} PARTS HERE`;
+    const cost = this.upgradeCost(f);
+    if (this.credits < cost) return `NEED ${cost - this.credits} MORE CR`;
+    this.credits -= cost;
+    this.setFit(i, next);
+    return `UPGRADED TO ${gunName(next)}`;
+  }
+
+  /** Take the gun out of hardpoint `i` and sell it at half price. */
+  stripGun(i: number): string {
+    const h = this.hardpoints()[i];
+    if (!h || !h.fit) return 'NOTHING FITTED THERE';
+    const back = resale(h.fit.weapon, h.fit.tier);
+    this.credits += back;
+    this.setFit(i, null);
+    return `SOLD ${gunName(h.fit)} FOR ${back} CR`;
+  }
+
+  /** Put a gun (or nothing) in hardpoint `i` of the pilot's ship, turret model and all. */
+  private setFit(i: number, f: Fit | null): void {
+    const p = this.player;
+    if (p.mounts.length) {
+      const m = p.mounts[i];
+      if (!m) return;
+      m.weapon = f ? f.weapon : -1;
+      m.tier = f ? f.tier : 1;
+      m.cd = 0.5;
+      const tm = f ? turretFor(WEAPONS[f.weapon].turret) : null;
+      m.inst = tm ? makeInstance(tm, p.inst.id) : null;
+      if (m.inst) m.inst.scale = p.scale * TURRET_SIZE[p.cls];
+    } else if (i < p.fixed.length) p.fixed[i] = f ? { ...f } : null;
+  }
+
+  /** Every hardpoint's fitting, for a saved game. */
+  fitsState(): (Fit | null)[] {
+    return this.hardpoints().map((h) => h.fit);
+  }
+
+  /** Restore fittings from a saved game (those that still fit the hull). */
+  loadFits(list: (Fit | null)[]): void {
+    const hs = this.hardpoints();
+    list.forEach((f, i) => { if (i < hs.length && (!f || fits(f.weapon, hs[i].size))) this.setFit(i, f); });
   }
 
   buyShip(race: number, cls: number): string {
@@ -2849,6 +3029,22 @@ export class World implements StoryHost {
     this.pruneMissions();
   }
 
+  /** The pilot in the edge's push-back zone: a ripple on the barrier where she meets it (again every half second she leans on it). */
+  private edgeContact(s: Ship, m: number, into: number): void {
+    const touching = s.x < m || s.y < m || s.x > SECTOR - m || s.y > SECTOR - m;
+    if (touching && (!this.edgeTouching || this.time - (this.edgeHit?.t ?? -1e9) > 0.5)) {
+      const hx = s.x < m ? 0 : s.x > SECTOR - m ? SECTOR : s.x;
+      const hy = s.y < m ? 0 : s.y > SECTOR - m ? SECTOR : s.y;
+      // In a corner, the wall she is pressing into harder.
+      const cornerX = (s.x < m || s.x > SECTOR - m) && (s.y < m || s.y > SECTOR - m);
+      const pickX = cornerX ? Math.min(s.x, SECTOR - s.x) < Math.min(s.y, SECTOR - s.y) : hx !== s.x;
+      this.edgeHit = { x: pickX ? hx : s.x, y: pickX ? s.y : hy, t: this.time, power: clamp(0.35 + into / 400, 0.35, 1) };
+      if (!this.edgeTouching && into > 60) sfx('shieldHit', { x: s.x, y: s.y, size: s.length * 2 });
+      if (this.time - this.edgeSaid > 10) { this.edgeSaid = this.time; this.say('EDGE OF THE SECTOR - THE BARRIER TURNS YOU BACK', C.cyan); }
+    }
+    this.edgeTouching = touching;
+  }
+
   private fly(s: Ship, steer: number, thrust: number, dt: number): void {
     const c = s.def;
     s.cd1 -= dt;
@@ -2883,11 +3079,19 @@ export class World implements StoryHost {
     s.vy = fwd * fd * fy + ly;
     s.x += s.vx * dt;
     s.y += s.vy * dt;
+    // The sector's edge: a soft push back over the last stretch, then a wall nothing gets past.
     const m = 120;
+    const into = s === this.player ? Math.max(s.x < m ? -s.vx : 0, s.y < m ? -s.vy : 0, s.x > SECTOR - m ? s.vx : 0, s.y > SECTOR - m ? s.vy : 0) : 0;
     if (s.x < m) s.vx += (m - s.x) * 3 * dt;
     if (s.y < m) s.vy += (m - s.y) * 3 * dt;
     if (s.x > SECTOR - m) s.vx -= (s.x - SECTOR + m) * 3 * dt;
     if (s.y > SECTOR - m) s.vy -= (s.y - SECTOR + m) * 3 * dt;
+    const pad = 20;
+    if (s.x < pad) { s.x = pad; if (s.vx < 0) s.vx *= -0.3; }
+    if (s.y < pad) { s.y = pad; if (s.vy < 0) s.vy *= -0.3; }
+    if (s.x > SECTOR - pad) { s.x = SECTOR - pad; if (s.vx > 0) s.vx *= -0.3; }
+    if (s.y > SECTOR - pad) { s.y = SECTOR - pad; if (s.vy > 0) s.vy *= -0.3; }
+    if (s === this.player) this.edgeContact(s, m, into);
 
     if (s.length >= CAPITAL_LEN) {
       // A capital hull's capsule is longer than one grid cell: check along the keel.
@@ -3284,6 +3488,22 @@ export class World implements StoryHost {
       this.particles.spawn(this.tmp.x, this.tmp.y, this.tmp.z, vx * 0.05 + (this.rnd() - 0.5) * 20, vy * 0.05 + (this.rnd() - 0.5) * 20, (this.rnd() - 0.5) * 10, 0.12, 1.6, SPARK, 0, 6);
   }
 
+  /** One shot from a light hull's nose hardpoint `i`, with the gun fitted there. */
+  private fireFixed(s: Ship, i: number, f: Fit, ax: number, ay: number, dmg: number): void {
+    const spec = WEAPONS[f.weapon], fx = FIXED[f.weapon], g = s.guns, n = Math.max(1, g.length / 3), gi = i % n;
+    sfx(f.weapon === W_LASER ? 'laser' : 'cannon', { x: s.x, y: s.y, size: f.weapon === W_LASER ? s.length : s.length * 6, at: this.sfxAt });
+    this.stacks.localToWorld(s.inst, g[gi * 3], g[gi * 3 + 1], g[gi * 3 + 2], this.tmp);
+    const a = Math.atan2(ax, ay) + (this.rnd() - 0.5) * (0.02 + spec.spread);
+    const vx = Math.sin(a) * fx.speed + s.vx * 0.5, vy = Math.cos(a) * fx.speed + s.vy * 0.5;
+    const core = spec.core === null ? LASER_PLAYER[0] : hex(spec.core), glow = spec.glow === null ? LASER_PLAYER[1] : hex(spec.glow);
+    this.bolts.push({
+      x: this.tmp.x, y: this.tmp.y, z: this.tmp.z, vx, vy, vz: -this.tmp.z * 2,
+      life: 0.95, dmg, pen: spec.pen, thick: f.weapon !== W_LASER || f.tier >= 3, len: f.weapon === W_LASER ? 0.028 : 0.02, owner: s, core, glow, missile: null, target: null,
+    });
+    for (let k = 0; k < (f.weapon === W_LASER ? 3 : 6); k++)
+      this.particles.spawn(this.tmp.x, this.tmp.y, this.tmp.z, vx * 0.05 + (this.rnd() - 0.5) * 20, vy * 0.05 + (this.rnd() - 0.5) * 20, (this.rnd() - 0.5) * 10, 0.12, 1.6, SPARK, 0, 6);
+  }
+
   private fireMissile(s: Ship, target: Ship | null, from?: Mount): void {
     sfx('missile', { x: s.x, y: s.y, size: s.length, at: this.sfxAt });
     if (from) this.stacks.localToWorld(s.inst, from.lx, from.ly, from.lz + 2, this.tmp);
@@ -3449,6 +3669,9 @@ export class World implements StoryHost {
         const g = this.rnd() < 0.5 ? -1 : this.rnd() < 0.5 ? G_WEAPONS : this.rnd() < 0.5 ? G_TECH : G_CONTRABAND;
         this.dropPickup(s.x, s.y, s.vx, s.vy, g, 2 + Math.floor(this.rnd() * 3), 15 + Math.floor(this.rnd() * 30));
       }
+      // Now and then a gun survives the wreck in one piece: a weapon crate, more often from warships.
+      const gunOdds = s.role === ROLE_BOSS ? 1 : s.length >= CAPITAL_LEN ? 0.5 : s.cls >= C_FRIGATE ? 0.3 : 0.08 + this.sector.def.threat * 0.02;
+      if (this.rnd() < gunOdds) this.dropGun(s);
       if (this.waveKills >= 4 + this.wave) {
         this.wave++;
         this.waveKills = 0;
@@ -3471,6 +3694,22 @@ export class World implements StoryHost {
       x: x + Math.cos(a) * 8, y: y + Math.sin(a) * 8, z: 0,
       vx: vx * 0.3 + Math.cos(a) * sp, vy: vy * 0.3 + Math.sin(a) * sp,
       value, good, qty, t: 0, inst,
+    });
+  }
+
+  /** A weapon crate from a wreck: one of her own guns, the Mk rising with the sector's threat. */
+  private dropGun(s: Ship): void {
+    const own = s.mounts.filter((m) => m.weapon >= 0).map((m) => m.weapon);
+    const weapon = own.length ? own[Math.floor(this.rnd() * own.length)] : this.rnd() < 0.65 ? W_LASER : W_CANNON;
+    const threat = this.sector.def.threat, boss = s.role === ROLE_BOSS ? 1 : 0;
+    const p3 = 0.02 + threat * 0.05 + boss * 0.6, p2 = 0.18 + threat * 0.08 + boss * 0.4, r = this.rnd();
+    const tier = r < p3 ? 3 : r < p3 + p2 ? 2 : 1;
+    const inst = makeInstance(this.models.gunCrate, this.id());
+    const a = this.rnd() * TAU, sp = 8 + this.rnd() * 18;
+    this.pickups.push({
+      x: s.x + Math.cos(a) * 10, y: s.y + Math.sin(a) * 10, z: 0,
+      vx: s.vx * 0.3 + Math.cos(a) * sp, vy: s.vy * 0.3 + Math.sin(a) * sp,
+      value: 0, good: -1, qty: 0, t: 0, inst, gun: { weapon, tier },
     });
   }
 
@@ -3506,6 +3745,16 @@ export class World implements StoryHost {
         }
         if (!c.job && this.hullDist(p, c.x, c.y) < 6 + p.scale * 4) {
           let text = '';
+          if (c.gun) {
+            if (this.armory.length < ARMORY_MAX) {
+              this.armory.push({ ...c.gun });
+              text = `${gunName(c.gun)} SALVAGED - IN THE ARMORY`;
+            } else {
+              const v = Math.round(resale(c.gun.weapon, c.gun.tier) / 2);
+              this.credits += v;
+              text = `ARMORY FULL - ${gunName(c.gun)} SCRAPPED FOR ${v} CR`;
+            }
+          }
           if (c.value > 0) { this.credits += c.value; text = `+${c.value} CR`; }
           if (c.good >= 0) {
             const room = p.def.cargo - this.cargoUsed();
@@ -3514,16 +3763,16 @@ export class World implements StoryHost {
             else if (!c.value) { this.credits += c.qty * 8; text = `HOLD FULL  +${c.qty * 8} CR`; }
           }
           sfx('pickup');
-          this.say(text || 'SALVAGE', hex(0x6ff3ff));
+          this.say(text || 'SALVAGE', c.gun ? C.gold : hex(0x6ff3ff));
           for (let k = 0; k < 14; k++)
             this.particles.spawn(c.x, c.y, c.z, (this.rnd() - 0.5) * 60, (this.rnd() - 0.5) * 60, (this.rnd() - 0.5) * 40, 0.6, 1.4, SALVAGE, 0, 2);
           this.pickups.splice(i, 1);
           continue;
         }
       }
-      if (c.t > 60 && !c.job) { this.pickups.splice(i, 1); continue; }
-      // A job's pod blinks so it can be found.
-      if (c.job && this.rnd() < dt * 2.5) this.particles.spawn(c.x, c.y, c.z + 4, 0, 0, 10, 0.4, 2, SALVAGE, 0, 0);
+      if (c.t > (c.gun ? 90 : 60) && !c.job) { this.pickups.splice(i, 1); continue; }
+      // A job's pod (and a weapon crate) blinks so it can be found.
+      if ((c.job || c.gun) && this.rnd() < dt * 2.5) this.particles.spawn(c.x, c.y, c.z + 4, 0, 0, 10, 0.4, 2, SALVAGE, 0, 0);
       c.inst.x = c.x; c.inst.y = c.y; c.inst.z = c.z;
       c.inst.yaw = c.t * 1.4;
       c.inst.roll = Math.sin(c.t * 0.9) * 0.4;

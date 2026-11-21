@@ -1,0 +1,117 @@
+/**
+ * Outfitting: the modular weapons, slimmed down from the original's (seven guns in five Mk tiers,
+ * one per hardpoint, FTL/Privateer style) to six guns in three tiers.
+ *
+ * Every hull has hardpoints, each with a size. Light hulls have two light hardpoints in the nose
+ * (fixed guns that bear within the nose arc); warships have their battery's turret mounts (light,
+ * medium and heavy, from what the class carries by default) and the biggest have a spinal mount for
+ * the rail. A gun fits a hardpoint its size or bigger; the rail fits only a spinal mount, and a
+ * spinal mount takes only the rail. Each gun comes in Mk I to Mk III: a higher Mk hits harder for
+ * the same handling, and costs a good deal more. Ports sell what their trade suggests.
+ */
+import { W_CANNON, W_FLAK, W_LASER, W_MISSILE, W_PLASMA, W_RAIL, WEAPONS } from './weapons';
+
+export const SZ_LIGHT = 0, SZ_MEDIUM = 1, SZ_HEAVY = 2, SZ_SPINAL = 3;
+export const SIZE_NAMES = ['LIGHT', 'MEDIUM', 'HEAVY', 'SPINAL'];
+
+/** The smallest hardpoint each gun needs (by weapon id). */
+export const GUN_SIZE = [SZ_LIGHT, SZ_LIGHT, SZ_MEDIUM, SZ_HEAVY, SZ_SPINAL, SZ_MEDIUM];
+
+/** The hardpoint a warship mount is, from the gun the class carries there by default. */
+export function mountSize(defaultWeapon: number): number {
+  return defaultWeapon === W_LASER ? SZ_LIGHT : defaultWeapon === W_RAIL ? SZ_SPINAL : defaultWeapon === W_PLASMA ? SZ_HEAVY : SZ_MEDIUM;
+}
+
+export function fits(weapon: number, size: number): boolean {
+  if (weapon === W_RAIL || size === SZ_SPINAL) return weapon === W_RAIL && size === SZ_SPINAL;
+  return GUN_SIZE[weapon] <= size;
+}
+
+/**
+ * How far each gun swings either side of its hardpoint's bearing, in degrees (by weapon id). A
+ * turret's arc is the narrower of this and its mount's; a nose gun's is its hull's laser arc scaled
+ * by this against the laser's, so a cannon in the nose bears two thirds as far off it.
+ */
+export const GUN_ARC_DEG = [60, 40, 110, 35, 4, 120];
+
+/** A gun's half-arc in radians. */
+export function arcOf(weapon: number): number {
+  return (GUN_ARC_DEG[weapon] * Math.PI) / 180;
+}
+
+/** A nose gun's half-arc on a light hull whose lasers bear `laserArc` either side of the nose. */
+export function noseArc(weapon: number, laserArc: number): number {
+  return (laserArc * GUN_ARC_DEG[weapon]) / GUN_ARC_DEG[W_LASER];
+}
+
+/** Spare guns the pilot can carry (salvaged or bought), on top of what is fitted. */
+export const ARMORY_MAX = 6;
+
+export const MAX_TIER = 3;
+export const TIER_NAMES = ['', 'MK I', 'MK II', 'MK III'];
+/** Damage by tier (only damage scales, as in the original). */
+export const TIER_DMG = [1, 1, 1.3, 1.6];
+const TIER_PRICE = [0, 1, 2.2, 4];
+/** Base price of each gun (Mk I). */
+const GUN_PRICE = [260, 220, 300, 520, 1400, 420];
+
+export function gunPrice(weapon: number, tier: number): number {
+  return Math.round(GUN_PRICE[weapon] * TIER_PRICE[tier]);
+}
+
+/** What fitting a gun back out of a hardpoint pays: half its price. */
+export function resale(weapon: number, tier: number): number {
+  return Math.round(gunPrice(weapon, tier) / 2);
+}
+
+/** One hardpoint's fitting: a gun and its Mk, or nothing. */
+export interface Fit { weapon: number; tier: number }
+
+/**
+ * Light hulls' fixed guns: how a gun behaves in the nose (its turret stats are for warship mounts).
+ * Damage per shot and seconds between shots for one hardpoint; the bolt is the gun's own.
+ */
+export const FIXED = [
+  { dmg: 6, cd: 0.34, speed: 600 },   // laser: quick and light
+  { dmg: 15, cd: 0.78, speed: 520 },  // cannon: slow, heavy shells
+  { dmg: 3, cd: 0.8, speed: 520 },    // flak (does not fit a light hardpoint)
+  { dmg: 40, cd: 2.4, speed: 400 },   // plasma (does not fit)
+  { dmg: 120, cd: 6, speed: 1800 },   // rail (does not fit)
+  { dmg: 30, cd: 2.4, speed: 330 },   // missile (does not fit)
+];
+
+/** What a port sells: [weapon, highest Mk] by station type (trading, military, research, shipyard, refinery, sensor, mining, pirate den). */
+const STOCK: [number, number][][] = [
+  [[W_LASER, 2], [W_CANNON, 2], [W_FLAK, 1], [W_MISSILE, 1]],                                          // trading post
+  [[W_LASER, 3], [W_CANNON, 3], [W_FLAK, 3], [W_MISSILE, 3], [W_PLASMA, 2], [W_RAIL, 1]],               // military outpost
+  [[W_LASER, 3], [W_PLASMA, 3], [W_RAIL, 2]],                                                          // research station
+  [[W_LASER, 3], [W_CANNON, 3], [W_FLAK, 2], [W_MISSILE, 2], [W_PLASMA, 2], [W_RAIL, 2]],               // shipyard
+  [[W_LASER, 1], [W_CANNON, 2], [W_FLAK, 1]],                                                          // refinery
+  [[W_LASER, 2], [W_MISSILE, 2]],                                                                      // sensor array
+  [[W_LASER, 1], [W_CANNON, 2], [W_FLAK, 2]],                                                          // mining platform
+  [[W_CANNON, 3], [W_FLAK, 3], [W_PLASMA, 3], [W_MISSILE, 2]],                                          // pirate den (black market)
+];
+
+/** Every gun-and-Mk a port of this type sells, cheapest first within each gun. */
+export function stockAt(stationType: number): Fit[] {
+  const out: Fit[] = [];
+  for (const [weapon, top] of STOCK[stationType] ?? STOCK[0]) for (let t = 1; t <= top; t++) out.push({ weapon, tier: t });
+  return out;
+}
+
+/** One line of figures for a gun at a Mk, as fitted to a hardpoint of the given kind (with its half-arc there, in radians). */
+export function gunLine(f: Fit, fixed: boolean, arc?: number): string {
+  const w = WEAPONS[f.weapon], m = TIER_DMG[f.tier];
+  const dmg = fixed ? FIXED[f.weapon].dmg : w.dmg * w.pellets;
+  const cd = fixed ? FIXED[f.weapon].cd : w.cd;
+  const dps = Math.round((dmg * m) / cd);
+  const range = Math.round((fixed ? 0.95 * FIXED[f.weapon].speed : w.range) / 100) / 10;
+  const arcText = arc === undefined ? '' : `  ${Math.round((arc * 360) / Math.PI)} DEG ARC`;
+  return `${dps} DPS  ${range}K RANGE${arcText}${w.pen >= 0.2 ? '  PIERCES SHIELDS' : ''}${f.weapon === W_MISSILE ? '  NEEDS A LOCK' : ''}`;
+}
+
+export function gunName(f: Fit): string {
+  return `${WEAPONS[f.weapon].name} ${TIER_NAMES[f.tier]}`;
+}
+
+export { W_CANNON, W_FLAK, W_LASER, W_MISSILE, W_PLASMA, W_RAIL };

@@ -24,6 +24,8 @@ export interface Models {
   marauder: StackModel;
   missile: StackModel;
   crate: StackModel;
+  /** A salvaged gun in its case. */
+  gunCrate: StackModel;
   ore: StackModel;
   station: StackModel;
   den: StackModel;
@@ -251,6 +253,26 @@ function buildCrate(): StackModel {
     colors: [0x8d96a3, 0xf3c34a, 0x2a2a33, 0x6ff3ff],
     emissive: [CORE],
     pivot: [4, 4, 2.5],
+  });
+}
+
+/** A weapon crate: a long olive case with red bands and a gun strapped to the lid, its muzzle glowing. */
+function buildGunCrate(): StackModel {
+  const c = new StackCanvas(12, 8, 6);
+  const CASE = 0, BAND = 1, DARK = 2, GLOW = 3;
+  c.box(1, 2, 0, 10, 5, 2, CASE);
+  for (const x of [3, 8])
+    for (let y = 2; y <= 5; y++)
+      for (let z = 0; z <= 2; z++) if (y === 2 || y === 5 || z === 2) c.set(x, y, z, BAND);
+  c.box(2, 3, 3, 8, 4, 3, DARK);
+  c.set(5, 3, 4, DARK);
+  c.set(5, 4, 4, DARK);
+  c.set(9, 3, 3, GLOW);
+  c.set(9, 4, 3, GLOW);
+  return new StackModel('gunCrate', c, {
+    colors: [0x5f6b45, 0xd8452e, 0x2a2a33, 0xffa040],
+    emissive: [GLOW],
+    pivot: [6, 4, 2],
   });
 }
 
@@ -576,6 +598,7 @@ export function buildModels(): Models {
     marauder: buildMarauder(),
     missile: buildMissile(),
     crate: buildCrate(),
+    gunCrate: buildGunCrate(),
     ore: buildOre(),
     station: buildStation(),
     den: buildDen(),

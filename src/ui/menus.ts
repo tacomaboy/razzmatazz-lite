@@ -24,6 +24,7 @@ import { sfx } from '../audio/sound';
 import type { Station, World } from '../game/world';
 import { GOODS, STATION_TYPE_NAMES, ST_MILITARY } from '../game/economy';
 import { CLASSES, RACES, modelId, topSpeed } from '../game/races';
+import { ARMORY_MAX, MAX_TIER, SIZE_NAMES, W_RAIL, fits, gunLine, gunName, gunPrice, resale, stockAt, type Fit } from '../game/outfit';
 import { mountCount } from '../game/weapons';
 import { voxelModel, voxelSize } from '../game/shipModels';
 import { BEATS, CONTACTS } from '../game/story';
@@ -39,8 +40,8 @@ import type { Mission } from '../game/economy';
 
 const INK = hex(PAL.ink), GOLD = hex(PAL.gold), WHITE = hex(PAL.white), CYAN = hex(PAL.cyan), ALERT = hex(PAL.alert), PANEL = hex(PAL.panel);
 const DIM = hex(0x6b7288), SEL = hex(0x2a3150), HOVER = hex(0x222842), GREEN = hex(0x8fe08a);
-const TABS = ['MARKET', 'SHIPYARD', 'CONTRACTS', 'REPAIR', 'INFO'];
-const TAB_MARKET = 0, TAB_YARD = 1, TAB_CONTRACTS = 2, TAB_REPAIR = 3;
+const TABS = ['MARKET', 'SHIPYARD', 'OUTFIT', 'CONTRACTS', 'REPAIR', 'INFO'];
+const TAB_MARKET = 0, TAB_YARD = 1, TAB_OUTFIT = 2, TAB_CONTRACTS = 3, TAB_REPAIR = 4;
 /** Seconds the base scene takes to dissolve in after docking. */
 const FADE_IN = 0.45;
 /** Seconds a walk through a door takes (the picture dissolves from one place to the other). */
@@ -193,6 +194,8 @@ export class DockMenu {
   tab = 0;
   sel = 0;
   yardRace = 0;
+  /** OUTFIT tab: the hardpoint being fitted (the stock list uses `sel`). */
+  hpSel = 0;
   msg = '';
   msgT = 0;
   private spin = 0;
@@ -351,7 +354,7 @@ export class DockMenu {
     const right = input.pressed('KeyD') || input.pressed('ArrowRight');
     const enter = input.pressed('Enter') || input.pressed('Space');
     const many = input.down('ShiftLeft') || input.down('ShiftRight') ? 10 : 1;
-    const rows = this.tab === TAB_MARKET ? GOODS.length : this.tab === TAB_YARD ? CLASSES.length : this.tab === TAB_CONTRACTS ? st.missions.length : 0;
+    const rows = this.tab === TAB_MARKET ? GOODS.length : this.tab === TAB_YARD ? CLASSES.length : this.tab === TAB_CONTRACTS ? st.missions.length : this.tab === TAB_OUTFIT ? this.outfitStock(world, st).length + world.armory.length : 0;
     const selWas = this.sel;
     if (rows > 0) {
       if (up) this.sel = (this.sel + rows - 1) % rows;
@@ -373,6 +376,26 @@ export class DockMenu {
       if (right || clicked === 'maker:1') this.yardRace = (this.yardRace + 1) % n;
       if (this.yardRace !== yardWas) sfx('uiMove');
       if (enter || clicked === 'buyship') { this.flash(world.buyShip(st.def.yard[this.yardRace % n], this.sel)); acted = true; act = 'buy'; }
+    } else if (this.tab === TAB_OUTFIT) {
+      // A/D (or a click) picks the hardpoint, W/S the gun; ENTER buys and fits it, X sells what is fitted.
+      const hps = world.hardpoints(), hpWas = this.hpSel;
+      if (left) this.hpSel = (this.hpSel + hps.length - 1) % Math.max(1, hps.length);
+      if (right) this.hpSel = (this.hpSel + 1) % Math.max(1, hps.length);
+      if (kind === 'hp') this.hpSel = +arg;
+      if (this.hpSel >= hps.length) this.hpSel = 0;
+      if (this.hpSel !== hpWas) sfx('uiMove');
+      if (this.hpSel !== hpWas) this.sel = 0;
+      // The list is the port's stock (what fits this hardpoint), then the spares in the armory.
+      const stock = this.outfitStock(world, st), spare = this.sel - stock.length;
+      if (enter || kind === 'fit') {
+        if (spare >= 0 && world.armory[spare]) { this.flash(world.fitSpare(this.hpSel, spare)); acted = true; act = 'buy'; }
+        else if (spare < 0 && stock[this.sel]) { this.flash(world.fitGun(this.hpSel, stock[this.sel])); acted = true; act = 'buy'; }
+      }
+      if ((input.pressed('KeyG') || clicked === 'spare') && spare < 0 && stock[this.sel]) { this.flash(world.buySpare(stock[this.sel])); acted = true; act = 'buy'; }
+      if ((input.pressed('Delete') || clicked === 'sellspare') && spare >= 0 && world.armory[spare]) { this.flash(world.sellSpare(spare)); acted = true; act = 'sell'; }
+      if (input.pressed('KeyU') || clicked === 'upgrade') { this.flash(world.upgradeGun(this.hpSel, stockAt(st.def.type))); acted = true; act = 'buy'; }
+      if (input.pressed('KeyR') || clicked === 'store') { this.flash(world.storeGun(this.hpSel)); acted = true; act = 'sell'; }
+      if (input.pressed('KeyX') || clicked === 'strip') { this.flash(world.stripGun(this.hpSel)); acted = true; act = 'sell'; }
     } else if (this.tab === TAB_CONTRACTS && (enter || kind === 'accept')) {
       this.flash(world.acceptMission(st, this.sel));
       acted = true;
@@ -764,9 +787,10 @@ export class DockMenu {
     else if (this.tab === TAB_YARD) this.drawYard(fb, world, st, px, cy, pw, ph, stacks);
     else if (this.tab === TAB_CONTRACTS) this.drawContracts(fb, world, st, px, cy, pw);
     else if (this.tab === TAB_REPAIR) this.drawRepair(fb, world, st, px, cy, pw, ph, stacks);
+    else if (this.tab === TAB_OUTFIT) this.drawOutfit(fb, world, st, px, cy, pw, ph);
     else this.drawInfo(fb, world, st, px, cy, pw);
     // Footer.
-    const foot = this.tab === TAB_MARKET ? 'CLICK OR W/S + D BUY / A SELL  SHIFT X10' : this.tab === TAB_YARD ? 'CLICK OR W/S HULL  A/D MAKER  ENTER BUY' : this.tab === TAB_CONTRACTS ? 'CLICK OR W/S + ENTER ACCEPT' : this.tab === TAB_REPAIR ? 'ENTER REPAIR   F REFUEL' : '';
+    const foot = this.tab === TAB_MARKET ? 'CLICK OR W/S + D BUY / A SELL  SHIFT X10' : this.tab === TAB_YARD ? 'CLICK OR W/S HULL  A/D MAKER  ENTER BUY' : this.tab === TAB_CONTRACTS ? 'CLICK OR W/S + ENTER ACCEPT' : this.tab === TAB_REPAIR ? 'ENTER REPAIR   F REFUEL' : this.tab === TAB_OUTFIT ? 'A/D HARDPOINT  W/S GUN  ENTER FIT  U UPGRADE' : '';
     text(fb, foot, px + 6, py + ph - 10, DIM);
     const bl = 'BACK (ESC)';
     button(fb, bl, px + pw - 10 - textWidth(bl), py + ph - 12, 'back', CYAN);
@@ -977,6 +1001,107 @@ export class DockMenu {
     button(fb, full ? 'TANK FULL' : `REFUEL - ${world.refuelCost()} CR  (F)`, px + 8, ly + 16, 'refuel', hex(0xc890ff), !full && world.credits > 0);
     const bx = px + listW + 10, tw = pw - listW - 16, bh = Math.min(ph - 70, 96);
     this.turntable(fb, stacks, modelId(p.race, p.cls), bx, y, tw, bh);
+  }
+
+  /** What this port sells that fits the chosen hardpoint. */
+  private outfitStock(world: World, st: Station): Fit[] {
+    const h = world.hardpoints()[this.hpSel];
+    return h ? stockAt(st.def.type).filter((f) => fits(f.weapon, h.size)) : [];
+  }
+
+  /** OUTFIT: the ship's hardpoints on the left; on the right the guns this port sells that fit the chosen one, and the armory's spares. */
+  private drawOutfit(fb: FrameBuffer, world: World, st: Station, px: number, y: number, pw: number, ph: number): void {
+    const hps = world.hardpoints();
+    if (this.hpSel >= hps.length) this.hpSel = 0;
+    const lw = Math.floor(pw * 0.42), rx = px + lw + 8, rw = pw - lw - 14;
+    const INFO = hex(0xbfe8ff), BAD = hex(0x8a6a6a), RED = hex(0xff9a5a);
+    text(fb, 'HARDPOINTS', px + 8, y, DIM);
+    let yy = y + 9;
+    const maxRows = Math.max(3, Math.floor((ph - 110) / 9));
+    const first = Math.max(0, Math.min(this.hpSel - Math.floor(maxRows / 2), hps.length - maxRows));
+    hps.slice(first, first + maxRows).forEach((h, j) => {
+      const i = first + j;
+      const hot = region(px + 6, yy - 2, lw - 4, 9, `hp:${i}`);
+      const on = i === this.hpSel;
+      if (on || hot) fillRect(fb, px + 6, yy - 2, lw - 4, 9, on ? SEL : HOVER);
+      const kind = h.fixed ? 'NOSE' : SIZE_NAMES[h.size];
+      text(fb, `${i + 1} ${kind}`, px + 8, yy, on ? WHITE : DIM);
+      const what = h.fit ? gunName(h.fit) : 'EMPTY';
+      text(fb, what, px + lw - 4 - textWidth(what), yy, h.fit ? (on ? GOLD : hex(0xd8c890)) : BAD);
+      yy += 9;
+    });
+    if (hps.length > maxRows) text(fb, `${hps.length} IN ALL`, px + 8, yy, DIM);
+    // The selected hardpoint, spelled out, and what can be done with its gun.
+    const h = hps[this.hpSel];
+    yy = y + 12 + Math.min(hps.length, maxRows) * 9 + 6;
+    if (h) {
+      const lines = wrap(h.fit ? `${gunName(h.fit)}: ${gunLine(h.fit, h.fixed, world.arcOn(this.hpSel, h.fit.weapon))}` : 'EMPTY HARDPOINT: IT DOES NOT FIRE.', lw - 12);
+      for (const l of lines) { text(fb, l, px + 8, yy, INFO); yy += 7; }
+      if (h.fit) {
+        yy += 3;
+        const f = h.fit;
+        if (f.tier < MAX_TIER) {
+          const next = { weapon: f.weapon, tier: f.tier + 1 }, cost = world.upgradeCost(f);
+          const here = stockAt(st.def.type).some((g) => g.weapon === next.weapon && g.tier === next.tier);
+          if (here) button(fb, `UPGRADE TO ${gunName(next).split(' ').slice(1).join(' ')} - ${cost} CR (U)`, px + 8, yy, 'upgrade', GOLD, cost <= world.credits);
+          else text(fb, `NO ${gunName(next)} PARTS HERE`, px + 8, yy + 2, DIM);
+        } else text(fb, 'MK III: THE BEST THERE IS', px + 8, yy + 2, DIM);
+        yy += 12;
+        const w = button(fb, 'TO ARMORY (R)', px + 8, yy, 'store', CYAN, world.armory.length < ARMORY_MAX);
+        button(fb, `SELL ${resale(f.weapon, f.tier)} CR (X)`, px + 8 + w + 4, yy, 'strip', RED);
+      }
+    }
+    // The port's stock that fits this hardpoint, then the armory: one list, W/S through both.
+    const stock = this.outfitStock(world, st), all = stockAt(st.def.type).length, spares = world.armory;
+    const n = stock.length + spares.length;
+    const show = Math.max(4, Math.floor((ph - 118) / 9));
+    const top = Math.max(0, Math.min(this.sel - Math.floor(show / 2), n - show));
+    let sy = y;
+    text(fb, 'FOR SALE HERE', rx, sy, DIM);
+    if (all > stock.length && h) { const more = `${all - stock.length} TOO BIG`; text(fb, more, rx + rw - 6 - textWidth(more), sy, hex(0x8a8098)); }
+    sy += 9;
+    if (!stock.length) { text(fb, 'NOTHING HERE FITS IT', rx, sy, DIM); sy += 9; }
+    let armoryHead = false;
+    const head = () => {
+      armoryHead = true;
+      sy += 2;
+      text(fb, `ARMORY ${spares.length}/${ARMORY_MAX}`, rx, sy, DIM);
+      sy += 9;
+    };
+    for (let i = top; i < Math.min(n, top + show); i++) {
+      if (i >= stock.length && !armoryHead) head();
+      const { sel } = this.row(fb, i, rx - 2, sy - 2, rw, 9);
+      if (i < stock.length) {
+        const f = stock[i], price = gunPrice(f.weapon, f.tier), tag = `${price} CR`;
+        text(fb, gunName(f), rx, sy, sel ? WHITE : hex(0xd8dcec));
+        text(fb, tag, rx + rw - 6 - textWidth(tag), sy, price <= world.credits ? GOLD : RED);
+      } else {
+        const f = spares[i - stock.length], ok = !!h && fits(f.weapon, h.size), tag = ok ? 'SPARE' : 'TOO BIG';
+        text(fb, gunName(f), rx, sy, !ok ? hex(0x6a6070) : sel ? WHITE : hex(0xd8dcec));
+        text(fb, tag, rx + rw - 6 - textWidth(tag), sy, ok ? hex(0x9ad8a0) : hex(0x6a6070));
+      }
+      sy += 9;
+    }
+    if (!armoryHead && top + show >= n) { head(); text(fb, 'EMPTY: SALVAGE GUNS FROM WRECKS', rx, sy, hex(0x6a6070)); sy += 9; }
+    if (n > show) { text(fb, `${top + 1}-${Math.min(n, top + show)} OF ${n}`, rx, sy, DIM); sy += 7; }
+    // The selected gun: its figures on this hardpoint and what can be done with it.
+    if (!h) return;
+    sy += 3;
+    if (this.sel < stock.length) {
+      const f = stock[this.sel];
+      if (!f) return;
+      for (const l of wrap(gunLine(f, h.fixed, world.arcOn(this.hpSel, f.weapon)), rw - 4)) { text(fb, l, rx, sy, INFO); sy += 7; }
+      const net = gunPrice(f.weapon, f.tier) - (h.fit ? resale(h.fit.weapon, h.fit.tier) : 0);
+      const w = button(fb, `FIT TO ${this.hpSel + 1} - ${net} CR`, rx, sy + 3, `fit:${this.sel}`, GOLD, net <= world.credits);
+      button(fb, 'SPARE (G)', rx + w + 4, sy + 3, 'spare', CYAN, spares.length < ARMORY_MAX && gunPrice(f.weapon, f.tier) <= world.credits);
+    } else {
+      const k = this.sel - stock.length, f = spares[k];
+      if (!f) return;
+      const ok = fits(f.weapon, h.size);
+      for (const l of wrap(ok ? gunLine(f, h.fixed, world.arcOn(this.hpSel, f.weapon)) : f.weapon === W_RAIL ? 'THE RAIL NEEDS A SPINAL MOUNT' : `TOO BIG FOR A ${SIZE_NAMES[h.size]} HARDPOINT`, rw - 4)) { text(fb, l, rx, sy, ok ? INFO : BAD); sy += 7; }
+      const w = button(fb, `FIT TO ${this.hpSel + 1}`, rx, sy + 3, `fit:${this.sel}`, GOLD, ok);
+      button(fb, `SELL ${resale(f.weapon, f.tier)} CR (DEL)`, rx + w + 4, sy + 3, 'sellspare', RED);
+    }
   }
 
   private drawInfo(fb: FrameBuffer, world: World, st: Station, px: number, y: number, pw: number): void {

@@ -86,6 +86,8 @@ You keep your ship, credits, cargo, standing, contracts and story progress betwe
 
 Each sector is 16,384 units across, with planets, stations and the gate thousands of units apart. M opens the sector map, which is also the nav computer (space stands still while it is open). It is a chart of the whole sector: nebula clouds, planets as discs with their names and ports, asteroid fields, every station as an icon for its type in its owners' colour, the jump gate, wrecks sensors have found, ships as blips, and you as a blinking arrow with a grid reference. A gold dashed line runs to the story objective and a cyan one to the tracked job. Beside it are the destinations with distance and fuel cost; pick one from the list, by clicking it on the chart, or click empty space for a point in the open, and the panel says what it is, the bearing, the fuel needed and either WARP or why the drive cannot jump there.
 
+The sector's edge is a barrier. Come within a few hundred units and a patch of glowing grid shows on it near you (on the wall itself, or, seen from above, on the plane beyond the edge), brighter the closer you get; hit it and a ring of light runs out across the grid from where you struck. It pushes you back and nothing gets past it.
+
 The warp drive (the original game's WarpSystem) crosses a sector quickly, at a price. Pick a destination on the map (M) and the drive swings the ship onto the bearing, charges for 2.6 seconds on a fighter up to 6.2 on a dreadnought, runs the ship up along her course with the stars streaming past (seen from above they stream astern along her course; seen from behind they open out of the point she is flying at), jumps in a flash and drops out just short of the destination still carrying speed. Every jump burns fuel from the tank (one unit per 3,200 units of distance; a hull carries six units plus one per class, shown on the HUD), and the drive has to cool afterwards (18 seconds, plus 3 per hull class). A hostile ship within about 2,600 units mass-locks the drive, and any hit while it is charging collapses the field. Any base refills the tank at its fuel price (REPAIR tab, F).
 
 ### Races and ships
@@ -105,13 +107,41 @@ Hull sizes follow the original game's ladder (its model scale spans 48x, fighter
 | Carrier       | 24           | 27 s           | 12.5 s         |
 | Dreadnought   | 18           | 38 s           | 17 s           |
 
+### Weapons and outfitting
+
+Weapons are modular, as in the original (slimmed down to six guns in three tiers). Every hull has hardpoints: a light hull two in the nose (fixed guns that bear within the nose arc), a warship its battery's turret mounts, which are light, medium or heavy, plus a spinal mount on a battlecruiser or dreadnought. A gun fits a hardpoint its size or bigger; the rail fits only the spinal mount, and the spinal mount takes only the rail.
+
+| Gun | Hardpoint | Character |
+|-----|-----------|-----------|
+| Laser | Light | Quick and accurate, light hits |
+| Cannon | Light | Slow, heavy shells |
+| Flak | Medium | A short-range shotgun; turrets use it against fighters and missiles |
+| Missile | Medium | Homing; fires only with a lock |
+| Plasma | Heavy | A big slow bolt that pierces shields |
+| Rail | Spinal | One devastating slug; aim it with the ship |
+
+Each comes as Mk I, II or III: the higher Mk hits harder (30% and 60%) for the same handling and costs a good deal more.
+
+Every gun also has a firing arc, how far it swings either side of its hardpoint's bearing: a laser 60 degrees, a cannon 40, plasma 35, flak 110, a launcher 120, and the rail 4 (aim it with the ship). On a warship a turret's arc is the narrower of its gun's and its mount's, so a heavy gun on a broadside mount covers only that broadside. In the nose of a light hull the laser keeps the hull's own arc and a cannon bears two thirds as far.
+
+Besides what is fitted you can carry six spare guns in the armory. Destroyed enemies sometimes leave a weapon crate (an olive case with red bands, blinking so you can find it): a warship about one time in three, a capital ship one in two, a boss always, a fighter more rarely. It holds one of her own guns, its Mk better the more dangerous the sector. Fly over it to stow the gun in the armory (with the armory full it is scrapped for a quarter of its price).
+
+In port the OUTFIT tab lists your hardpoints on the left and, on the right, what the port sells that fits the chosen hardpoint (a trading post basic guns, a military outpost or shipyard everything, a research station plasma and rails, the pirate den the heavy stuff at black-market Mk III), then the spares in your armory. A/D picks the hardpoint and W/S a gun; everything is also a button.
+
+- ENTER on a gun for sale buys and fits it, the old gun sold back at half price (the button shows the difference). G buys it as a spare into the armory instead.
+- ENTER on a spare fits it, and the gun it replaces goes into the armory. DEL sells the spare at half price.
+- U upgrades the fitted gun to the next Mk for the difference in price, if the port sells that Mk.
+- R moves the fitted gun into the armory and X sells it, either way leaving the hardpoint empty.
+
+A new hull comes with its class's standard guns, and the guns on the old one go towards it at half price; the armory comes with you. Fittings and the armory are kept in saved games. Every gun, whatever it is, fires on the music's hi-hats.
+
 ### Warships and combat
 
-Light hulls fire their fixed guns toward the cursor, but only within an arc off the nose (about 29 degrees either side on a fighter, 34 on a shuttle, 43 on a transport, 60 on a freighter): two dotted lines show its edges, turning orange when the cursor is outside them, and the guns then fire along the nearer edge. To shoot at something abeam or astern you turn the ship. From the frigate up, warships carry turret batteries ported from the original game's hardpoint layouts: three mounts on a frigate up to eight on a dreadnought, each with its own weapon and firing arc, so a port turret never fires through its own hull. Lasers are fast and light, cannons steady, flak is short-range point defence, plasma is a slow shield-breaker, the battlecruiser's and dreadnought's spinal rail gun fires one heavy slug straight off the bow, and launchers fire homing missiles. Part of each plasma, cannon or rail hit goes straight through shields. The turrets sit on the hull's top surface and turn toward their targets, and the bigger the hull the further they reach (half again as far on a dreadnought).
+Light hulls fire their fixed guns toward the cursor, but only within an arc off the nose (about 29 degrees either side on a fighter, 34 on a shuttle, 43 on a transport, 60 on a freighter): two dotted lines show its edges, turning orange when the cursor is outside them, and the guns then fire along the nearer edge. Those are the lasers' arcs; a cannon bears two thirds as far, and with one of each fitted a fainter, sparser pair of lines shows the cannon's. To shoot at something abeam or astern you turn the ship. From the frigate up, warships carry turret batteries ported from the original game's hardpoint layouts: three mounts on a frigate up to eight on a dreadnought, each with its own weapon and firing arc, so a port turret never fires through its own hull; the gun narrows the arc further (see Weapons and outfitting). Lasers are fast and light, cannons steady, flak is short-range point defence, plasma is a slow shield-breaker, the battlecruiser's and dreadnought's spinal rail gun fires one heavy slug straight off the bow, and launchers fire homing missiles. Part of each plasma, cannon or rail hit goes straight through shields. The turrets sit on the hull's top surface and turn toward their targets, and the bigger the hull the further they reach (half again as far on a dreadnought).
 
 Flying a warship, the main battery follows the cursor and fires on the trigger, flak defends the ship on its own, and launchers fire at the locked target (F or middle mouse). Carriers launch a wing of up to four fighters when a fight starts, yours included. Capital hulls are solid to smaller craft and shove asteroids aside, and a dying capital goes up in a chain of secondary blasts.
 
-Health and shield bars float over the locked target, ships you have hit, anything hunting you, and story ships.
+Health and shield bars float over the locked target, ships you have hit, anything hunting you, and story ships. While your own shields are down the screen's borders glow red, fading inward and throbbing every other beat, until they come back.
 
 ### Targeting and missiles
 
@@ -133,7 +163,7 @@ Every door leads into a room of its own, in the same port's architecture and cha
 
 The people in the rooms are drawn at their own size, about fifty pixels tall, each species with its own head and build: Helios with sun-bleached hair and a gold circlet, visored Nadir, Vex with antennae, mandibles and a second pair of arms folded at the waist, stone-grey Ossar with a brass-ringed beard, Thyren with swaying tendrils and lit eyes, crystal-headed Kaelos, hooded Morvak behind two goggle lenses, Dreyne with high dressed hair and a monocle, and white-domed Ixara with a band of teal light. Clothes follow the job (the barkeep's waistcoat and apron, the trader's long coat and sash, a buttoned uniform, overalls and a hard hat, a high-visibility vest, body armour, a flight suit), the keepers work with their hands (polishing a glass, tapping down a slate, turning a spanner, pointing something out), look about and blink, customers stand at the counters or sit at the bar with their backs to you, and now and then someone walks through.
 
-- MARKET, SHIPYARD and CONTRACTS open the quartermaster's panels.
+- MARKET, SHIPYARD, OUTFIT and CONTRACTS open the quartermaster's panels.
 - REPAIR is the repair bay. Repairs are no longer free: 1.5 credits per hull point (1 at a military outpost), and with too few credits the yard patches what you can afford. Shields recharge free while docked.
 - BAR is a conversation with the barkeep of that race: ask what is worth hauling (a tip worked out from the sector's live prices), whether there is trouble (the threat level, raiders on the scopes right now, and where the pirate den lies), what they have heard (their people's gossip, and spacers' advice that is true of the game), or stand the house a round (25 credits, +2 standing, once a visit).
 - LAUNCH takes you back out.
