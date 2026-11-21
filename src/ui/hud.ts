@@ -6,7 +6,7 @@
 import type { FrameBuffer } from '../render/framebuffer';
 import { hex, mix, PAL } from '../render/color';
 import { drawText, textWidth, fillRect, shadeRect } from './font';
-import { wrap } from './menus';
+import { region, wrap } from './menus';
 
 const INK = hex(PAL.ink);
 const GOLD = hex(PAL.gold);
@@ -275,50 +275,103 @@ export function drawHud(fb: FrameBuffer, s: HudState): void {
   // 9. Debug overlay.
   if (s.debug) for (let i = 0; i < s.debug.length; i++) textShadow(fb, s.debug[i], 4, 32 + i * 7, WHITE);
 
-  // 10. Help.
-  if (s.showHelp) {
-    const lines = [
-      'W/S  THRUST   A/D  TURN',
-      'SHIFT  BOOST',
+  // 10. Help: the panel itself is drawn by drawHelp (after the frame's click regions are reset, for its tabs).
+  if (!s.showHelp) {
+    const t = 'H - HELP';
+    drawText(fb, t, Math.floor((W - textWidth(t)) / 2), H - 7, DIM);
+  }
+}
+
+/** The help screen's pages (H): the controls, grouped by what the pilot is doing. */
+export const HELP_PAGES: { tab: string; lines: string[] }[] = [
+  {
+    tab: 'FLIGHT',
+    lines: [
+      'W/S  THRUST   A/D  TURN   SHIFT  BOOST',
+      'A A / D D  BARREL ROLL   W W S  FAST 180',
+      'S S  REVERSE KICK   A D A  JINK + FLARES',
+      'M  NAV COMPUTER - WARP (BURNS FUEL, NEEDS TO COOL)',
+      'WARP NEAR HOSTILES: A SLOW CHARGE; HITS SET IT BACK',
+      'ENTER  JUMP (CRUISE SLOWLY INTO A GATE RING)',
+      '1 2 3 4  TOP / ISO / 3RD / COCKPIT VIEW',
+      'WHEEL  ZOOM (PAST 3RD VIEW: INTO THE COCKPIT)',
+      'C  CYCLE VIEW   Q/E  ROTATE VIEW',
+    ],
+  },
+  {
+    tab: 'COMBAT',
+    lines: [
       'MOUSE  AIM   LMB/SPACE  LASERS (INSIDE THE GUN ARC)',
       'RMB  SELECT TARGET (DETAILS)',
       'MMB/F  MISSILE (NEEDS A LOCK; LOCKING TAKES TIME)',
       "Z  YOUR SHIP'S RACE SPECIAL (OSSAR: HOLD TO CHARGE)",
-      '1 2 3 4  TOP / ISO / 3RD / COCKPIT VIEW',
-      'WHEEL  ZOOM (PAST 3RD VIEW: INTO THE COCKPIT)',
-      'C  CYCLE VIEW   Q/E  ROTATE VIEW',
-      'O  OUTLINES',
-      'F3  DEBUG   P  PAUSE   H  HELP',
-      ...(s.multiplayer ? ['T  PILOT CHAT    ENTER SENDS   ESC CANCELS'] : []),
+      'ENTER  BOARD (WARSHIP, SHIELDS DOWN, CLOSE + SLOW)',
+      'ABOARD: WASD MOVE, MOUSE AIM, LMB FIRE, E USE',
+      'ABOARD: WRECK HER SYSTEMS OR TAKE HER BRIDGE',
+      'ENTER  TAKE COMMAND OF A CAPTURED SHIP (ALONGSIDE)',
+    ],
+  },
+  {
+    tab: 'PORTS',
+    lines: [
       'ENTER  TALK / DOCK (SLOW DOWN NEAR A STATION)',
       'ENTER  LAND (SLOW, OVER A PLANET WITH A PORT)',
-      'ENTER  JUMP (CRUISE SLOWLY INTO A GATE RING)',
-      'A A / D D  BARREL ROLL   W W S  FAST 180',
-      'S S  REVERSE KICK   A D A  JINK + FLARES',
-      'ENTER  BOARD (WARSHIP, SHIELDS DOWN, CLOSE + SLOW)',
-      'ENTER  TAKE COMMAND OF A CAPTURED SHIP (ALONGSIDE)',
+      'IN PORT: CLICK A DOOR OR 1-6, ESC BACK / LAUNCH',
+      'TRADE GOODS, TAKE CONTRACTS, BUY BIGGER HULLS',
+      'J  JOURNAL: STORY, CONTRACTS, SIDE JOBS, TRACKING',
+    ],
+  },
+  {
+    tab: 'CO-OP',
+    lines: [
+      'ESC  THE SESSION CODE AND SHARE INVITE',
+      'T  PILOT CHAT    ENTER SENDS   ESC CANCELS',
       "ENTER  JOIN A FRIEND'S WARSHIP AS A GUNNER / LAUNCH",
       'GUNNER: A PORT, D STARBOARD, S POINT DEFENCE',
-      'M  NAV COMPUTER - WARP (BURNS FUEL, NEEDS TO COOL)',
-      'J  JOURNAL: STORY, CONTRACTS, SIDE JOBS, TRACKING',
-      'N  SOUND ON/OFF     - / =  VOLUME     B  MUSIC ON/OFF',
+      'THE HELM KEEPS THE FORWARD GUNS',
+      'FRIENDS CAN BOARD THE SAME SHIP TOGETHER',
+    ],
+  },
+  {
+    tab: 'SETTINGS',
+    lines: [
+      'N  SOUND ON/OFF   B  MUSIC ON/OFF   - / =  VOLUME',
       'U  MUTE EVERYTHING (ON A PHONE: THE MUTE BUTTON)',
-      'F2  SHARP OR PIXEL TEXT',
-      'IN PORT: CLICK A DOOR OR 1-6, ESC BACK / LAUNCH',
-      'ABOARD: WASD MOVE, MOUSE AIM, LMB FIRE, E USE',
-      'TRADE GOODS, TAKE CONTRACTS, BUY BIGGER HULLS',
-    ];
-    const pw = 196, ph = 22 + lines.length * 7;
-    const px = Math.floor((W - pw) / 2), py = Math.floor((H - ph) / 2);
-    shadeRect(fb, px, py, pw, ph, PANEL);
-    fillRect(fb, px, py, pw, 1, GOLD);
-    fillRect(fb, px, py + ph - 1, pw, 1, GOLD);
-    fillRect(fb, px, py, 1, ph, GOLD);
-    fillRect(fb, px + pw - 1, py, 1, ph, GOLD);
-    textShadow(fb, 'CONTROLS', px + 6, py + 6, GOLD);
-    for (let i = 0; i < lines.length; i++) textShadow(fb, lines[i], px + 6, py + 16 + i * 7, WHITE);
-  } else {
-    const t = 'H - HELP';
-    drawText(fb, t, Math.floor((W - textWidth(t)) / 2), H - 7, DIM);
-  }
+      'F2  SHARP OR PIXEL TEXT   O  OUTLINES',
+      'P  PAUSE (SINGLE PLAYER)   F3  DEBUG',
+      'ESC  MENU: OPTIONS, SAVE, LOAD',
+    ],
+  },
+];
+
+/**
+ * The help screen (H): a row of tabs and one page of controls under it. The panel keeps the size of
+ * its longest page so it does not jump between pages. TAB (or a click on a tab: `help:<n>`) turns
+ * the page. Drawn after the frame's click regions are reset, so its tabs can be clicked.
+ */
+export function drawHelp(fb: FrameBuffer, page: number): void {
+  const W = fb.width, H = fb.height;
+  const rows = Math.max(...HELP_PAGES.map((p) => p.lines.length));
+  const textW = Math.max(...HELP_PAGES.flatMap((p) => p.lines.map((l) => textWidth(l))));
+  const pw = Math.min(W - 4, Math.max(196, textW + 12)), ph = 34 + rows * 7;
+  const px = Math.floor((W - pw) / 2), py = Math.max(2, Math.floor((H - ph) / 2));
+  shadeRect(fb, px, py, pw, ph, PANEL);
+  fillRect(fb, px, py, pw, 1, GOLD);
+  fillRect(fb, px, py + ph - 1, pw, 1, GOLD);
+  fillRect(fb, px, py, 1, ph, GOLD);
+  fillRect(fb, px + pw - 1, py, 1, ph, GOLD);
+  // The tabs: the open page lit, the rest dim (lit while the pointer is over them).
+  let x = px + 6;
+  HELP_PAGES.forEach((p, i) => {
+    const w = textWidth(p.tab) + 6, on = i === page;
+    const hot = region(x, py + 4, w, 9, `help:${i}`);
+    fillRect(fb, x, py + 4, w, 9, on ? GOLD : hot ? hex(0x3a4470) : hex(0x161a2c));
+    drawText(fb, p.tab, x + 3, py + 6, on ? hex(0x161a2c) : hot ? WHITE : DIM);
+    x += w + 3;
+  });
+  fillRect(fb, px + 6, py + 14, pw - 12, 1, mix(GOLD, PANEL, 0.6));
+  const lines = HELP_PAGES[page]?.lines ?? [];
+  for (let i = 0; i < lines.length; i++) textShadow(fb, lines[i], px + 6, py + 19 + i * 7, WHITE);
+  const foot = 'TAB OR CLICK A TAB - NEXT PAGE    H - CLOSE';
+  drawText(fb, foot, px + Math.floor((pw - textWidth(foot)) / 2), py + ph - 8, DIM);
 }

@@ -56,7 +56,7 @@ import { PREF_NAMES, PREF_ORDER, askToTurn, assistAim, fitScale, flickManeuver, 
 import { fullscreenOnce, lockLandscape, safeInsets } from './core/screen';
 import { drawTouchHud } from './ui/touchHud';
 import type { ManeuverCall } from './game/maneuvers';
-import { drawHud, type HudState } from './ui/hud';
+import { HELP_PAGES, drawHelp, drawHud, type HudState } from './ui/hud';
 import { chatVisible, drawChat } from './ui/chat';
 import {
   DockMenu, beginUi, drawComms, drawCursor, drawJumpCharge, drawJumpMenu, drawObjective, drawPrompt,
@@ -233,6 +233,8 @@ async function boot(): Promise<void> {
     lefty: () => prefs.lefty, leftyToggle: () => { prefs.lefty = !prefs.lefty; savePrefs(prefs); },
   };
   let showHelp = false, outlines = true, debug = false, paused = false;
+  /** The help screen's open page (ui/hud.ts HELP_PAGES). */
+  let helpPage = 0;
   let last = performance.now(), fpsSmooth = 60, msSmooth = 16;
   let shownSector = world.sectorIndex, titleLeft = 0;
   /** 1 -> 0 after launching from a station: the dissolve back to space. */
@@ -791,6 +793,9 @@ async function boot(): Promise<void> {
     if (!typing) {
       if (!journalWasOpen && !me.boarding && !story.choosing && input.pressed('KeyJ')) journal.open = true;
       if (input.pressed('KeyH')) showHelp = !showHelp;
+      // The help's pages: TAB turns them (SHIFT+TAB back), or a click on a tab.
+      if (showHelp && input.pressed('Tab')) helpPage = (helpPage + (input.down('ShiftLeft') || input.down('ShiftRight') ? HELP_PAGES.length - 1 : 1)) % HELP_PAGES.length;
+      if (showHelp && clicked?.startsWith('help:')) helpPage = Number(clicked.slice(5)) || 0;
       if (input.pressed('KeyO')) outlines = !outlines;
       if (input.pressed('F3')) debug = !debug;
       if (input.pressed('KeyP') && !pausedMenu && !world.multiplayer) paused = !paused;
@@ -1313,6 +1318,7 @@ async function boot(): Promise<void> {
     drawHud(fb, hud);
     drawTarget(fb, world);
     beginUi(ptr);
+    if (showHelp && chat === null) drawHelp(fb, helpPage);
     if (!me.docked) {
       drawObjective(fb, world, cam, t);
       if (world.multiplayer && flightPanels) drawTeammates(fb, world, cam);
