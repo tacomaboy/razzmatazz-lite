@@ -83,7 +83,11 @@ export interface MenuOptions {
   leftyToggle(): void;
 }
 
-type Page = 'main' | 'load' | 'save' | 'options' | 'credits' | 'quit' | 'new' | 'mp' | 'host' | 'hostload' | 'hostnew' | 'join' | 'lobby';
+type Page = 'main' | 'load' | 'save' | 'options' | 'sound' | 'display' | 'input' | 'saves' | 'credits' | 'quit' | 'new' | 'mp' | 'host' | 'hostload' | 'hostnew' | 'join' | 'lobby';
+/** The pages under OPTIONS (back from them goes to OPTIONS), and their titles. */
+const OPTION_PAGES: Partial<Record<Page, string>> = { sound: 'SOUND', display: 'DISPLAY', input: 'CONTROLS', saves: 'SAVES', credits: 'CREDITS' };
+/** The pages whose rows are settings changed with A/D (or a tap on either side). */
+const SETTING_PAGES: Page[] = ['sound', 'display', 'input'];
 
 /** A saved session in one line: when, where the party was, who was in it. */
 function sessionLine(d: SessionSave): string {
@@ -261,16 +265,33 @@ export class GameMenu {
         out.push({ id: 'back', label: 'BACK' });
         return out;
       }
+      // Options in a few short pages, so no page is a crowd: SOUND, DISPLAY, CONTROLS, SAVES.
       case 'options': return [
+        { id: 'opt:sound', label: 'SOUND' },
+        { id: 'opt:display', label: 'DISPLAY' },
+        { id: 'opt:input', label: 'CONTROLS' },
+        { id: 'opt:saves', label: 'SAVES' },
+        { id: 'credits', label: 'CREDITS' },
+        { id: 'back', label: 'BACK' },
+      ];
+      case 'sound': return [
         { id: 'sfx', label: 'SOUND EFFECTS', value: pct(this.opts.sfx()) },
         { id: 'music', label: 'MUSIC', value: pct(this.opts.music()) },
+        { id: 'back', label: 'BACK' },
+      ];
+      case 'display': return [
         { id: 'sharp', label: 'TEXT', value: this.opts.sharp() ? 'SHARP' : 'PIXEL' },
         { id: 'outlines', label: 'SHIP OUTLINES', value: this.opts.outlines() ? 'ON' : 'OFF' },
+        { id: 'back', label: 'BACK' },
+      ];
+      case 'input': return [
         { id: 'controls', label: 'CONTROLS', value: this.opts.controls() },
         { id: 'hand', label: 'TOUCH STICK', value: this.opts.lefty() ? 'RIGHT HAND' : 'LEFT HAND' },
+        { id: 'back', label: 'BACK' },
+      ];
+      case 'saves': return [
         { id: 'export', label: 'EXPORT SAVES', detail: 'EVERY SAVE, SESSION AND PILOT IN ONE FILE' },
         { id: 'import', label: 'IMPORT SAVES', detail: 'READ A SAVES FILE BACK IN (THE NEWER OF EACH IS KEPT)' },
-        { id: 'credits', label: 'CREDITS' },
         { id: 'back', label: 'BACK' },
       ];
       // (The credits themselves are text over the menu: see `draw`.)
@@ -398,7 +419,7 @@ export class GameMenu {
       // Still looking for the host: Esc calls it off.
       if (this.page === 'join' && this.lobby.busy) { sfx('uiBack'); this.go('main'); return { type: 'leave' }; }
       if (this.page === 'hostload' || this.page === 'hostnew') { sfx('uiBack'); this.go('host'); return null; }
-      if (this.page === 'credits') { sfx('uiBack'); this.go('options'); return null; }
+      if (OPTION_PAGES[this.page]) { sfx('uiBack'); this.go('options'); return null; }
       if (this.page !== 'main') { sfx('uiBack'); this.go('main'); return null; }
       if (this.mode === 'pause') { sfx('uiBack'); return { type: 'resume' }; }
       return null;
@@ -412,7 +433,7 @@ export class GameMenu {
       if (d) { this.hullSel = (this.hullSel + d + this.hulls.length) % this.hulls.length; sfx('uiTab'); }
       return null;
     }
-    if (this.page === 'options' && it && it.value !== undefined) {
+    if (SETTING_PAGES.includes(this.page) && it && it.value !== undefined) {
       let d = left ? -1 : right ? 1 : 0;
       if (clickedItem >= 0) { const r = this.rects[clickedItem]; d = mx < r.x + r.w / 2 ? -1 : 1; }
       if (d) {
@@ -430,7 +451,7 @@ export class GameMenu {
     sfx('uiSelect');
     if (it.id === 'back') {
       if (this.page === 'hostload' || this.page === 'hostnew') { this.go('host'); return null; }
-      if (this.page === 'credits') { this.go('options'); return null; }
+      if (OPTION_PAGES[this.page]) { this.go('options'); return null; }
       const calledOff = this.page === 'join' && this.lobby.busy;
       this.go('main');
       return calledOff ? { type: 'leave' } : null;
@@ -442,6 +463,10 @@ export class GameMenu {
       case 'load': this.go('load'); return null;
       case 'save': this.go('save'); return null;
       case 'options': this.go('options'); return null;
+      case 'opt:sound': this.go('sound'); return null;
+      case 'opt:display': this.go('display'); return null;
+      case 'opt:input': this.go('input'); return null;
+      case 'opt:saves': this.go('saves'); return null;
       case 'credits': this.go('credits'); return null;
       case 'resume': return { type: 'resume' };
       case 'crew-launch': return { type: 'crew-launch' };
@@ -490,7 +515,7 @@ export class GameMenu {
       // A dark glass panel over the paused game.
       ctx.fillStyle = 'rgba(8,4,20,0.72)';
       ctx.fillRect(0, 0, W, H);
-      this.chrome(ctx, this.page === 'options' ? 'OPTIONS' : this.page === 'credits' ? 'CREDITS' : this.page === 'save' ? (this.session ? 'SAVE THE SESSION' : 'SAVE GAME') : this.page === 'load' ? 'LOAD GAME' : this.session ? (this.page === 'quit' ? (this.session === 'host' ? 'CLOSE THE SESSION?' : 'LEAVE THE SESSION?') : 'IN SESSION') : 'PAUSED', cx, H * 0.2, H * 0.075);
+      this.chrome(ctx, this.page === 'options' ? 'OPTIONS' : OPTION_PAGES[this.page] ? OPTION_PAGES[this.page]! : this.page === 'save' ? (this.session ? 'SAVE THE SESSION' : 'SAVE GAME') : this.page === 'load' ? 'LOAD GAME' : this.session ? (this.page === 'quit' ? (this.session === 'host' ? 'CLOSE THE SESSION?' : 'LEAVE THE SESSION?') : 'IN SESSION') : 'PAUSED', cx, H * 0.2, H * 0.075);
       // The session's code under the heading, to read out to a friend.
       if (this.session && this.sessionCode && this.page === 'main') this.chrome(ctx, `CODE  ${this.sessionCode.split('').join(' ')}`, cx, H * 0.285, H * 0.045);
     } else if (this.page === 'lobby') {
@@ -499,7 +524,7 @@ export class GameMenu {
       this.chrome(ctx, this.lobby.code.split('').join(' '), cx, H * (top + 0.04), H * 0.07);
       top += 0.13;
     } else if (this.page !== 'main') {
-      this.chrome(ctx, this.page === 'options' ? 'OPTIONS' : this.page === 'credits' ? 'CREDITS' : this.page === 'load' ? 'LOAD GAME' : this.page === 'host' ? 'HOST A SESSION' : this.page === 'hostload' ? 'LOAD A SESSION' : this.page === 'join' ? 'JOIN A SESSION' : this.page === 'mp' ? 'MULTIPLAYER' : '', cx, H * (top - 0.06), H * 0.05);
+      this.chrome(ctx, this.page === 'options' ? 'OPTIONS' : OPTION_PAGES[this.page] ? OPTION_PAGES[this.page]! : this.page === 'load' ? 'LOAD GAME' : this.page === 'host' ? 'HOST A SESSION' : this.page === 'hostload' ? 'LOAD A SESSION' : this.page === 'join' ? 'JOIN A SESSION' : this.page === 'mp' ? 'MULTIPLAYER' : '', cx, H * (top - 0.06), H * 0.05);
     }
     if (this.page === 'credits') {
       // One line each, the subject bright and the rest quieter, small enough to fit any window; BACK below.
@@ -585,8 +610,8 @@ export class GameMenu {
     ctx.font = `bold ${(H * 0.022).toFixed(0)}px Consolas, ui-monospace, monospace`;
     ctx.textAlign = 'center';
     ctx.fillStyle = 'rgba(200,190,240,0.55)';
-    const hint = this.touch ? (this.page === 'options' ? 'TAP A SIDE OF A SETTING TO CHANGE IT' : this.page === 'join' || this.page === 'host' ? 'TAP A FIELD TO TYPE   TAP THE SHIP TO CHANGE IT' : 'TAP TO CHOOSE')
-      : this.page === 'options' ? 'W/S CHOOSE   A/D CHANGE   ESC BACK'
+    const hint = this.touch ? (SETTING_PAGES.includes(this.page) ? 'TAP A SIDE OF A SETTING TO CHANGE IT' : this.page === 'join' || this.page === 'host' ? 'TAP A FIELD TO TYPE   TAP THE SHIP TO CHANGE IT' : 'TAP TO CHOOSE')
+      : SETTING_PAGES.includes(this.page) ? 'W/S CHOOSE   A/D CHANGE   ESC BACK'
       : this.page === 'join' || this.page === 'host' ? 'TYPE IN A FIELD   ARROWS / TAB / ENTER MOVE   A/D PICK A SHIP   CTRL+V PASTES A CODE   ESC BACK'
       : this.page === 'main' && this.mode === 'title' ? 'W/S CHOOSE   ENTER SELECT' : 'W/S CHOOSE   ENTER SELECT   ESC BACK';
     ctx.fillText(hint, cx, H * 0.965);
