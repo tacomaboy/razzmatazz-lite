@@ -15,11 +15,13 @@ We keep its good ideas (shared combat, friends crewing a capital ship) and drop 
 
 ## Decisions
 
-Taken:
+All taken (2026-11-20):
 - **No story in multiplayer at first.** Multiplayer is a sandbox (trading, contracts, side jobs,
   bounties, boarding, exploring). A co-op story comes last (phase 6).
-
-Proposed (the defaults below unless changed):
+- **The host saves the whole session.** Saving the game on the host (a save slot from the pause menu,
+  or an autosave) writes the world and every pilot in it (each friend's ship, credits, cargo, fits,
+  armory, contracts and standing), and loading that save hosts the same session again: friends who
+  rejoin under the same name get their pilot back where they left it.
 - **Up to 4 players.**
 - **The host's browser is the server.** No game server to run or pay for; the session ends when the
   host leaves.
@@ -129,7 +131,7 @@ AI-flown or keyboard-split pilot in the same world.
 | Taking command of a prize | Whoever asks first while alongside. |
 | Death | The pilot respawns at their last dock as now; the others play on. |
 | Difficulty | Ambushes, raids and wave sizes scale with the party's combined combat rating. |
-| Saves | The host's save holds the world plus every pilot, keyed by name; a friend rejoining the same host's world gets their pilot back. Guests keep no save of their own. |
+| Saves | Saving on the host (save slots and autosave) writes the whole session: the world plus every pilot, keyed by name. Loading it hosts that session again, and a friend rejoining under the same name gets their pilot back. Guests keep no save of their own. |
 | Music | Local per player (their own scene and danger), on the shared clock. |
 
 ## Phases
@@ -142,8 +144,9 @@ Each phase ends playable.
    pickups and deaths together in one sector, names and colours over friends' ships and on the
    minimap, the shared music clock, a short chat line. Dev transport first, then WebRTC and signaling.
    *Done when* two tabs on localhost, then two machines, fly and fight together with shots on the beat.
-3. **Ports and travel.** Docking, trading, shipyard, outfit, contracts and side jobs per pilot; party
-   gate travel; multiplayer saves.
+3. **Ports, travel and saves.** Docking, trading, shipyard, outfit, contracts and side jobs per pilot;
+   party gate travel; the host saving and loading the whole session (SaveData gains a `pilots` list
+   beside the world's own state).
 4. **Crewing capital ships.** Fly alongside a friend's frigate or bigger and press Enter to JOIN CREW:
    your ship is stowed aboard and you take a seat:
    - **Helm** (the owner): flies, fires the forward guns.
@@ -179,5 +182,4 @@ Each phase ends playable.
 - **Connectivity:** without a TURN relay some friends will not be able to connect.
 - **Privacy:** peer to peer shows players' IP addresses to each other (fine among friends; say so in
   the lobby).
-- Open: player cap (4 or 8), party travel (together or free), hosting (host's browser or a dedicated
-  server), and how phase 6 should work.
+- Open: how phase 6 (the co-op story) should work.
