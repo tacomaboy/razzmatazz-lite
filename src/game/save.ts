@@ -81,7 +81,13 @@ export function readSave(slot: SlotId): SaveData | null {
 export interface SessionPilot extends PilotSave {
   name: string;
   sector: number;
+  /** When this pilot was as written (ms since 1970; older saves have none: the save's own `at`), to set against a guest's own copy. */
+  at?: number;
 }
+
+/** A session slot: the four, and the autosave a new session moved aside (so starting one never loses the last). */
+export type SessionSlot = SlotId | 'prev';
+export const SESSION_SLOTS: SessionSlot[] = ['auto', 'prev', '1', '2', '3'];
 
 /**
  * A hosted session, saved by its host: the world and the host's own pilot exactly as a single-player
@@ -93,15 +99,17 @@ export interface SessionSave extends SaveData {
   session: true;
   hostName: string;
   pilots: SessionPilot[];
+  /** The code it was hosted under (older saves have none), so hosting it again can ask for the same one. */
+  code?: string;
 }
 
-const sessionKey = (slot: SlotId): string => `razz.session.${slot}`;
+const sessionKey = (slot: SessionSlot): string => `razz.session.${slot}`;
 
-export function writeSession(slot: SlotId, d: SessionSave): boolean {
+export function writeSession(slot: SessionSlot, d: SessionSave): boolean {
   try { localStorage.setItem(sessionKey(slot), JSON.stringify(d)); return true; } catch { return false; }
 }
 
-export function readSession(slot: SlotId): SessionSave | null {
+export function readSession(slot: SessionSlot): SessionSave | null {
   try {
     const raw = localStorage.getItem(sessionKey(slot));
     if (!raw) return null;

@@ -3,7 +3,8 @@
  * The same small HTTP API is served at /signal by the dev server (vite.config.ts, in memory, for
  * testing on one machine or a home network) and by the deployed Worker (tools/signal/worker.ts).
  *
- *   POST {base}/open?code=C                    the host registers its code: {token} (409 if it is in use)
+ *   POST {base}/open?code=C                    the host registers its code: {token} (409 if it is in use, unless
+ *                                              the call carries that room's token: the same host, reloaded)
  *   POST {base}/close?code=C                   host: and lets it go
  *   POST {base}/offer?code=C   {id, sdp}       a guest offers (404 if no such session)
  *   GET  {base}/offers?code=C&after=N          host: collects offers numbered above N
@@ -31,7 +32,7 @@ export class Signal {
       || /^(10|127)\./.test(host) || /^192\.168\./.test(host) || /^172\.(1[6-9]|2\d|3[01])\./.test(host);
   }
 
-  private async call(method: 'GET' | 'POST', path: string, body?: unknown, token?: string): Promise<Response> {
+  private async call(method: 'GET' | 'POST', path: string, body?: unknown, token?: string, keepalive = false): Promise<Response> {
     const headers: Record<string, string> = {};
     if (body !== undefined) headers['content-type'] = 'application/json';
     if (token) headers['x-razz-host'] = token;
@@ -40,6 +41,7 @@ export class Signal {
       headers,
       body: body === undefined ? undefined : JSON.stringify(body),
       cache: 'no-store',
+      keepalive,
     });
     if (res.status === 404) throw new Error('NO SESSION WITH THAT CODE');
     if (res.status === 409) throw new CodeInUse();
@@ -49,14 +51,18 @@ export class Signal {
     return res;
   }
 
-  /** Register a code; returns the host's token for the calls only the host may make. */
-  async open(code: string): Promise<string> {
-    const res = await this.call('POST', `/open?code=${encodeURIComponent(code)}`);
+  /**
+   * Register a code; returns the host's token for the calls only the host may make. With the token
+   * this host was given for that code before (a reload), the room is taken back even if it is still open.
+   */
+  async open(code: string, token?: string): Promise<string> {
+    const res = await this.call('POST', `/open?code=${encodeURIComponent(code)}`, undefined, token);
     const j = (await res.json()) as { token?: string };
     if (!j.token) throw new Error('SIGNALING FAILED (NO TOKEN)');
     return j.token;
   }
-  async close(code: string, token: string): Promise<void> { await this.call('POST', `/close?code=${encodeURIComponent(code)}`, undefined, token); }
+  /** (Kept alive: it is sent as the page closes, and should still arrive.) */
+  async close(code: string, token: string): Promise<void> { await this.call('POST', `/close?code=${encodeURIComponent(code)}`, undefined, token, true); }
   async offer(code: string, id: string, sdp: string): Promise<void> { await this.call('POST', `/offer?code=${encodeURIComponent(code)}`, { id, sdp }); }
   async answer(code: string, id: string, sdp: string, token: string): Promise<void> { await this.call('POST', `/answer?code=${encodeURIComponent(code)}`, { id, sdp }, token); }
 

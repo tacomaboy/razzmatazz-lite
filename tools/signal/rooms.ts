@@ -9,7 +9,7 @@
  * only about a billion), so it only lets a guest knock. Everything a host does (collect the offers,
  * which carry guests' network addresses; answer them; close the room) needs the host's token, a
  * random secret the room hands out once, when it is opened. A code that is in use cannot be opened
- * again, and each caller's address is held to a few failed lookups (so codes cannot be guessed in
+ * again (except by its own host, with that token: a reloaded page takes its session's code back), and each caller's address is held to a few failed lookups (so codes cannot be guessed in
  * bulk), a few new rooms and a steady rate of calls.
  */
 interface Room { opened: number; touched: number; n: number; token: string; offers: { n: number; id: string; sdp: string; t: number }[]; answers: Map<string, { sdp: string; t: number }> }
@@ -65,7 +65,17 @@ export class Rooms {
     if (!CODE.test(code)) return { status: 400, json: { error: 'bad code' } };
     let room = this.rooms.get(code);
     if (op === 'open' && method === 'POST') {
-      if (room) return { status: 409, json: { error: 'code in use' } };
+      if (room) {
+        // The host that opened it, back after a reload with the token it was given: theirs again,
+        // emptied of what was waiting for the page that went away.
+        if (typeof caller.token === 'string' && same(caller.token, room.token)) {
+          room.touched = now;
+          room.offers = [];
+          room.answers.clear();
+          return { status: 200, json: { ok: true, token: room.token } };
+        }
+        return { status: 409, json: { error: 'code in use' } };
+      }
       if (++who.opens > OPENS.n) return { status: 429, json: { error: 'too many sessions' } };
       if (this.rooms.size >= MAX_ROOMS) return { status: 503, json: { error: 'busy' } };
       room = { opened: now, touched: now, n: 0, token: secret(), offers: [], answers: new Map() };

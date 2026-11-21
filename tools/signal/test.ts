@@ -54,6 +54,18 @@ const GUEST = 'abcdef0123456789', OTHER = 'ffffffffffffffffffffffffffffffff';
   check(handle('POST', 'offer', { code }, { id: GUEST, sdp: 'x' }).status === 404, 'and the code finds nothing after');
 }
 
+// A host whose page reloaded takes its code back with its token; nobody else can.
+{
+  const code = fresh();
+  const token = J(handle('POST', 'open', { code })).token as string;
+  handle('POST', 'offer', { code }, { id: GUEST, sdp: 'stale' });
+  check(handle('POST', 'open', { code }, undefined, { token: OTHER }).status === 409, 'a room in use is not opened again with a wrong token');
+  const again = handle('POST', 'open', { code }, undefined, { token });
+  check(again.status === 200 && J(again).token === token, 'its own host, reloaded, opens it again with the token it had');
+  check((J(handle('GET', 'offers', { code, after: '0' }, undefined, { token })).offers ?? []).length === 0, 'with nothing left waiting for the page that went away');
+  handle('POST', 'close', { code }, undefined, { token });
+}
+
 // Guessing codes: an address that keeps missing is stopped for a while; others are not.
 {
   const ip = { ip: '9.9.9.9' };

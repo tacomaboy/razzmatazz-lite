@@ -29,6 +29,8 @@ export interface Link {
 export interface Host {
   /** The session's code (over WebRTC, possibly not the one asked for: that one was in use). */
   readonly code: string;
+  /** The signaling service's secret for that code (WebRTC only), so a reloaded host can take the code back. */
+  readonly token?: string;
   /** A guest has connected; the protocol takes it from here. */
   onJoin: ((link: Link) => void) | null;
   /** How often to look for guests knocking (ms): often in the lobby, less once the session is under way. */
@@ -186,11 +188,13 @@ function channelOpen(ch: RTCDataChannel, ms: number): Promise<void> {
 
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 
-/** Host a session over WebRTC: register the code (another, if that one is in use), then answer every guest's offer. */
-export async function hostRtc(code: string, signal: Signal, iceServers: RTCIceServer[] = []): Promise<Host> {
-  let token = '';
+/**
+ * Host a session over WebRTC: register the code (another, if that one is in use), then answer every
+ * guest's offer. `token`: what the service gave this host for that code before, to take it back.
+ */
+export async function hostRtc(code: string, signal: Signal, iceServers: RTCIceServer[] = [], token = ''): Promise<Host> {
   for (let tries = 0; ; tries++) {
-    try { token = await signal.open(code); break; } catch (e) {
+    try { token = await signal.open(code, token || undefined); break; } catch (e) {
       if (!(e instanceof CodeInUse) || tries >= 4) throw e;
       code = makeCode();
     }
@@ -199,6 +203,7 @@ export async function hostRtc(code: string, signal: Signal, iceServers: RTCIceSe
   const links = new Set<RtcLink>();
   const host: Host = {
     code,
+    token,
     onJoin: null,
     pace(ms: number) { every = Math.max(300, ms); },
     close() {
@@ -278,10 +283,10 @@ export function defaultSignal(): Signal {
   return new Signal(url || '/signal');
 }
 
-export async function host(kind: TransportKind, code: string): Promise<Host> {
+export async function host(kind: TransportKind, code: string, token = ''): Promise<Host> {
   if (kind === 'local') return hostLocal(code);
   const sig = defaultSignal();
-  return hostRtc(code, sig, sig.isLocal ? [] : PUBLIC_STUN);
+  return hostRtc(code, sig, sig.isLocal ? [] : PUBLIC_STUN, token);
 }
 
 export async function join(kind: TransportKind, code: string): Promise<Link> {

@@ -1097,7 +1097,7 @@ export class World implements StoryHost {
 
   /** One pilot's state for a saved session: theirs by name, with the sector they were in. */
   benchState(pilot: Pilot): SessionPilot {
-    return { ...this.pilotState(pilot), name: pilot.name, sector: this.sectorIndex };
+    return { ...this.pilotState(pilot), name: pilot.name, sector: this.sectorIndex, at: Date.now() };
   }
 
   /**
@@ -1115,7 +1115,21 @@ export class World implements StoryHost {
   loadSession(d: SessionSave): void {
     this.loadState(d);
     this.benched.clear();
-    for (const q of d.pilots) if (q && typeof q.name === 'string' && q.name) this.benched.set(q.name, q);
+    // (Each as of the save, unless it says when it was itself: older saves do not.)
+    for (const q of d.pilots) if (q && typeof q.name === 'string' && q.name) this.benched.set(q.name, { ...q, at: q.at ?? d.at });
+  }
+
+  /**
+   * A friend joining offers their own copy of their pilot (kept on their machine as a host last sent
+   * it: save.ts, game/keep.ts). It is taken if this session has never seen that name, or has an older
+   * copy (`at`, ms since 1970): then they rejoin as one who had been here, beside the host. Otherwise
+   * the session's own copy stands. Returns whether the offer was taken.
+   */
+  welcome(name: string, d: PilotSave, at: number): boolean {
+    const known = this.benched.get(name);
+    if (known && (known.at ?? 0) >= at) return false;
+    this.benched.set(name, { ...d, name, sector: -1, at });
+    return true;
   }
 
   /**

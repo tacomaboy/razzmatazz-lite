@@ -4,7 +4,8 @@
  * so a snapshot stays small.
  *
  * Guest to host
- *   ['h', PROTOCOL, name, hull]                reliable    hello: the pilot's name and the light hull picked
+ *   ['h', PROTOCOL, name, hull, kept]          reliable    hello: the pilot's name, the light hull picked, and the pilot this
+ *                                                          machine kept from a session before ({at, pilot}: game/keep.ts), or 0
  *   ['c', seq, steer, thrust, flags, aimX, aimY, mseq, mkind, mdir]
  *                                              unreliable  the frame's controls (about 35 bytes, every frame); at a gunner's
  *                                                          seat aboard a friend's warship the aim, the trigger and the missile
@@ -38,9 +39,10 @@
 import type { Controls } from '../game/pilot';
 import type { ManeuverKind } from '../game/maneuvers';
 import type { BoardEvent, BoardWire } from '../game/boarding';
+import type { PilotSave } from '../game/save';
 import type { BoltWire, DockWire, MissionsWire, OwnWire, PickupWire, PilotWire, PortWire, RockWire, SectorWire, ShipWire } from '../game/world';
 
-export const PROTOCOL = 7;
+export const PROTOCOL = 8;
 export const MAX_PILOTS = 4;
 /** Snapshots a second. */
 export const SNAP_HZ = 20;
@@ -131,6 +133,7 @@ export type Event =
   | ['P', PilotWire[]]                    // who is in the session
   | ['me', OwnWire]                       // this pilot's purse, hold, standing and guns
   | ['mi', MissionsWire]                  // this pilot's contracts and side jobs, with their progress
+  | ['pv', number, PilotSave]             // this pilot as a save keeps it, and when (host's ms since 1970), for the guest's machine to keep
   | ['pt', PortWire]                      // the port this pilot is in: stock, contracts on offer, the barkeep's jobs
   | ['pr', number, string, number]        // the answer to a port action: its number, the line for the menu, whether it went through
   | ['d', DockWire]                       // a pilot's docking, landing or lift-off (anyone's: everybody sees it)

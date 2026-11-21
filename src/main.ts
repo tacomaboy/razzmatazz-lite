@@ -35,7 +35,8 @@ import { Arcade } from './ui/arcade';
 import { drawSimCard, drawSimHud, drawSimView } from './ui/simHud';
 import { beginReal, promptMode } from './game/tutorial';
 import { ComboReader } from './game/maneuvers';
-import { latestSave, readSave, readSession, writeSave, writeSession, type SaveData, type SlotId } from './game/save';
+import { SLOTS, latestSave, readSave, readSession, writeSave, writeSession, type SaveData, type SessionSave, type SessionSlot } from './game/save';
+import { clearHosting, exportSaves, importSaves, pilotName, readHosting, readPilot, writeHosting, writePilot, type StoredPilot } from './game/keep';
 import { sharpTextBegin, sharpTextDraw, sharpTextOn, sharpTextResolve, sharpTextToggle } from './ui/font';
 import { SECTOR, SECTORS, STATION_MODEL } from './world/sector';
 import { buildSectorImage } from './render/sectorImage';
@@ -262,8 +263,20 @@ async function boot(): Promise<void> {
   const REST: Controls = { steer: 0, thrust: 0, boost: false, fire: false, missile: false, aimX: 0, aimY: 0, aimValid: false };
   /** The line of pilot chat being typed, or null when the game has the keys. */
   let chat: string | null = null;
-  /** The session this machine hosts, written to the sessions' autosave slot (the world and every pilot in it). */
-  const autosaveSession = (): void => { if (hostS && hostS.launched) writeSession('auto', hostS.world.sessionState()); };
+  /** The session this machine hosts as a save: the world, every pilot in it, and its code (to ask for again). */
+  const sessionSave = (s: HostSession): SessionSave => ({ ...s.world.sessionState(), code: s.code });
+  /**
+   * The session this machine hosts, written to the sessions' autosave slot; and that this browser is
+   * hosting it (with the code's token), so a reload or a deploy finds CONTINUE hosting it again.
+   */
+  const keepSession = (s: HostSession): void => {
+    writeSession('auto', sessionSave(s));
+    writeHosting({ code: s.code, token: s.token, at: Date.now() });
+  };
+  const autosaveSession = (): void => { if (hostS && hostS.launched) keepSession(hostS); };
+  /** A guest's own pilot as the host last sent it, and the name it is kept under (game/keep.ts). */
+  let guestKeep: { name: string; s: StoredPilot } | null = null;
+  const keepGuest = (): void => { if (guestKeep) writePilot(guestKeep.name, guestKeep.s); };
   const hullName = (i: number): string => `${RACES[STARTERS[i].race].name} ${CLASSES[STARTERS[i].cls].name}`;
   /** Every new or loaded world autosaves when the pilot docks or arrives in a sector. */
   const adopt = (w: typeof world): void => {
@@ -299,8 +312,12 @@ async function boot(): Promise<void> {
   /** Out of any session (closing it, if this machine hosts), and the menus back to single player. */
   const dropSession = (): void => {
     netTry++;
-    // A session closing is kept as it stood (LOAD SESSION, AUTOSAVE).
+    // A session closing is kept as it stood (LOAD SESSION, AUTOSAVE); and having left it on purpose,
+    // CONTINUE on the title is the single player's again.
     autosaveSession();
+    clearHosting();
+    keepGuest();
+    guestKeep = null;
     hostS?.close();
     guestS?.leave();
     hostS = null;
@@ -328,12 +345,16 @@ async function boot(): Promise<void> {
    * host's pilot, and every friend's pilot waiting for them to join under their name), a code for
    * it, and the lobby while friends join.
    */
-  const hostGame = (name: string, hull: number, load?: SlotId): void => {
+  const hostGame = (name: string, hull: number, load?: SessionSlot): void => {
     // (Read before anything is closed: closing a session writes the autosave slot.)
     const saved = load ? readSession(load) : null;
+    const was = readHosting();
     dropSession();
     if (load && !saved) { titleMenu.showMain(); titleMenu.notice('THAT SESSION COULD NOT BE READ'); return; }
-    const mine = ++netTry, code = makeCode();
+    // A saved session asks for its old code, so friends rejoin with the one they have (the service
+    // gives it if it is free, or if this browser still holds its token; else another).
+    const mine = ++netTry, code = (saved?.code && normaliseCode(saved.code)) || makeCode();
+    const token = was && was.code === code ? was.token : '';
     const w = new World(models, stacks, { multiplayer: true });
     if (saved) w.loadSession(saved);
     else {
@@ -346,12 +367,16 @@ async function boot(): Promise<void> {
     titleMenu.lobby = { role: 'host', code, pilots: [w.host.name], status: 'OPENING THE SESSION...', busy: true };
     titleMenu.shareNote = '';
     titleMenu.showLobby();
-    openHost(netKind, code).then((h) => {
+    openHost(netKind, code, token).then((h) => {
       if (mine !== netTry) { h.close(); return; }
+      // The autosave's session (if it is another) is put aside before this one is written over it.
+      asideAuto(load, saved);
       // (The code asked for may have been in use: the session has another.)
       titleMenu.lobby.code = h.code;
       const s = new HostSession(w, h, { now: () => performance.now(), epoch: () => music.epochMs(), hulls: STARTERS });
       hostS = s;
+      // A saved session is written back at once (under its code as it now is): a reload in the lobby still finds it.
+      if (saved) keepSession(s);
       pauseMenu.session = 'host';
       pauseMenu.sessionCode = h.code;
       titleMenu.lobby.busy = false;
@@ -368,6 +393,22 @@ async function boot(): Promise<void> {
       titleMenu.notice(e instanceof Error ? e.message.toUpperCase() : 'COULD NOT OPEN A SESSION');
     });
   };
+  /**
+   * Hosting a session other than the autosave's: the autosave's session moves aside to the earlier
+   * autosave (and what that held, into an empty slot if there is one), so starting or loading one
+   * session never writes over another.
+   */
+  const asideAuto = (load: SessionSlot | undefined, saved: SessionSave | null): void => {
+    if (load === 'auto') return;
+    const cur = readSession('auto');
+    if (!cur || (saved?.code && cur.code === saved.code)) return;
+    const prev = readSession('prev');
+    if (prev && load !== 'prev') {
+      const free = SLOTS.find((s) => s !== 'auto' && !readSession(s));
+      if (free) writeSession(free, prev);
+    }
+    writeSession('prev', cur);
+  };
   /** JOIN GAME: find the host by its code, say hello, and wait in the lobby (or drop straight in, if they have launched). */
   const joinGame = (typed: string, name: string, hull: number): void => {
     const code = normaliseCode(typed);
@@ -381,8 +422,13 @@ async function boot(): Promise<void> {
       const w = new World(models, stacks, { mirror: true });
       adopt(w);
       opening = null;
+      // The pilot this machine kept from a session before is offered: a host that does not know it
+      // (a new session, another host) brings it in as it was. What the host sends back is kept.
+      const keepAs = pilotName(name);
       const s = new GuestSession(w, link, {
         name: name || 'PILOT', hull, now: () => performance.now(),
+        kept: readPilot(keepAs),
+        onKeep: (k) => { guestKeep = { name: keepAs, s: k }; keepGuest(); },
         beat: {
           beatAt: (ms) => music.beatOfTime(music.timeOfPerf(ms)),
           msOf: (b) => music.perfOfTime(music.timeOfBeat(b)),
@@ -434,13 +480,59 @@ async function boot(): Promise<void> {
         .then(() => note('INVITE SENT'), (e: unknown) => { if (!(e instanceof DOMException && e.name === 'AbortError')) copy(); });
     } else copy();
   };
+  /** A line under whichever menu is up. */
+  const tellMenus = (t: string): void => { titleMenu.notice(t); pauseMenu.notice(t); };
+  /** EXPORT SAVES: every save, session and kept pilot in one file, downloaded (a Blob: works on phones too). */
+  const exportFile = (): void => {
+    const b = exportSaves(), n = Object.keys(b.saves).length;
+    if (!n) { tellMenus('NO SAVES TO EXPORT YET'); return; }
+    const url = URL.createObjectURL(new Blob([JSON.stringify(b)], { type: 'application/json' }));
+    const t = new Date(), pad = (v: number): string => String(v).padStart(2, '0');
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `razzmatazz-saves-${t.getFullYear()}-${pad(t.getMonth() + 1)}-${pad(t.getDate())}.json`;
+    link.style.display = 'none';
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 30000);
+    tellMenus(`EXPORTED ${n} SAVE${n === 1 ? '' : 'S'}`);
+  };
+  /** IMPORT SAVES: a hidden file input (the phone's file picker), the file read back in, newer wins per slot. */
+  let picker: HTMLInputElement | null = null;
+  const importFile = (): void => {
+    if (!picker) {
+      picker = document.createElement('input');
+      picker.type = 'file';
+      picker.accept = '.json,application/json';
+      picker.style.display = 'none';
+      document.body.appendChild(picker);
+      picker.addEventListener('change', () => {
+        const f = picker?.files?.[0];
+        if (picker) picker.value = '';
+        if (!f) return;
+        if (f.size > 8 * 1024 * 1024) { tellMenus('THAT FILE IS TOO BIG TO BE SAVES'); return; }
+        f.text().then((text) => { tellMenus(importSaves(text).line); }, () => tellMenus('COULD NOT READ THAT FILE'));
+      });
+    }
+    picker.click();
+  };
+  // Saves live in this browser's storage: ask once that it be kept (a phone may otherwise clear it when space runs low).
+  try {
+    if (!localStorage.getItem('razz.persist') && navigator.storage?.persist) {
+      localStorage.setItem('razz.persist', '1');
+      void navigator.storage.persisted().then((p) => (p ? true : navigator.storage.persist())).catch(() => false);
+    }
+  } catch { /* private window */ }
   /** What a menu chose. Returns true when the game should start (from the title). */
   const act = (a: MenuAction | null): boolean => {
     if (!a) return false;
     if (a.type === 'host') { hostGame(a.name, a.hull, a.load); return false; }
     if (a.type === 'join') { joinGame(a.code, a.name, a.hull); return false; }
     if (a.type === 'share') { shareInvite(); return false; }
-    if (a.type === 'launch') { if (!hostS) return false; hostS.launch(); return true; }
+    if (a.type === 'export') { exportFile(); return false; }
+    if (a.type === 'import') { importFile(); return false; }
+    if (a.type === 'launch') { if (!hostS) return false; hostS.launch(); autosaveSession(); return true; }
     if (a.type === 'leave') { if (hostS || guestS || titleMenu.lobby.role) { dropSession(); fresh(null); } return false; }
     // Any single-player game leaves a session behind.
     if (a.type === 'new' || a.type === 'continue' || a.type === 'load') dropSession();
@@ -450,7 +542,7 @@ async function boot(): Promise<void> {
     if (a.type === 'load') { const d = readSave(a.slot); if (d) { fresh(d); opening = null; return true; } return false; }
     // The host's save is the whole session, in the sessions' slots; a single player's is their own.
     if (a.type === 'save') {
-      if (hostS) writeSession(a.slot, world.sessionState());
+      if (hostS) writeSession(a.slot, sessionSave(hostS));
       else if (!world.multiplayer) writeSave(a.slot, world.saveState());
       return false;
     }
@@ -1446,7 +1538,8 @@ async function boot(): Promise<void> {
     window.setInterval(hiddenTick, 33);
   }
   // Closing the tab closes the session (guests are told) or leaves it.
-  window.addEventListener('pagehide', () => { autosaveSession(); hostS?.close('THE HOST LEFT'); guestS?.leave(); });
+  // (The host's session and a guest's own pilot are written first: this may be a deploy's reload.)
+  window.addEventListener('pagehide', () => { autosaveSession(); keepGuest(); hostS?.close('THE HOST LEFT'); guestS?.leave(); });
 
   // Frame pacing. A frame that takes 12 ms on a 240 Hz display lands on a different refresh
   // each time (8, 13, 17 ms apart), and uneven steps read as judder however high the average
