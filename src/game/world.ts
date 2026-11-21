@@ -713,7 +713,7 @@ export class World implements StoryHost {
     this.loadSector(0, false);
     host.lastDock = this.stations[0];
     this.respawnPilot(host, false);
-    this.say('RAZZMATAZZ LITE - THE INHERITANCE', C.gold);
+    this.say('RAZZMATAZZ - THE INHERITANCE', C.gold);
     if (this.story.active) this.story.start();
   }
 

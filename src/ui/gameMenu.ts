@@ -75,7 +75,7 @@ export const COPYRIGHT = '© 2026 JASON DIAZ. ALL RIGHTS RESERVED.';
 
 /** The credits (OPTIONS > CREDITS), one line each: who made the game, and what was made with which tools. */
 const CREDITS: [string, string][] = [
-  ['RAZZMATAZZ LITE', COPYRIGHT],
+  ['RAZZMATAZZ', COPYRIGHT],
   ['CREATED BY', 'JASON DIAZ - GAME DESIGN, STORY AND DIRECTION'],
   ['SHIPS AND JUMP GATE', 'BUILT IN BLENDER FOR THIS GAME'],
   ['STATIONS', 'MODELLED IN BLENDER, SOME WITH MESHY (MESHY.AI)'],

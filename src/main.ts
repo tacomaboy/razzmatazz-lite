@@ -1,5 +1,5 @@
 /**
- * Razzmatazz Lite: boot, input, fixed-step simulation and the frame pipeline.
+ * Razzmatazz: boot, input, fixed-step simulation and the frame pipeline.
  *
  * Frame pipeline (all software, into one low-res framebuffer, no 3D engine):
  *   sprite stacks (starbases, jump gate, asteroids, ships, pickups)
@@ -128,9 +128,9 @@ async function boot(): Promise<void> {
   ids.add('jump_gate');
   ids.add('jump_gate_ring');
   await loadVoxelModels([...ids], (done, total) => {
-    if (bootEl) bootEl.textContent = `RAZZMATAZZ LITE\nLOADING FLEET ${done}/${total}`;
+    if (bootEl) bootEl.textContent = `RAZZMATAZZ\nLOADING FLEET ${done}/${total}`;
   });
-  if (bootEl) bootEl.textContent = 'RAZZMATAZZ LITE\nGENERATING SECTOR...';
+  if (bootEl) bootEl.textContent = 'RAZZMATAZZ\nGENERATING SECTOR...';
   await new Promise((r) => setTimeout(r, 30));
 
   const models = buildModels();

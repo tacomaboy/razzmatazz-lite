@@ -23,7 +23,7 @@ const BASE: number[][] = [
   [9, 20, 24, 22, 24, 7], // sensor array
   [7, 3, 21, 20, 30, 15], // mining platform
 ];
-/** Credit scale for the lite economy (ship prices run 1.2k-56k). */
+/** Credit scale for this game's economy (ship prices run 1.2k-56k). */
 export const PRICE_SCALE = 6;
 export const SELL_FACTOR = 0.7;
 

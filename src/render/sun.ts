@@ -68,7 +68,7 @@ interface StarSpec {
   hole?: boolean;
 }
 
-/** World distances are the original's times 0.512: its 16,000-unit play radius against the lite's 8,192. */
+/** World distances are the original's times 0.512: its 16,000-unit play radius against this game's 8,192. */
 const SPECS: StarSpec[] = [
   // Origin Reach: the yellow reference star.
   {

@@ -1,4 +1,4 @@
-# Razzmatazz Lite
+# Razzmatazz
 
 A browser-based 2.5D pixel-art space game set in five large sectors of the Razzmatazz universe, linked by jump gates and crossed with a warp drive. Ships follow the original game's size ladder, from a 20-unit fighter to a 960-unit dreadnought with eight turrets, and you can fly any of them from the cockpit or the bridge. You play Razz, a small-time courier woken one morning by an estate attorney's call: Razz's estranged uncle, Corwin Vann, is dead, and what he left behind starts a branching five-chapter story ("The Inheritance") whose missions can fail and whose choices change where it goes and how it ends. Between its beats you trade between race-owned stations and planet-side ports, take contracts, mine asteroids and upgrade to bigger hulls. You dock and land through animated approaches, walk the port in a Privateer-style scene, and can board a warship whose shields are down and fight through her decks. Barkeeps pass on side jobs, derelict hulls drift in the dark waiting to be boarded and stripped, merchants call for help, and a journal keeps track of all of it. Nebulae jam missile locks.
 

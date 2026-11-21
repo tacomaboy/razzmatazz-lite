@@ -2,7 +2,7 @@
   "name": "razzmatazz-lite",
   "private": true,
   "version": "0.1.0",
-  "description": "Razzmatazz Lite: a 2.5D pixel-art sky-ship game with sprite stacking and a custom software renderer (TypeScript + Canvas, no 3D engine).",
+  "description": "Razzmatazz: a 2.5D pixel-art space game with sprite stacking and a custom software renderer (TypeScript + Canvas, no 3D engine).",
   "author": "Jason Diaz",
   "license": "UNLICENSED",
   "type": "module",

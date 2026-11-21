@@ -1,7 +1,7 @@
 /**
  * The nine races of Razzmatazz and their five sub-factions (ported from the
  * original RaceRegistry), plus the ten hull classes and their handling, scaled
- * for the lite game. Ship models for every race x class pair are voxelized from
+ * for this game. Ship models for every race x class pair are voxelized from
  * the original 3D art (see tools/voxelize.mjs).
  */
 

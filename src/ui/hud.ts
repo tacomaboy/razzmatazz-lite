@@ -129,7 +129,7 @@ export function drawHud(fb: FrameBuffer, s: HudState): void {
   const blink = Math.floor(s.time * 3) % 2 === 0;
 
   // 1. Title + view tabs.
-  textShadow(fb, 'RAZZMATAZZ LITE', 4, 4, GOLD);
+  textShadow(fb, 'RAZZMATAZZ', 4, 4, GOLD);
   const tabs = ['TOP', 'ISO', '3RD', '1ST'];
   for (let i = 0; i < tabs.length; i++) {
     const x = 4 + i * 18;
