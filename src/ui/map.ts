@@ -694,7 +694,7 @@ export class SectorMap {
     let x = px0 + max * 4 + 3;
     text(fb, count, x, y, BODY);
     x += textWidth(count) + 8;
-    const status = world.local.warpCool > 0 ? `COOLING ${Math.ceil(world.local.warpCool)}S` : world.massLocked(world.local) ? 'MASS LOCKED' : 'DRIVE READY';
+    const status = world.local.warpCool > 0 ? `COOLING ${Math.ceil(world.local.warpCool)}S` : world.massLocked(world.local) ? 'HOSTILES NEAR - SLOW CHARGE' : 'DRIVE READY';
     const sc = world.local.warpCool > 0 ? ORANGE : world.massLocked(world.local) ? ALERT : GREEN;
     if (x + textWidth(status) > r.x + r.w) { x = r.x; y += 8; }
     text(fb, status, x, y, sc);

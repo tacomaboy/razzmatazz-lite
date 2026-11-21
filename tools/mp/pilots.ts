@@ -527,6 +527,40 @@ console.log('Crewing a friend\'s warship:');
   for (let i = 0; i < 3000 && cap.warp.phase !== 0; i++) run(cw, 1, (p) => (p !== cap ? { fire: true, aimX: x, aimY: y - 500, aimValid: true } : null));
   check(cap.warp.phase === 0 && Math.hypot(cap.ship.x - x - 3500, cap.ship.y - y) < 900 && [ann, ben, cyd].every((p) => p.crewOf === cap.ship && p.ship.x === cap.ship.x && p.ship.y === cap.ship.y), 'and arrives with all three still aboard');
 
+  // A hostile nearby no longer blocks the drive: it spools the long way, and a hit sets it back.
+  {
+    const tgt = { label: 'B POINT', x: cap.ship.x - 3500, y: cap.ship.y, stop: 200, kind: 'objective' as const };
+    const at = { x: cap.ship.x + 1500, y: cap.ship.y };
+    const foe = hid(cw).spawnPirates(1, at.x, at.y, null, [0])[0];
+    // (Held there with its guns cold: near, not shooting.)
+    let toldHot = false, toldHit = false;
+    const hold = (): void => { put(foe, at.x, at.y); foe.cd1 = foe.cd2 = 99; toldHot ||= said(cap, 'HOSTILES NEARBY - WARP CHARGE'); toldHit ||= said(cap, 'WARP FIELD WAVERING'); };
+    hold();
+    cap.fuel = cap.fuelMax;
+    cap.warpCool = 0;
+    check(cw.massLocked(cap) && cw.warpBlock(cap, tgt) === '', 'a hostile nearby no longer blocks the warp drive');
+    cw.startWarp(cap, tgt);
+    let charged = 0, knocked = false, back = 0;
+    for (let i = 0; i < 3600 && cap.warp.phase > 0 && cap.warp.phase < 3; i++) {
+      run(cw, 1, () => null, hold);
+      if (cap.warp.phase === 2) charged += 1 / 60;
+      // One hit, part-way through the charge.
+      if (!knocked && cap.warp.phase === 2 && cap.warp.t > 6) {
+        knocked = true;
+        const t0 = cap.warp.t;
+        cap.ship.hitT = 0;
+        run(cw, 1, () => null, hold);
+        back = t0 - cap.warp.t;
+      }
+    }
+    const usual = 2.6 + cap.ship.cls * 0.4;
+    check(toldHot && cap.warp.phase >= 3 && charged > usual + 12 + 1, `it charges ${charged.toFixed(1)} s, not the usual ${usual.toFixed(1)}, and goes`);
+    check(back > 1.4 && toldHit, `a hit while it charges sets it back (${back.toFixed(2)} s)`);
+    for (let i = 0; i < 600 && cap.warp.phase !== 0; i++) run(cw, 1);
+    check(Math.hypot(cap.ship.x - tgt.x, cap.ship.y - tgt.y) < 900 && cap.ship.crew.length === 3, 'and arrives, the crew with her');
+    foe.alive = false;
+  }
+
   // Saved as they are: each in their own ship, alongside.
   const ss = cw.sessionState();
   const sa = ss.pilots.find((q) => q.name === 'ANN')!, sb = ss.pilots.find((q) => q.name === 'BEN')!;

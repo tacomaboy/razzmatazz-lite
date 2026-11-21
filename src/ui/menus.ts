@@ -1259,7 +1259,7 @@ export function drawNavMenu(fb: FrameBuffer, world: World): void {
   region(px, py, pw, ph, 'panel');
   border(fb, px, py, pw, ph, CYAN);
   text(fb, `NAV - WARP DRIVE - ${world.sector.name}`, px + 6, py + 5, CYAN);
-  const state = world.massLocked(world.local) ? 'MASS LOCKED' : world.local.warpCool > 0 ? `COOLING ${Math.ceil(world.local.warpCool)}S` : `FUEL ${world.local.fuel}/${world.local.fuelMax}`;
+  const state = world.massLocked(world.local) ? 'HOSTILES NEAR' : world.local.warpCool > 0 ? `COOLING ${Math.ceil(world.local.warpCool)}S` : `FUEL ${world.local.fuel}/${world.local.fuelMax}`;
   text(fb, state, px + pw - 6 - textWidth(state), py + 5, world.massLocked(world.local) || world.local.warpCool > 0 ? ALERT : hex(0xc890ff));
   list.forEach((t, i) => {
     const ry = py + 15 + i * rowH;

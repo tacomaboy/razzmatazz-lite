@@ -432,6 +432,10 @@ export interface WarpState {
   /** Nav menu open, and its selection. */
   menu: boolean;
   sel: number;
+  /** Hostiles were near while the drive charged, so it is spooling the long way (WARP_HOT). */
+  hot?: boolean;
+  /** When (world clock) a hit last set the charge back. */
+  knock?: number;
 }
 
 export interface Rock {
@@ -524,6 +528,11 @@ const GATE_SCALE = 2.9;
 const GATE_OPEN = 205, GATE_POST = 320, GATE_POST_R = 88, GATE_DEPTH = 166, GATE_EXIT = 620;
 /** A hostile ship this close stops the warp drive from spooling. */
 const MASS_LOCK = 2600;
+/**
+ * Seconds a warp charge takes on top of the usual with a hostile inside MASS_LOCK: the drive can
+ * still get away from a fight, but not quickly. Each hit while charging sets it back WARP_KNOCK.
+ */
+const WARP_HOT = 12, WARP_KNOCK = 1.5;
 /** World units one unit of warp fuel carries a ship. */
 const FUEL_RANGE = 3200;
 /** Hulls at least this long are capital ships: solid to smaller craft, shove rocks aside. */
@@ -1456,6 +1465,7 @@ export class World implements StoryHost {
     w.target = t;
     w.phase = 1;
     w.t = 0;
+    w.hot = false;
     this.hear(pilot, 'warpCharge');
     this.tell(pilot, `WARP DRIVE ALIGNING - ${t.label}  (${this.warpFuel(pilot, t)} FUEL)`, C.cyan);
   }
@@ -1471,7 +1481,6 @@ export class World implements StoryHost {
     const p = pilot.ship;
     if (Math.hypot(t.x - p.x, t.y - p.y) < t.stop + p.half + 700) return `ALREADY AT ${t.label}`;
     if (pilot.warpCool > 0) return `WARP DRIVE COOLING - ${Math.ceil(pilot.warpCool)}S`;
-    if (this.massLocked(pilot)) return 'WARP BLOCKED - HOSTILES NEARBY';
     const need = this.warpFuel(pilot, t);
     if (pilot.fuel < need) return `NOT ENOUGH FUEL - ${need} NEEDED, ${pilot.fuel} ABOARD`;
     return '';
@@ -1518,9 +1527,18 @@ export class World implements StoryHost {
       p.angVel = 0;
       p.vx *= Math.exp(-1.5 * dt);
       p.vy *= Math.exp(-1.5 * dt);
-      if (this.massLocked(pilot)) { w.phase = 0; pilot.warpCool = 4; this.hear(pilot, 'warpFail'); this.tell(pilot, 'WARP INTERRUPTED - HOSTILES NEARBY', C.red); return; }
-      // The field cannot form under fire: any hit while charging collapses it.
-      if (p.hitT < 0.12) { w.phase = 0; pilot.warpCool = 4; this.hear(pilot, 'warpFail'); this.tell(pilot, 'WARP INTERRUPTED - TAKING FIRE', C.red); return; }
+      // Hostiles near (now, or once while it charges): the field forms slowly, so warp is no quick escape.
+      if (!w.hot && this.massLocked(pilot)) {
+        w.hot = true;
+        w.dur += WARP_HOT;
+        this.tell(pilot, `HOSTILES NEARBY - WARP CHARGE ${Math.ceil(w.dur - w.t)}S`, C.orange);
+      }
+      // Under fire the field wavers: each hit sets the charge back (a few at once count as one).
+      if (p.hitT < 0.12 && this.time - (w.knock ?? -1e9) > 0.12) {
+        if (this.time - (w.knock ?? -1e9) > 2) { this.hear(pilot, 'warpFail'); this.tell(pilot, 'WARP FIELD WAVERING - TAKING FIRE', C.red); }
+        w.knock = this.time;
+        w.t = Math.max(0, w.t - WARP_KNOCK);
+      }
       if (w.t >= w.dur) { w.phase = 3; w.t = 0; w.dur = 1.1; this.hear(pilot, 'warpJump'); }
     } else if (w.phase === 3) {
       // JUMP: the ship runs up along its heading, faster and faster, then the flash covers the move.
