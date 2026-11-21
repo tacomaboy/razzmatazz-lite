@@ -1075,8 +1075,11 @@ async function boot(): Promise<void> {
   // A session goes on while this tab is hidden. Browsers stop requestAnimationFrame there (and slow
   // timers), so a worker keeps time and the world is stepped from its ticks, with nothing drawn: a
   // host's world keeps running for its guests, and a guest stays in touch with its controls at rest.
+  // (Some tabs are starved of frames while still reporting themselves visible: a background tab in
+  // an embedded browser gets about one a second. The worker steps those too.)
   function hiddenTick(): void {
-    if (!document.hidden || (!hostS && !guestS)) return;
+    if (!hostS && !guestS) return;
+    if (!document.hidden && performance.now() - rafLast < 200) return;
     const now = performance.now();
     let left = Math.min(0.5, Math.max(0, (now - last) / 1000));
     last = now;
