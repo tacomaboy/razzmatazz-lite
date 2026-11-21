@@ -125,12 +125,14 @@ export function openFeedback(ctx: FeedbackCtx, done: () => void = () => undefine
     fetch('/signal/feedback', { method: 'POST', headers: { 'content-type': 'text/plain' }, body: JSON.stringify(body) })
       .then((r) => {
         busy = false;
-        if (r.ok) {
+        // 503 (mail not set up yet) and 502 (the mail did not go): the server has the note on file
+        // all the same, so it counts as received, just not delivered yet.
+        if (r.ok || r.status === 503 || r.status === 502) {
           sent = true;
-          say('THANK YOU! IT IS ON ITS WAY.', 'ok');
+          say(r.ok ? 'THANK YOU! IT IS ON ITS WAY.' : 'THANK YOU! RECEIVED: IT WILL BE PASSED ON SOON.', 'ok');
           cancel.textContent = 'CLOSE';
-          setTimeout(close, 1800);
-        } else say(r.status === 429 ? 'THAT IS A LOT OF NOTES: TRY AGAIN IN A WHILE.' : r.status === 413 ? 'A LITTLE TOO LONG: TRIM IT AND TRY AGAIN.' : 'IT DID NOT SEND. TRY AGAIN IN A MOMENT.', 'bad');
+          setTimeout(close, r.ok ? 1800 : 2600);
+        } else say(r.status === 429 ? 'THAT IS A LOT OF NOTES FOR NOW: PLEASE TRY AGAIN IN AN HOUR OR SO.' : r.status === 413 ? 'A LITTLE TOO LONG: TRIM IT AND TRY AGAIN.' : 'IT DID NOT SEND. TRY AGAIN IN A MOMENT.', 'bad');
         ready();
       })
       .catch(() => {
