@@ -109,13 +109,15 @@ export class Intro {
     const P = { x: 0, y: 0, L: 0, z: 1 };
     const at = (m: number, t: number): void => {
       const side = m % 2 ? 1 : -1;
-      const x0 = side * (0.22 + hashN(m, 4) * 0.18) * W, y0 = (hashN(m, 5) * 0.4 - 0.26) * H;
       // Depth grows geometrically: a fast swoosh up close, slowing as it recedes into the sun.
       const z = 0.32 * Math.pow(45, t);
-      // The path arcs: the offset from the sun swings round as it closes, so the ship curves in.
-      const th = side * 0.75 * (1 - t) * (1 - t), c = Math.cos(th), s = Math.sin(th);
-      P.x = vx + (x0 * c - y0 * s) / z;
-      P.y = vy + (x0 * s + y0 * c) / z;
+      // Round the sun: it comes in from above (off the top of the screen), sweeps down its side and
+      // curls in toward the sun, the angle swinging from overhead to the side as it closes.
+      const r0 = (0.24 + hashN(m, 4) * 0.08) * W, e = 1 - (1 - t) * (1 - t);
+      const a0 = -Math.PI / 2 + side * (0.2 + hashN(m, 5) * 0.15), a1 = side < 0 ? -Math.PI + 0.5 : -0.5;
+      const ang = a0 + (a1 - a0) * e;
+      P.x = vx + (r0 * Math.cos(ang)) / z;
+      P.y = vy + (r0 * Math.sin(ang)) / z;
       P.L = lengthOf(m) / z;
       P.z = z;
     };
@@ -191,9 +193,15 @@ export class Intro {
     const race = Math.floor(hashN(n, 1) * 9);
     const model = voxelModel(modelId(race, classOf(n)));
     if (!model) return;
+    // Which way it is heading on screen (a step ahead along the path).
+    at(n, Math.min(0.999, t + 0.01));
+    const ax = P.x, ay = P.y;
     at(n, t);
     const sx = P.x, sy = P.y, L = P.L, z = P.z, side = n % 2 ? 1 : -1;
     if (L < 1.2) return;
+    let hx = ax - sx, hy = ay - sy;
+    const hl = Math.hypot(hx, hy) || 1;
+    hx /= hl; hy /= hl;
     // A fixed orthographic camera looking along +y, a little from above (so screen x is world x).
     const cam = this.shipCam, pitch = 0.32, sp = Math.sin(pitch), cp = Math.cos(pitch);
     cam.set({ tx: 0, ty: 0, tz: 0, yaw: 0, pitch, fov: 0, zoom: 1 });
@@ -208,9 +216,16 @@ export class Intro {
     stacks.light = 1.15;
     const inst = makeInstance(model, 64000 + (n % 1000));
     inst.scale = L / Math.max(8, model.radius * 2);
-    // Nose turned a little into the curve, banked into the turn, both easing out as it straightens.
-    inst.yaw = -side * 0.35 * (1 - t) * (1 - t);
-    inst.roll = -side * 0.75 * (1 - t) * (1 - t);
+    // The nose points the way it is going: along its path across the screen while it swoops (turning
+    // as the path arcs), more and more into the distance as it closes on the sun. In camera terms the
+    // nose is (right, up, forward) = (sin a * hx, sin a * -hy, cos a); then into world yaw and pitch.
+    const al = (0.12 + 0.95 * Math.pow(1 - t, 0.8)) * (Math.PI / 2) * 0.82;
+    const nR = Math.sin(al) * hx, nU = -Math.sin(al) * hy, nF = Math.cos(al);
+    const dx = nR, dy = nU * sp + nF * cp, dz = nU * cp - nF * sp;
+    inst.yaw = Math.atan2(dx, dy);
+    inst.pitch = Math.asin(Math.max(-1, Math.min(1, dz)));
+    // Banked into the turn, levelling out as it straightens.
+    inst.roll = side * 0.6 * (1 - t) * (1 - t);
     const Y = z * 200;
     inst.x = sx;
     inst.y = Y;
