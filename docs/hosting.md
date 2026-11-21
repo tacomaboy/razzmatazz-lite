@@ -129,13 +129,24 @@ fails with code 10089 and the live game stays as it was.
 Workers Logs keeps only what the Worker writes (`invocation_logs = false` in `wrangler.toml`), not a
 line for every request.
 
-**A dashboard inside Cloudflare.** Custom Dashboards (in the dashboard's Analytics section; every
-plan) chart the dataset *Workers Observability - Logs*: filter on `pulse` and chart by the fields
-above (playing now: distinct `page` among beats with `active` 1 and starts in the last 10 minutes;
-visits: starts over time; play time: beats with `active` 1, five minutes each; breakdowns by
-`controls`, `browser`, `country`; median `fps` and `load`; top `error` values). It needs no token or
-sign-in setup, but it only reaches back 3 days, as far as the logs are kept; the stats page below
-reads the 3 months in Analytics Engine.
+**A dashboard inside Cloudflare: "Razzmatazz players"** (razzmatazzgame.com > Observability >
+Dashboards; set up 21 November 2026). Its charts read the dataset *Workers Observability - Logs*:
+
+- **Active players** (timeseries, 5-minute buckets): beats (`pulse` = beat) with `active` = 1, by
+  `mode`. Each player sends one beat every five minutes, so at 5-minute buckets a bar's height is the
+  number of players then (single player, hosts and guests).
+- **Games opened** (stat): `pulse` = start.
+- **Controls** (doughnut) and **Countries** (top list): starts by `controls` and by `country`.
+- **Errors** (top list): `pulse` = error, by `error` and `build`.
+
+Limits of these dashboards: a chart can only count log lines (or time the Worker), not count distinct
+values or average a field, so exact distinct players, median frame rate and load time are in the
+Query Builder (Workers & Pages > razzmatazz-lite > Observability: Count Distinct of `page`, P50 of
+`fps`) or on the stats page. The country map only takes Cloudflare's own country field, so countries
+are a list. A field can be picked only once a log line has carried it. It needs no token or sign-in
+setup, but it reaches back only 3 days, as far as the logs are kept; the stats page below reads the 3
+months in Analytics Engine. (One labelled test crash, "TEST - dashboard setup (ignore)", build
+`test`, was sent on 21 November to make the `error` field selectable.)
 
 **The stats page**, https://razzmatazzgame.com/stats (`tools/signal/stats.ts`): playing now, visits
 and hours played a day for 30 days, controls, browsers, countries, where the time goes, frame rate
