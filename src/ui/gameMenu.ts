@@ -111,6 +111,8 @@ export class GameMenu {
   hullSel = 0;
   /** In a session (the pause menu then offers leaving it rather than saving and loading). */
   session: 'host' | 'guest' | null = null;
+  /** The session's code, shown on the pause menu so it can be read out to friends ('' if none). */
+  sessionCode = '';
   /** Crewing a friend's warship (the pause menu then offers LAUNCH, with this line under it); '' if not. */
   crewing = '';
   /** Touch mode: rows are bigger to tap, and the hints speak of tapping. */
@@ -139,12 +141,14 @@ export class GameMenu {
       case 'main': {
         // The host saves the whole session: the world and every pilot in it.
         const launch: Item[] = this.crewing ? [{ id: 'crew-launch', label: 'LAUNCH', detail: this.crewing }] : [];
+        // (In a session the code shows over the menu, and a link to it can be sent from here as from the lobby.)
+        const share: Item[] = this.sessionCode ? [{ id: 'share', label: 'SHARE INVITE', detail: this.shareNote || 'A LINK THAT JOINS THIS SESSION' }] : [];
         if (this.mode === 'pause' && this.session === 'host') return [
-          { id: 'resume', label: 'RESUME' }, ...launch, { id: 'save', label: 'SAVE GAME', detail: 'THE WHOLE SESSION: THE WORLD AND EVERY PILOT' },
+          { id: 'resume', label: 'RESUME' }, ...launch, ...share, { id: 'save', label: 'SAVE GAME', detail: 'THE WHOLE SESSION: THE WORLD AND EVERY PILOT' },
           { id: 'options', label: 'OPTIONS' }, { id: 'quit', label: 'CLOSE SESSION' },
         ];
         if (this.mode === 'pause' && this.session) return [
-          { id: 'resume', label: 'RESUME' }, ...launch, { id: 'options', label: 'OPTIONS' }, { id: 'quit', label: 'LEAVE SESSION' },
+          { id: 'resume', label: 'RESUME' }, ...launch, ...share, { id: 'options', label: 'OPTIONS' }, { id: 'quit', label: 'LEAVE SESSION' },
         ];
         if (this.mode === 'pause') return [
           { id: 'resume', label: 'RESUME' }, { id: 'save', label: 'SAVE GAME' }, { id: 'load', label: 'LOAD GAME' },
@@ -443,6 +447,8 @@ export class GameMenu {
       ctx.fillStyle = 'rgba(8,4,20,0.72)';
       ctx.fillRect(0, 0, W, H);
       this.chrome(ctx, this.page === 'options' ? 'OPTIONS' : this.page === 'credits' ? 'CREDITS' : this.page === 'save' ? (this.session ? 'SAVE THE SESSION' : 'SAVE GAME') : this.page === 'load' ? 'LOAD GAME' : this.session ? (this.page === 'quit' ? (this.session === 'host' ? 'CLOSE THE SESSION?' : 'LEAVE THE SESSION?') : 'IN SESSION') : 'PAUSED', cx, H * 0.2, H * 0.075);
+      // The session's code under the heading, to read out to a friend.
+      if (this.session && this.sessionCode && this.page === 'main') this.chrome(ctx, `CODE  ${this.sessionCode.split('').join(' ')}`, cx, H * 0.285, H * 0.045);
     } else if (this.page === 'lobby') {
       // The code the host reads out, large, under the logo and over the list of pilots (which moves down for it).
       this.chrome(ctx, this.lobby.role === 'host' ? 'SESSION CODE' : 'JOINED SESSION', cx, H * (top - 0.03), H * 0.03);

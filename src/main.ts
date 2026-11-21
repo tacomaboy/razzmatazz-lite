@@ -286,6 +286,7 @@ async function boot(): Promise<void> {
     launchNow = false;
     titleMenu.lobby = { role: null, code: '', pilots: [], status: '', busy: false };
     pauseMenu.session = null;
+    pauseMenu.sessionCode = '';
   };
   /** Back to the title (from the pause menu, or because a session ended: `why` then shows under the menu). */
   const toTitle = (why = ''): void => {
@@ -330,6 +331,7 @@ async function boot(): Promise<void> {
       const s = new HostSession(w, h, { now: () => performance.now(), epoch: () => music.epochMs(), hulls: STARTERS });
       hostS = s;
       pauseMenu.session = 'host';
+      pauseMenu.sessionCode = h.code;
       titleMenu.lobby.busy = false;
       titleMenu.lobby.status = '';
       s.onLobby = () => {
@@ -369,6 +371,7 @@ async function boot(): Promise<void> {
       });
       guestS = s;
       pauseMenu.session = 'guest';
+      pauseMenu.sessionCode = code;
       titleMenu.lobby.status = 'SAYING HELLO...';
       s.onLobby = () => {
         titleMenu.lobby.pilots = s.names;
@@ -399,7 +402,7 @@ async function boot(): Promise<void> {
     u.searchParams.set('join', code);
     if (netKind === 'local') u.searchParams.set('net', 'local');
     const link = u.toString();
-    const note = (t: string): void => { titleMenu.shareNote = t; };
+    const note = (t: string): void => { titleMenu.shareNote = t; pauseMenu.shareNote = t; };
     const copy = (): void => {
       if (navigator.clipboard?.writeText) navigator.clipboard.writeText(link).then(() => note('LINK COPIED - PASTE IT TO A FRIEND'), () => note(link));
       else note(link);
