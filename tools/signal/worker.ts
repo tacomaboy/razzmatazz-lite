@@ -17,12 +17,20 @@ import { Rooms } from './rooms';
 import { PULSE_MAX, pulseLog, pulsePoint, type DataPoint } from './pulse';
 import { statsResponse, type StatsEnv } from './stats';
 import { STATS_STYLE } from './statsStyle';
+import { FEEDBACK_MAX, FeedbackQuota, feedbackEmail, feedbackLog, parseFeedback } from './feedback';
+import { family } from './pulse';
 
 interface Env extends StatsEnv {
   ROOMS: DurableObjectNamespace;
   ASSETS: { fetch(req: Request): Promise<Response> };
   /** The play reports (wrangler.toml: analytics_engine_datasets). */
   PLAY?: { writeDataPoint(p: DataPoint): void };
+  /** Player feedback by email (wrangler.toml: send_email; docs/hosting.md, "Player feedback"). */
+  FEEDBACK_EMAIL?: { send(m: { to: string; from: { email: string; name: string }; subject: string; text: string; replyTo?: string }): Promise<unknown> };
+  /** Secret: the verified address feedback goes to (never in the repository). */
+  FEEDBACK_TO?: string;
+  /** The sender, on the game's own domain. */
+  FEEDBACK_FROM?: string;
 }
 
 // Minimal Workers types, so this file does not need the workers type package to read.
@@ -42,11 +50,18 @@ function reply(status: number, json?: unknown): Response {
 
 export class SignalRooms {
   private rooms = new Rooms();
+  /** How often feedback may be sent (one object, so every Worker instance sees the same counts). */
+  private quota = new FeedbackQuota();
   constructor(_state: unknown, _env: Env) {}
 
   async fetch(req: Request): Promise<Response> {
     const url = new URL(req.url);
     const op = url.pathname.split('/').filter(Boolean).pop() ?? '';
+    // The Worker's own question before it sends feedback (callers outside never reach this: see below).
+    if (op === 'feedback-quota') {
+      const r = this.quota.take(req.headers.get('x-razz-ip') ?? 'unknown', Date.now());
+      return r === 'ok' ? reply(200, { ok: true }) : reply(429, { error: r === 'day' ? 'too much feedback today' : 'too much feedback from this address' });
+    }
     let body: unknown;
     if (req.method === 'POST') {
       const text = await req.text();
@@ -80,6 +95,33 @@ async function pulse(req: Request, env: Env): Promise<Response> {
   return reply(204);
 }
 
+/** POST /signal/feedback: checked, limited, logged, then emailed (204), or why not (400/413/429/503/502). */
+async function feedback(req: Request, env: Env): Promise<Response> {
+  if (req.method !== 'POST') return reply(405, { error: 'no such call' });
+  const raw = await req.text();
+  if (new TextEncoder().encode(raw).length > FEEDBACK_MAX) return reply(413, { error: 'too long' });
+  let body: unknown;
+  try { body = JSON.parse(raw); } catch { return reply(400, { error: 'bad feedback' }); }
+  const fb = parseFeedback(body);
+  if (!fb) return reply(400, { error: 'bad feedback' });
+  const ip = req.headers.get('cf-connecting-ip') ?? 'unknown';
+  const q = await env.ROOMS.get(env.ROOMS.idFromName('rooms')).fetch(new Request('https://rooms/signal/feedback-quota', { method: 'POST', headers: { 'x-razz-ip': ip } }));
+  if (q.status === 429) return reply(429, await q.json());
+  const country = (req as Request & { cf?: { country?: string } }).cf?.country ?? null;
+  // The copy in Workers Logs comes first, so a report survives an email that cannot be sent.
+  console.log(feedbackLog(fb, country));
+  if (!env.FEEDBACK_EMAIL || !env.FEEDBACK_TO || !env.FEEDBACK_FROM) return reply(503, { error: 'feedback email is not set up' });
+  const { browser, os } = family(req.headers.get('user-agent'));
+  const mail = feedbackEmail(fb, { country, browser, os, at: new Date() });
+  try {
+    await env.FEEDBACK_EMAIL.send({ to: env.FEEDBACK_TO, from: { email: env.FEEDBACK_FROM, name: 'Razzmatazz feedback' }, ...mail });
+  } catch (e) {
+    console.error(`feedback: the email was not sent: ${e instanceof Error ? e.message : String(e)}`);
+    return reply(502, { error: 'feedback could not be emailed' });
+  }
+  return reply(204);
+}
+
 export default {
   async fetch(req: Request, env: Env): Promise<Response> {
     const url = new URL(req.url);
@@ -90,6 +132,9 @@ export default {
       const origin = req.headers.get('origin');
       if (origin !== null && origin !== url.origin) return reply(403, { error: 'wrong site' });
       if (url.pathname === '/signal/pulse') return await pulse(req, env);
+      if (url.pathname === '/signal/feedback') return await feedback(req, env);
+      // Only the Worker itself asks the rooms object about the feedback quota.
+      if (url.pathname.split('/').filter(Boolean).pop() === 'feedback-quota') return reply(404, { error: 'no such call' });
       if (req.method !== 'GET' && req.method !== 'POST') return reply(405, { error: 'no such call' });
       return await env.ROOMS.get(env.ROOMS.idFromName('rooms')).fetch(req);
     } catch (e) {

@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { Rooms } from './tools/signal/rooms';
 import { PULSE_MAX, pulseLine, pulsePoint } from './tools/signal/pulse';
+import { FEEDBACK_MAX, FeedbackQuota, feedbackEmail, parseFeedback } from './tools/signal/feedback';
 
 /**
  * Dev only: POST /__sink?set=music&name=flight with a body saves it as gallery/<set>/<name>.wav.
@@ -44,6 +45,7 @@ function sink(): Plugin {
  */
 function signal(): Plugin {
   const rooms = new Rooms();
+  const feedbackQuota = new FeedbackQuota();
   const serve = (server: { middlewares: { use(path: string, fn: (req: IncomingMessage, res: ServerResponse) => void): void } }): void => {
     server.middlewares.use('/signal', (req, res) => {
       const url = new URL(req.url ?? '', 'http://localhost');
@@ -68,6 +70,19 @@ function signal(): Plugin {
         let body: unknown;
         try { body = parts.length ? JSON.parse(Buffer.concat(parts).toString('utf8')) : undefined; } catch { body = undefined; }
         // A play report (tools/signal/pulse.ts): checked as the hosted game checks it, and printed.
+        // Player feedback (tools/signal/feedback.ts): checked and limited as the hosted game does, and the
+        // email it would send is printed instead (nothing is sent from here).
+        if (op === 'feedback') {
+          const fb = size <= FEEDBACK_MAX ? parseFeedback(body) : null;
+          const q = fb ? feedbackQuota.take(req.socket.remoteAddress ?? 'local', Date.now()) : 'ok';
+          res.statusCode = size > FEEDBACK_MAX ? 413 : !fb ? 400 : q !== 'ok' ? 429 : 204;
+          if (fb && q === 'ok') {
+            const mail = feedbackEmail(fb, { country: null, at: new Date() });
+            console.log(`feedback (dev server, not emailed)\n  Subject: ${mail.subject}${mail.replyTo ? `\n  Reply-To: ${mail.replyTo}` : ''}\n  ${mail.text.replace(/\n/g, '\n  ')}`);
+          }
+          res.end();
+          return;
+        }
         if (op === 'pulse') {
           const ua = req.headers['user-agent'];
           const point = size <= PULSE_MAX ? pulsePoint(body, { country: null, ua: typeof ua === 'string' ? ua : null }) : null;

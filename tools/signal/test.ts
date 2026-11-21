@@ -5,6 +5,7 @@
  */
 import { Rooms, type Caller } from './rooms';
 import { pulseTests } from './pulsetest';
+import { feedbackTests } from './feedbacktest';
 
 function check(cond: boolean, what: string): void {
   if (cond) console.log(`  ok  ${what}`);
@@ -112,5 +113,7 @@ const GUEST = 'abcdef0123456789', OTHER = 'ffffffffffffffffffffffffffffffff';
 
 // The play reports and the stats page (tools/signal/pulse.ts, stats.ts).
 await pulseTests(check);
+// Player feedback (tools/signal/feedback.ts).
+feedbackTests(check);
 
-if (process.exitCode !== 1) console.log('OK: the signaling rooms, the play reports and the stats page hold.');
+if (process.exitCode !== 1) console.log('OK: the signaling rooms, the play reports, the stats page and player feedback hold.');

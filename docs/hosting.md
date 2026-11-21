@@ -188,6 +188,42 @@ names the file, line and function. A build made in a temporary export (see above
 that folder's `.sourcemaps/`: copy it into the project's before deleting the export. The stats page's
 *Builds running* table says which build each crash came from.
 
+## Player feedback
+
+The FEEDBACK item in the game's menus (`src/ui/feedback.ts`) posts a bug report, an idea or anything
+else, with an optional way to reach the player and the game's context (build, scene, mode, sector,
+controls, screen, browser), to `/signal/feedback`. The Worker (`tools/signal/feedback.ts`) checks it,
+allows 5 an hour from one address and 40 a day from everyone together (429 beyond, so a flood never
+reaches the inbox), writes a copy to Workers Logs, and emails it:
+
+- Subject `[Razzmatazz] BUG: <first line>`, from `feedback@razzmatazzgame.com`. The player's contact is
+  the Reply-To only when it is one plain email address, so replying reaches them.
+- The address it goes to is never in the game, the repository or a reply: it is the Worker secret
+  `FEEDBACK_TO`, and Cloudflare only delivers to addresses verified in the account (free on every
+  plan for verified addresses).
+
+Replies: 204 sent; 400 a bad request; 413 too long; 429 too often; 503 email not set up yet; 502 the
+email could not be sent. On 503 and 502 the report is still in Workers Logs (search for `feedback`).
+
+**Setup, once** (until then the form answers 503, and reports are only in Workers Logs):
+
+1. **Email Routing for the domain.** Dashboard > razzmatazzgame.com > Email > Email Routing: enable it
+   (onboard the domain). It adds the domain's MX, SPF and DKIM records; the domain receives no other
+   mail, so nothing else changes.
+2. **Your address as a destination.** Email Routing > Destination addresses: add the address feedback
+   should reach, then open the email Cloudflare sends and select *Verify email address*.
+3. **Tell the Worker where to send,** in the project folder, typing the same address when asked:
+
+   ```
+   npx wrangler secret put FEEDBACK_TO
+   ```
+
+4. **Switch the binding on:** uncomment the `[[send_email]]` block in `wrangler.toml`, commit and
+   deploy. (It stays commented out until then, so no deploy depends on Email Routing.)
+
+`npm run dev` and `npm run preview` take feedback too: they check and limit it the same way and print
+the email they would send instead of sending it.
+
 ## What protects what
 
 - **Session codes only let a guest knock.** Opening a room returns a random host token; collecting
@@ -230,6 +266,10 @@ midnight UTC (sessions already connected play on: they no longer need the servic
 The game sends anonymous play reports and crash reports to its own server (see "Watching the live
 game"): no cookies, nothing stored on the device, no address kept, only a page id that is forgotten
 when the page closes. The credits say so.
+
+Feedback a player sends from the menu (see "Player feedback") reaches the developer by email with
+whatever contact the player chose to give, and a copy is kept in Workers Logs for 3 days. It carries
+the player's country and browser family, never their address.
 
 Players connect directly, so each player's IP address is visible to the others in the session (and to
 the public STUN servers that help connect through home routers). That is normal for peer-to-peer games.
