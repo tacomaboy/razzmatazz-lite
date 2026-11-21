@@ -140,8 +140,14 @@ Not legal advice; the terms below are as published in November 2026.
 - **Ship models made with Meshy** (Helios, Nadir, Vex, Morvak, Dreyne and Ixara fleets). On a paid
   Meshy plan you own them. On the free plan they are CC BY 4.0: commercial use is allowed with credit
   to Meshy. The game's credits (OPTIONS > CREDITS) credit Meshy either way.
-- **Sound effects made with ElevenLabs.** The free plan allows only non-commercial use; paid plans
-  (Starter and up) allow commercial use.
+- **Sound effects made with ElevenLabs.** Every shipped sound was generated on 21 November 2026 under
+  a paid subscription (Creator), whose commercial licence covers sound effects used in a game and
+  stays with content made while subscribed (ElevenLabs help centre: "Can I publish the content I
+  generate?"). The free plan, with or without pay-as-you-go credits, is non-commercial only, so the
+  earlier free-plan takes and the original Razzmatazz's sounds are not used (`make_sfx.py
+  --licensed`, see the README). The ElevenCreative Terms (Exhibit 4, Sound Effects) forbid
+  distributing the sounds on their own, as a pack, sample or library: they ship inside the game only,
+  so keep this repository private, or take `public/sfx/` out before publishing it.
 - **The jump gate** was generated with Tencent Hunyuan3D-2, whose community licence does not cover
   the EU, UK or South Korea, and asks that machine-generated content be labelled as such.
 - The Thyren, Kaelos and Ossar fleets and the stations were built in Blender; the music is

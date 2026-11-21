@@ -6,7 +6,7 @@
    "laser_3.wav"
   ],
   "loop": false,
-  "score": 0.6573
+  "score": 0.6714
  },
  "cannon": {
   "files": [
@@ -14,14 +14,14 @@
    "cannon_2.wav"
   ],
   "loop": false,
-  "score": 0.5084
+  "score": 0.3814
  },
  "missile": {
   "files": [
    "missile.wav"
   ],
   "loop": false,
-  "score": 0.5354
+  "score": 0.458
  },
  "shieldHit": {
   "files": [
@@ -29,7 +29,7 @@
    "shieldHit_2.wav"
   ],
   "loop": false,
-  "score": 0.5226
+  "score": 0.4253
  },
  "hullHit": {
   "files": [
@@ -37,7 +37,7 @@
    "hullHit_2.wav"
   ],
   "loop": false,
-  "score": 0.5628
+  "score": 0.4672
  },
  "explode": {
   "files": [
@@ -45,7 +45,7 @@
    "explode_2.wav"
   ],
   "loop": false,
-  "score": 0.7118
+  "score": 0.6942
  },
  "rockHit": {
   "files": [
@@ -53,294 +53,294 @@
    "rockHit_2.wav"
   ],
   "loop": false,
-  "score": 0.4637
+  "score": 0.4079
  },
  "rockBreak": {
   "files": [
    "rockBreak.wav"
   ],
   "loop": false,
-  "score": 0.5228
+  "score": 0.5463
  },
  "pickup": {
   "files": [
    "pickup.wav"
   ],
   "loop": false,
-  "score": 0.4144
+  "score": 0.531
  },
  "mine": {
   "files": [
    "mine.wav"
   ],
   "loop": false,
-  "score": 0.2608
+  "score": 0.405
  },
  "lockTick": {
   "files": [
    "lockTick.wav"
   ],
   "loop": false,
-  "score": 0.3131
+  "score": 0.3394
  },
  "lockOn": {
   "files": [
    "lockOn.wav"
   ],
   "loop": false,
-  "score": 0.5369
+  "score": 0.5849
  },
  "lockLost": {
   "files": [
    "lockLost.wav"
   ],
   "loop": false,
-  "score": 0.3232
+  "score": 0.398
  },
  "boost": {
   "files": [
    "boost.wav"
   ],
   "loop": false,
-  "score": 0.3972
+  "score": 0.4107
  },
  "shieldDown": {
   "files": [
    "shieldDown.wav"
   ],
   "loop": false,
-  "score": 0.4011
+  "score": 0.4789
  },
  "shieldUp": {
   "files": [
    "shieldUp.wav"
   ],
   "loop": false,
-  "score": 0.5372
+  "score": 0.4844
  },
  "hullAlarm": {
   "files": [
    "hullAlarm.wav"
   ],
   "loop": false,
-  "score": 0.3157
+  "score": 0.4009
  },
  "warpCharge": {
   "files": [
    "warpCharge.wav"
   ],
   "loop": false,
-  "score": 0.4137
+  "score": 0.4297
  },
  "warpJump": {
   "files": [
    "warpJump.wav"
   ],
   "loop": false,
-  "score": 0.8146
+  "score": 0.6713
  },
  "warpArrive": {
   "files": [
    "warpArrive.wav"
   ],
   "loop": false,
-  "score": 0.3738
+  "score": 0.4396
  },
  "warpFail": {
   "files": [
    "warpFail.wav"
   ],
   "loop": false,
-  "score": 0.4211
+  "score": 0.3956
  },
  "gateJump": {
   "files": [
    "gateJump.wav"
   ],
   "loop": false,
-  "score": 0.4254
+  "score": 0.4261
  },
  "dockStart": {
   "files": [
    "dockStart.wav"
   ],
   "loop": false,
-  "score": 0.4436
+  "score": 0.4015
  },
  "dockClamp": {
   "files": [
    "dockClamp.wav"
   ],
   "loop": false,
-  "score": 0.5065
+  "score": 0.4372
  },
  "launch": {
   "files": [
    "launch.wav"
   ],
   "loop": false,
-  "score": 0.2385
+  "score": 0.3235
  },
  "reentry": {
   "files": [
    "reentry.wav"
   ],
   "loop": false,
-  "score": 0.411
+  "score": 0.379
  },
  "boardCut": {
   "files": [
    "boardCut.wav"
   ],
   "loop": false,
-  "score": 0.4545
+  "score": 0.649
  },
  "castOff": {
   "files": [
    "castOff.wav"
   ],
   "loop": false,
-  "score": 0.4648
+  "score": 0.5108
  },
  "comm": {
   "files": [
    "comm.wav"
   ],
   "loop": false,
-  "score": 0.3757
+  "score": 0.395
  },
  "objective": {
   "files": [
    "objective.wav"
   ],
   "loop": false,
-  "score": 0.6241
+  "score": 0.6613
  },
  "missionAccept": {
   "files": [
    "missionAccept.wav"
   ],
   "loop": false,
-  "score": 0.4939
+  "score": 0.4269
  },
  "missionDone": {
   "files": [
    "missionDone.wav"
   ],
   "loop": false,
-  "score": 0.4334
+  "score": 0.4579
  },
  "missionFail": {
   "files": [
    "missionFail.wav"
   ],
   "loop": false,
-  "score": 0.64
+  "score": 0.6668
  },
  "credits": {
   "files": [
    "credits.wav"
   ],
   "loop": false,
-  "score": 0.4319
+  "score": 0.3742
  },
  "scan": {
   "files": [
    "scan.wav"
   ],
   "loop": false,
-  "score": 0.381
+  "score": 0.3717
  },
  "distress": {
   "files": [
    "distress.wav"
   ],
   "loop": false,
-  "score": 0.6003
+  "score": 0.6166
  },
  "uiMove": {
   "files": [
    "uiMove.wav"
   ],
   "loop": false,
-  "score": 0.4885
+  "score": 0.4062
  },
  "uiSelect": {
   "files": [
    "uiSelect.wav"
   ],
   "loop": false,
-  "score": 0.4067
+  "score": 0.4412
  },
  "uiBack": {
   "files": [
    "uiBack.wav"
   ],
   "loop": false,
-  "score": 0.3262
+  "score": 0.354
  },
  "uiError": {
   "files": [
    "uiError.wav"
   ],
   "loop": false,
-  "score": 0.6647
+  "score": 0.5909
  },
  "uiTab": {
   "files": [
    "uiTab.wav"
   ],
   "loop": false,
-  "score": 0.3771
+  "score": 0.381
  },
  "buy": {
   "files": [
    "buy.wav"
   ],
   "loop": false,
-  "score": 0.4628
+  "score": 0.4114
  },
  "sell": {
   "files": [
    "sell.wav"
   ],
   "loop": false,
-  "score": 0.3946
+  "score": 0.3958
  },
  "repair": {
   "files": [
    "repair.wav"
   ],
   "loop": false,
-  "score": 0.6261
+  "score": 0.559
  },
  "refuel": {
   "files": [
    "refuel.wav"
   ],
   "loop": false,
-  "score": 0.5096
+  "score": 0.5023
  },
  "door": {
   "files": [
    "door.wav"
   ],
   "loop": false,
-  "score": 0.4196
+  "score": 0.446
  },
  "mapOpen": {
   "files": [
    "mapOpen.wav"
   ],
   "loop": false,
-  "score": 0.4823
+  "score": 0.422
  },
  "journalOpen": {
   "files": [
    "journalOpen.wav"
   ],
   "loop": false,
-  "score": 0.4391
+  "score": 0.4814
  },
  "bGun": {
   "files": [
@@ -348,7 +348,7 @@
    "bGun_2.wav"
   ],
   "loop": false,
-  "score": 0.7724
+  "score": 0.7258
  },
  "bGunEnemy": {
   "files": [
@@ -356,84 +356,84 @@
    "bGunEnemy_2.wav"
   ],
   "loop": false,
-  "score": 0.7012
+  "score": 0.5633
  },
  "bHurt": {
   "files": [
    "bHurt.wav"
   ],
   "loop": false,
-  "score": 0.4749
+  "score": 0.4834
  },
  "bKill": {
   "files": [
    "bKill.wav"
   ],
   "loop": false,
-  "score": 0.4397
+  "score": 0.4271
  },
  "bDoor": {
   "files": [
    "bDoor.wav"
   ],
   "loop": false,
-  "score": 0.3645
+  "score": 0.4226
  },
  "hackKey": {
   "files": [
    "hackKey.wav"
   ],
   "loop": false,
-  "score": 0.3278
+  "score": 0.3124
  },
  "hackFail": {
   "files": [
    "hackFail.wav"
   ],
   "loop": false,
-  "score": 0.5503
+  "score": 0.4853
  },
  "hackOk": {
   "files": [
    "hackOk.wav"
   ],
   "loop": false,
-  "score": 0.3529
+  "score": 0.3489
  },
  "bAlarm": {
   "files": [
    "bAlarm.wav"
   ],
   "loop": false,
-  "score": 0.6869
+  "score": 0.7468
  },
  "bLoot": {
   "files": [
    "bLoot.wav"
   ],
   "loop": false,
-  "score": 0.3833
+  "score": 0.3763
  },
  "bMedkit": {
   "files": [
    "bMedkit.wav"
   ],
   "loop": false,
-  "score": 0.4293
+  "score": 0.3523
  },
  "bBreak": {
   "files": [
    "bBreak.wav"
   ],
   "loop": false,
-  "score": 0.5193
+  "score": 0.5433
  },
  "bCountdown": {
   "files": [
    "bCountdown.wav"
   ],
   "loop": false,
-  "score": 0.4659
+  "score": 0.4441
  },
  "babble": {
   "files": [
@@ -441,34 +441,34 @@
    "babble_2.wav"
   ],
   "loop": false,
-  "score": 0.7133
+  "score": 0.7532
  },
  "engineLoop": {
   "files": [
    "engineLoop.wav"
   ],
   "loop": true,
-  "score": 0.4105
+  "score": 0.4004
  },
  "ambPort": {
   "files": [
    "ambPort.wav"
   ],
   "loop": true,
-  "score": 0.4178
+  "score": 0.4313
  },
  "ambBar": {
   "files": [
    "ambBar.wav"
   ],
   "loop": true,
-  "score": 0.428
+  "score": 0.4627
  },
  "ambShip": {
   "files": [
    "ambShip.wav"
   ],
   "loop": true,
-  "score": 0.4143
+  "score": 0.4447
  }
 }
