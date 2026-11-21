@@ -56,11 +56,11 @@ line tool, runs through `npx` (it is downloaded the first time).
 5. **Check the live game**:
 
    - Open the address: the title screen appears and the browser console shows no errors.
-   - The security headers are on the page: `curl -I https://razzmatazz-lite.razzmatazz-lite.workers.dev/`
-     lists Content-Security-Policy, X-Frame-Options and the others from public/_headers.
+   - The security headers are on the page: `curl -I https://razzmatazzgame.com/` lists
+     Content-Security-Policy, X-Frame-Options and the others from public/_headers.
    - The signaling API refuses other sites: `curl -H "Origin: https://example.com"
-     "https://razzmatazz-lite.razzmatazz-lite.workers.dev/signal/answer?code=ABCDEF&id=00000000"`
-     answers 403 with {"error":"wrong site"}.
+     "https://razzmatazzgame.com/signal/answer?code=ABCDEF&id=00000000"` answers 403 with
+     {"error":"wrong site"}.
    - Host a session on one device and join it from another on a different network (for example a
      phone on mobile data).
 
@@ -79,7 +79,10 @@ days of registering, or it suspends the domain). A domain has to be on Cloudflar
   the address they were made on, so one address keeps every player's saves in one place.
 - **Always Use HTTPS** is on (razzmatazzgame.com > SSL/TLS > Edge Certificates). Without it the game
   is also served unencrypted at `http://`; the redirect rule above only covers `https://`.
-- The workers.dev address is still on (`workers_dev = true` in `wrangler.toml`).
+- The workers.dev address is off (`workers_dev = false` and `preview_urls = false` in
+  `wrangler.toml`, since 21 November 2026): one address keeps the saves together, and nothing gets
+  round a rate-limiting rule on the domain. A fresh setup without a domain needs `workers_dev = true`
+  and no `routes`.
 
 To update the game later: `npm run build`, then `npx wrangler deploy` again. Sessions open at that
 moment are dropped (the rooms live in memory); players host again.

@@ -11,9 +11,11 @@ routes = [
   { pattern = "razzmatazzgame.com", custom_domain = true },
   { pattern = "www.razzmatazzgame.com", custom_domain = true },
 ]
-# The first address, https://razzmatazz-lite.razzmatazz-lite.workers.dev, stays on until the domain is
-# checked.
-workers_dev = true
+# The game has one address. The first one (https://razzmatazz-lite.razzmatazz-lite.workers.dev) and
+# the per-version preview addresses on workers.dev are off: a second address would split players'
+# saves and get round the rate-limiting rule that a domain can have.
+workers_dev = false
+preview_urls = false
 
 [assets]
 directory = "./dist"
