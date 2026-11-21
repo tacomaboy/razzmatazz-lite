@@ -71,6 +71,10 @@ import type { Controls } from './game/pilot';
 import { makeCode, normaliseCode } from './net/code';
 import { host as openHost, join as joinHost, type TransportKind } from './net/transport';
 import { GuestSession, HostSession } from './net/session';
+import { setRazzLook, razzLook } from './ui/scenes/razz';
+import { PortWalk, WALK_AGAIN, WALK_FIRST, WALK_STARTER, type WalkDirection } from './ui/walkScene';
+import type { SceneContext } from './ui/baseScene';
+import type { Station } from './game/world';
 
 
 const canvas = document.getElementById('screen') as HTMLCanvasElement;
@@ -243,6 +247,31 @@ async function boot(): Promise<void> {
   let opening: Opening | null = null;
   /** Then the arcade by the flight deck, where Razz sits down at the flight sim (ui/arcade.ts); null once the sim begins. */
   let arcade: Arcade | null = null;
+  /**
+   * Razz walking between the port and the ship (ui/walkScene.ts), and what follows it (the launch,
+   * or the real game after the flight sim). It covers the screen only: the world runs on under it.
+   */
+  let walk: PortWalk | null = null;
+  let walkThen: (() => void) | null = null;
+  /** Ports Razz has walked through already this run: the walk is quicker there. */
+  const walked = new Set<string>();
+  /** Start a walk at a base (or, for the starter ship, at the first station in the sector). */
+  const startWalk = (st: Station | null, dir: WalkDirection, then: (() => void) | null, hull: { race: number; cls: number } = world.local.ship): void => {
+    const key = st ? `${world.sectorIndex}:${st.index}` : 'start';
+    const ctx: SceneContext = st
+      ? { kind: st.planet ? 'planet' : 'station', type: st.def.type, race: st.def.race, planetKind: st.planet?.kind, atmo: st.planet?.atmo, seed: 5 + st.index * 97 + world.sectorIndex * 1009, name: st.def.name, services: ['launch'], hull: { race: hull.race, cls: hull.cls } }
+      : { kind: 'station', type: 0, race: hull.race, seed: 5, name: '', services: ['launch'], hull: { race: hull.race, cls: hull.cls } };
+    walk = new PortWalk(ctx, dir, dir === 'starter' ? WALK_STARTER : walked.has(key) ? WALK_AGAIN : WALK_FIRST);
+    walked.add(key);
+    walkThen = then;
+  };
+  /** A walk over (or skipped): on to what follows it. */
+  const endWalk = (): void => {
+    const then = walkThen;
+    walk = null;
+    walkThen = null;
+    then?.();
+  };
   /** Reads the key rhythms that call evasive maneuvers. */
   const combos = new ComboReader();
   // ---- multiplayer: a session this machine hosts, or one it has joined (net/session.ts)
@@ -276,11 +305,16 @@ async function boot(): Promise<void> {
     journal.open = false;
     chat = null;
     arcade = null;
+    walk = null;
+    walkThen = null;
     (window as unknown as Record<string, unknown>).razz = { ...((window as unknown as Record<string, Record<string, unknown>>).razz ?? {}), world };
   };
   const fresh = (d: SaveData | null): void => {
     const w = new World(models, stacks);
-    if (d) w.loadState(d);
+    if (d) {
+      w.loadState(d);
+      setRazzLook(d.razzLook);
+    }
     adopt(w);
   };
   /** Out of a new game's flight sim: its world is dropped, and the real game begins as a new game always has, with Mara's call. */
@@ -289,6 +323,7 @@ async function boot(): Promise<void> {
     if (!sim) return;
     fresh(null);
     beginReal(world, sim.ship, sim.flags, sim.log);
+    world.local.razzLook = razzLook;
     cutFade = 1;
   };
   /** Out of any session (closing it, if this machine hosts), and the menus back to single player. */
@@ -440,7 +475,7 @@ async function boot(): Promise<void> {
     // Any single-player game leaves a session behind.
     if (a.type === 'new' || a.type === 'continue' || a.type === 'load') dropSession();
     // A new game opens in Razz's cabin; a saved one goes straight back to where it was.
-    if (a.type === 'new') { fresh(null); opening = new Opening(); return true; }
+    if (a.type === 'new') { fresh(null); setRazzLook('m'); opening = new Opening(); return true; }
     if (a.type === 'continue') { const l = latestSave(); if (l) { fresh(l.data); opening = null; return true; } return false; }
     if (a.type === 'load') { const d = readSave(a.slot); if (d) { fresh(d); opening = null; return true; } return false; }
     // The host's save is the whole session, in the sessions' slots; a single player's is their own.
@@ -663,6 +698,26 @@ async function boot(): Promise<void> {
       return;
     }
 
+    // ---- out to the starter ship after the flight sim: the walk covers the screen, then the real game ----
+    if (walk && walk.direction === 'starter') {
+      sound.engine(-1, p.length);
+      sound.update(dtRaw);
+      walk.handle(input, clicked);
+      walk.update(dtRaw);
+      fb.beginFrame();
+      sharpTextBegin(fb);
+      beginUi(ptr);
+      walk.draw(fb, stacks);
+      sharpTextResolve(fb);
+      ctx.putImageData(fb.image, 0, 0);
+      sharpTextDraw(textCtx, pixelScale);
+      drawTurn();
+      showPointer(false);
+      input.endFrame();
+      if (walk.done) endWalk();
+      return;
+    }
+
     // ---- the flight sim's end card, until the real game begins ---------------------------------
     const sim = world.tutorial;
     if (sim && sim.phase === 'card') {
@@ -680,7 +735,10 @@ async function boot(): Promise<void> {
       showPointer(false);
       const go = sim.cardT > 0.8 && (input.pressed('Enter') || input.pressed('Space') || input.pressed('Escape') || ptr.click);
       input.endFrame();
-      if (go || sim.cardT > 12) endSim();
+      if (go || sim.cardT > 12) {
+        const st = world.stations.find((b) => !b.planet && !b.hidden) ?? null;
+        startWalk(st, 'starter', endSim, sim.ship);
+      }
       return;
     }
     pauseMenu.sim = sim !== null;
@@ -730,6 +788,8 @@ async function boot(): Promise<void> {
     } else if (me.boarding) {
       // Aboard a warship the interior reads the other controls itself.
       if (world.multiplayer && !me.boarding.busy && input.pressed('Escape')) { pauseMenu.reset(); pauseMenu.crewing = ''; pausedMenu = true; sfx('uiSelect'); }
+    } else if (walk && me.docked) {
+      walk.handle(input, clicked);
     } else if (journal.open) {
       journal.handle(input, world, clicked);
     } else if (me.docked) {
@@ -742,9 +802,13 @@ async function boot(): Promise<void> {
       } else if (story.talking) {
         if (input.pressed('Enter') || input.pressed('Space') || clicked === 'comms') story.advance();
       } else if (menu.handle(input, world, base, ptr, clicked)) {
-        world.undock(me);
-        // Leaving a station cuts back to space through a quick dissolve (a planet has its clouds).
-        if (!base.planet) cutFade = 1;
+        // LAUNCH: Razz walks out and climbs aboard, then the ship lifts off. The walk ends dark,
+        // so space comes back through the quick dissolve (a planet's clouds follow it).
+        startWalk(base, 'depart', () => {
+          if (me.docked !== base) return;
+          world.undock(me);
+          cutFade = 1;
+        });
       }
     } else if (story.choosing) {
       // Answer the contact: W/S or 1-3 or a click, ENTER to say it.
@@ -786,7 +850,7 @@ async function boot(): Promise<void> {
     }
     // (While a line of chat is being typed the keys are letters, not commands.)
     if (!typing) {
-      if (!journalWasOpen && !me.boarding && !story.choosing && input.pressed('KeyJ')) journal.open = true;
+      if (!journalWasOpen && !me.boarding && !walk && !story.choosing && input.pressed('KeyJ')) journal.open = true;
       if (input.pressed('KeyH')) showHelp = !showHelp;
       if (input.pressed('KeyO')) outlines = !outlines;
       if (input.pressed('F3')) debug = !debug;
@@ -910,6 +974,8 @@ async function boot(): Promise<void> {
       // The docking or landing autopilot has finished: open the base.
       if (me.dockedEvent) {
         menu.open(world, me.dockedEvent);
+        // Clamped: Razz climbs out and walks into the concourse, which then dissolves in.
+        startWalk(me.dockedEvent, 'arrive', null);
         me.dockedEvent = null;
       }
     }
@@ -992,10 +1058,16 @@ async function boot(): Promise<void> {
       finish();
       return;
     }
+    // Razz walking between the port and the ship (pulled out of port meanwhile, the walk just stops).
+    if (walk && walk.direction !== 'starter') {
+      if (!me.docked) { walk = null; walkThen = null; }
+      else if (!pausedMenu) { walk.update(dtRaw); if (walk.done) endWalk(); }
+    }
     // Inside a base the scene covers everything: space is not drawn under it.
-    if (me.docked && menu.covers) {
+    if (me.docked && (walk || menu.covers)) {
       beginUi(ptr);
-      menu.draw(fb, world, me.docked, stacks, dtRaw, story.talking);
+      if (walk) walk.draw(fb, stacks);
+      else menu.draw(fb, world, me.docked, stacks, dtRaw, story.talking);
       drawComms(fb, world, performance.now() / 1000, dtRaw);
       if (!journal.open && !pausedMenu) drawChat(fb, world, chat);
       if (journal.open) journal.draw(fb, world, dtRaw);

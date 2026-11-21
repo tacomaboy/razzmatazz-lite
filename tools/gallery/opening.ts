@@ -18,7 +18,7 @@ for (const f of readdirSync('public/models')) if (f.endsWith('.json')) addVoxelF
 const shots: Shot[] = [];
 const DT = 1 / 60;
 
-function play(W: number, H: number, tag: string, only?: Set<string>): void {
+function play(W: number, H: number, tag: string, only?: Set<string>, look: 'm' | 'f' = 'm'): void {
   const fb = new FrameBuffer();
   fb.resize(W, H);
   const stacks = new StackRenderer(fb, new Camera());
@@ -37,6 +37,10 @@ function play(W: number, H: number, tag: string, only?: Set<string>): void {
     savePng('opening', file, fb.color, W, H, 3);
     shots.push({ name: file, what, tags: { size: `${W}x${H}`, phase: op.phase } });
   };
+  run(0.5); snap('00_look', 'The first page: two cards, MALE (picked, gold border) and FEMALE, each with Razz standing about at full size and the comms portrait at twice size; the story is the same either way.');
+  op.pickLook('f'); run(0.3); snap('00_look_f', 'The FEMALE card picked: hair tied back in a tail, a teal top under the orange jacket.');
+  op.pickLook(look);
+  op.confirmLook();
   run(2.8); snap('01_asleep', 'Night: Razz asleep in the bunk under a duvet, the alarm clock blinking red, Zs rising, the location typed in at the top.');
   run(3.2); snap('02_ring', 'The wall screen lights up with INCOMING CALL, its lamp blinking red; Razz still asleep.');
   run(1.7); snap('03_stir', 'Razz stirs, eyes open, an arm over the face.');
@@ -82,6 +86,9 @@ function play(W: number, H: number, tag: string, only?: Set<string>): void {
 
 play(480, 270, '');
 play(400, 243, 'narrow_', new Set(['01_asleep', '08_telk', '09_ask1', '23_ship']));
-play(640, 270, 'wide_', new Set(['06_answer', '08_telk', '23_ship']));
+play(640, 270, 'wide_', new Set(['00_look', '06_answer', '08_telk', '23_ship']));
+// The other look through the cabin: the same scenes with the female Razz.
+play(480, 270, 'f_', new Set(['01_asleep', '04_grumble', '05_situp_d', '13_think', '16_jacket', '19_carry', '20_hatch']), 'f');
+play(400, 243, 'narrow_', new Set(['00_look']));
 saveManifest('opening', shots);
 console.log(`${shots.length} pictures in gallery/opening`);

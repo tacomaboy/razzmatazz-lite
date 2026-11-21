@@ -994,6 +994,7 @@ export class World implements StoryHost {
     const at = pilot.crewOf ? this.alongside(pilot.crewOf, p, pilot.crewOf.crew.indexOf(pilot)) : p;
     return {
       name: pilot.name,
+      ...(pilot.razzLook ? { razzLook: pilot.razzLook } : {}),
       race: p.race,
       cls: p.cls,
       hull: Math.max(1, Math.round(p.hull)),
@@ -1032,6 +1033,7 @@ export class World implements StoryHost {
   /** The part of a saved pilot that does not need the sector: contracts, purse, hold, standing and the hull they fly. */
   private restorePilot(pilot: Pilot, d: PilotSave): void {
     if (d.name) pilot.name = d.name;
+    pilot.razzLook = d.razzLook;
     pilot.missions.length = 0;
     for (const m of d.missions as Mission[]) pilot.missions.push(m);
     pilot.tracked = null;
