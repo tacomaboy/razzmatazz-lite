@@ -29,7 +29,7 @@ import type { BoardingSetup } from '../../src/game/boarding';
 import type { SaveData } from '../../src/game/save';
 import { ELITE_ODDS } from '../../src/game/world';
 import { paintPrice } from '../../src/game/outfit';
-import { C_DESTROYER, C_FIGHTER, C_FREIGHTER, C_FRIGATE } from '../../src/game/races';
+import { C_FREIGHTER, C_FRIGATE } from '../../src/game/races';
 import { FIN_CHROME, FIN_GOLD, FIN_STOCK } from '../../src/render/metal';
 
 class NodeImageData { data: Uint8ClampedArray; constructor(public width: number, public height: number) { this.data = new Uint8ClampedArray(width * height * 4); } }
