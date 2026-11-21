@@ -1299,7 +1299,7 @@ async function boot(): Promise<void> {
       drawObjective(fb, world, cam, t);
       if (world.multiplayer && flightPanels) drawTeammates(fb, world, cam);
       drawComms(fb, world, t, dtRaw);
-      if (sim) drawSimHud(fb, sim, t, !pausedMenu);
+      if (sim) drawSimHud(fb, sim, t, !pausedMenu, touchLive ? 12 : 0);
       drawJumpMenu(fb, world);
       if (warp.menu) map.draw(fb, world, t);
       drawJumpCharge(fb, world, t);

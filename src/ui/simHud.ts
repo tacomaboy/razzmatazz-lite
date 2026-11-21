@@ -59,8 +59,11 @@ function drawFace(fb: FrameBuffer, x: number, y: number, time: number, talking: 
   rect(s, x + 4, y + PH - 3, PW - 8, 1, GOLD);
 }
 
-/** Over everything in flight: the bezel and tag, the step and its hint, and the announcer while it speaks. */
-export function drawSimHud(fb: FrameBuffer, sim: Tutorial, time: number, panel: boolean): void {
+/**
+ * Over everything in flight: the bezel and tag, the step and its hint, and the announcer while it speaks.
+ * `top`: rows left clear at the top (the touch controls' button row).
+ */
+export function drawSimHud(fb: FrameBuffer, sim: Tutorial, time: number, panel: boolean, top = 0): void {
   const W = fb.width, H = fb.height, s = fb as unknown as Surf;
   // The bezel: dark plastic, rounded inside, a pink trim line.
   const b = 2;
@@ -75,7 +78,7 @@ export function drawSimHud(fb: FrameBuffer, sim: Tutorial, time: number, panel: 
   rect(s, b + R, b, W - 2 * (b + R), 1, trim); rect(s, b + R, H - b - 1, W - 2 * (b + R), 1, trim);
   rect(s, b, b + R, 1, H - 2 * (b + R), trim); rect(s, W - b - 1, b + R, 1, H - 2 * (b + R), trim);
   // The tag: SIMULATION, with a red light blinking.
-  const tag = 'SIMULATION', tw = textWidth(tag) + 14, tx = (W - tw) >> 1, ty = 3;
+  const tag = 'SIMULATION', tw = textWidth(tag) + 14, tx = (W - tw) >> 1, ty = 3 + top;
   fillRect(fb, tx, ty, tw, 10, hex(0x1a0a18));
   border(fb, tx, ty, tw, 10, PINK);
   if (Math.floor(time * 2) % 2 === 0) disc(s, tx + 5, ty + 5, 1, RED);
@@ -87,15 +90,15 @@ export function drawSimHud(fb: FrameBuffer, sim: Tutorial, time: number, panel: 
   const line1 = clear ? `${o.head}  CLEAR` : `${o.head}  ${o.title}`;
   if (!clear || Math.floor(time * 4) % 2 === 0) {
     const x = (W - textWidth(line1)) >> 1;
-    text(fb, o.head, x, 16, GOLD);
-    text(fb, line1.slice(o.head.length), x + textWidth(o.head), 16, clear ? GREEN : WHITE);
+    text(fb, o.head, x, 16 + top, GOLD);
+    text(fb, line1.slice(o.head.length), x + textWidth(o.head), 16 + top, clear ? GREEN : WHITE);
   }
   if (!clear) {
     const hl = wrap(o.hint, W - 150);
-    hl.forEach((l, i) => text(fb, l, (W - textWidth(l)) >> 1, 24 + i * 7, CYAN));
+    hl.forEach((l, i) => text(fb, l, (W - textWidth(l)) >> 1, 24 + top + i * 7, CYAN));
   }
   // Progress pips under the tag's foot.
-  for (let i = 0; i < STEPS.length; i++) rect(s, (W >> 1) - STEPS.length * 2 + i * 4, 13, 3, 1, i < sim.step || (i === sim.step && clear) ? GREEN : i === sim.step ? GOLD : hex(0x3a3450));
+  for (let i = 0; i < STEPS.length; i++) rect(s, (W >> 1) - STEPS.length * 2 + i * 4, 13 + top, 3, 1, i < sim.step || (i === sim.step && clear) ? GREEN : i === sim.step ? GOLD : hex(0x3a3450));
   // The announcer, while the line types out and for a few seconds after.
   if (!panel || !sim.say || sim.sayT > sim.say.length / 48 + 5) return;
   const pw = Math.min(W - 8, 340), tx2 = PW + 10;

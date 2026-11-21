@@ -56,7 +56,9 @@ export const TWIST_STEP = 0.5;
 /** A second finger landing this soon after the first on the same side, before it moved: a camera gesture. */
 const PINCH_WINDOW = 0.3;
 /** The minimap's corner and the ship panel's (ui/hud.ts), which the buttons sit around. */
-const MAP_BOX = 80, PANEL_W = 102, PANEL_H = 63;
+const MAP_BOX = 80, PANEL_H = 63;
+/** How far down the stats (top right) and the view tabs (top left) reach. */
+const STATS_H = 30;
 
 export interface TouchLayout { lefty: boolean; chat: boolean; context: string; contextY: number }
 
@@ -105,16 +107,17 @@ export class TouchPad {
     const round = (id: TouchButton, label: string, x: number, y: number, hold: boolean): void => {
       b.push({ id, label, x: x - r, y: y - r, w: r * 2, h: r * 2, round: true, hold });
     };
-    if (!o.lefty) {
-      // Around the minimap's corner: BOOST beside it, SPECIAL above that, MISSILE above the map.
-      round('boost', 'BOOST', W - MAP_BOX - 4 - r, H - 6 - r, true);
-      round('special', 'SPEC', W - MAP_BOX - 4 - r, H - 6 - 3 * r - 6, true);
-      round('missile', 'MSL', W - 6 - r, H - MAP_BOX - 4 - r, false);
-    } else {
-      // Mirrored, around the ship panel at the bottom left.
-      round('boost', 'BOOST', PANEL_W + 4 + r, H - 6 - r, true);
-      round('special', 'SPEC', PANEL_W + 4 + r, H - 6 - 3 * r - 6, true);
-      round('missile', 'MSL', 6 + r, H - PANEL_H - 4 - r, false);
+    // Up the side above the minimap (left-handed: above the ship panel), clear of the comms and the
+    // chat along the foot of the screen: BOOST nearest the thumb, SPECIAL above it, MISSILE on top. A
+    // screen too short for three in a column (they would reach the stats in the top corner) puts
+    // MISSILE beside BOOST instead.
+    {
+      const step = 2 * r + 6, dir = o.lefty ? 1 : -1;
+      const x = o.lefty ? 6 + r : W - 6 - r, y0 = H - (o.lefty ? PANEL_H : MAP_BOX) - 4 - r;
+      round('boost', 'BOOST', x, y0, true);
+      round('special', 'SPEC', x, y0 - step, true);
+      if (y0 - 2 * step - r >= STATS_H) round('missile', 'MSL', x, y0 - 2 * step, false);
+      else round('missile', 'MSL', x + dir * step, y0, false);
     }
     // Along the top, between the view tabs and the stats.
     const wide: [TouchButton, string, string][] = [['view', 'VIEW', 'VIEW'], ['map', 'MAP', 'MAP'], ['journal', 'JOURNAL', 'LOG'], ...(o.chat ? [['chat', 'CHAT', 'CHAT'] as [TouchButton, string, string]] : []), ['pause', 'PAUSE', 'II']];
