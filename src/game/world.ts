@@ -186,6 +186,8 @@ export class Ship {
 
 /** Starbases are drawn (and dock) at this multiple of their voxel models. */
 export const STATION_SCALE = 4.5;
+/** Station models voxelized finer than the rest (by this factor), so drawn at that much less scale: the sensor array's thin spires. */
+const STATION_DETAIL: Record<string, number> = { station_sensor: 2 };
 /** Seconds a survey point takes to scan. */
 const SCAN_TIME = 3.5;
 /** How small the ship is drawn once it is down on a planet (it shrinks with the dive). */
@@ -212,7 +214,7 @@ export class Station {
     this.inst = makeInstance(model, id);
     // Voxelized stations at STATION_SCALE; the procedural refinery and mining platform are
     // lower resolution, so they are drawn a little larger still.
-    const scale = def.type === ST_DEN ? 3 : def.type === ST_REFINERY || def.type === ST_MINING ? 5.5 : STATION_SCALE;
+    const scale = def.type === ST_DEN ? 3 : def.type === ST_REFINERY || def.type === ST_MINING ? 5.5 : STATION_SCALE / (STATION_DETAIL[model.name.split('#')[0]] ?? 1);
     this.inst.scale = scale;
     this.inst.x = def.x;
     this.inst.y = def.y;

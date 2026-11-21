@@ -51,7 +51,9 @@ JOBS.push({ id: 'station_trading', file: 'Resources/Stations/Station_TradingPost
 JOBS.push({ id: 'station_military', file: 'Resources/Stations/Station_MilitaryOutpost.glb', length: 212, kind: 'station' });
 JOBS.push({ id: 'station_research', file: 'Resources/Stations/Station_ResearchStation.glb', length: 200, kind: 'station' });
 JOBS.push({ id: 'station_shipyard', file: 'Resources/Stations/Station_Shipyard.glb', length: 262, kind: 'station' });
-JOBS.push({ id: 'station_sensor', file: 'Resources/Stations/Station_SensorArray.glb', length: 212, kind: 'station' });
+// The sensor array's thin spires break up at the stations' usual resolution: voxelized at twice it
+// (and drawn at half the scale: STATION_DETAIL in world.ts).
+JOBS.push({ id: 'station_sensor', file: 'Resources/Stations/Station_SensorArray.glb', length: 424, kind: 'station' });
 // The jump gate stands upright: its ring spans glTF X (diameter) and Y (height).
 JOBS.push({ id: 'jump_gate', file: 'Razzmatazz/Art/Generated/JumpGateRing.glb', length: 280, kind: 'gate' });
 
