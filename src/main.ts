@@ -37,7 +37,7 @@ import { sharpTextBegin, sharpTextDraw, sharpTextOn, sharpTextResolve, sharpText
 import { SECTOR, SECTORS, STATION_MODEL } from './world/sector';
 import { buildSectorImage } from './render/sectorImage';
 import { buildModels } from './game/models';
-import { BATTERY_NAMES, BATTERY_SHORT, B_HELM, ROLE_MERCHANT, ROLE_PATROL, World, crewSeats, gunnerOf, seatOf } from './game/world';
+import { BATTERY_NAMES, BATTERY_SHORT, B_HELM, ROLE_MERCHANT, ROLE_PATROL, World, gunBatteries, gunnerOf, seatOf } from './game/world';
 import { FOOT_REST } from './game/boarding';
 import { WEAPONS } from './game/weapons';
 import { arcOf } from './game/outfit';
@@ -1159,17 +1159,19 @@ async function boot(): Promise<void> {
     const obj = world.objectivePos();
     if (obj && Math.floor(performance.now() / 300) % 2 === 0) blips.push({ x: obj.x * mm - 0.5, y: MINI - obj.y * mm - 0.5, color: blipColor.objective });
 
-    // Who is at which seat: the gunner's own (with each of their mounts' reload), and the owner's crew.
+    // Who is at which battery: the gunner's own (with each of their mounts' reload), and the owner's crew.
+    // A battery nobody works is the helm's (point defence: on automatic).
     let crewPanel: HudState['crew'] = null;
     if (p.crew.length && p.pilot) {
-      const seats = crewSeats(p);
       const lines: NonNullable<HudState['crew']>['lines'] = [{ text: `HELM  ${p.pilot.name}`, color: hex(p.pilot.color) }];
-      seats.forEach((b, k) => {
-        const q = p.crew[k];
+      for (const b of gunBatteries(p)) {
+        const q = p.crew.find((c) => c.battery === b);
         lines.push({ text: `${BATTERY_SHORT[b].padEnd(4)}  ${q ? q.name : '-'}`, color: q ? hex(q.color) : hex(0x6b7288) });
         if (q === me) for (const m of p.mounts) if (m.weapon >= 0 && gunnerOf(p, m) === me)
           lines.push({ text: `  ${WEAPONS[m.weapon].name}`, color: hex(0xeef2f6), bar: Math.max(0, Math.min(1, 1 - m.cd / WEAPONS[m.weapon].cd)) });
-      });
+      }
+      // The gunner moves to another battery with the flight keys (or the stick).
+      if (me.crewOf) lines.push({ text: touchLive ? 'STICK - CHANGE BATTERY' : input.source === 'pad' ? 'LEFT STICK - CHANGE BATTERY' : 'A / D / S - CHANGE BATTERY', color: hex(0x6b7288) });
       crewPanel = { title: me.crewOf ? `GUNNER - ${BATTERY_NAMES[seatB]}` : 'YOUR CREW', lines };
     }
     // The ship's special: charging, in use, recharging, or ready (READY flashes in on the beat after it comes back).

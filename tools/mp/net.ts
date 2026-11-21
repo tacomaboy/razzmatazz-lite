@@ -36,7 +36,7 @@ import { Camera } from '../../src/render/camera';
 import { StackRenderer } from '../../src/render/stack';
 import { addVoxelFile } from '../../src/game/shipModels';
 import { buildModels } from '../../src/game/models';
-import { B_PORT, B_STARBOARD, World, mountBattery, seatOf, type Controls, type Pilot, type Ship } from '../../src/game/world';
+import { B_HELM, B_PORT, B_STARBOARD, World, gunnerOf, mountBattery, seatOf, type Controls, type Pilot, type Ship } from '../../src/game/world';
 import type { PortResult, PortVerb } from '../../src/game/port';
 import { fits, stockAt } from '../../src/game/outfit';
 import { jobPos, journalEntries } from '../../src/game/quests';
@@ -883,6 +883,34 @@ console.log('Crewing a friend\'s warship');
   g1.fly = () => ({});
   hostFly = () => ({});
 
+  // The gunner moves to the starboard battery (D, from their own machine); the helm has the port guns
+  // back and keeps her forward gun throughout.
+  g1.fly = () => ({ steer: 1 });
+  run(0.3);
+  g1.fly = () => ({});
+  run(0.5);
+  const kf = cap.mounts.findIndex((m) => mountBattery(m) === B_HELM);
+  check(kf >= 0 && seatOf(p1) === B_STARBOARD && gunnerOf(cap, cap.mounts[ks]) === p1 && gunnerOf(cap, cap.mounts[k]) === null && gunnerOf(cap, cap.mounts[kf]) === null, 'the gunner steers to starboard (D): the host moves them to the starboard battery; port is the helm\'s again');
+  check(seatOf(m1()) === B_STARBOARD && told(g1, /GUNNER - STARBOARD BATTERY/) && seatOf(g2.world.pilots.find((q) => q.name === 'ADA')!) === B_STARBOARD, 'their mirror has them there and says so, and so does the other guest\'s');
+  /** Who fires what: the port, starboard and forward guns' highest reload over two seconds of one trigger or the other. */
+  const fired = (gun: Partial<Controls>, helm: Partial<Controls>): number[] => {
+    const most = [-9, -9, -9];
+    g1.fly = () => gun;
+    hostFly = () => helm;
+    each = () => { [k, ks, kf].forEach((j, i) => { most[i] = Math.max(most[i], cap.mounts[j].cd); }); };
+    run(2);
+    each = null;
+    g1.fly = () => ({});
+    hostFly = () => ({});
+    run(1.5);
+    return most;
+  };
+  const fx = Math.sin(cap.heading), fy = Math.cos(cap.heading);
+  const byGun = fired({ fire: true, aimX: cap.x + fy * 420, aimY: cap.y - fx * 420, aimValid: true }, {});
+  check(byGun[1] > 0 && byGun[0] <= 0 && byGun[2] <= 0, 'the gunner\'s trigger fires the starboard gun, and only that');
+  const byHelm = fired({}, { fire: true, aimX: cap.x + fx * 600, aimY: cap.y + fy * 600, aimValid: true });
+  check(byHelm[2] > 0 && byHelm[1] <= 0, 'the helm\'s trigger fires her forward gun, not the gunner\'s');
+
   // LAUNCH, from the gunner's machine.
   hostFly = () => ({ thrust: 1 });
   run(1);
@@ -915,7 +943,12 @@ console.log('Crewing a friend\'s warship');
   check(seatOf(p1) === B_PORT && seatOf(p2) === B_STARBOARD && seatOf(m1()) === B_PORT && seatOf(m2()) === B_STARBOARD, 'port, then starboard: on the host and on each gunner\'s mirror');
   g1.world.leaveCrew(m1());
   run(0.6);
-  check(seatOf(p2) === B_PORT && seatOf(m2()) === B_PORT && told(g2, /YOU HAVE THE PORT BATTERY/) && on(g1, dn).crew.length === 1, 'one launches: the other moves up to the port battery, and is told');
+  check(seatOf(p2) === B_STARBOARD && seatOf(m2()) === B_STARBOARD && on(g1, dn).crew.length === 1, 'one launches: the other keeps the starboard battery');
+  g2.fly = () => ({ steer: -1 });
+  run(0.3);
+  g2.fly = () => ({});
+  run(0.5);
+  check(seatOf(p2) === B_PORT && seatOf(m2()) === B_PORT && told(g2, /GUNNER - PORT BATTERY/) && seatOf(on(g1, dn).crew[0]) === B_PORT, 'they steer to port (A) from their machine: the port battery is theirs, as every mirror sees');
   beside(p1, dn, 1);
   run(1);
   g1.world.joinCrew(m1(), m1().crewPrompt!);

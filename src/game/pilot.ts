@@ -119,9 +119,11 @@ export class Pilot {
   stranded = false;
   /**
    * Crewing a friend's warship: the ship this pilot is a gunner aboard (their own is stowed in her,
-   * out of space, until they launch). Their seat is their place in her `crew` list.
+   * out of space, until they launch).
    */
   crewOf: Ship | null = null;
+  /** Gunner: the battery they work aboard her (world.ts B_PORT, B_STARBOARD or B_PD; 0, the helm, when not crewing). */
+  battery = 0;
   /** A friend's warship close alongside with a free gunner's seat: Enter joins her crew. */
   crewPrompt: Ship | null = null;
   /** Gunner: seconds a launch order still stands (the launchers fire on the next hi-hat inside it). */

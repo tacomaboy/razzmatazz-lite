@@ -40,7 +40,7 @@ import type { ManeuverKind } from '../game/maneuvers';
 import type { BoardEvent, BoardWire } from '../game/boarding';
 import type { BoltWire, DockWire, MissionsWire, OwnWire, PickupWire, PilotWire, PortWire, RockWire, SectorWire, ShipWire } from '../game/world';
 
-export const PROTOCOL = 6;
+export const PROTOCOL = 7;
 export const MAX_PILOTS = 4;
 /** Snapshots a second. */
 export const SNAP_HZ = 20;

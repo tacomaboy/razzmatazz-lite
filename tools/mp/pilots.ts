@@ -18,7 +18,7 @@ import { Camera } from '../../src/render/camera';
 import { StackRenderer } from '../../src/render/stack';
 import { addVoxelFile } from '../../src/game/shipModels';
 import { buildModels } from '../../src/game/models';
-import { B_PD, B_PORT, B_STARBOARD, B_HELM, ROLE_MERCHANT, World, crewSeats, gunnerOf, mountBattery, seatOf, type Controls, type Pilot, type Ship } from '../../src/game/world';
+import { B_PD, B_PORT, B_STARBOARD, B_HELM, ROLE_MERCHANT, World, crewSeats, gunBatteries, gunnerOf, mountBattery, seatOf, type Controls, type Pilot, type Ship } from '../../src/game/world';
 import { journalEntries } from '../../src/game/quests';
 import { FOOT_REST, type Avatar, type FootCommand, type FootControls } from '../../src/game/boarding';
 import { spots, standBy } from './boardbot';
@@ -418,7 +418,7 @@ console.log('Crewing a friend\'s warship:');
   cw.joinCrew(ann, cap.ship);
   check(ann.crewOf === cap.ship && cap.ship.crew.length === 1 && cap.ship.crew[0] === ann && ann.ship.stowed && ann.berthed, 'Enter: the pilot is aboard, their own ship stowed');
   check(cw.ships.includes(ann.ship) && ann.ship.alive && ann.ship.pilot === ann, 'the stowed ship is still theirs');
-  check(seatOf(ann) === B_PORT && crewSeats(cap.ship).length === 1 && tell(ann, 'GUNNER - PORT BATTERY') && tell(cap, 'ANN JOINS YOUR CREW'), 'a frigate has one gunner\'s seat, the port battery; both are told');
+  check(seatOf(ann) === B_PORT && crewSeats(cap.ship) === 1 && tell(ann, 'GUNNER - PORT BATTERY') && tell(cap, 'ANN JOINS YOUR CREW'), 'a frigate has one gunner\'s seat, the port battery; both are told');
   beside(ben, cap.ship, -1);
   run(cw, 3);
   cw.joinCrew(ben, cap.ship);
@@ -426,10 +426,12 @@ console.log('Crewing a friend\'s warship:');
   away(ben);
   // She carries the stowed ship; the gunner has no helm.
   run(cw, 120, (p) => (p === cap ? { thrust: 1 } : p === ann ? { thrust: 1, steer: 1 } : null));
-  check(cap.ship.y > y + 60 && ann.ship.x === cap.ship.x && ann.ship.y === cap.ship.y && Math.abs(cap.ship.heading) < 0.01, 'the owner flies; the gunner\'s ship rides aboard and their flight keys do nothing');
+  check(cap.ship.y > y + 60 && ann.ship.x === cap.ship.x && ann.ship.y === cap.ship.y && Math.abs(cap.ship.heading) < 0.01, 'the owner flies; the gunner\'s ship rides aboard and their flight keys do not fly her');
+  check(seatOf(ann) === B_STARBOARD && tell(ann, 'GUNNER - STARBOARD BATTERY'), 'D (steering to starboard) moves the gunner to her free starboard battery instead');
   check(ann.dockPrompt === null && ann.gatePrompt === false && ann.crewPrompt === null, 'the gunner is offered no dock, gate or other crew');
   put(cap.ship, x, y);
-  run(cw, 2);
+  run(cw, 2, (p) => (p === ann ? { steer: -1 } : null));
+  check(seatOf(ann) === B_PORT, 'and A takes them back to port');
 
   // The port battery: the gunner's aim, the gunner's trigger, the gunner's kill.
   const portMounts = cap.ship.mounts.filter((m) => mountBattery(m) === B_PORT), stbdMounts = cap.ship.mounts.filter((m) => mountBattery(m) === B_STARBOARD), helmMounts = cap.ship.mounts.filter((m) => mountBattery(m) === B_HELM);
@@ -474,10 +476,10 @@ console.log('Crewing a friend\'s warship:');
   run(cw, 60, (p) => (p === ann ? { steer: 1 } : null));
   check(Math.abs(ann.ship.heading - cap.ship.heading) > 0.3 && Math.abs(ann.ship.x - ax) < 200, 'and it answers its own helm again');
 
-  // A dreadnought: three seats, filled in order, re-balanced when one leaves.
+  // A dreadnought: three seats, filled in order; each gunner keeps their battery, or changes it with the flight keys.
   give(cap, 9);
   put(cap.ship, x, y);
-  check(crewSeats(cap.ship).join() === `${B_PORT},${B_STARBOARD},${B_PD}`, 'a dreadnought seats three gunners: port, starboard, point defence and launchers');
+  check(crewSeats(cap.ship) === 3 && gunBatteries(cap.ship).join() === `${B_PORT},${B_STARBOARD},${B_PD}`, 'a dreadnought seats three gunners: port, starboard, point defence and launchers');
   [ann, ben, cyd].forEach((p, k) => beside(p, cap.ship, k % 2 ? -1 : 1, k * 40));
   run(cw, 3);
   check(ann.crewPrompt === cap.ship && ben.crewPrompt === cap.ship && cyd.crewPrompt === cap.ship, 'three friends alongside are all offered her crew');
@@ -487,8 +489,13 @@ console.log('Crewing a friend\'s warship:');
   check(dm.filter((m) => gunnerOf(cap.ship, m) === ann).length === 2 && dm.filter((m) => gunnerOf(cap.ship, m) === ben).length === 2 && dm.filter((m) => gunnerOf(cap.ship, m) === cyd).length === 3 && dm.filter((m) => gunnerOf(cap.ship, m) === null).length === 1,
     'two guns to port, two to starboard, two launchers and the flak to point defence; the spinal rail is the helm\'s');
   cw.leaveCrew(ann);
-  check(seatOf(ben) === B_PORT && seatOf(cyd) === B_STARBOARD && tell(ben, 'YOU HAVE THE PORT BATTERY') && tell(cyd, 'YOU HAVE THE STARBOARD BATTERY'), 'one launches and the others move up: port and starboard manned');
-  check(dm.filter((m) => mountBattery(m) === B_PD).every((m) => gunnerOf(cap.ship, m) === null), 'the point defence is back on automatic');
+  check(seatOf(ben) === B_STARBOARD && seatOf(cyd) === B_PD && dm.filter((m) => mountBattery(m) === B_PORT).every((m) => gunnerOf(cap.ship, m) === null), 'one launches: the others keep their batteries, and the port guns are the helm\'s again');
+  run(cw, 3, (p) => (p === cyd ? { steer: -1 } : null));
+  check(seatOf(cyd) === B_PORT && tell(cyd, 'GUNNER - PORT BATTERY') && dm.filter((m) => mountBattery(m) === B_PORT).every((m) => gunnerOf(cap.ship, m) === cyd), 'a gunner steers to port (A): they move to the free port battery');
+  check(dm.filter((m) => mountBattery(m) === B_PD).every((m) => gunnerOf(cap.ship, m) === null), 'the point defence they left is back on automatic');
+  run(cw, 30, (p) => (p === ben ? { steer: -1 } : null));
+  check(seatOf(ben) === B_STARBOARD && tell(ben, 'CYD HAS THE PORT BATTERY') && seatOf(cyd) === B_PORT, 'another steers to port too: it is manned, they are told so and keep their own');
+  check(dm.filter((m) => gunnerOf(cap.ship, m) === null && m.weapon >= 0).every((m) => mountBattery(m) === B_HELM || mountBattery(m) === B_PD), 'the forward rail is still the helm\'s throughout');
   run(cw, 3);
   cw.joinCrew(ann, cap.ship);
   check(seatOf(ann) === B_PD && cap.ship.crew.join() === [ben, cyd, ann].join() && cap.ship.crew[2] === ann, 'coming back aboard they take the free seat');

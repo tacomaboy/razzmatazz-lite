@@ -88,24 +88,28 @@ export function mountBattery(m: Mount): number {
   return m.hp.side < 0 ? B_PORT : B_STARBOARD;
 }
 
-/** The gunners' seats a warship has, as the batteries they work, in the order they fill: only batteries with a gun in them, as many as her class seats. */
-export function crewSeats(s: Ship): number[] {
+/** The batteries a gunner can work aboard a warship: those with a gun in them, port, starboard, then point defence (never the helm's forward guns). */
+export function gunBatteries(s: Ship): number[] {
   const out: number[] = [];
   for (const b of [B_PORT, B_STARBOARD, B_PD]) if (s.mounts.some((m) => m.weapon >= 0 && mountBattery(m) === b)) out.push(b);
-  return out.slice(0, CREW_SEATS[s.cls] ?? 0);
+  return out;
+}
+
+/** How many gunners a warship seats: one to a battery with a gun in it, as many as her class carries. */
+export function crewSeats(s: Ship): number {
+  return Math.min(CREW_SEATS[s.cls] ?? 0, gunBatteries(s).length);
 }
 
 /** The battery a crewing pilot works (B_HELM if they are not at a gunner's seat). */
 export function seatOf(pilot: Pilot): number {
-  const s = pilot.crewOf;
-  return s ? crewSeats(s)[s.crew.indexOf(pilot)] ?? B_HELM : B_HELM;
+  return pilot.crewOf ? pilot.battery : B_HELM;
 }
 
 /** The gunner at a mount's battery, or null (the helm has it, or it is on automatic). */
 export function gunnerOf(s: Ship, m: Mount): Pilot | null {
   if (!s.crew.length) return null;
-  const k = crewSeats(s).indexOf(mountBattery(m));
-  return k >= 0 ? s.crew[k] ?? null : null;
+  const b = mountBattery(m);
+  return b === B_HELM ? null : s.crew.find((q) => q.battery === b) ?? null;
 }
 
 export class Ship {
@@ -165,7 +169,7 @@ export class Ship {
   aiThrust = 0;
   /** The pilot who flies this ship (null: the AI does). */
   pilot: Pilot | null = null;
-  /** Friends aboard as gunners, in the order they took their seats (see crewSeats). */
+  /** Friends aboard as gunners, in the order they came aboard (each works the battery in their Pilot.battery). */
   crew: Pilot[] = [];
   /** Her pilot is crewing a friend's warship and she is stowed aboard: in the world's list still, but not in space (not drawn, flown, shot at or shoved). */
   stowed = false;
@@ -558,9 +562,10 @@ export interface SectorWire { i: number; t: number; wave: number; yaws: number[]
 /**
  * A pilot: id, name, colour, their ship's id, the id of the friend's warship they crew (0: none) and
  * their place among her gunners; then their boarding as it stands: the phase (BoardSeq), the ship
- * (World.shipRef; 0: none), the flank they are latched to and where along her keel.
+ * (World.shipRef; 0: none), the flank they are latched to and where along her keel; and the battery
+ * they work aboard the warship they crew.
  */
-export type PilotWire = [number, string, number, number, number, number, number, number, number, number];
+export type PilotWire = [number, string, number, number, number, number, number, number, number, number, number];
 /** What is a pilot's own and changes now and then (their purse, hold, standing, guns). */
 export interface OwnWire { credits: number; kills: number; fuel: number; warpCool: number; cargo: number[]; cargoCost: number[]; standing: number[]; armory: Fit[]; fits: (Fit | null)[] }
 /**
@@ -1596,7 +1601,6 @@ export class World implements StoryHost {
     const silent = s.captured || s.overloadT >= 0 || s.down.includes('weapons')
       || ((s.fleeFrom !== null || s.fleeing > 0) && s.target !== null && this.hullGap(s, s.target) > 150);
     // Friends aboard work their batteries; the rest is the helm's or on automatic, as ever.
-    const seats = s.crew.length ? crewSeats(s) : null;
     for (const m of s.mounts) {
       if (m.weapon < 0) continue; // an empty hardpoint
       const spec = WEAPONS[m.weapon], half = this.mountHalf(m);
@@ -1605,7 +1609,7 @@ export class World implements StoryHost {
       const mx = this.tmp.x, my = this.tmp.y, mz = this.tmp.z;
       let tx = 0, ty = 0, aiming = false, want = false;
       let tgt: Ship | null = null;
-      const gunner = seats ? s.crew[seats.indexOf(mountBattery(m))] ?? null : null;
+      const gunner = gunnerOf(s, m);
       if (gunner && this.mirror && gunner !== this.local) {
         // A mirror flying this ship: a friend's battery turns as the host says it does.
         this.mirrorMount(s, m, dt);
@@ -2181,7 +2185,7 @@ export class World implements StoryHost {
     const o = s.pilot;
     if (!o || o === pilot || o.auto || !s.alive || s.stowed || s.cls < C_FRIGATE || pilot.ship.length >= s.length) return false;
     if (o.berthed || this.jumping(o) || o.warp.phase !== 0) return false;
-    return s.crew.length < crewSeats(s).length;
+    return s.crew.length < crewSeats(s);
   }
 
   /** Join a friend's crew (Enter at the prompt): the pilot's ship is stowed aboard her and they take the next free seat. */
@@ -2193,6 +2197,8 @@ export class World implements StoryHost {
     // Gunners of the pilot's own go back to their ships first.
     this.clearCrew(p, 'launch', `${pilot.name} IS JOINING A CREW - YOU ARE LAUNCHED`);
     const owner = s.pilot!;
+    // The first battery nobody is working (they can change it with the flight keys).
+    pilot.battery = gunBatteries(s).find((b) => !s.crew.some((q) => q.battery === b)) ?? B_HELM;
     pilot.crewOf = s;
     s.crew.push(pilot);
     p.stowed = true;
@@ -2263,9 +2269,8 @@ export class World implements StoryHost {
     pilot.lockT = 0;
     pilot.pfire = pilot.pmissile = false;
     pilot.crewMissile = 0;
-    // Seats re-balance: whoever sat behind them has a new battery.
-    const seats = crewSeats(s);
-    if (s.alive) for (let i = Math.max(0, k); i < s.crew.length; i++) this.tell(s.crew[i], `YOU HAVE THE ${BATTERY_NAMES[seats[i] ?? B_HELM]}`, C.cyan);
+    // (The others keep the batteries they chose; theirs goes back to the helm or to automatic.)
+    pilot.battery = B_HELM;
   }
 
   /** Every gunner out of a ship: launched alongside (she is docking, boarding, changing hands) or thrown clear (she is destroyed). */
@@ -2330,7 +2335,28 @@ export class World implements StoryHost {
     pilot.paimX = c.aimX;
     pilot.paimY = c.aimY;
     pilot.paimValid = c.aimValid;
+    // The flight keys a gunner has no use for pick their battery: A (or the stick to port) the port
+    // guns, D starboard, S point defence and launchers. (The host decides; a mirror hears of it.)
+    const want = c.steer < -0.5 ? B_PORT : c.steer > 0.5 ? B_STARBOARD : c.thrust < -0.3 ? B_PD : -1;
+    if (want >= 0 && want !== pilot.battery && !this.mirror) this.changeBattery(pilot, want);
     return true;
+  }
+
+  /** A gunner moves to another of her batteries, if it has guns and nobody else is working it. The helm keeps her forward guns. */
+  private changeBattery(pilot: Pilot, b: number): void {
+    const s = pilot.crewOf!;
+    const other = s.crew.find((q) => q !== pilot && q.battery === b);
+    if (!gunBatteries(s).includes(b) || other) {
+      // (Said once while the key is held, not every frame.)
+      if (this.time - pilot.maneuverSaid > 1.5) {
+        pilot.maneuverSaid = this.time;
+        this.tell(pilot, other ? `${other.name} HAS THE ${BATTERY_NAMES[b]}` : `NO ${BATTERY_NAMES[b]} ON HER`, C.orange);
+      }
+      return;
+    }
+    pilot.battery = b;
+    this.hear(pilot, 'lockTick');
+    this.tell(pilot, `GUNNER - ${BATTERY_NAMES[b]}`, C.cyan);
   }
 
   // ------------------------------------------------------------------------------------------
@@ -5422,6 +5448,7 @@ export class World implements StoryHost {
     return this.pilots.map((q) => [
       q.id, q.name, q.color, q.ship.inst.id, q.crewOf ? q.crewOf.inst.id : 0, q.crewOf ? q.crewOf.crew.indexOf(q) : 0,
       q.boardSeq.ship ? q.boardSeq.phase : 0, q.boardSeq.ship ? this.shipRef(q.boardSeq.ship) : 0, q.boardSeq.side, Math.round(q.boardSeq.along),
+      q.crewOf ? q.battery : B_HELM,
     ]);
   }
 
@@ -5610,10 +5637,10 @@ export class World implements StoryHost {
     // Who crews whose warship, each ship's gunners in the order of their seats.
     for (const sh of this.ships) { sh.crew.length = 0; sh.stowed = false; }
     for (const q of next) { q.ship.stowed = false; q.crewOf = null; }
-    for (const [id, , , , cid, seat] of [...list].sort((a, b) => (a[5] ?? 0) - (b[5] ?? 0))) {
+    for (const [id, , , , cid, , , , , , battery] of [...list].sort((a, b) => (a[5] ?? 0) - (b[5] ?? 0))) {
       const q = this.mPilots.get(id), sh = cid ? this.mShips.get(cid) : undefined;
       if (!q || !sh || !next.includes(q) || sh === q.ship) continue;
-      void seat;
+      q.battery = battery ?? B_HELM;
       q.crewOf = sh;
       sh.crew.push(q);
       q.ship.stowed = true;
