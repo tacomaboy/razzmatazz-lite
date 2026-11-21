@@ -63,9 +63,18 @@ npm run typecheck
 | Sound on / off, volume          | N, - / =                           |
 | Sharp or pixel text             | F2                                 |
 | Debug stats                     | F3                                 |
-| Pause                           | P (or Esc in flight)               |
+| Pause menu (resume, save, load, options, quit) | Esc in flight                 |
+| Pause (no menu)                 | P                                  |
+| Music on / off                  | B                                  |
 
 ## Game systems
+
+### Title, saving and loading
+
+The game opens on its titles. After the first key or click (browsers only start sound then), the title music builds for two bars over a neon horizon whose grid scrolls one line per beat, and RAZZMATAZZ flies in from the right across the last beat of the build, landing exactly on the drop with a flash, a shockwave and the colours splitting; it then pulses on every kick. The menu slides in an item a beat: CONTINUE (the newest save, with its chapter, hull, credits and sector), NEW GAME, LOAD GAME and OPTIONS (sound and music volume, sharp or pixel text, ship outlines). Starting a game leaves on the next bar line as the music crosses into the flight song.
+
+Esc in flight opens the pause menu: resume, save to one of three slots, load, options, or quit to the titles (which play again on the beat). The game also autosaves whenever you dock or arrive in a sector. A save keeps what is yours: your hull and its damage, credits, kills, standing with every race, cargo and what it cost you, fuel, the open jump routes, your contracts and side jobs, the wrecks you have found and stripped, the story, the sector and where you were. Escort and distress contracts are not kept (their ships only exist while they fly), and loading replays the current story beat from its start. Saves live in the browser's local storage.
+
 
 ### Sectors and jump gates
 
@@ -216,7 +225,7 @@ Ships, starbases, asteroids, ore and crates are stacks of 2D pixel layers. Each 
 
 ### Camera
 
-Uses a single projection blending orthographic and perspective via a depth-dependent factor. Four live presets (top-down, isometric, third-person, first-person) blend smoothly using critically damped springs, and the framing scales with the length of the hull you fly. Third-person zooms in only as far as just behind the hull; scrolling in past that glides the camera into the pilot's seat (near the bow of a small craft, high on a capital ship's superstructure, so small ships pass below the bridge), and scrolling out climbs back out. The picture is snapped to whole pixels only while the view is steady; during a zoom, a turn of the view or a blend between presets it moves freely, so zooming is smooth.
+Uses a single projection blending orthographic and perspective via a depth-dependent factor. Four live presets (top-down, isometric, third-person, first-person) blend smoothly using critically damped springs, and the framing scales with the length of the hull you fly. Third-person zooms in only as far as just behind the hull; scrolling in past that glides the camera into the pilot's seat (near the bow of a small craft, high on a capital ship's superstructure, so small ships pass below the bridge), and scrolling out climbs back out. The picture is snapped to whole pixels only while the view holds still (it has not moved, turned or zoomed for a few frames); while the camera travels, turns, zooms or blends between presets it moves freely, so the ship you follow never shudders against the snapped world.
 
 ### Cockpits and bridges
 
@@ -251,6 +260,27 @@ Your own ship has its engine (a recorded loop whose pitch and brightness follow 
 Everyone you talk to chatters while their mouth moves: made-up syllables, like a chipmunk, never words, cut at random from recordings of squeaky cartoon babble so no two lines sound the same. Each species has its own register (Vex chitter high and fast, Ossar rumble low, Kaelos ring bright) and every character is nudged a little off it, so two quartermasters of the same race still sound like two people. The chatter pauses between words and stops when the line has finished typing.
 
 N turns sound on or off and - / = change the volume; both are remembered. Browsers only allow sound after the first key or click.
+
+### Music
+
+The music is electro-funk in the French-house vein, sequenced and synthesized live in the browser: a score played by the game's own instruments (a four-on-the-floor kick with sidechain pump, layered claps, chopped filter-disco chord stabs, a funk synth bass with a sine sub, a growling detuned "reese" bass, an FM electric piano, clavinet, mallet plucks, brass, toms and bongos, and a robot "vocoder" lead that slides between notes). Every song runs on one clock at 116 beats a minute, so any song can follow any other on a bar line: when the scene changes, the song playing finishes its bar and the new one starts on the next downbeat, a clean swap with no fade.
+
+Each scene has its own song, with its own chords, bass lines, rhythms, instruments and melodies, laid out in sections over a long cycle (32 to 48 bars, with fills into every section and variations the second time round), so minutes go by before anything repeats:
+
+| Scene | Song |
+|-------|------|
+| Titles | An anthem: a filtered two-bar build into the drop, then the hook, a breakdown, a build and a second, higher hook |
+| Flight | Mellow and floating: Dm9 to G13 to Cmaj9 to Am11, rim-shot groove, mallet arpeggios, long vocoder lines, a spacey breakdown |
+| Under attack | Low and heavy: A Phrygian, a reese bass with a clean sub, low dark stabs, a half-step brass motif an octave down, toms, a siege of rolling sixteenths and a breakdown into a charge |
+| Port | Disco: octave bass, clavinet riffs, brass stabs and a brass hook, electric piano, a bongo breakdown |
+| Bar | A swung half-time lounge: walking bass, electric piano comping and solos |
+| Boarding | Dark and ticking: a low pulse, a held tension pad, a half-step motif |
+
+Opening the map or the journal, or pausing, closes a filter over the music. You count as under attack while an enemy that has you as its target is within 2,200 units or you were hit in the last second, and the combat song holds for six seconds after that.
+
+The game keeps time with it. Your fixed guns fire on the music's hi-hats: a shot goes off only where the song plays a hat, at the hat's exact time (swung hats in the bar included), never closer together than the hull allows (a fighter every sixteenth, a shuttle, transport or freighter every eighth), and with the damage of each shot set by the time since the last so the damage per second is what it was. Where a song has no hats for a while, they fire on the plain sixteenth grid. Every other weapon keeps the same time: warship batteries, turrets, enemy guns and every missile launcher, yours and theirs, fire on the next hi-hat once reloaded, their sounds scheduled for the hat itself, so a battle plays as part of the music. Your boost meter refills in a pulse on every beat, and held down it loops a bar at a time: it burns until the meter is dry and cuts out on the next beat, refills for two beats and lights again on the second. Gun and boost sounds are scheduled on the music's own clock for the exact moment of their grid line, so they land with the drums whatever the audio latency.
+
+Ships show their manoeuvring thrusters as the original did: reversing, two retro nozzles either side of the nose fire forward in short pale bursts of cold gas, and turning puffs gas from the nose on the outside of the turn.
 
 ### Text
 
@@ -312,6 +342,8 @@ node tools/voxelize.mjs --assets "<path to Razzmatazz/Assets>"
 - `src/ui/portraits.ts`: animated pixel portraits for story contacts and station quartermasters
 - `src/ui/cockpit.ts`, `src/ui/cockpit/`: first-person cockpit and bridge interiors per race and hull class (plating and surface detail, dashboards and bridge decks, per-race props, glass) and everything drawn live into them (instruments, lamps, crew)
 - `src/ui/traderLines.ts`: quartermaster dialogue per race
+- `src/audio/music.ts`: the music: one transport, the instruments, the six songs, changes on the bar line, offline rendering for the judge
+- `src/game/save.ts`, `src/ui/gameMenu.ts`, `src/ui/intro.ts`: saved games, the title and pause menus, the opening titles
 - `src/audio/sound.ts`: the sound engine: loads the judged samples, 3D (HRTF) placement, distance filtering, reverb, round-robin takes, the engine and ambience loops, and a synthesized stand-in for each effect until its sample has loaded
 - `public/sfx/`: the effects (48 kHz WAV) and their manifest
 - `src/core/`: math, noise, input
@@ -335,6 +367,8 @@ npm run gallery:sky        # the starfield from each view, before and after thre
 Pictures land in `gallery/<set>/` with a `manifest.json` saying what each one is meant to show. `npm run judge -- --dir gallery/scenes --pairs type` then shows each picture to a local vision model through Ollama (`qwen3.8:27b` by default) and writes `judge.json` and `judge.md` there: scores for clarity, detail, depth, identity, craft and overall, the first thing the judge would fix in each picture, and (with `--pairs`) how different pictures look that should be different places. Nothing leaves the machine.
 
 The sound effects have their own judge. `tools/audio/make_sfx.py` (run with a Python that has torch, transformers, soundfile and scipy, such as the original game's audio environment) asks ElevenLabs for several takes of every effect in `tools/audio/sounds.py`, and scores each take locally with CLAP (`laion/clap-htsat-unfused` on the GPU), a model that places sounds and descriptions in one space. A take scores for how close it is to its own short caption, loses for sounding like noise, silence, speech or music, gains when its caption is the closest of all the game's captions, and is checked for clipping, dead air and a clean attack (or, for loops, a steady level). The original game's sounds compete as seeds and set the bar (the median of their scores); anything under it is taken again with a firmer prompt, up to three rounds. Every paid response is kept in `tools/audio/raw/` and every processed take in `tools/audio/takes/` (both gitignored), so a re-run judges what it has before buying more; `--dry` buys nothing. The scores are in `tools/audio/report.md`.
+
+The music has a judge too. The songs are rendered by the game's own engine in the browser (`renderSong` in `src/audio/music.ts`, sent to `gallery/music/` by a dev-only hook in `vite.config.ts`), and `tools/audio/judge_music.py` listens to them with CLAP and librosa: how close each song sounds to what its scene asks for and to the game's style, polished production against cheap MIDI, how much it changes across two minutes, how many of its four-bar stretches are near copies of another, how unlike the other songs it is, and where its energy sits.
 
 ## Debug hooks
 

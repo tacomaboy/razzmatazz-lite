@@ -4,7 +4,7 @@
  * minimap with camera footprint, event feed, lock brackets, crosshair and help.
  */
 import type { FrameBuffer } from '../render/framebuffer';
-import { hex, PAL } from '../render/color';
+import { hex, mix, PAL } from '../render/color';
 import { drawText, textWidth, fillRect, shadeRect } from './font';
 
 const INK = hex(PAL.ink);
@@ -34,6 +34,8 @@ export interface HudState {
   /** Warp fuel in the tank. */
   fuel: number; fuelMax: number;
   boost: number;
+  /** 0..1: how bright the boost bar flashes from the beat that just refilled it. */
+  boostFlash?: number;
   credits: number; kills: number; wave: number;
   speed: number;
   /** e.g. "HELIOS SHUTTLE" and "3/12". */
@@ -131,7 +133,7 @@ export function drawHud(fb: FrameBuffer, s: HudState): void {
   drawText(fb, 'SHLD', 6, H - 32, WHITE);
   bar(fb, 26, H - 31, 64, s.shieldMax > 0 ? s.shield / s.shieldMax : 0, CYAN);
   drawText(fb, 'BST', 6, H - 24, WHITE);
-  bar(fb, 26, H - 23, 64, s.boost, BOOST);
+  bar(fb, 26, H - 23, 64, s.boost, s.boostFlash ? mix(BOOST, hex(0xffffff), s.boostFlash) : BOOST);
   // Warp fuel: one notch per unit.
   drawText(fb, 'FUEL', 6, H - 16, s.fuel <= 0 && blink ? ALERT : WHITE);
   bar(fb, 26, H - 15, 64, s.fuelMax > 0 ? s.fuel / s.fuelMax : 0, hex(0xc890ff));
@@ -243,7 +245,7 @@ export function drawHud(fb: FrameBuffer, s: HudState): void {
       'ENTER  BOARD (WARSHIP, SHIELDS DOWN, CLOSE + SLOW)',
       'M  NAV COMPUTER - WARP (BURNS FUEL, NEEDS TO COOL)',
       'J  JOURNAL: STORY, CONTRACTS, SIDE JOBS, TRACKING',
-      'N  SOUND ON/OFF     - / =  VOLUME',
+      'N  SOUND ON/OFF     - / =  VOLUME     B  MUSIC ON/OFF',
       'F2  SHARP OR PIXEL TEXT',
       'IN PORT: CLICK A DOOR OR 1-6, ESC BACK / LAUNCH',
       'ABOARD: WASD MOVE, MOUSE AIM, LMB FIRE, E USE',

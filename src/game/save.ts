@@ -1,0 +1,83 @@
+/**
+ * Saved games: three slots and an autosave, kept in the browser's local storage.
+ *
+ * A save holds what is the pilot's (see World.saveState): their hull, purse, cargo, standing,
+ * fuel, story progress, open routes, contracts and side jobs, wrecks found, where they were.
+ * Everything else (traffic, rocks, raiders) is rebuilt when the sector loads.
+ */
+import { SECTORS } from '../world/sector';
+import { CLASSES, RACES } from './races';
+
+export const SAVE_VERSION = 1;
+export type SlotId = 'auto' | '1' | '2' | '3';
+export const SLOTS: SlotId[] = ['auto', '1', '2', '3'];
+
+export interface SaveData {
+  v: number;
+  /** When it was written (ms since 1970). */
+  at: number;
+  race: number;
+  cls: number;
+  hull: number;
+  credits: number;
+  kills: number;
+  standing: number[];
+  cargo: number[];
+  cargoCost: number[];
+  fuel: number;
+  sector: number;
+  x: number;
+  y: number;
+  heading: number;
+  /** Station index the pilot was docked at when saved, or -1 in flight. */
+  dockedAt: number;
+  lastDock: number;
+  lastDockSector: number;
+  beat: number;
+  complete: boolean;
+  routes: boolean[];
+  missions: unknown[];
+  wreckLoot: [string, number][];
+  wreckFound: string[];
+  /** For the slot list. */
+  chapter: string;
+}
+
+const key = (slot: SlotId): string => `razz.save.${slot}`;
+
+export function writeSave(slot: SlotId, d: SaveData): boolean {
+  try { localStorage.setItem(key(slot), JSON.stringify(d)); return true; } catch { return false; }
+}
+
+export function readSave(slot: SlotId): SaveData | null {
+  try {
+    const raw = localStorage.getItem(key(slot));
+    if (!raw) return null;
+    const d = JSON.parse(raw) as SaveData;
+    return d && d.v === SAVE_VERSION ? d : null;
+  } catch { return null; }
+}
+
+/** The newest save of all (for CONTINUE). */
+export function latestSave(): { slot: SlotId; data: SaveData } | null {
+  let best: { slot: SlotId; data: SaveData } | null = null;
+  for (const s of SLOTS) {
+    const d = readSave(s);
+    if (d && (!best || d.at > best.data.at)) best = { slot: s, data: d };
+  }
+  return best;
+}
+
+/** One line about a save for the slot list: "CH 2 OLD DEBTS - OSSAR FREIGHTER - 4520 CR - EMBER REACH". */
+export function describe(d: SaveData): { title: string; detail: string; when: string } {
+  const ship = `${RACES[d.race]?.name ?? '?'} ${CLASSES[d.cls]?.name ?? '?'}`;
+  const where = SECTORS[d.sector]?.name ?? '?';
+  const t = new Date(d.at);
+  const pad = (n: number): string => String(n).padStart(2, '0');
+  const months = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
+  return {
+    title: d.chapter,
+    detail: `${ship}  ${d.credits} CR  ${where}`,
+    when: `${t.getDate()} ${months[t.getMonth()]} ${pad(t.getHours())}:${pad(t.getMinutes())}`,
+  };
+}

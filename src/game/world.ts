@@ -30,7 +30,8 @@ import {
 } from './races';
 import { voxelEngines, voxelModel, voxelModelTinted, voxelModelWreck, voxelSize } from './shipModels';
 import { GOODS, G_CONTRABAND, G_FUEL, G_MINERALS, G_TECH, G_WEAPONS, Market, ST_DEN, ST_MILITARY, ST_MINING, ST_REFINERY, generateMissions, type Mission } from './economy';
-import { Story, type StoryHost } from './story';
+import { BEATS, Story, type StoryHost } from './story';
+import { SAVE_VERSION, type SaveData } from './save';
 import { Boarding, type BoardingSetup, type ShipSystem } from './boarding';
 import { sfx } from '../audio/sound';
 import { WRECK_LOGS, WRECK_NAMES, bearingText, compass, jobPos, rollJobs } from './quests';
@@ -73,6 +74,8 @@ export class Ship {
   length: number;
   guns: number[];
   engines: number[];
+  /** Retro nozzles near the nose (local x, y, z triples), fired forward to slow or reverse. */
+  retros: number[] = [];
   x = 0; y = 0; z = 0;
   vx = 0; vy = 0;
   heading = 0;
@@ -147,6 +150,8 @@ export class Ship {
     }
     const e = voxelEngines(mid);
     this.engines = e.length ? e : [0, -l * 0.48, 0];
+    // As in the original: a pair of retro nozzles either side of the nose, firing forward.
+    this.retros = [-w * 0.2, l * 0.4, h * 0.15, w * 0.2, l * 0.4, h * 0.15];
     this.hullMax = this.hull = this.def.hull;
     this.shieldMax = this.shield = this.def.shield;
     // Turret battery, sitting on the hull's top surface.
@@ -333,8 +338,15 @@ const SPARK = ramp(0xffffff, 0xfff0a0, 0xffb040);
 const DUST = ramp(0xb0a898, 0x8a8276, 0x625c54, 0x46423e);
 const SALVAGE = ramp(0xffffff, 0x9ff8ff, 0x6ff3ff, 0x2a8aa0);
 const MISSILE_SMOKE = ramp(0xffe8a0, 0xc8c8d0, 0x9a9aa8, 0x6c6c7c);
+/** The music's tempo (src/audio/music.ts): beats a second, and a sixteenth in seconds. */
+const BEAT_HZ = 116 / 60;
+const SIXTEENTH = 1 / (BEAT_HZ * 4);
+/** The boost refills this much on every beat (two pulses light a spent boost again: a bar-long cycle). */
+const BOOST_PULSE = 0.12;
 const EXHAUST_COOL = ramp(0xffffff, 0xaef8ff, 0x6fd8ff, 0x3a8fd8, 0x2a4f8a);
 const EXHAUST_WARM = ramp(0xffffff, 0xffd080, 0xff7a3a, 0xc23a2a, 0x5a2a2a);
+/** Manoeuvring thrusters: cold gas, a pale puff rather than a flame (the original's "wind puff"). */
+const RETRO_PUFF = ramp(0xffffff, 0xe8f4ff, 0xb8d0e8, 0x7f96b4, 0x46546c);
 
 const LASER_PLAYER = [hex(0xfff6c8), hex(0xffb23f)];
 const LASER_LAWFUL = [hex(0xd8f4ff), hex(0x3a9aff)];
@@ -398,6 +410,8 @@ export class World implements StoryHost {
   lockT = 0;
   /** Seconds to the next lock-building tick sound. */
   private lockTickT = 0;
+  /** The pilot's boost ran dry and has not recovered enough to fire again. */
+  private boostSpent = false;
   /** Which story comms line was last announced (beat, line, reply), for the transmission sound. */
   private commKey = -1;
   lock: Ship | null = null;
@@ -431,6 +445,8 @@ export class World implements StoryHost {
   /** The contract or side job the HUD's second waypoint is on. */
   tracked: Mission | null = null;
   private distressTimer = 70;
+  /** Seconds until an autosave is written (negative: none due). */
+  private autosaveSoon = -1;
   /** Warp fuel in the tank: each jump burns some, and any base refills it for credits. */
   fuel = 7;
   /** Seconds until the warp drive has cooled enough to jump again. */
@@ -445,6 +461,10 @@ export class World implements StoryHost {
   private booms: { x: number; y: number; z: number; t: number; size: number }[] = [];
   /** The pilot's weapon inputs this frame (turret batteries read them). */
   private pfire = false;
+  /** The first sixteenth line (music grid) the pilot's fixed guns may fire on again, the last they fired on, and whether the trigger was held last frame. */
+  private gunNextLine = -1e9;
+  private gunLastLine = -1e9;
+  private gunHeld = false;
   private pmissile = false;
   private paimX = 0;
   private paimY = 0;
@@ -471,6 +491,155 @@ export class World implements StoryHost {
     this.respawnPlayer(false);
     this.say('RAZZMATAZZ LITE - THE INHERITANCE', C.gold);
     this.story.start();
+  }
+
+  // ------------------------------------------------------------------------------------------
+  // Saved games
+  // ------------------------------------------------------------------------------------------
+
+  // ------------------------------------------------------------------------------------------
+  // The beat: guns and the boost refill keep time with the music
+  // ------------------------------------------------------------------------------------------
+
+  /**
+   * Where the music is in beats, on its scheduling clock a frame ahead (main sets this; without it
+   * the game keeps its own time at the same tempo), and the audio time of a beat, for sounds that
+   * must land exactly on the grid.
+   */
+  beatClock: (() => number | null) | null = null;
+  beatTime: ((beats: number) => number) | null = null;
+  /** The music's hi-hat nearest an audio time (or null), and whether it is playing hats at all lately. */
+  hatAt: ((time: number) => number | null) | null = null;
+  hatsActive: ((time: number) => boolean) | null = null;
+  /** When set, gun and launch sounds are scheduled for this audio time (the grid line they fire on). */
+  private sfxAt: number | undefined = undefined;
+  /** The audio time of grid line `line` (div lines a beat), if the music is running. */
+  private lineTime(line: number, div: number): number | undefined {
+    return line >= 0 && this.beatTime && this.beatClock?.() != null ? this.beatTime(line / div) : undefined;
+  }
+  private beatPrev = 0;
+  private beatNow = 0;
+  /** Boost that has recharged since the last beat, paid into the meter on the beat. */
+  /** The beat line the boost refill was last paid on (one pulse a beat). */
+  private boostPaidLine = -1;
+  /** When the last beat paid into the boost meter (the HUD flashes it). */
+  boostPulse = -9;
+
+  /**
+   * Start a frame: read the music's clock once, so the controls (read before the update) and the
+   * update's substeps all see the same window of the beat grid, and catch each line a frame early.
+   */
+  beginFrame(): void {
+    this.tickBeat();
+  }
+
+  /** Read the clock once a frame. */
+  private tickBeat(): void {
+    const b = this.beatClock?.() ?? (this.time * BEAT_HZ);
+    // Substeps of one frame read the same clock: keep the frame's window rather than emptying it.
+    if (b === this.beatNow) return;
+    this.beatPrev = this.beatNow;
+    this.beatNow = b;
+    // A new transport (back to the title, a fresh game) starts again from zero.
+    if (this.beatNow < this.beatPrev || this.beatNow - this.beatPrev > 2) { this.beatPrev = this.beatNow; this.gunNextLine = -1e9; }
+  }
+
+  /** Did this frame cross a grid line, `div` per beat (4 = sixteenths, 2 = eighths, 1 = beats)? Its index, or -1. */
+  private onGrid(div: number): number {
+    const a = Math.floor(this.beatPrev * div), b = Math.floor(this.beatNow * div);
+    return b > a ? b : -1;
+  }
+
+  private hatCache: { beat: number; shot: { line: number; at: number | undefined } | null } = { beat: NaN, shot: null };
+
+  /**
+   * The hi-hat this frame's weapons fire on: the sixteenth line it falls on and its audio time, or
+   * null if no hat falls in this frame. Where the song has no hats for a while (or the music is not
+   * running), every sixteenth line counts. Worked out once a frame and shared by every ship.
+   */
+  private hatShot(): { line: number; at: number | undefined } | null {
+    if (this.hatCache.beat === this.beatNow) return this.hatCache.shot;
+    let shot: { line: number; at: number | undefined } | null = null;
+    const line = this.onGrid(4);
+    if (line >= 0) {
+      const lt = this.lineTime(line, 4);
+      if (lt !== undefined && this.hatAt && this.hatsActive?.(lt)) {
+        const h = this.hatAt(lt);
+        if (h !== null) shot = { line, at: h };
+      } else shot = { line, at: lt };
+    }
+    this.hatCache = { beat: this.beatNow, shot };
+    return shot;
+  }
+
+  /** A hull's fixed guns on the grid: at most one shot every k sixteenths. */
+  private gunGrid(def: { gunCd: number }): { k: number } {
+    return { k: Math.max(1, Math.round(def.gunCd / SIXTEENTH)) };
+  }
+
+  /** Called with every autosave-worthy moment (docking, arriving in a sector); main writes the slot. */
+  onAutosave: (() => void) | null = null;
+
+  /** Everything that is the pilot's, as plain data (see save.ts). */
+  saveState(): SaveData {
+    const p = this.player, b = BEATS[Math.min(this.story.beat, BEATS.length - 1)];
+    return {
+      v: SAVE_VERSION,
+      at: Date.now(),
+      race: p.race,
+      cls: p.cls,
+      hull: Math.max(1, Math.round(p.hull)),
+      credits: this.credits,
+      kills: this.kills,
+      standing: [...this.standing],
+      cargo: [...this.cargo],
+      cargoCost: [...this.cargoCost],
+      fuel: this.fuel,
+      sector: this.sectorIndex,
+      x: p.x,
+      y: p.y,
+      heading: p.heading,
+      dockedAt: this.docked ? this.docked.index : -1,
+      lastDock: this.lastDock ? this.lastDock.index : -1,
+      lastDockSector: this.lastDockSector,
+      beat: this.story.beat,
+      complete: this.story.complete,
+      routes: [...this.routesOpen],
+      // Escorts and distress calls hang on ships that only exist while they fly: they are not kept.
+      missions: this.missions.filter((m) => !m.done && !m.failed && m.kind !== 'escort' && m.kind !== 'distress').map((m) => ({ ...m })),
+      wreckLoot: [...this.wreckLoot.entries()],
+      wreckFound: [...this.wreckFound],
+      chapter: this.story.complete ? 'THE INHERITANCE - COMPLETE' : `CH ${b.chapter} ${b.chapterTitle}`,
+    };
+  }
+
+  /** Restore a saved game into this (freshly made) world. */
+  loadState(d: SaveData): void {
+    this.messages.length = 0;
+    this.missions.length = 0;
+    for (const m of d.missions as Mission[]) this.missions.push(m);
+    this.tracked = null;
+    this.credits = d.credits;
+    this.kills = d.kills;
+    d.standing.forEach((v, i) => { this.standing[i] = v; });
+    d.cargo.forEach((v, i) => { this.cargo[i] = v; });
+    d.cargoCost.forEach((v, i) => { this.cargoCost[i] = v; });
+    d.routes.forEach((v, i) => { this.routesOpen[i] = v; });
+    this.wreckLoot = new Map(d.wreckLoot);
+    this.wreckFound = new Set(d.wreckFound);
+    this.story.resume(d.beat, d.complete);
+    if (this.player.race !== d.race || this.player.cls !== d.cls) this.setPlayerShip(d.race, d.cls);
+    this.loadSector(d.sector, false);
+    this.lastDockSector = d.lastDockSector;
+    this.lastDock = d.lastDockSector === d.sector && d.lastDock >= 0 ? this.stations[d.lastDock] ?? null : null;
+    this.respawnPlayer(false);
+    const p = this.player;
+    p.hull = Math.min(p.hullMax, d.hull);
+    this.fuel = Math.min(this.fuelMax, d.fuel);
+    if (d.dockedAt < 0) {
+      p.x = d.x; p.y = d.y; p.heading = d.heading;
+    }
+    this.say(`GAME LOADED - ${SECTORS[d.sector].name}`, C.cyan);
   }
 
   // ------------------------------------------------------------------------------------------
@@ -595,6 +764,7 @@ export class World implements StoryHost {
       p.vy = this.gate.ny * 60;
       p.angVel = 0;
       this.say(`ENTERING ${def.name}  -  THREAT ${def.threat}`, def.threat >= 3 ? C.red : C.cyan);
+      this.autosaveSoon = 2;
       // They come out of the ring a little behind you.
       followers.forEach((s, k) => {
         const side = (k - (followers.length - 1) / 2) * 160;
@@ -924,7 +1094,9 @@ export class World implements StoryHost {
         const step = spec.traverse * dt;
         m.yaw += clamp(wrapAngle(goal - m.yaw), -step, step);
       } else m.yaw = m.hp.arc;
-      if (want && !silent && m.cd <= 0 && Math.abs(off) <= m.hp.half) {
+      const mshot = this.hatShot();
+      this.sfxAt = mshot?.at;
+      if (want && !silent && m.cd <= 0 && Math.abs(off) <= m.hp.half && mshot) {
         const onTarget = Math.abs(wrapAngle(rel - m.yaw)) < (m.hp.weapon === W_MISSILE ? 0.6 : 0.05);
         const inRange = isPlayer || Math.hypot(tx - mx, ty - my) < spec.range * s.rangeMul;
         if (onTarget && inRange) {
@@ -945,7 +1117,7 @@ export class World implements StoryHost {
   }
 
   private fireMount(s: Ship, m: Mount, spec: WeaponSpec, mx: number, my: number, mz: number): void {
-    sfx('cannon', { x: mx, y: my, size: s.length });
+    sfx('cannon', { x: mx, y: my, size: s.length, at: this.sfxAt });
     const a0 = s.heading + m.yaw;
     const muzzle = 5 * (m.inst ? m.inst.scale : s.scale);
     const faction = s.role === ROLE_PLAYER ? LASER_PLAYER : s.role >= ROLE_PIRATE ? LASER_PIRATE : LASER_LAWFUL;
@@ -1248,8 +1420,19 @@ export class World implements StoryHost {
       return;
     }
     const wasBoosting = p.boosting;
-    p.boosting = boost && p.boost > 0.02 && thrust > 0;
-    if (p.boosting && !wasBoosting) sfx('boost');
+    // The boost keeps time with the music. Held down, it loops a bar at a time: it burns until the
+    // meter is dry and cuts out on the next beat, the meter refills a pulse a beat, and on the second
+    // pulse it lights again. A fresh press lights on the next sixteenth.
+    const wantBoost = boost && thrust > 0, beatLine = this.onGrid(1);
+    if (!wantBoost) {
+      p.boosting = false;
+      this.boostSpent = false;
+    } else if (wasBoosting) {
+      if (p.boost <= 0.005 && beatLine >= 0) { p.boosting = false; this.boostSpent = true; }
+    } else if (this.boostSpent) {
+      if (beatLine >= 0 && p.boost >= BOOST_PULSE * 2 - 0.005) { p.boosting = true; this.boostSpent = false; }
+    } else if (p.boost > 0.02 && this.onGrid(4) >= 0) p.boosting = true;
+    if (p.boosting && !wasBoosting) sfx('boost', { at: this.lineTime(beatLine >= 0 ? beatLine : this.onGrid(4), beatLine >= 0 ? 1 : 4) });
     this.steerCmd.steer = steer;
     this.steerCmd.thrust = thrust;
     // Missile lock candidate: the selected ship if it is hostile and in reach, else the
@@ -1303,11 +1486,28 @@ export class World implements StoryHost {
     this.paimY = aimY;
     this.paimValid = aimValid;
     if (p.mounts.length) return;
-    if (fire && p.cd1 <= 0 && p.def.guns > 0) {
-      p.cd1 = p.def.gunCd;
-      this.fireGun(p, ax, ay, 560, p.def.gunDmg, LASER_PLAYER, 0.02);
+    const held = this.gunHeld;
+    this.gunHeld = fire;
+    if (fire && p.def.guns > 0) {
+      // On the hi-hats: a shot only where the music plays a hat (at its exact time, swing and all),
+      // never closer than the hull's k sixteenths; where the song has no hats, on the plain grid.
+      const g = this.gunGrid(p.def), shot = this.hatShot();
+      if (shot && shot.line >= this.gunNextLine) {
+        const line = shot.line, at = shot.at;
+        {
+          // Damage for the time since the last shot of a held burst, so sparse hats keep the damage per second.
+          const gap = held ? Math.max(g.k, Math.min(4, line - this.gunLastLine)) : g.k;
+          this.gunNextLine = line + g.k;
+          this.gunLastLine = line;
+          this.sfxAt = at;
+          this.fireGun(p, ax, ay, 560, p.def.gunDmg * (gap * SIXTEENTH) / p.def.gunCd, LASER_PLAYER, 0.02);
+          this.sfxAt = undefined;
+        }
+      }
     }
-    if (missile && p.cd2 <= 0) {
+    const mhat = this.hatShot();
+    if (missile && p.cd2 <= 0 && (mhat || p.def.missiles <= 0 || !this.lock)) {
+      this.sfxAt = mhat?.at;
       if (p.def.missiles > 0 && !this.lock) {
         p.cd2 = 0.6;
         this.say(this.lockOn ? 'NO MISSILE LOCK YET' : 'NO TARGET TO LOCK', C.orange);
@@ -1318,6 +1518,7 @@ export class World implements StoryHost {
         p.cd2 = 1;
         this.say('NO MISSILE LAUNCHER ON THIS HULL', C.orange);
       }
+      this.sfxAt = undefined;
     }
   }
 
@@ -1330,6 +1531,7 @@ export class World implements StoryHost {
     this.docked = st;
     this.lastDock = st;
     this.lastDockSector = this.sectorIndex;
+    this.autosaveSoon = 0.3;
     p.vx = p.vy = 0;
     // Shields and boost recharge while docked; hull repairs are a paid service (repair()).
     p.shield = p.shieldMax;
@@ -2551,6 +2753,12 @@ export class World implements StoryHost {
   // ------------------------------------------------------------------------------------------
 
   update(dt: number): void {
+    // The game reads the beat once a frame (beginFrame); headless runs without a clock read it here.
+    if (!this.beatClock) this.tickBeat();
+    if (this.autosaveSoon >= 0) {
+      this.autosaveSoon -= dt;
+      if (this.autosaveSoon < 0 && this.player.alive && !this.boarding) this.onAutosave?.();
+    }
     this.time += dt;
     for (const m of this.messages) m.age += dt;
     while (this.messages.length && this.messages[0].age > 4) this.messages.shift();
@@ -2653,6 +2861,14 @@ export class World implements StoryHost {
     if (s.boosting) {
       accel *= 1.8;
       s.boost = Math.max(0, s.boost - 0.4 * dt);
+    } else if (s === this.player) {
+      // The pilot's meter fills in pulses, one on every beat.
+      const line = this.onGrid(1);
+      if (line >= 0 && line !== this.boostPaidLine) {
+        this.boostPaidLine = line;
+        if (s.boost < 1) this.boostPulse = this.time;
+        s.boost = Math.min(1, s.boost + BOOST_PULSE);
+      }
     } else {
       s.boost = Math.min(1, s.boost + 0.18 * dt);
     }
@@ -2709,6 +2925,32 @@ export class World implements StoryHost {
     inst.roll = damp(inst.roll, clamp(s.angVel / c.turn, -1, 1) * c.bankMax, 6, dt);
     inst.pitch = damp(inst.pitch, thrust * 0.05 - (s.boosting ? 0.04 : 0), 4, dt);
     inst.flash = Math.max(0, inst.flash - dt * 4);
+
+    // Retro thrusters: reversing (or braking hard), the nose nozzles fire forward in short bursts.
+    if (thrust < -0.1 && this.particles.count < 8000) {
+      const r = s.retros, size = 0.9 + Math.min(6, s.length / 60);
+      const sp = (55 + 25 * -thrust) * Math.max(1, s.scale * 0.6);
+      for (let i = 0; i < r.length; i += 3) {
+        if (this.rnd() > 0.55) continue;
+        this.stacks.localToWorld(inst, r[i], r[i + 1], r[i + 2], this.tmp);
+        // Splayed a little outward from each side of the nose.
+        const side = r[i] < 0 ? -1 : 1, ox = fy * side * 0.25, oy = -fx * side * 0.25;
+        this.particles.spawn(
+          this.tmp.x, this.tmp.y, this.tmp.z,
+          s.vx * 0.5 + (fx + ox) * sp + (this.rnd() - 0.5) * 6, s.vy * 0.5 + (fy + oy) * sp + (this.rnd() - 0.5) * 6, (this.rnd() - 0.5) * 3,
+          0.16 + this.rnd() * 0.12, size, RETRO_PUFF, 0, 3.2,
+        );
+      }
+    }
+    // Turning: a puff from the nose on the outside of the turn.
+    if (Math.abs(steer) > 0.3 && Math.abs(s.angVel) < c.turn * 0.95 && this.rnd() < 0.35 && this.particles.count < 8000) {
+      const r = s.retros, out = steer > 0 ? -1 : 1, k = out < 0 ? 0 : 3;
+      if (r.length >= 6) {
+        this.stacks.localToWorld(inst, r[k], r[k + 1], r[k + 2], this.tmp);
+        const sp = 45 * Math.max(1, s.scale * 0.5), dx = fy * out, dy = -fx * out;
+        this.particles.spawn(this.tmp.x, this.tmp.y, this.tmp.z, s.vx * 0.6 + dx * sp, s.vy * 0.6 + dy * sp, 0, 0.14 + this.rnd() * 0.08, 0.8 + Math.min(5, s.length / 70), RETRO_PUFF, 0, 3.5);
+      }
+    }
 
     if (s.throttle > 0.15 && this.particles.count < 8000) {
       const e = s.engines;
@@ -3006,17 +3248,20 @@ export class World implements StoryHost {
     const aimErr = Math.abs(wrapAngle(toT - s.heading));
     const turreted = s.def.guns >= 3;
     const colors = s.role >= ROLE_PIRATE ? LASER_PIRATE : LASER_LAWFUL;
-    if (s.cd1 <= 0 && (turreted || aimErr < 0.3)) {
+    const nshot = this.hatShot();
+    this.sfxAt = nshot?.at;
+    if (s.cd1 <= 0 && (turreted || aimErr < 0.3) && nshot) {
       s.cd1 = s.def.gunCd * (s.role === ROLE_BOSS ? 1.6 : 2.6) * (0.8 + this.rnd() * 0.4);
       const lead = tdist / 420;
       const ax = t.x + t.vx * lead - s.x, ay = t.y + t.vy * lead - s.y;
       const ang = Math.atan2(ax, ay) + (this.rnd() - 0.5) * 0.07;
       this.fireGun(s, Math.sin(ang), Math.cos(ang), 420, s.def.gunDmg * (s.role === ROLE_BOSS ? 1.2 : 0.8), colors, 0);
     }
-    if (s.def.missiles > 0 && s.cd2 <= 0 && tdist > 160 && this.rnd() < 0.5) {
+    if (s.def.missiles > 0 && s.cd2 <= 0 && tdist > 160 && nshot && this.rnd() < 0.5) {
       s.cd2 = (s.role === ROLE_BOSS ? 2.2 : 4.5) / s.def.missiles;
       this.fireMissile(s, t);
     }
+    this.sfxAt = undefined;
   }
 
   // ------------------------------------------------------------------------------------------
@@ -3027,7 +3272,7 @@ export class World implements StoryHost {
     const g = s.guns;
     const n = g.length / 3;
     const gi = (s.gunSide = (s.gunSide + 1) % n);
-    sfx('laser', { x: s.x, y: s.y, size: s.length });
+    sfx('laser', { x: s.x, y: s.y, size: s.length, at: this.sfxAt });
     this.stacks.localToWorld(s.inst, g[gi * 3], g[gi * 3 + 1], g[gi * 3 + 2], this.tmp);
     const a = Math.atan2(ax, ay) + (this.rnd() - 0.5) * jitter;
     const vx = Math.sin(a) * speed + s.vx * 0.5, vy = Math.cos(a) * speed + s.vy * 0.5;
@@ -3040,7 +3285,7 @@ export class World implements StoryHost {
   }
 
   private fireMissile(s: Ship, target: Ship | null, from?: Mount): void {
-    sfx('missile', { x: s.x, y: s.y, size: s.length });
+    sfx('missile', { x: s.x, y: s.y, size: s.length, at: this.sfxAt });
     if (from) this.stacks.localToWorld(s.inst, from.lx, from.ly, from.lz + 2, this.tmp);
     else this.stacks.localToWorld(s.inst, 0, s.texLen * 0.1, -2, this.tmp);
     const inst = makeInstance(this.models.missile, this.id());

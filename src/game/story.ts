@@ -351,6 +351,18 @@ export class Story {
     else if (b.trigger === 'pirates' && this.kills >= (b.amount ?? 1)) this.finish();
   }
 
+  /** Pick the story up again from a saved game: the beat is entered afresh (its lines replay). */
+  resume(beat: number, complete: boolean): void {
+    if (complete) {
+      this.beat = BEATS.length - 1;
+      this.complete = true;
+      this.line = -1;
+      return;
+    }
+    this.complete = false;
+    this.enter(Math.max(0, Math.min(BEATS.length - 1, beat)));
+  }
+
   private finish(): void {
     const b = BEATS[this.beat];
     this.host.storyReward(250 * b.chapter, `OBJECTIVE COMPLETE: ${b.title}`);

@@ -89,6 +89,10 @@ export class Camera implements CamParams {
   private lastFov = -1;
   private lastYaw = 0;
   private lastPitch = 0;
+  /** Frames the view has held still (pixel snapping waits for a few). */
+  private stillFrames = 0;
+  private lastSx = 0;
+  private lastSy = 0;
   /** Effective eye position (only meaningful when k > 0). */
   eyeX = 0;
   eyeY = 0;
@@ -128,9 +132,22 @@ export class Camera implements CamParams {
     // camera pans (classic pixel-art camera snapping), but only while the view itself holds
     // still: during a zoom, turn or view change the snap offset jumps by up to a pixel every
     // frame and the whole picture shakes.
-    const steady =
-      Math.abs(this.zoom - this.lastZoom) <= this.zoom * 1e-5 && this.fov === this.lastFov &&
-      Math.abs(this.yaw - this.lastYaw) < 1e-6 && Math.abs(this.pitch - this.lastPitch) < 1e-6;
+    // Changes too small to move a pixel count as still (the chase camera's tilt creeps toward the
+    // ship's pitch under thrust in ever smaller steps), and snapping only comes back once the view
+    // has held still for a few frames, so it can never flicker on and off frame to frame.
+    const still =
+      Math.abs(this.zoom - this.lastZoom) <= this.zoom * 2e-4 && Math.abs(this.fov - this.lastFov) < 1e-4 &&
+      Math.abs(this.yaw - this.lastYaw) < 2e-4 && Math.abs(this.pitch - this.lastPitch) < 2e-4;
+    // Nor while the camera travels: the ship it follows sits on the target, so snapping the world to
+    // whole pixels would leave the ship on a different fraction of a pixel every frame and it would
+    // shudder (worst flying flat out or in reverse). Snapping is for a view that holds still.
+    const spx = this.zoom * (this.tx * this.rx + this.ty * this.ry);
+    const spy = -this.zoom * (this.tx * this.ux + this.ty * this.uy + this.tz * this.uz);
+    const travelling = Math.hypot(spx - this.lastSx, spy - this.lastSy) > 0.02;
+    this.lastSx = spx;
+    this.lastSy = spy;
+    this.stillFrames = still && !travelling ? this.stillFrames + 1 : 0;
+    const steady = this.stillFrames >= 8;
     this.lastZoom = this.zoom;
     this.lastFov = this.fov;
     this.lastYaw = this.yaw;

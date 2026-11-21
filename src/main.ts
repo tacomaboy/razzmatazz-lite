@@ -24,7 +24,11 @@ import { drawBeam, projectPoint } from './render/particles';
 import { drawWarp } from './render/warp';
 import { SunFx } from './render/sun';
 import { sfx, sound } from './audio/sound';
-import { sharpTextBegin, sharpTextDraw, sharpTextResolve, sharpTextToggle } from './ui/font';
+import { music, type Song } from './audio/music';
+import { Intro } from './ui/intro';
+import { GameMenu, type MenuAction } from './ui/gameMenu';
+import { latestSave, readSave, writeSave, type SaveData } from './game/save';
+import { sharpTextBegin, sharpTextDraw, sharpTextOn, sharpTextResolve, sharpTextToggle } from './ui/font';
 import { SECTOR, SECTORS, STATION_MODEL } from './world/sector';
 import { buildSectorImage } from './render/sectorImage';
 import { buildModels } from './game/models';
@@ -105,7 +109,7 @@ async function boot(): Promise<void> {
 
   const models = buildModels();
   const stacks = new StackRenderer(fb, cam);
-  const world = new World(models, stacks);
+  let world = new World(models, stacks);
   const MINI = 72;
   const gfxCache = new Map<number, SectorGfx>();
   function sectorGfx(i: number): SectorGfx {
@@ -134,8 +138,62 @@ async function boot(): Promise<void> {
   const journal = new Journal();
   const map = new SectorMap();
   // Browsers allow sound only after a key or a click.
-  window.addEventListener('keydown', () => sound.unlock());
-  window.addEventListener('mousedown', () => sound.unlock());
+  let anyKey = false;
+  window.addEventListener('keydown', () => { sound.unlock(); anyKey = true; });
+  window.addEventListener('mousedown', () => { sound.unlock(); anyKey = true; });
+  /** The opening titles, in front of everything until the logo leaves. */
+  const intro = new Intro();
+  /** How far ahead the world looks for the music's grid lines: about a frame, so it catches each one just before it sounds. */
+  let frameAhead = 1 / 60;
+  /** Seconds the combat music holds on after the last sign of danger. */
+  let danger = 0;
+  // ---- menus, saving and loading
+  const menuOpts = {
+    sfx: () => sound.level, sfxStep: (d: number) => { sound.volume(d); },
+    music: () => music.level, musicStep: (d: number) => { music.volume(d); },
+    sharp: sharpTextOn, sharpToggle: () => { sharpTextToggle(); },
+    outlines: () => outlines, outlinesToggle: () => { outlines = !outlines; },
+  };
+  const titleMenu = new GameMenu('title', menuOpts);
+  const pauseMenu = new GameMenu('pause', menuOpts);
+  /** The pause menu is open (Esc in flight). */
+  let pausedMenu = false;
+  /** Every new or loaded world autosaves when the pilot docks or arrives in a sector. */
+  const adopt = (w: typeof world): void => {
+    world = w;
+    // Guns and the boost refill keep time with the music (as heard).
+    world.beatClock = () => music.beatsAhead(frameAhead);
+    world.beatTime = (b: number) => music.timeOfBeat(b);
+    world.hatAt = (t: number) => music.hatNear(t);
+    world.hatsActive = (t: number) => music.hatsLately(t);
+    world.onAutosave = () => { writeSave('auto', world.saveState()); };
+    journal.open = false;
+    (window as unknown as Record<string, unknown>).razz = { ...((window as unknown as Record<string, Record<string, unknown>>).razz ?? {}), world };
+  };
+  const fresh = (d: SaveData | null): void => {
+    const w = new World(models, stacks);
+    if (d) w.loadState(d);
+    adopt(w);
+  };
+  /** What a menu chose. Returns true when the game should start (from the title). */
+  const act = (a: MenuAction | null): boolean => {
+    if (!a) return false;
+    if (a.type === 'new') { fresh(null); return true; }
+    if (a.type === 'continue') { const l = latestSave(); if (l) { fresh(l.data); return true; } return false; }
+    if (a.type === 'load') { const d = readSave(a.slot); if (d) { fresh(d); return true; } return false; }
+    if (a.type === 'save') { writeSave(a.slot, world.saveState()); return false; }
+    if (a.type === 'resume') return true;
+    if (a.type === 'quit') {
+      fresh(null);
+      const bar = Math.floor(music.pos().bars) + 1;
+      music.want('title');
+      intro.restart(bar);
+      titleMenu.reset();
+      return false;
+    }
+    return false;
+  };
+  adopt(world);
   /** What the sound side last saw, for the things it announces on a change. */
   const heard = { journal: false, map: false, alarm: 0 };
   const bootMs = performance.now() - t0;
@@ -199,6 +257,7 @@ async function boot(): Promise<void> {
 
   function tick(now: number): void {
     const dtRaw = Math.max(0, Math.min(0.05, (now - last) / 1000));
+    if (dtRaw > 0) frameAhead = Math.min(0.04, frameAhead * 0.9 + dtRaw * 0.1);
     last = now;
     const tFrame = performance.now();
     resize(); // cheap no-op unless the window (or its DPR) changed
@@ -224,9 +283,53 @@ async function boot(): Promise<void> {
       return { sel, go };
     };
 
+    // ---- the opening ----------------------------------------------------------------------
+    if (intro.active) {
+      const mp = music.pos();
+      if (intro.stage === 'wait' && anyKey) {
+        // The first key or click: sound may start, and so does the title music, on its bar 0.
+        const ac = sound.context, out = sound.output;
+        if (ac && out) { music.start(ac, out, 'title'); intro.stage = 'play'; }
+        else intro.stage = 'done';
+      }
+      if (intro.menuShown(mp)) {
+        const k = pixelScale;
+        if (act(titleMenu.handle(input, mx * k, my * k, ptr.click))) {
+          // Into the game on the next bar line, as the music crosses into flight.
+          music.want('flight');
+          intro.leave(mp);
+        }
+      }
+      intro.update(mp);
+      const blocking = intro.stage === 'wait' || intro.stage === 'play' || (intro.stage === 'leave' && mp.bars < intro.leavingAt);
+      if (blocking) {
+        fb.beginFrame();
+        sharpTextBegin(fb);
+        intro.drawFb(fb, mp, now / 1000);
+        sharpTextResolve(fb);
+        ctx.putImageData(fb.image, 0, 0);
+        sharpTextDraw(textCtx, pixelScale);
+        intro.drawOverlay(textCtx, mp, now / 1000);
+        if (intro.menuShown(mp)) titleMenu.draw(textCtx, mp, dtRaw, 0.6);
+        input.endFrame();
+        anyKey = false;
+        return;
+      }
+    }
+    anyKey = false;
+
+    // The beat grid for this frame (guns and the boost keep time with the music).
+    world.beginFrame();
+
     // ---- input ---------------------------------------------------------------------------
     const journalWasOpen = journal.open;
-    if (world.boarding) {
+    if (pausedMenu) {
+      // The pause menu has the keys and the pointer.
+      const a = pauseMenu.handle(input, mx * pixelScale, my * pixelScale, ptr.click);
+      if (a && act(a)) { pausedMenu = false; paused = false; }
+      if (a && a.type === 'quit') { pausedMenu = false; paused = false; }
+      if (a && a.type === 'load') { pausedMenu = false; paused = false; }
+    } else if (world.boarding) {
       // Aboard a warship: the interior reads the controls itself (below).
     } else if (journal.open) {
       journal.handle(input, world, clicked);
@@ -274,14 +377,15 @@ async function boot(): Promise<void> {
         else if (world.boardPrompt && p.alive) world.beginBoard(world.boardPrompt);
         else if (world.dockPrompt && p.alive) world.beginDock(world.dockPrompt);
       }
-      if (input.pressed('Escape')) paused = !paused;
+      if (input.pressed('Escape')) { pauseMenu.reset(); pausedMenu = true; paused = true; sfx('uiSelect'); }
     }
     if (!journalWasOpen && !world.boarding && !story.choosing && input.pressed('KeyJ')) journal.open = true;
     if (input.pressed('KeyH')) showHelp = !showHelp;
     if (input.pressed('KeyO')) outlines = !outlines;
     if (input.pressed('F3')) debug = !debug;
-    if (input.pressed('KeyP')) paused = !paused;
+    if (input.pressed('KeyP') && !pausedMenu) paused = !paused;
     if (input.pressed('F2')) world.say(sharpTextToggle() ? 'SHARP TEXT' : 'PIXEL TEXT', hex(0x9aa4c8));
+    if (input.pressed('KeyB')) world.say(music.toggle() ? 'MUSIC ON' : 'MUSIC OFF', hex(0x9aa4c8));
     if (input.pressed('KeyN')) world.say(sound.toggle() ? 'SOUND ON' : 'SOUND OFF', hex(0x9aa4c8));
     if (input.pressed('Minus') || input.pressed('Equal')) world.say(`VOLUME ${Math.round(sound.volume(input.pressed('Equal') ? 0.1 : -0.1) * 10)}/10`, hex(0x9aa4c8));
     if (input.wheel !== 0 && !world.boarding) rig.zoomBy(Math.exp(-input.wheel * 0.0012));
@@ -351,6 +455,18 @@ async function boot(): Promise<void> {
     sound.engine(flying ? p.throttle : -1, p.length);
     sound.ambience(world.boarding ? 'ship' : world.docked ? (menu.view === 'bar' ? 'bar' : 'port') : 'space');
     sound.update(dtRaw);
+    // The music follows the scene: a boarded warship, the bar, a port, a fight, or open space.
+    // Danger is an enemy with the pilot as its target close by, or a hit in the last second.
+    let threat = p.alive && p.hitT < 1;
+    if (!threat && p.alive && !world.docked && !world.boarding)
+      for (const s of world.ships)
+        if (s.alive && s !== p && s.target === p && world.hostile(s, p) && Math.hypot(s.x - p.x, s.y - p.y) < 2200) { threat = true; break; }
+    danger = threat ? 6 : Math.max(0, danger - dtRaw);
+    if (!intro.active || intro.stage === 'leave') {
+      const song: Song = world.boarding ? 'boarding' : world.docked ? (menu.view === 'bar' ? 'bar' : 'port') : danger > 0 ? 'combat' : 'flight';
+      if (music.started && intro.stage !== 'leave') music.want(song);
+      music.muffle(paused || journal.open || warp.menu);
+    }
     if (journal.open !== heard.journal) { if (journal.open) sfx('journalOpen'); heard.journal = journal.open; }
     if (world.warp.menu !== heard.map) { if (world.warp.menu) sfx('mapOpen'); heard.map = world.warp.menu; }
     // A hull below 30% keeps warning.
@@ -366,6 +482,9 @@ async function boot(): Promise<void> {
       sharpTextResolve(fb);
       ctx.putImageData(fb.image, 0, 0);
       sharpTextDraw(textCtx, pixelScale);
+      // The logo zooming away over the first moments of the game.
+      if (intro.active) intro.drawOverlay(textCtx, music.pos(), performance.now() / 1000);
+      if (pausedMenu) pauseMenu.draw(textCtx, music.pos(), dtRaw, 0.36);
       input.endFrame();
       const ms = performance.now() - tFrame;
       msSmooth = msSmooth * 0.95 + ms * 0.05;
@@ -553,6 +672,7 @@ async function boot(): Promise<void> {
       shield: p.shield, shieldMax: p.shieldMax,
       fuel: world.fuel, fuelMax: world.fuelMax,
       boost: p.boost,
+      boostFlash: Math.max(0, 1 - (world.time - world.boostPulse) / 0.14) * 0.8,
       credits: world.credits, kills: world.kills, wave: world.wave,
       speed: p.speed,
       shipLabel: p.label,

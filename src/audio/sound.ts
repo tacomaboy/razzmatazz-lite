@@ -37,6 +37,8 @@ export interface SfxOpts {
   pitch?: number;
   /** Loudness multiplier (1 = as designed). */
   gain?: number;
+  /** Start at this audio-clock time instead of now (to land exactly on the music's grid). */
+  at?: number;
 }
 
 export type Ambience = 'none' | 'space' | 'port' | 'bar' | 'ship';
@@ -220,7 +222,7 @@ const RECIPES: Record<SfxName, (v: Voice) => void> = {
 /** The shortest gap allowed between two plays of the same effect, in seconds (default 0.04). */
 const GAP: Partial<Record<SfxName, number>> = {
   laser: 0.05, cannon: 0.07, shieldHit: 0.06, hullHit: 0.06, explode: 0.08, rockHit: 0.08, mine: 0.1, uiMove: 0.03,
-  comm: 0.3, lockTick: 0.12, hullAlarm: 1.2, bCountdown: 0.5, bGun: 0.05, bGunEnemy: 0.06, credits: 0.2, pickup: 0.08, bHurt: 0.12,
+  comm: 0.3, lockTick: 0.12, boost: 1.2, shieldDown: 1, shieldUp: 1, warpFail: 0.5, hullAlarm: 1.2, bCountdown: 0.5, bGun: 0.05, bGunEnemy: 0.06, credits: 0.2, pickup: 0.08, bHurt: 0.12,
 };
 /** Where each effect sits in the mix (the samples are all levelled to the same loudness). */
 const MIX: Partial<Record<SfxName, number>> = {
@@ -285,6 +287,9 @@ class Engine {
   get on(): boolean { return !this.off; }
   get level(): number { return this.vol; }
   get ready(): boolean { return !!this.ac && this.ac.state === 'running'; }
+  /** The audio context and the master input (music plays into the same limiter and volume). */
+  get context(): AudioContext | null { return this.ac; }
+  get output(): AudioNode | null { return this.master; }
   /** How many effects have their recorded samples loaded. */
   get loaded(): number { return this.buffers.size; }
 
@@ -426,6 +431,7 @@ class Engine {
     if (SIZED.has(name) && o.size) rate *= clamp(1.12 - Math.log2(Math.max(8, o.size) / 20) * 0.07, 0.68, 1.15);
     if (VARY.has(name)) rate *= 0.95 + Math.random() * 0.1;
     let life = 3.2;
+    const start = o.at !== undefined && o.at > now ? Math.min(o.at, now + 0.25) : now + 0.002;
     const bufs = this.buffers.get(name);
     if (bufs && bufs.length) {
       // Several judged takes of the busy sounds: play them in turn, never the same one twice running.
@@ -435,10 +441,10 @@ class Engine {
       src.buffer = bufs[k];
       src.playbackRate.value = rate;
       src.connect(head);
-      src.start(now + 0.002);
+      src.start(start);
       life = bufs[k].duration / rate + 0.3;
     } else if (this.noise) {
-      RECIPES[name]({ ac, out: head, t: now + 0.002, p: rate, size: o.size ?? 20, noise: this.noise });
+      RECIPES[name]({ ac, out: head, t: start, p: rate, size: o.size ?? 20, noise: this.noise });
     }
     // Free the voice once it has rung out (and its reverb with it).
     window.setTimeout(() => { this.voices--; try { g.disconnect(); if (tail !== g) tail.disconnect(); if (head !== g) head.disconnect(); } catch { /* gone */ } }, (life + 2.6) * 1000);
