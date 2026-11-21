@@ -31,13 +31,18 @@
  * them at once, and puts that ship right against each snapshot. It also keeps this machine's clock
  * against the host's, and with it the music's beat.
  *
+ * Race specials (game/specials.ts): Z rides in a guest's controls and the host uses the special; what
+ * it shows and sounds like goes to every guest as an 'fx' event (shown with the rest of the picture,
+ * a tenth of a second back), each ship's snapshot says whether hers is in use or charging, and a
+ * guest's own says how its recharge stands.
+ *
  * Neither touches the browser: the clock and the beat are handed in, so both run headless in tests.
  */
 import type { Host, Link } from './transport';
 import { ClockSync, answerPing, type Ping, type Pong } from './clock';
 import {
   BEAT_MS, FAR_EVERY, HOLD_MS, INTERP_MS, MANEUVERS, MAX_PILOTS, NEAR, OF_ALIVE, OF_AUTO, OF_BOOST, OF_MANEUVER, PROTOCOL,
-  SF_ALIVE, SF_ANGRY, SF_ATT, SF_BOOST, SF_CAPTURED, SF_HP, SF_HUNTING, SF_THROTTLE, SHOT_RANGE, SNAP_HZ,
+  SF_ALIVE, SF_ANGRY, SF_ATT, SF_BOOST, SF_CAPTURED, SF_CHARGE, SF_HP, SF_HUNTING, SF_SPECIAL, SF_THROTTLE, SHOT_RANGE, SNAP_HZ,
   packControls, unpackControls, type ControlMsg, type Event, type FiredRec, type OwnRec, type SectorMsg, type ShipRec, type SnapshotMsg,
 } from './protocol';
 import { PREDICTED_SFX, type BoltWire, type MirrorInput, type Pilot, type Ship, type World, type WorldTap } from '../game/world';
@@ -76,8 +81,9 @@ interface Guest {
   /** The controls the world is flying on, and for how long it has (seconds of flight). */
   ack: number;
   held: number;
-  /** A missile asked for in controls the world has not yet flown on. */
+  /** A missile asked for in controls the world has not yet flown on; and Z, likewise (a tap can fall between two frames). */
   missile: boolean;
+  special: boolean;
   /** Maneuvers called and started. */
   mseq: number;
   mdone: number;
@@ -196,6 +202,10 @@ export class HostSession implements WorldTap {
     for (const g of this.guests) if (g.pilot) g.out.push(['x', s.inst.id]);
   }
 
+  effect(kind: string, args: number[]): void {
+    this.all(['fx', kind, ...args]);
+  }
+
   chatted(name: string, color: number, text: string): void {
     // Send as soon as the host accepts it: a gate jump clears each guest's pending sector events.
     const packet = ['e', Math.round(this.opts.now()), ['c', name, color, text]];
@@ -211,7 +221,7 @@ export class HostSession implements WorldTap {
 
   private joined(link: Link): void {
     const g: Guest = {
-      link, pilot: null, ctl: { ...NEUTRAL }, seq: -1, at: -1e9, fresh: false, ack: -1, held: 0, missile: false,
+      link, pilot: null, ctl: { ...NEUTRAL }, seq: -1, at: -1e9, fresh: false, ack: -1, held: 0, missile: false, special: false,
       mseq: 0, mdone: 0, mkind: 0, mdir: 1, out: [], hp: new Map(), yaws: new Map(), own: '', mine: '', port: '', snap: 0,
       raid: null, foot: { ...FOOT_REST }, fseq: -1, fat: -1e9, ffresh: false, fheld: false,
     };
@@ -235,6 +245,7 @@ export class HostSession implements WorldTap {
       g.fresh = true;
       unpackControls(m as ControlMsg, g.ctl);
       if (g.ctl.missile) g.missile = true;
+      if (g.ctl.special) g.special = true;
       const mseq = m[7] as number;
       if (typeof mseq === 'number' && mseq > g.mseq) { g.mseq = mseq; g.mkind = (m[8] as number) | 0; g.mdir = (m[9] as number) < 0 ? -1 : 1; }
     } else if (m[0] === 'f') {
@@ -368,6 +379,8 @@ export class HostSession implements WorldTap {
     for (const s of w.ships) if ((s.alive || s.pilot) && w.shipState(s) !== s.label) g.out.push(['s~', s.inst.id, w.shipState(s)]);
     for (const q of w.pilots) if (dockSig(q) !== NO_DOCK) g.out.push(['d', w.dockWire(q)]);
     for (const q of w.pilots) if (q !== p) g.out.push(['v', q.id, flightState(q)]);
+    // Tethers and spores that are holding now.
+    for (const e of w.specials.wire()) g.out.push(['fx', ...e]);
     g.own = g.mine = g.port = '';
     this.diffOwn(g, true);
     this.flushOne(g);
@@ -406,9 +419,9 @@ export class HostSession implements WorldTap {
         if (g.mseq !== g.mdone) { g.mdone = g.mseq; w.startManeuver(p, MANEUVERS[g.mkind] ?? 'roll', g.mdir); }
       }
       const c = now - g.at > HOLD_MS ? NEUTRAL : g.ctl;
-      const missile = g.missile && c !== NEUTRAL;
-      g.missile = false;
-      w.control(p, missile === c.missile ? c : { ...c, missile });
+      const missile = g.missile && c !== NEUTRAL, special = (g.special || c.special === true) && c !== NEUTRAL;
+      g.missile = g.special = false;
+      w.control(p, missile === c.missile && special === (c.special === true) ? c : { ...c, missile, special });
       // Aboard a boarded ship: their avatar walks on the newest controls on foot (and stands still if none come).
       const b = p.boarding;
       if (b && b === g.raid) {
@@ -610,6 +623,7 @@ export class HostSession implements WorldTap {
       (me.alive ? OF_ALIVE : 0) | (me.boosting ? OF_BOOST : 0) | (auto ? OF_AUTO : 0) | (pilot.maneuver ? OF_MANEUVER : 0),
       Math.max(0, Math.round(me.hull)), Math.round(me.shield),
       pilot.warp.phase, Math.round(pilot.warp.t * 100), Math.round(pilot.warp.dur * 100),
+      Math.ceil(me.spCd * 10), Math.ceil(me.spT * 10), me.spCharge < 0 ? -1 : Math.round(me.spCharge * 100),
     ];
     const ships: ShipRec[] = [];
     const yaws: number[][] = [];
@@ -634,7 +648,7 @@ export class HostSession implements WorldTap {
       if (!near && (id + t) % FAR_EVERY !== 0) continue;
       let f = (s.alive ? SF_ALIVE : 0) | (s.boosting ? SF_BOOST : 0) | (s.captured ? SF_CAPTURED : 0)
         | (s.provoked > 0 && (s.provokedBy === null || s.provokedBy === pilot) ? SF_ANGRY : 0) | (s.target === me ? SF_HUNTING : 0)
-        | (Math.min(7, Math.round(s.throttle * 4)) << SF_THROTTLE);
+        | (Math.min(7, Math.round(s.throttle * 4)) << SF_THROTTLE) | (s.spT > 0 ? SF_SPECIAL : 0) | (s.spCharge >= 0 ? SF_CHARGE : 0);
       const rec: ShipRec = [id, Math.round(s.x * 4), Math.round(s.y * 4), Math.round(wrapAngle(s.heading) * 100), 0];
       // Hull and shield when they change (said three times, since a snapshot may be lost), and now and then regardless.
       const hull = Math.max(0, Math.round(s.hull)), shield = Math.round(s.shield);
@@ -871,6 +885,7 @@ export class GuestSession {
     else if (e[0] === 'x') w.mirrorDropShip(e[1], true);
     else if (e[0] === 'p-') w.mirrorDropPickup(e[1]);
     else if (e[0] === 'r-') w.mirrorDropRock(e[1], true);
+    else if (e[0] === 'fx') w.mirrorFx(e[1], e.slice(2) as number[]);
   }
 
   private snapshot(m: SnapshotMsg): void {
@@ -881,13 +896,15 @@ export class GuestSession {
     // The deck of the ship the pilot is aboard.
     if (Array.isArray(deck)) me.boarding?.mirrorSnap(deck, at);
     // The local pilot's ship: the host's word, and our own controls since flown again on top of it.
-    const [ack, held, x, y, vx, vy, h, av, boost, f, hull, shield, wp, wt, wd] = own;
+    const [ack, held, x, y, vx, vy, h, av, boost, f, hull, shield, wp, wt, wd, scd, sst, sch] = own;
     const auto = (f & OF_AUTO) !== 0, alive = (f & OF_ALIVE) !== 0;
     // (Shot down, she blows up when that event's moment comes; here she only comes back.)
     if (alive && !mine.alive && !this.later.some((l) => l.e[0] === 'x' && l.e[1] === mine.netId)) { mine.alive = true; mine.inst.scale = mine.scale; }
     if (hull < mine.hull - 0.5 || shield < mine.shield - 0.5) { mine.hitT = 0; mine.inst.flash = 1; }
     mine.hull = hull;
     mine.shield = shield;
+    // The special: how its recharge stands, whether it is in use, how far a charge has got.
+    if (sch !== undefined) { mine.spCd = scd / 10; mine.spT = sst / 10; mine.spCharge = sch < 0 ? -1 : sch / 100; }
     me.warp.phase = wp;
     if (wp > 0) {
       me.warp.t = wt / 100;
@@ -933,6 +950,7 @@ export class GuestSession {
       if (fl & SF_HUNTING) s.target = mine;
       else if (s.target === mine) s.target = null;
       s.throttle = ((fl >> SF_THROTTLE) & 7) / 4;
+      w.mirrorSpecial(s, (fl & SF_SPECIAL) !== 0, (fl & SF_CHARGE) !== 0);
       const smp: Sample = { t: at, x: r[1] / 4, y: r[2] / 4, h: r[3] / 100 };
       const last = list[list.length - 1];
       if (last) {

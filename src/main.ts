@@ -22,6 +22,8 @@ import { NebulaGas } from './render/nebula';
 import { outlinePass } from './render/post';
 import { drawBeam, projectPoint } from './render/particles';
 import { drawBarrier, drawShieldAlarm } from './render/barrier';
+import { drawSpecialFx } from './render/specialFx';
+import { SPECIALS } from './game/specials';
 import { drawWarp } from './render/warp';
 import { SunFx } from './render/sun';
 import { sfx, sound } from './audio/sound';
@@ -381,6 +383,8 @@ async function boot(): Promise<void> {
 
   /** How strongly the shields-down red border shows (eases in and out). */
   let shieldAlarm = 0;
+  /** The special's readout: the ship it is for, her recharge last frame, and the beat its READY flashes on. */
+  let spSeen: unknown = null, spWas = 0, spFlash = Infinity;
   const ray: Ray = { ox: 0, oy: 0, oz: 0, dx: 0, dy: 0, dz: 0 };
   const proj = { sx: 0, sy: 0, zc: 0, scale: 0 };
   const instances: StackInstance[] = [];
@@ -416,7 +420,7 @@ async function boot(): Promise<void> {
     add(world.gate.x, world.gate.y, blipColor.gate);
     for (const w of world.wrecks) if (world.wreckKnown(w)) add(w.x, w.y, blipColor.wreck);
     for (const s of world.ships) {
-      if (s === pl || !s.alive || s.stowed) continue;
+      if (s === pl || !s.alive || s.stowed || world.veiled(s) === 2) continue;
       const c = s.pilot ? hex(s.pilot.color) : s.tag ? blipColor.objective : s.mother === pl ? hex(0x6ff3ff) : s.role === ROLE_MERCHANT ? blipColor.merchant : s.role === ROLE_PATROL ? blipColor.patrol : blipColor.pirate;
       add(s.x, s.y, c);
     }
@@ -681,7 +685,8 @@ async function boot(): Promise<void> {
       if ((flying || gunning) && input.mousePressed(2) && aimValid) world.selectAt(me, aimX, aimY);
       // Quick rhythms on the flight keys call evasive maneuvers (maneuvers.ts).
       const call = combos.read(input, now / 1000, flying);
-      const ctl: Controls = { steer, thrust, boost: !typing && (input.down('ShiftLeft') || input.down('ShiftRight')), fire, missile, aimX, aimY, aimValid };
+      // Z: the ship's special (held to charge the Ossar mass driver).
+      const ctl: Controls = { steer, thrust, boost: !typing && (input.down('ShiftLeft') || input.down('ShiftRight')), fire, missile, aimX, aimY, aimValid, special: flying && (input.down('KeyZ') || input.pressed('KeyZ')) };
       if (guestS) {
         // A guest's controls go to the host, and fly the mirror's ship at once.
         if (call) guestS.maneuver(call.kind, call.dir);
@@ -808,9 +813,22 @@ async function boot(): Promise<void> {
     for (const s of world.ships) {
       // (A pilot down on a planet is out of sight, whoever they are.)
       if (!s.alive || s.stowed || (s === pl0 && (eyeInHull || me.landed)) || (s.pilot !== null && s.pilot !== me && s.pilot.landed)) continue;
+      // Cloaked: a friend's ship is a faint ghost; anyone else's only a heat shimmer, and only close to.
+      const veil = world.veiled(s);
+      let ghost = 0;
+      if (veil === 1) ghost = 0.42;
+      else if (veil === 2) {
+        const gap = world.hullGap(s, pl0);
+        if (!pl0.alive || gap > SPECIALS.veil.shimmer) continue;
+        ghost = 0.015 + 0.075 * (1 - Math.max(0, gap) / SPECIALS.veil.shimmer);
+      }
+      s.inst.ghost = ghost;
       instances.push(s.inst);
-      for (const m of s.mounts) if (m.inst) instances.push(m.inst);
+      for (const m of s.mounts) if (m.inst) { m.inst.ghost = ghost; instances.push(m.inst); }
     }
+    // A blink's afterimages.
+    for (const g of world.specials.ghosts) instances.push(g.inst);
+    stacks.ghostPhase = Math.floor(performance.now() / 110);
     for (const w of world.wrecks) {
       instances.push(w.inst);
       for (const m of w.mounts) if (m.inst) instances.push(m.inst);
@@ -851,6 +869,8 @@ async function boot(): Promise<void> {
     // The star's disc where the sky is still open, then its glare over whatever is in front.
     gfx.sun.drawBody(fb, cam, performance.now() / 1000);
     gfx.sun.drawGlare(fb, cam, performance.now() / 1000);
+    // The specials' rings, beams, tethers and shells.
+    drawSpecialFx(fb, cam, world, performance.now() / 1000);
     // The arcs the pilot's fixed guns can bear on: a dotted line either side of the nose, out where the
     // shots go (the widest bright, a narrower gun's sparser and dimmer).
     const arcs = me.gunArcs;
@@ -945,7 +965,7 @@ async function boot(): Promise<void> {
     }
     const comms = commsRect(fb, world);
     // One prompt line sits just above the comms panel (or the bottom HUD); the feed stacks above it.
-    const promptY = comms ? comms.y - 9 : fb.height - 54;
+    const promptY = comms ? comms.y - 9 : fb.height - 62;
     const flightPanels = !me.docked && !pausedMenu && !journal.open && !jump.menu && !warp.menu && (!showHelp || chat !== null);
     const showChat = flightPanels && chatVisible(world, chat);
     const mm = MINI / SECTOR;
@@ -967,7 +987,7 @@ async function boot(): Promise<void> {
     const gc = Math.floor(t * 2) % 2 ? blipColor.gate : blipColor.gateDim;
     for (const [ox, oy] of [[0, -1], [-1, 0], [1, 0], [0, 1]]) blips.push({ x: gx + ox, y: gy + oy, color: gc });
     for (const s of world.ships) {
-      if (s === p || !s.alive || s.stowed) continue;
+      if (s === p || !s.alive || s.stowed || world.veiled(s) === 2) continue;
       const c = s.pilot ? hex(s.pilot.color) : s.role === ROLE_MERCHANT ? blipColor.merchant : s.role === ROLE_PATROL ? blipColor.patrol : blipColor.pirate;
       blips.push({ x: s.x * mm, y: MINI - s.y * mm, color: c });
     }
@@ -993,7 +1013,21 @@ async function boot(): Promise<void> {
       });
       crewPanel = { title: me.crewOf ? `GUNNER - ${BATTERY_NAMES[seatB]}` : 'YOUR CREW', lines };
     }
+    // The ship's special: charging, in use, recharging, or ready (READY flashes in on the beat after it comes back).
+    const spS = me.ship, spDef = spS.special, beatsNow = world.beatClock?.() ?? t * (116 / 60);
+    if (spSeen !== spS) { spSeen = spS; spWas = spS.spCd; spFlash = Infinity; }
+    if (spWas > 0 && spS.spCd <= 0) spFlash = Math.ceil(beatsNow);
+    spWas = spS.spCd;
+    if (beatsNow > spFlash + 1 || beatsNow < spFlash - 2) spFlash = Infinity;
+    const spSpan = spDef.dur > 0 ? spDef.dur : spDef.key === 'lunge' ? SPECIALS.lunge.buff : spDef.key === 'aegis' ? SPECIALS.aegis.bleed : 1;
+    const special: HudState['special'] = me.crewOf ? null : {
+      name: spDef.name, color: hex(RACES[spS.race].color),
+      state: spS.spCharge >= 0 ? 'charge' : spS.spT > 0 ? 'active' : spS.spCd > 0 || beatsNow < spFlash && spFlash !== Infinity ? 'recharge' : 'ready',
+      frac: spS.spCharge >= 0 ? spS.spCharge / SPECIALS.driver.charge : spS.spT > 0 ? Math.min(1, spS.spT / spSpan) : spS.spCd > 0 ? 1 - spS.spCd / spDef.cd : 1,
+      flash: beatsNow >= spFlash ? Math.max(0, 1 - (beatsNow - spFlash) / 0.8) : 0,
+    };
     const hud: HudState = {
+      special,
       viewIndex: rig.mode,
       viewNames: VIEW_NAMES,
       transition: rig.progress,

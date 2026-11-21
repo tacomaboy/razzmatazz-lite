@@ -40,6 +40,8 @@ export interface Controls {
   aimX: number;
   aimY: number;
   aimValid: boolean;
+  /** Z is held: the ship's special (specials.ts). A press uses it; the mass driver charges while it is held. */
+  special?: boolean;
 }
 
 /** An evasive maneuver in progress (see maneuvers.ts): time into it, length, side, and where it started. */
@@ -135,6 +137,10 @@ export class Pilot {
   maneuverCool = 0;
   flareCool = 0;
   maneuverSaid = -1e9;
+  /** Z this frame and last (a press is the change), and when the pilot was last told why the special would not go. */
+  spWant = false;
+  spHeld = false;
+  spSaid = -1e9;
 
   /** The weapon inputs this frame (turret batteries read them). */
   pfire = false;

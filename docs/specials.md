@@ -51,3 +51,22 @@ use the strongest (mass driver, null pulse, swarm). The tell (charge glow, a com
 - Prism Ward: when three or more bolts are about to hit it.
 - Salvage Harpoon: on a target that is running away or faster than it.
 - Swarm Call: when it engages.
+
+## As built
+
+Where the game settles something the table leaves open, or differs from it:
+
+- The recharge starts when the special is over (a veil's 45 s begin as the cloak drops); for the ones
+  that are over at once it starts at once. A new ship (bought, or a prize) starts ready.
+- An NPC's tell is a ring closing on her, a glow and a line to the pilots she is hostile to, 0.6 s
+  before the special goes off (`NPC_TELL`). The mass driver's tell is its 0.8 s charge, and she
+  holds her nose still while it charges: the line it will fire along can be read and left.
+- NPC ships launch fewer spores: one from a light hull, two from a frigate up (`npcCount`,
+  `npcHeavyCount`). Six on a lone pilot is 288 hull straight through the shields, death to anything
+  below a destroyer. A jink's flares shake off spores still in flight, as they do missiles, and
+  spores die with the ship that launched them.
+- The mass driver's slug stops at a rock (and breaks it), as bolts do.
+- A null pulse or a harpoon from an NPC touches only ships she is hostile to.
+- When the two ships are the same size, it is the harpooned one that is reeled in.
+- A drone's kill is its pilot's; a drone shot down is worth nothing to anyone.
+- A ship under escort, and Mara Vann's, never cloaks: her escort has to be able to see her.

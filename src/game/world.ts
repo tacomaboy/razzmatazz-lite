@@ -37,6 +37,7 @@ import { voxelEngines, voxelModel, voxelModelTinted, voxelModelWreck, voxelSize 
 import { GOODS, G_CONTRABAND, G_FUEL, G_MINERALS, G_TECH, G_WEAPONS, Market, ST_DEN, ST_MILITARY, ST_MINING, ST_REFINERY, generateMissions, type Mission } from './economy';
 import { Story, spawnTag, type Spawn, type StoryHost } from './story';
 import { MANEUVER_COST, MANEUVER_DUR, MANEUVER_NAME, type ManeuverKind } from './maneuvers';
+import { SPECIALS, Specials, makeDrone, specialOf, type SpecialDef } from './specials';
 import { ARMORY_MAX, FIXED, MAX_TIER, SIZE_NAMES, TIER_DMG, arcOf, fits, gunName, gunPrice, mountSize, resale, stockAt, type Fit } from './outfit';
 import { PILOT_COLORS, Pilot, SCAN_TIME, noseArcFor, type Controls } from './pilot';
 import { SAVE_VERSION, type PilotSave, type SaveData, type SessionPilot, type SessionSave } from './save';
@@ -219,6 +220,18 @@ export class Ship {
   /** On a mirror: the roll and pitch the host says a maneuver is adding to this ship's model. */
   xRoll = 0;
   xPitch = 0;
+  /**
+   * Her race's special (specials.ts): seconds until it is ready again, seconds it is still in use, and
+   * how far its charge or an NPC's wind-up has got (-1: none). On a mirror they are the host's word.
+   */
+  spCd = 0;
+  spT = 0;
+  spCharge = -1;
+  /** Seconds until an NPC next weighs using it. */
+  spLook = 0;
+  /** A swarm drone her `mother` called, and the seconds until she leaves. */
+  drone = false;
+  droneT = 0;
 
   constructor(public race: number, public cls: number, public role: number, model: StackModel, id: number) {
     this.def = CLASSES[cls];
@@ -265,6 +278,26 @@ export class Ship {
 
   get speed(): number {
     return Math.hypot(this.vx, this.vy);
+  }
+
+  /** Her race's special. */
+  get special(): SpecialDef {
+    return specialOf(this.race);
+  }
+
+  /** Under a Solar Veil: nothing can see her or lock on to her. */
+  get cloaked(): boolean {
+    return this.spT > 0 && this.special.key === 'veil';
+  }
+
+  /** Inside a Prism Ward: bolts that hit her go back where they came from. */
+  get warded(): boolean {
+    return this.spT > 0 && this.special.key === 'ward';
+  }
+
+  /** Just out of an Ambush Lunge: her guns hit harder. */
+  get buffed(): boolean {
+    return this.spT > 0 && this.special.key === 'lunge';
   }
 }
 
@@ -407,7 +440,7 @@ export interface Rock {
   alive: boolean;
 }
 
-interface Bolt {
+export interface Bolt {
   x: number; y: number; z: number;
   vx: number; vy: number; vz: number;
   life: number;
@@ -422,8 +455,11 @@ interface Bolt {
   glow: number;
   missile: StackInstance | null;
   target: Ship | null;
-  /** What fired it: 0 a class gun, 1 a nose laser, 2 a nose cannon, 3 a turret, 4 a turret's further pellets (silent), 5 a missile. */
+  /** What fired it: 0 a class gun, 1 a nose laser, 2 a nose cannon, 3 a turret, 4 a turret's further pellets (silent), 5 a missile, 6 a shot a prism ward turned back. */
   k: number;
+  /** A shot turned back by a prism ward: the ship that first fired it (it can hit her whatever she is to the ward's ship), and how often it has bounced. */
+  back?: Ship | null;
+  bounce?: number;
   /** A session's guests have been told of it (see takeBolts). */
   sent?: boolean;
   /** The gunner who fired it from a friend's warship: the hit, the kill and its bounty are theirs, not her owner's. */
@@ -501,12 +537,14 @@ export interface WorldTap {
   heard(pilot: Pilot, name: SfxName, o?: SfxOpts): void;
   /** A ship was destroyed. */
   killed(s: Ship): void;
+  /** A special's effect to show and sound (Specials.show): its kind and a few numbers. */
+  effect(kind: string, args: number[]): void;
 }
 /** Sounds a mirror works out for itself as its pilot flies, so the host does not send them. */
 export const PREDICTED_SFX: ReadonlySet<SfxName> = new Set<SfxName>(['boost', 'lockTick', 'lockOn', 'lockLost']);
 
-/** A ship: id, race, class, role, pilot id (-1), mother's id (0), hull, hull max, shield, shield max, x, y, heading x100, label. */
-export type ShipWire = [number, number, number, number, number, number, number, number, number, number, number, number, number, string];
+/** A ship: id, race, class, role, pilot id (-1), mother's id (0), hull, hull max, shield, shield max, x, y, heading x100, label; then 1 if she is a swarm drone. */
+export type ShipWire = [number, number, number, number, number, number, number, number, number, number, number, number, number, string, number?];
 /** A rock: id, x, y, z, vx x10, vy x10, size, model, scale x1000. */
 export type RockWire = number[];
 /** A pickup: id, kind (0 crate, 1 ore, 2 weapon crate, 3 a job's pod), x, y, vx, vy. */
@@ -584,6 +622,10 @@ export class World implements StoryHost {
   readonly mirror: boolean;
   /** A hosted session listening in: told of what guests must hear about (see WorldTap). Null in single player. */
   tap: WorldTap | null = null;
+  /** The race specials: what is in use, tethered, latched or showing (specials.ts). */
+  readonly specials: Specials;
+  /** Whether NPC ships use their specials (tests of other things turn them off). */
+  npcSpecials = true;
   /**
    * What the menus do for the local pilot at a port and in the journal (port.ts): carried out here
    * at once. A guest's session puts its own in, which asks the host.
@@ -641,6 +683,23 @@ export class World implements StoryHost {
     this.mirror = !!opts.mirror;
     this.multiplayer = !!opts.multiplayer || this.mirror;
     for (let i = 0; i < GN * GN; i++) this.grid.push([]);
+    this.specials = new Specials(this, {
+      damage: (s, dmg, x, y, z, attacker, pen) => this.damage(s, dmg, x, y, z, attacker, pen),
+      damageRock: (r, dmg, byPilot) => this.damageRock(r, dmg, byPilot),
+      leech: (s, amount, by) => this.leech(s, amount, by),
+      grief: (s, by, dmg) => this.grief(s, by, dmg),
+      sheltered: (s) => this.sheltered(s),
+      canHit: (owner, s) => this.canHit(owner, s),
+      hullDist: (s, x, y) => this.hullDist(s, x, y),
+      nearestHostile: (s, range) => this.nearestHostile(s, range),
+      hear: (pilot, name, o) => this.hear(pilot, name, o),
+      toWorld: (s, lx, ly, lz, out) => this.stacks.localToWorld(s.inst, lx, ly, lz, out),
+      drone: (owner, k, n) => this.launchDrone(owner, k, n),
+      posts: () => {
+        const g = this.gate;
+        return [g.x - g.ny * GATE_POST, g.y + g.nx * GATE_POST, GATE_POST_R, g.x + g.ny * GATE_POST, g.y - g.nx * GATE_POST, GATE_POST_R];
+      },
+    });
     // Razz's courier: a Helios shuttle out of Kestrel Haven in Origin Reach (a new game's opening may pick another light hull: chooseStarter).
     const host = new Pilot(0, 'RAZZ', PILOT_COLORS[0], this.makeShip(R_HELIOS, C_SHUTTLE, ROLE_PLAYER));
     this.pilots.push(host);
@@ -733,6 +792,7 @@ export class World implements StoryHost {
       if (q.lock === s) q.lock = null;
       if (q.lockOn === s) { q.lockOn = null; q.lockT = 0; }
     }
+    this.specials.forget(s);
   }
 
   /** Whose contract or side job this is. */
@@ -1177,6 +1237,7 @@ export class World implements StoryHost {
       pilot.boarding = null;
     }
     this.booms.length = 0;
+    this.specials.reset();
     if (viaGate) {
       // The host comes out of the ring's mouth; the rest of the party fans out either side, a little behind.
       this.pilots.forEach((pilot, k) => {
@@ -1510,7 +1571,7 @@ export class World implements StoryHost {
   /** The best target for one mount: the ship's own target (or the pilot's lock), else the nearest hostile it can bear on. */
   private mountTarget(s: Ship, m: Mount, mx: number, my: number, spec: WeaponSpec): Ship | null {
     const ok = (o: Ship | null): o is Ship =>
-      !!o && o.alive && o !== s && this.hostile(s, o) && !this.sheltered(o) &&
+      !!o && o.alive && o !== s && !o.cloaked && this.hostile(s, o) && !this.sheltered(o) &&
       // (A ship latched to her own flank is under her guns: they cannot bear on it.)
       !(o.pilot !== null && o.pilot.boardSeq.ship === s && this.latched(o.pilot)) &&
       Math.hypot(o.x - mx, o.y - my) - o.rad < spec.range * s.rangeMul && this.inArc(s, m, o.x, o.y, mx, my);
@@ -1573,7 +1634,7 @@ export class World implements StoryHost {
       } else {
         // Point defence and launchers (and every NPC mount) choose their own targets.
         m.retarget -= dt;
-        if (m.retarget <= 0 || (m.target && !m.target.alive)) {
+        if (m.retarget <= 0 || (m.target && (!m.target.alive || m.target.cloaked))) {
           m.retarget = 0.35 + this.rnd() * 0.3;
           m.target = busy ? null : this.mountTarget(s, m, mx, my, spec);
         }
@@ -1629,7 +1690,7 @@ export class World implements StoryHost {
       const sp = spec.speed * (spec.pellets > 1 ? 0.85 + this.rnd() * 0.3 : 1);
       this.bolts.push({
         x: x0, y: y0, z: mz, vx: Math.sin(a) * sp + s.vx, vy: Math.cos(a) * sp + s.vy, vz: -mz * 0.8,
-        life: (spec.range * s.rangeMul) / spec.speed, dmg: spec.dmg * TIER_DMG[m.tier], pen: spec.pen, thick: spec.thick, len: spec.len,
+        life: (spec.range * s.rangeMul) / spec.speed, dmg: spec.dmg * TIER_DMG[m.tier] * this.gunMul(s), pen: spec.pen, thick: spec.thick, len: spec.len,
         owner: s, core, glow, missile: null, target: null, k: k === 0 ? 3 : 4,
       });
       if (by) this.bolts[this.bolts.length - 1].by = by;
@@ -1647,7 +1708,7 @@ export class World implements StoryHost {
     const pilot = s.pilot, isPlayer = pilot !== null;
     if (isPlayer ? pilot.berthed || !this.nearestHostile(s, 2400) : !s.target) return;
     let wing = 0;
-    for (const o of this.ships) if (o.mother === s && o.alive) wing++;
+    for (const o of this.ships) if (o.mother === s && o.alive && !o.drone) wing++;
     if (wing >= 4) return;
     const f = this.makeShip(s.race, C_FIGHTER, isPlayer ? ROLE_PATROL : s.role === ROLE_BOSS ? ROLE_PIRATE : s.role);
     const side = wing % 2 ? 1 : -1;
@@ -1660,6 +1721,22 @@ export class World implements StoryHost {
     f.target = isPlayer ? null : s.target;
     f.label = `${RACES[s.race].name} FIGHTER (${isPlayer ? 'YOUR WING' : 'CARRIER WING'})`;
     if (isPlayer) this.tell(pilot, 'FIGHTER LAUNCHED', C.cyan);
+  }
+
+  /** One of a ship's swarm drones (specials.ts): a small fighter of her own wing, out for a short while. */
+  private launchDrone(s: Ship, k: number, n: number): Ship {
+    const f = this.makeShip(s.race, C_FIGHTER, s.role >= ROLE_PIRATE ? ROLE_PIRATE : ROLE_PATROL);
+    makeDrone(f);
+    // Fanned out ahead of her.
+    const a = s.heading + ((k + 0.5) / n - 0.5) * 2.6, out = s.rad + f.half + 12;
+    this.placeShip(f, s.x + Math.sin(a) * out, s.y + Math.cos(a) * out, a);
+    f.vx = s.vx + Math.sin(a) * 110;
+    f.vy = s.vy + Math.cos(a) * 110;
+    f.mother = s;
+    f.target = s.pilot ? null : s.target;
+    f.droneT = SPECIALS.swarm.dur;
+    f.label = `${RACES[s.race].name} DRONE (${s.pilot ? `${s.pilot.name}'S SWARM` : 'SWARM'})`;
+    return f;
   }
 
   /** Capital hulls are solid: smaller craft are pushed out of them. */
@@ -1961,11 +2038,11 @@ export class World implements StoryHost {
     if (!pilot.jammed) {
       const reach = 2200 + p.length;
       const sel = pilot.selected;
-      if (sel && sel.alive && this.hostile(p, sel) && Math.hypot(sel.x - p.x, sel.y - p.y) < reach && this.sector.nebulaAt(sel.x, sel.y) <= 70) cand = sel;
+      if (sel && sel.alive && !sel.cloaked && this.hostile(p, sel) && Math.hypot(sel.x - p.x, sel.y - p.y) < reach && this.sector.nebulaAt(sel.x, sel.y) <= 70) cand = sel;
       else {
         let best = 160 + p.length * 0.5;
         for (const e of this.ships) {
-          if (e === p || !this.hostile(p, e) || this.sector.nebulaAt(e.x, e.y) > 70) continue;
+          if (e === p || e.cloaked || !this.hostile(p, e) || this.sector.nebulaAt(e.x, e.y) > 70) continue;
           // Distance from the cursor to the target's hull, so big ships are easy to pick.
           const d = (aimValid ? Math.hypot(e.x - aimX, e.y - aimY) : Math.hypot(e.x - p.x, e.y - p.y) * 0.4) - e.rad;
           if (d < best && Math.hypot(e.x - p.x, e.y - p.y) < reach) { best = d; cand = e; }
@@ -1983,6 +2060,7 @@ export class World implements StoryHost {
     if (!p.alive || pilot.berthed || this.jumping(pilot) || (pilot.warp.phase > 0 && pilot.warp.phase < 4)) {
       pilot.steerCmd.steer = 0;
       pilot.steerCmd.thrust = 0;
+      pilot.spWant = pilot.spHeld = false;
       // At a gunner's seat aboard a friend's warship: the aim, the trigger and the lock are still theirs.
       if (pilot.crewOf && this.gunnerControl(pilot, c)) return;
       pilot.lock = null;
@@ -2006,6 +2084,10 @@ export class World implements StoryHost {
     if (p.boosting && !wasBoosting) this.hear(pilot, 'boost', { at: this.lineTime(beatLine >= 0 ? beatLine : this.onGrid(4), beatLine >= 0 ? 1 : 4) });
     pilot.steerCmd.steer = steer;
     pilot.steerCmd.thrust = thrust;
+    // Z: the ship's special (specials.ts). The host carries it out; a mirror only passes the key on.
+    pilot.spWant = c.special === true;
+    if (pilot.spWant && !pilot.spHeld && !this.mirror) this.specials.press(pilot);
+    pilot.spHeld = pilot.spWant;
     // Missile lock candidate: the selected ship if it is hostile and in reach, else the
     // hostile nearest the cursor. Nebulae jam it. The lock itself builds up in update().
     const cand = this.lockCandidate(pilot, p, aimX, aimY, aimValid);
@@ -2651,6 +2733,8 @@ export class World implements StoryHost {
     let fooled = 0;
     for (const b of this.bolts) if (b.missile && b.target === p && this.rnd() < 0.8) { b.target = null; fooled++; }
     if (fooled && p.pilot) this.tell(p.pilot, `${fooled} MISSILE${fooled > 1 ? 'S' : ''} DECOYED`, C.cyan);
+    // (Leech spores still on their way are seekers too.)
+    this.specials.shake(p);
   }
 
   /** A prize a pilot can take the helm of: captured, still whole, her reactor not counting down. */
@@ -3757,7 +3841,7 @@ export class World implements StoryHost {
     let best: Ship | null = null, bd = Infinity;
     for (const list of [this.ships, this.wrecks])
       for (const s of list) {
-        if (s === pilot.ship || !s.alive || s.stowed) continue;
+        if (s === pilot.ship || !s.alive || s.stowed || this.veiled(s) === 2) continue;
         const d = this.hullDist(s, x, y);
         if (d < bd) { bd = d; best = s; }
       }
@@ -3952,7 +4036,7 @@ export class World implements StoryHost {
       this.updateWarp(pilot, dt);
       pilot.warpCool = Math.max(0, pilot.warpCool - dt);
       this.updateLock(pilot, dt);
-      if (pilot.selected && !pilot.selected.alive) pilot.selected = null;
+      if (pilot.selected && (!pilot.selected.alive || this.veiled(pilot.selected) === 2)) pilot.selected = null;
     }
     this.spinGate(dt);
 
@@ -3973,6 +4057,7 @@ export class World implements StoryHost {
       if (s.alive && s.cls === C_CARRIER) this.carrierWing(s, dt);
     }
     for (const pilot of this.pilots) if (pilot.crewOf) { this.stow(pilot); pilot.crewMissile -= dt; }
+    this.specials.update(dt);
     this.capitalCollisions();
     this.updateBooms(dt);
     for (const pilot of this.pilots) this.updateDock(pilot, dt);
@@ -4052,7 +4137,7 @@ export class World implements StoryHost {
   /** A pilot's missile lock builds on its candidate (chosen in control), ticking, until it holds. */
   private updateLock(pilot: Pilot, dt: number): void {
     const lc = pilot.lockOn;
-    if (lc && (!lc.alive || !pilot.ship.alive)) { this.hear(pilot, 'lockLost'); pilot.lockOn = null; pilot.lockT = 0; pilot.lock = null; }
+    if (lc && (!lc.alive || !pilot.ship.alive || lc.cloaked)) { this.hear(pilot, 'lockLost'); pilot.lockOn = null; pilot.lockT = 0; pilot.lock = null; }
     else if (lc) {
       const need = lc.length >= CAPITAL_LEN ? 1.2 : lc.cls === C_FIGHTER ? 2.6 : lc.cls <= C_TRANSPORT ? 2.2 : 1.8;
       const before = pilot.lockT;
@@ -4095,7 +4180,7 @@ export class World implements StoryHost {
     const leash = Math.hypot(lead.x - p.x, lead.y - p.y) < 2600 || !lead.alive;
     if (leash)
       for (const o of this.ships) {
-        if (!o.alive || o.captured || !this.hostile(p, o)) continue;
+        if (!o.alive || o.captured || o.cloaked || !this.hostile(p, o)) continue;
         const d = Math.hypot(o.x - p.x, o.y - p.y) - (o.target === lead || o.target === p ? 500 : 0);
         if (d < 1500 && d < fd) { fd = d; foe = o; }
       }
@@ -4225,6 +4310,8 @@ export class World implements StoryHost {
       pilot.maneuverCool = Math.max(0, pilot.maneuverCool - dt);
     }
     if (pilot) pilot.flareCool = Math.max(0, pilot.flareCool - dt);
+    // A harpoon's tether holds her back, or reels her in.
+    if (this.specials.links.length) this.specials.pull(s, dt);
     s.x += s.vx * dt;
     s.y += s.vy * dt;
     // The sector's edge: a soft push back over the last stretch, then a wall nothing gets past.
@@ -4269,7 +4356,7 @@ export class World implements StoryHost {
     s.throttle = damp(s.throttle, Math.max(0, thrust) * (s.boosting ? 1.5 : 1), 6, dt);
     const shieldWas = s.shield;
     if (s.shieldDelay > 0) s.shieldDelay -= dt;
-    else if (!this.mirror) s.shield = Math.min(s.shieldMax, s.shield + Math.min(s.shieldMax * 0.12, 30) * dt);
+    else if (!this.mirror && s.shield < s.shieldMax) s.shield = Math.min(s.shieldMax, s.shield + Math.min(s.shieldMax * 0.12, 30) * dt);
     if (pilot && shieldWas <= 0 && s.shield > 0) this.hear(pilot, 'shieldUp');
     s.hitT += dt;
     this.shipFx(s, steer, thrust, dt);
@@ -4296,6 +4383,9 @@ export class World implements StoryHost {
     s.mRoll = xRoll;
     s.mPitch = xPitch;
     inst.flash = Math.max(0, inst.flash - dt * 4);
+    this.specials.shipFx(s);
+    // Cloaked, she leaves no trail to follow.
+    if (s.cloaked) return;
 
     // Retro thrusters: reversing (or braking hard), the nose nozzles fire forward in short bursts.
     if (thrust < -0.1 && this.particles.count < 8000) {
@@ -4466,7 +4556,7 @@ export class World implements StoryHost {
     let merchants = 0, pirates = 0;
     for (const s of this.ships) {
       if (s.role === ROLE_MERCHANT && !s.escortOf) merchants++;
-      if (s.role === ROLE_PIRATE && s.tag === '') pirates++;
+      if (s.role === ROLE_PIRATE && s.tag === '' && !s.drone) pirates++;
     }
     this.trafficTimer -= dt;
     if (this.trafficTimer <= 0) {
@@ -4570,7 +4660,7 @@ export class World implements StoryHost {
     if (s.fleeing > 0) s.fleeing -= dt;
     if (s.fleeFrom) {
       s.fleeT -= dt;
-      if (s.fleeT <= 0 || !s.fleeFrom.alive || Math.hypot(s.fleeFrom.x - s.x, s.fleeFrom.y - s.y) > 2500) {
+      if (s.fleeT <= 0 || !s.fleeFrom.alive || s.fleeFrom.cloaked || Math.hypot(s.fleeFrom.x - s.x, s.fleeFrom.y - s.y) > 2500) {
         // She got away: back to her business, and the quarrel is over.
         s.fleeFrom = null;
         s.fleeSaid = false;
@@ -4628,7 +4718,7 @@ export class World implements StoryHost {
     const gang = s.tag || s.role === ROLE_BOSS ? 0 : this.gangPower(s);
     let best: Ship | null = null, bd = range, stalk: Ship | null = null, sd = range;
     for (const o of this.ships) {
-      if (!o.alive || o === s || !this.hostile(s, o) || this.sheltered(o)) continue;
+      if (!o.alive || o === s || o.cloaked || !this.hostile(s, o) || this.sheltered(o)) continue;
       const d = Math.hypot(o.x - s.x, o.y - s.y);
       if (gang > 0 && this.tooStrong(s, o, gang)) { if (d < sd) { sd = d; stalk = o; } continue; }
       if (d < bd) { bd = d; best = o; }
@@ -4640,7 +4730,7 @@ export class World implements StoryHost {
   private nearestHostile(s: Ship, range: number): Ship | null {
     let best: Ship | null = null, bd = range;
     for (const o of this.ships) {
-      if (!o.alive || o === s || !this.hostile(s, o)) continue;
+      if (!o.alive || o === s || o.cloaked || !this.hostile(s, o)) continue;
       if (this.sheltered(o)) continue;
       const d = Math.hypot(o.x - s.x, o.y - s.y);
       if (d < bd) { bd = d; best = o; }
@@ -4651,10 +4741,21 @@ export class World implements StoryHost {
   private think(s: Ship, dt: number): void {
     s.aiTimer -= dt;
     this.cool(s, dt);
+    // What she cannot see she cannot chase.
+    if (s.target && s.target.cloaked) s.target = null;
+    if (s.stalk && s.stalk.cloaked) s.stalk = null;
     if (s.aiTimer <= 0) {
       s.aiTimer = 0.5 + this.rnd() * 0.5;
       if (this.rnd() < 0.15) s.orbit = -s.orbit;
-      if (s.role === ROLE_PIRATE || s.role === ROLE_BOSS) {
+      if (s.drone && s.mother) {
+        // A swarm drone: what the ship that called her is after, else whatever is hostile near that ship.
+        if (!s.mother.alive) s.mother = null;
+        else {
+          const want = this.specials.droneTarget(s.mother);
+          if (want) s.target = want;
+          else if (!s.target || !s.target.alive) s.target = this.nearestHostile(s.mother, 1500 + s.mother.length);
+        }
+      } else if (s.role === ROLE_PIRATE || s.role === ROLE_BOSS) {
         const keep = s.target && s.target.alive && Math.hypot(s.target.x - s.x, s.target.y - s.y) < 2000 + s.length && !this.sheltered(s.target)
           && !(s.target.pilot && this.tooStrong(s, s.target, this.gangPower(s)));
         if (keep) s.stalk = null;
@@ -4669,7 +4770,7 @@ export class World implements StoryHost {
       } else if (s.role === ROLE_MERCHANT) {
         // She goes for the pilot who shot at her.
         const foe = s.provoked > 0 ? (s.provokedBy ?? this.host).ship : null;
-        s.target = foe && foe.alive ? foe : this.nearestHostile(s, 600);
+        s.target = foe && foe.alive && !foe.cloaked ? foe : this.nearestHostile(s, 600);
       }
       if (s.role === ROLE_PATROL || s.role === ROLE_MERCHANT) this.lawStance(s);
     }
@@ -4767,6 +4868,8 @@ export class World implements StoryHost {
     });
     s.aiSteer = clamp(wrapAngle(desired - s.heading) * 2.2 + avoid, -1, 1);
     s.aiThrust = mode === 'go' ? (dist > 200 ? 1 : 0.5) : dist > standoff || mode === 'flee' ? 1 : 0.55;
+    // Her race's special, if this is the moment for it.
+    if (this.npcSpecials) this.specials.npc(s, mode, dt);
 
     // Weapons (warships fire their batteries in updateMounts).
     const t = s.target;
@@ -4799,6 +4902,11 @@ export class World implements StoryHost {
   // Weapons
   // ------------------------------------------------------------------------------------------
 
+  /** What a ship's guns do just now, against the usual: more for a few seconds after an Ambush Lunge. */
+  private gunMul(s: Ship): number {
+    return s.buffed ? SPECIALS.lunge.mul : 1;
+  }
+
   private fireGun(s: Ship, ax: number, ay: number, speed: number, dmg: number, col: number[], jitter: number): void {
     const g = s.guns;
     const n = g.length / 3;
@@ -4809,7 +4917,7 @@ export class World implements StoryHost {
     const vx = Math.sin(a) * speed + s.vx * 0.5, vy = Math.cos(a) * speed + s.vy * 0.5;
     this.bolts.push({
       x: this.tmp.x, y: this.tmp.y, z: this.tmp.z, vx, vy, vz: -this.tmp.z * 2,
-      life: 0.95, dmg, pen: 0, thick: true, len: 0.028, owner: s, core: col[0], glow: col[1], missile: null, target: null, k: 0,
+      life: 0.95, dmg: dmg * this.gunMul(s), pen: 0, thick: true, len: 0.028, owner: s, core: col[0], glow: col[1], missile: null, target: null, k: 0,
     });
     for (let i = 0; i < 3; i++)
       this.particles.spawn(this.tmp.x, this.tmp.y, this.tmp.z, vx * 0.05 + (this.rnd() - 0.5) * 20, vy * 0.05 + (this.rnd() - 0.5) * 20, (this.rnd() - 0.5) * 10, 0.12, 1.6, SPARK, 0, 6);
@@ -4825,7 +4933,7 @@ export class World implements StoryHost {
     const core = spec.core === null ? LASER_PLAYER[0] : hex(spec.core), glow = spec.glow === null ? LASER_PLAYER[1] : hex(spec.glow);
     this.bolts.push({
       x: this.tmp.x, y: this.tmp.y, z: this.tmp.z, vx, vy, vz: -this.tmp.z * 2,
-      life: 0.95, dmg, pen: spec.pen, thick: f.weapon !== W_LASER || f.tier >= 3, len: f.weapon === W_LASER ? 0.028 : 0.02, owner: s, core, glow, missile: null, target: null, k: f.weapon === W_LASER ? 1 : 2,
+      life: 0.95, dmg: dmg * this.gunMul(s), pen: spec.pen, thick: f.weapon !== W_LASER || f.tier >= 3, len: f.weapon === W_LASER ? 0.028 : 0.02, owner: s, core, glow, missile: null, target: null, k: f.weapon === W_LASER ? 1 : 2,
     });
     for (let k = 0; k < (f.weapon === W_LASER ? 3 : 6); k++)
       this.particles.spawn(this.tmp.x, this.tmp.y, this.tmp.z, vx * 0.05 + (this.rnd() - 0.5) * 20, vy * 0.05 + (this.rnd() - 0.5) * 20, (this.rnd() - 0.5) * 10, 0.12, 1.6, SPARK, 0, 6);
@@ -4848,17 +4956,20 @@ export class World implements StoryHost {
     if (by) this.bolts[this.bolts.length - 1].by = by;
   }
 
-  private canHit(owner: Ship, s: Ship): boolean {
+  private canHit(owner: Ship, s: Ship, back: Ship | null = null): boolean {
     if (s === owner || !s.alive) return false;
     if (s.pilot && ((s.pilot.berthed && !this.latched(s.pilot)) || s.pilot.dodging)) return false;
     // (Nor do a boarded ship's own shots hit the ships latched to her.)
     if (s.pilot && s.pilot.boardSeq.ship === owner && this.latched(s.pilot)) return false;
     // (A mirror knows a friend's maneuver only by the roll or the loop the host says it adds.)
     if (this.mirror && s.pilot && s.pilot !== this.local && (Math.abs(s.xRoll) > 0.5 || Math.abs(s.xPitch) > 0.5)) return false;
+    // (A shot a prism ward turned back can always hit whoever fired it.)
+    if (back === s) return true;
     if (owner.pilot) {
       // A pilot can shoot anyone (and live with it), except another pilot or another pilot's wing: no friendly fire.
       const theirs = s.pilot ?? s.mother?.pilot ?? null;
-      return theirs === null || theirs === owner.pilot;
+      // (Nor their own swarm drones, which fly in among what they are shooting at.)
+      return theirs === null || (theirs === owner.pilot && !s.drone);
     }
     return this.hostile(owner, s);
   }
@@ -4870,7 +4981,7 @@ export class World implements StoryHost {
       if (b.missile) {
         const sp = Math.hypot(b.vx, b.vy);
         let ang = Math.atan2(b.vx, b.vy);
-        if (b.target && b.target.alive && this.sector.nebulaAt(b.x, b.y) <= 70) {
+        if (b.target && b.target.alive && !b.target.cloaked && this.sector.nebulaAt(b.x, b.y) <= 70) {
           const want = Math.atan2(b.target.x - b.x, b.target.y - b.y);
           ang += clamp(wrapAngle(want - ang), -3.6 * dt, 3.6 * dt);
           b.vz = (b.target.z - b.z) * 2;
@@ -4903,9 +5014,11 @@ export class World implements StoryHost {
       }
       if (!dead) {
         for (const s of this.ships) {
-          if (!this.canHit(b.owner, s)) continue;
+          if (!this.canHit(b.owner, s, b.back ?? null)) continue;
           if (Math.abs(b.x - s.x) > s.half + s.rad || Math.abs(b.y - s.y) > s.half + s.rad) continue;
           if (this.hullDist(s, b.x, b.y) > 0) continue;
+          // A prism ward sends a bolt back where it came from (missiles get through).
+          if (s.warded && !b.missile) { this.specials.reflect(b, s); dead = true; break; }
           this.damage(s, b.dmg, b.x, b.y, b.z, b.owner, b.pen, b.by ?? null);
           dead = true;
           if (b.missile) this.explode(b.x, b.y, b.z, 0.7, null);
@@ -4954,42 +5067,60 @@ export class World implements StoryHost {
     if (s.raid && s.hull < 1) s.hull = 1;
     this.sparks(x, y, z, rest > 0 ? 8 : 4, SPARK);
     // Shooting lawful ships has consequences.
-    if (by && (s.role === ROLE_MERCHANT || s.role === ROLE_PATROL)) {
-      if (s.provoked > 0 && s.provokedBy === by) {
-        // Already fighting: every hit keeps it going, and costs.
-        s.provoked = 20;
-        s.farT = 0;
-        s.grudgeT = 0;
-        this.adjustStanding(by, s.race, -0.6, '');
-      } else {
-        // One stray shot is not a quarrel: the grudge has to build (a big hit counts for more).
-        if (s.grudgeBy !== by) { s.grudgeBy = by; s.grudge = 0; s.grudgeT = 99; }
-        // (Hits landing together, a flak shell's pellets or a twin mount's pair, are one shot: their damage still adds up.)
-        s.grudge += (s.grudgeT < 0.15 ? 0 : 1) + (4 * dmg) / (s.hullMax + s.shieldMax);
-        s.grudgeT = 0;
-        if (s.grudge >= 2.5) {
-          s.grudge = 0;
-          this.tell(by, `${s.label} RETURNS FIRE`, C.orange);
-          s.provoked = 20;
-          s.provokedBy = by;
-          s.farT = 0;
-          this.adjustStanding(by, s.race, -0.6, '');
-          this.callPatrols(s, by);
-        } else {
-          if (this.time - s.warnAt > 10) { s.warnAt = this.time; this.tell(by, `${s.label}: WATCH YOUR FIRE`, C.orange); }
-          this.adjustStanding(by, s.race, -0.1, '');
-        }
-      }
-    }
+    if (by) this.grief(s, by, dmg);
     // A raider meeting something far stronger than her gang breaks off, and keeps away from it for a while.
-    if (by && s.role === ROLE_PIRATE && !s.tag && !s.captured && s.fleeing <= 0 && this.pilotPower(by) > 3 * this.gangPower(s)) {
+    if (by && s.role === ROLE_PIRATE && !s.tag && !s.captured && s.fleeing <= 0 && !by.ship.cloaked && this.pilotPower(by) > 3 * this.gangPower(s)) {
       s.fleeing = 12;
       s.fleeT = 12;
       s.fleeFrom = by.ship;
       s.target = by.ship;
     }
-    if (s.target === null && attacker && attacker !== s && s.role !== ROLE_PLAYER && this.hostile(s, attacker)) s.target = attacker;
+    if (s.target === null && attacker && attacker !== s && !attacker.cloaked && s.role !== ROLE_PLAYER && this.hostile(s, attacker)) s.target = attacker;
     if (s.hull <= 0 && s.alive) this.kill(s, attacker, gunner);
+  }
+
+  /**
+   * A pilot's shot at a lawful ship (or a special that counts as one: a null pulse, a harpoon). One
+   * stray shot is a warning; the grudge has to build before she fights, and then every hit keeps it going.
+   */
+  private grief(s: Ship, by: Pilot, dmg: number): void {
+    // (A swarm drone holds no grudges of her own.)
+    if ((s.role !== ROLE_MERCHANT && s.role !== ROLE_PATROL) || s.drone) return;
+    if (s.provoked > 0 && s.provokedBy === by) {
+      // Already fighting: every hit keeps it going, and costs.
+      s.provoked = 20;
+      s.farT = 0;
+      s.grudgeT = 0;
+      this.adjustStanding(by, s.race, -0.6, '');
+      return;
+    }
+    // One stray shot is not a quarrel: the grudge has to build (a big hit counts for more).
+    if (s.grudgeBy !== by) { s.grudgeBy = by; s.grudge = 0; s.grudgeT = 99; }
+    // (Hits landing together, a flak shell's pellets or a twin mount's pair, are one shot: their damage still adds up.)
+    s.grudge += (s.grudgeT < 0.15 ? 0 : 1) + (4 * dmg) / (s.hullMax + s.shieldMax);
+    s.grudgeT = 0;
+    if (s.grudge >= 2.5) {
+      s.grudge = 0;
+      this.tell(by, `${s.label} RETURNS FIRE`, C.orange);
+      s.provoked = 20;
+      s.provokedBy = by;
+      s.farT = 0;
+      this.adjustStanding(by, s.race, -0.6, '');
+      this.callPatrols(s, by);
+    } else {
+      if (this.time - s.warnAt > 10) { s.warnAt = this.time; this.tell(by, `${s.label}: WATCH YOUR FIRE`, C.orange); }
+      this.adjustStanding(by, s.race, -0.1, '');
+    }
+  }
+
+  /** Hull taken straight off a ship, whatever her shields (leech spores): how much was taken. The kill, if it is one, is `by`'s. */
+  private leech(s: Ship, amount: number, by: Ship): number {
+    // (With a boarding party aboard she holds together, as under fire.)
+    const took = Math.max(0, Math.min(amount, s.hull - (s.raid ? 1 : 0)));
+    s.hull -= took;
+    s.hitT = 0;
+    if (s.hull <= 0 && s.alive) this.kill(s, by);
+    return took;
   }
 
   private kill(s: Ship, killer: Ship | null, gunner: Pilot | null = null): void {
@@ -5021,8 +5152,11 @@ export class World implements StoryHost {
       if (dead === this.host) this.story.onEvent('died');
       return;
     }
+    // A swarm drone is nobody's prize: no bounty, no grudge, no tally.
+    if (s.drone) return;
     // The kill, its bounty and what the locals think of it belong to the pilot whose shot it was.
-    const pilot = gunner ?? (killer ? killer.pilot : null);
+    // (A swarm drone's kill is the pilot's who called her.)
+    const pilot = gunner ?? (killer ? killer.pilot ?? (killer.drone ? killer.mother?.pilot ?? null : null) : null);
     const byPlayer = pilot !== null;
     const hostileShip = s.role >= ROLE_PIRATE;
     if (hostileShip && (byPlayer || s.tag)) this.story.onKill(s.tag, 'destroyed');
@@ -5240,7 +5374,19 @@ export class World implements StoryHost {
   // ---- the host's side: what it tells
 
   shipWire(s: Ship): ShipWire {
-    return [s.inst.id, s.race, s.cls, s.role, s.pilot ? s.pilot.id : -1, s.mother ? s.mother.inst.id : 0, Math.round(s.hull), s.hullMax, Math.round(s.shield), s.shieldMax, Math.round(s.x), Math.round(s.y), Math.round(s.heading * 100), s.label];
+    const w: ShipWire = [s.inst.id, s.race, s.cls, s.role, s.pilot ? s.pilot.id : -1, s.mother ? s.mother.inst.id : 0, Math.round(s.hull), s.hullMax, Math.round(s.shield), s.shieldMax, Math.round(s.x), Math.round(s.y), Math.round(s.heading * 100), s.label];
+    if (s.drone) w.push(1);
+    return w;
+  }
+
+  /**
+   * How the local pilot sees a ship: 0 plainly; 1 a cloaked friend (their own ship, or another
+   * pilot's), drawn as a faint ghost so the party can find each other; 2 cloaked and not theirs to
+   * see: no blip, no bars, no lock, only a heat shimmer close to.
+   */
+  veiled(s: Ship): number {
+    if (!s.cloaked) return 0;
+    return s.pilot ?? s.mother?.pilot ? 1 : 2;
   }
 
   rockWire(r: Rock): RockWire {
@@ -5398,6 +5544,7 @@ export class World implements StoryHost {
     this.mPickups.clear();
     this.bolts.length = 0;
     this.booms.length = 0;
+    this.specials.reset();
     this.corr.x = this.corr.y = this.corr.h = 0;
     for (const sw of ships) this.mirrorShip(sw);
     this.mirrorPilots(pilots, localId);
@@ -5482,6 +5629,7 @@ export class World implements StoryHost {
     const had = this.mShips.get(id);
     if (had) return had;
     const s = this.makeShip(race, cls, role);
+    if (w[14]) makeDrone(s);
     s.netId = id;
     s.label = label;
     s.hullMax = hullMax;
@@ -5611,9 +5759,10 @@ export class World implements StoryHost {
     const [oid, k, x, y, z, vx, vy, vz, life, len, thick, ci, gi, tid, by] = w;
     const s = this.mShips.get(oid);
     // (A gunner's shot from the local pilot's own warship is not one the mirror fired.)
-    if (!s || (s === this.local.ship && !by)) return;
+    // (Nor is one its prism ward turned back.)
+    if (!s || (s === this.local.ship && !by && k !== 6)) return;
     // The mount it came from: reloading now, and (if the host does not say how it is turned) swung onto the shot.
-    if (k >= 3 && s.mounts.length) {
+    if (k >= 3 && k !== 6 && s.mounts.length) {
       let best: Mount | null = null, bd = Infinity;
       for (const m of s.mounts) {
         if (m.weapon < 0 || (m.weapon === W_MISSILE) !== (k === 5)) continue;
@@ -5632,7 +5781,7 @@ export class World implements StoryHost {
       missile.scale = s.mounts.length ? Math.min(3, 1 + s.scale * 0.6) : 1;
       missile.x = x; missile.y = y; missile.z = z;
       sfx('missile', { x: s.x, y: s.y, size: s.length, at });
-    } else {
+    } else if (k !== 6) {
       if (k !== 4) sfx(k === 0 || k === 1 ? 'laser' : 'cannon', { x: s.x, y: s.y, size: k === 2 ? s.length * 6 : s.length, at });
       for (let i = 0; i < 3; i++)
         this.particles.spawn(x, y, z, vx * 0.05 + (this.rnd() - 0.5) * 20, vy * 0.05 + (this.rnd() - 0.5) * 20, (this.rnd() - 0.5) * 10, 0.12, 1.6, SPARK, 0, 6);
@@ -5795,6 +5944,18 @@ export class World implements StoryHost {
     }
   }
 
+  /** A special's effect, as the host showed it (Specials.show). */
+  mirrorFx(kind: string, args: number[]): void {
+    this.specials.show(kind, args);
+  }
+
+  /** Whether the host has a ship's special in use, and charging or winding up (the mirror counts the charge on from there). */
+  mirrorSpecial(s: Ship, on: boolean, charging: boolean): void {
+    if (on !== s.spT > 0) s.spT = on ? 1 : 0;
+    if (!charging) s.spCharge = -1;
+    else if (s.spCharge < 0) s.spCharge = 0;
+  }
+
   /** A line from the host for the local pilot's feed. */
   mirrorTell(text: string, color: number): void {
     const me = this.local;
@@ -5873,7 +6034,7 @@ export class World implements StoryHost {
     me.warpCool = Math.max(0, me.warpCool - dt);
     if (me.warp.phase > 0) me.warp.t += dt;
     this.updateLock(me, dt);
-    if (me.selected && !me.selected.alive) me.selected = null;
+    if (me.selected && (!me.selected.alive || this.veiled(me.selected) === 2)) me.selected = null;
     this.spinGate(dt);
     // What is left of the host's last correction eases in.
     const c = this.corr, k = 1 - Math.exp(-dt / 0.05);
@@ -5930,6 +6091,7 @@ export class World implements StoryHost {
       p.inst.roll = Math.sin(p.t * 0.9) * 0.4;
     }
     for (let i = this.rocks.length - 1; i >= 0; i--) if (!this.rocks[i].alive) this.rocks.splice(i, 1);
+    this.specials.mirrorUpdate(dt);
     this.particles.update(dt, () => -1e9);
     this.hush = false;
   }

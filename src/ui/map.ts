@@ -533,7 +533,7 @@ export class SectorMap {
 
     // Ships.
     for (const sh of world.ships) {
-      if (sh === pl || !sh.alive || sh.stowed) continue;
+      if (sh === pl || !sh.alive || sh.stowed || world.veiled(sh) === 2) continue;
       const c = sh.pilot ? hex(sh.pilot.color) : sh.tag ? GOLD : sh.mother === pl ? CYAN : sh.role === ROLE_MERCHANT ? TRADER : sh.role === ROLE_PATROL ? PATROL : PIRATE;
       const x = mx(sh.x), y = my(sh.y);
       if (sh.tag || sh.mother === pl || sh.pilot) { put(fb, x, y - 1, c); put(fb, x - 1, y, c); put(fb, x, y, c); put(fb, x + 1, y, c); put(fb, x, y + 1, c); }

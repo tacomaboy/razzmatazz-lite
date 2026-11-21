@@ -26,6 +26,7 @@ import { GOODS, STATION_TYPE_NAMES, ST_MILITARY } from '../game/economy';
 import { CLASSES, RACES, modelId, topSpeed } from '../game/races';
 import { ARMORY_MAX, MAX_TIER, SIZE_NAMES, W_RAIL, fits, gunLine, gunName, gunPrice, resale, stockAt, type Fit } from '../game/outfit';
 import { mountCount } from '../game/weapons';
+import { specialOf } from '../game/specials';
 import { voxelModel, voxelSize } from '../game/shipModels';
 import { CONTACTS, chapterOfStage, clockText } from '../game/story';
 import { SECTORS } from '../world/sector';
@@ -917,6 +918,12 @@ export class DockMenu {
       const pr = owned ? 'OWNED' : `${c.price}`;
       text(fb, pr, px + listW - textWidth(pr), ry, col);
     }
+    // What every hull of this maker carries: the race's special.
+    const sp = specialOf(race), spY = y + 11 + CLASSES.length * 8 + 4;
+    if (spY + 22 <= y + ph) {
+      text(fb, `Z  ${sp.name}`, px + 8, spY, hex(RACES[race].color));
+      wrap(sp.line, listW - 8).slice(0, 2).forEach((l, i) => text(fb, l, px + 8, spY + 8 + i * 7, DIM));
+    }
     // Turntable preview + stats of the selected hull.
     const c = CLASSES[this.sel];
     const bx = px + listW + 10, bw = pw - listW - 16, by = y, bh = Math.min(ph - 92, 76);
@@ -1280,7 +1287,7 @@ export function drawShipBars(fb: FrameBuffer, cam: Camera, world: World): void {
   // (Aboard a friend's warship, she is the pilot's ship here; ships stowed aboard another are not in space.)
   const p = world.local.crewOf ?? world.local.ship;
   for (const s of world.ships) {
-    if (s === p || !s.alive || s.stowed) continue;
+    if (s === p || !s.alive || s.stowed || world.veiled(s) === 2) continue;
     const locked = s === world.local.lock;
     const sel = s === world.local.selected;
     const charge = s.escortOf !== null || (s.job !== null && s.lead);
@@ -1555,7 +1562,7 @@ export function drawTeammates(fb: FrameBuffer, world: World, cam: Camera): void 
 }
 
 /** One line of "what ENTER does here" (or what the autopilot is doing), above the comms panel. */
-export function drawPrompt(fb: FrameBuffer, t: string, color = CYAN, y = fb.height - 54): void {
+export function drawPrompt(fb: FrameBuffer, t: string, color = CYAN, y = fb.height - 62): void {
   text(fb, t, Math.floor((fb.width - textWidth(t)) / 2), y, color);
 }
 
@@ -1566,7 +1573,7 @@ export function drawPrompt(fb: FrameBuffer, t: string, color = CYAN, y = fb.heig
  */
 export function drawTarget(fb: FrameBuffer, world: World): void {
   const s = world.local.selected ?? world.local.lockOn;
-  if (!s || !s.alive) return;
+  if (!s || !s.alive || world.veiled(s) === 2) return;
   const p = world.local.ship;
   const W = fb.width;
   // On a narrow screen the panel drops below the objective text it would otherwise cover.
@@ -1593,6 +1600,8 @@ export function drawTarget(fb: FrameBuffer, world: World): void {
     rows.push(['SALVAGE', left > 0.75 ? 'UNTOUCHED' : left > 0 ? 'PICKED OVER' : 'STRIPPED BARE', left > 0 ? GOLD : DIM]);
     rows.push(['RANGE', `${(Math.hypot(s.x - p.x, s.y - p.y) / 1000).toFixed(1)}K`, WHITE]);
   }
+  // Her race's special (specials.ts), lit while it is in use.
+  if (!s.derelict) rows.push(['SPECIAL', s.special.name, s.spT > 0 ? WHITE : rc]);
   if (s.down.length) rows.push(['DISABLED', s.down.map((d) => SYSTEM_SHORT[d]).join(' '), GOLD]);
   if (s.overloadT >= 0) rows.push(['REACTOR', `CRITICAL ${Math.ceil(s.overloadT)}`, ALERT]);
   const ph = 33 + rows.length * 7 + 9;

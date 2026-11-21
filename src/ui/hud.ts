@@ -37,6 +37,11 @@ export interface HudState {
   boost: number;
   /** 0..1: how bright the boost bar flashes from the beat that just refilled it. */
   boostFlash?: number;
+  /**
+   * The ship's special (game/specials.ts): its name, its race's colour, what it is doing (charging,
+   * in use, recharging, ready), how far along that is (0..1), and 0..1 how bright READY flashes as it comes back.
+   */
+  special?: { name: string; color: number; state: 'charge' | 'active' | 'recharge' | 'ready'; frac: number; flash: number } | null;
   credits: number; kills: number; wave: number;
   speed: number;
   /** e.g. "HELIOS SHUTTLE" and "3/12". */
@@ -107,6 +112,18 @@ function bar(fb: FrameBuffer, x: number, y: number, w: number, frac: number, c: 
   fillRect(fb, x, y, Math.round(w * f), 3, c);
 }
 
+/**
+ * The ship's special on one line: the key and its name, then a bar (draining while it is in use,
+ * filling as it recharges or charges) or READY, which flashes white as it comes back.
+ */
+function special(fb: FrameBuffer, sp: NonNullable<HudState['special']>, x: number, y: number): void {
+  const label = `Z ${sp.name}`, bx = x + textWidth(label) + 4;
+  const lit = mix(sp.color, WHITE, sp.flash);
+  textShadow(fb, label, x, y, sp.state === 'ready' ? lit : sp.state === 'recharge' ? DIM : WHITE);
+  if (sp.state === 'ready') textShadow(fb, 'READY', bx, y, lit);
+  else bar(fb, bx, y + 1, 18, sp.frac, sp.state === 'recharge' ? mix(sp.color, INK, 0.55) : sp.state === 'charge' ? WHITE : sp.color);
+}
+
 export function drawHud(fb: FrameBuffer, s: HudState): void {
   const W = fb.width, H = fb.height;
   const blink = Math.floor(s.time * 3) % 2 === 0;
@@ -134,20 +151,26 @@ export function drawHud(fb: FrameBuffer, s: HudState): void {
 
   // 3. Ship status panel (the cockpit has its own instruments).
   if (!s.cockpit) {
-  shadeRect(fb, 2, H - 53, 98, 51, PANEL);
-  drawText(fb, s.shipLabel, 6, H - 49, GOLD);
+  shadeRect(fb, 2, H - 61, 98, 59, PANEL);
+  drawText(fb, s.shipLabel, 6, H - 57, GOLD);
   const hullLow = s.hull < s.hullMax * 0.3;
-  drawText(fb, 'HULL', 6, H - 40, hullLow && blink ? ALERT : WHITE);
-  bar(fb, 26, H - 39, 64, s.hull / s.hullMax, HULL);
-  drawText(fb, 'SHLD', 6, H - 32, WHITE);
-  bar(fb, 26, H - 31, 64, s.shieldMax > 0 ? s.shield / s.shieldMax : 0, CYAN);
-  drawText(fb, 'BST', 6, H - 24, WHITE);
-  bar(fb, 26, H - 23, 64, s.boost, s.boostFlash ? mix(BOOST, hex(0xffffff), s.boostFlash) : BOOST);
+  drawText(fb, 'HULL', 6, H - 48, hullLow && blink ? ALERT : WHITE);
+  bar(fb, 26, H - 47, 64, s.hull / s.hullMax, HULL);
+  drawText(fb, 'SHLD', 6, H - 40, WHITE);
+  // (An overcharged shield, past full, shows gold.)
+  bar(fb, 26, H - 39, 64, s.shieldMax > 0 ? s.shield / s.shieldMax : 0, s.shield > s.shieldMax + 0.5 ? GOLD : CYAN);
+  drawText(fb, 'BST', 6, H - 32, WHITE);
+  bar(fb, 26, H - 31, 64, s.boost, s.boostFlash ? mix(BOOST, hex(0xffffff), s.boostFlash) : BOOST);
   // Warp fuel: one notch per unit.
-  drawText(fb, 'FUEL', 6, H - 16, s.fuel <= 0 && blink ? ALERT : WHITE);
-  bar(fb, 26, H - 15, 64, s.fuelMax > 0 ? s.fuel / s.fuelMax : 0, hex(0xc890ff));
-  for (let i = 1; i < s.fuelMax; i++) fillRect(fb, 26 + Math.round((64 * i) / s.fuelMax), H - 15, 1, 3, INK);
+  drawText(fb, 'FUEL', 6, H - 24, s.fuel <= 0 && blink ? ALERT : WHITE);
+  bar(fb, 26, H - 23, 64, s.fuelMax > 0 ? s.fuel / s.fuelMax : 0, hex(0xc890ff));
+  for (let i = 1; i < s.fuelMax; i++) fillRect(fb, 26 + Math.round((64 * i) / s.fuelMax), H - 23, 1, 3, INK);
+  if (s.special) special(fb, s.special, 6, H - 16);
   drawText(fb, `SPD ${Math.round(s.speed)}  HOLD ${s.hold}`, 6, H - 8, DIM);
+  } else if (s.special && !s.dead) {
+    // In the cockpit the readout floats over the foot of the dash.
+    const w = textWidth(`Z ${s.special.name}`) + 24;
+    special(fb, s.special, Math.floor((W - w) / 2), H - 15);
   }
 
   // 3b. The crew of a warship, top left under the view's name.
@@ -260,6 +283,7 @@ export function drawHud(fb: FrameBuffer, s: HudState): void {
       'MOUSE  AIM   LMB/SPACE  LASERS (INSIDE THE GUN ARC)',
       'RMB  SELECT TARGET (DETAILS)',
       'MMB/F  MISSILE (NEEDS A LOCK; LOCKING TAKES TIME)',
+      "Z  YOUR SHIP'S RACE SPECIAL (OSSAR: HOLD TO CHARGE)",
       '1 2 3 4  TOP / ISO / 3RD / COCKPIT VIEW',
       'WHEEL  ZOOM (PAST 3RD VIEW: INTO THE COCKPIT)',
       'C  CYCLE VIEW   Q/E  ROTATE VIEW',

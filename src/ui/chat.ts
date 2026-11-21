@@ -31,7 +31,7 @@ export function drawChat(fb: FrameBuffer, world: World, input: string | null, to
   const me = world.local, typing = input !== null, aboard = me.boarding !== null;
   // The deck has a party list at the left and a prompt and four feed lines along the bottom.
   const x = aboard && fb.width >= 230 ? 110 : 2;
-  const bottom = fb.height - (aboard ? 46 : me.docked ? 13 : 56);
+  const bottom = fb.height - (aboard ? 46 : me.docked ? 13 : 64);
   const right = aboard || me.docked ? 3 : me.selected?.alive || me.lockOn?.alive ? 142 : 80;
   const width = Math.min(266, fb.width - x - 3, Math.max(74, fb.width - x - right));
   const cols = Math.floor((width - 6) / 4);

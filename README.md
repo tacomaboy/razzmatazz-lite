@@ -40,6 +40,7 @@ npm run typecheck
 | Fire lasers                     | Left mouse / Space (inside the gun arc) |
 | Select a target (details panel) | Right mouse                        |
 | Fire homing missile             | Middle mouse / F (needs a lock)    |
+| Use the ship's race special     | Z (hold it to charge the Ossar mass driver) |
 | Talk (story comms) / dock       | Enter (slow down near a station)   |
 | Land on a planet                | Enter (slowly, over a planet port) |
 | Board a warship                 | Enter (close and slow, shields down) |
@@ -183,6 +184,28 @@ Warships are too heavy for any of them.
 Flying a warship, the main battery follows the cursor and fires on the trigger, flak defends the ship on its own, and launchers fire at the locked target (F or middle mouse). Carriers launch a wing of up to four fighters when a fight starts, yours included. Capital hulls are solid to smaller craft and shove asteroids aside, and a dying capital goes up in a chain of secondary blasts.
 
 Health and shield bars float over the locked target, ships you have hit, anything hunting you, and story ships. While your own shields are down the screen's borders glow red, fading inward and throbbing every other beat, until they come back.
+
+### Race specials
+
+Every race builds one device into its ships, and a ship has her race's, so a captured ship of another race brings that race's with her. **Z** uses it, in flight (not docked, landed, boarding, warping or jumping). The full design is in [docs/specials.md](docs/specials.md); every number is in one table, `SPECIALS` in `src/game/specials.ts`.
+
+| Race | Special | What it does | Lasts | Recharge |
+|---|---|---|---|---|
+| Helios | SOLAR VEIL | Cloak: AI ships lose you, missile locks break, missiles lose their track. Your shots still show, and a heat shimmer within 160 units | 10 s | 45 s |
+| Nadir | NULL PULSE | Every other ship within 650 units loses its shields and cannot recharge them for 5 s; missiles in the blast fizzle | at once | 40 s |
+| Ossar | MASS DRIVER | Hold Z for 0.8 s (letting go early cancels): a slug along the nose hits the first ship within 3,000 units for 180 + 60 a hull class, half of it through shields | 0.8 s charge | 25 s |
+| Dreyne | GILDED AEGIS | Shields full at once, plus 25% that bleeds away over 5 s | at once | 30 s |
+| Vex | AMBUSH LUNGE | Blink 500 units ahead (never into a hull, rock, station or gate post), then double gun damage for 3 s | at once | 20 s |
+| Thyren | LEECH SPORES | Six seekers latch on to up to three hostiles within 900 units and drain 8 hull a second each, through shields; half of it mends you | 6 s | 35 s |
+| Kaelos | PRISM WARD | Bolts that hit you go back at whoever fired them, with their damage (missiles and the mass driver get through) | 4 s | 30 s |
+| Morvak | SALVAGE HARPOON | Tethers the selected ship, or the nearest hostile in a 30-degree cone ahead, within 1,200 units: her top speed drops 70% and the lighter of the two ships is reeled toward the heavier | 6 s | 30 s |
+| Ixara | SWARM CALL | Three drone fighters (five from a frigate up) fight your selected ship, else the nearest hostile, until their time is up or you dock or jump | 25 s | 60 s |
+
+The ship panel has a line for it: `Z` and its name, then a bar that drains while it is in use and fills as it recharges (the recharge starts when the special is over), then `READY`, which flashes in on the beat after it comes back. The shipyard names each maker's special under its hulls, and the target panel names the selected ship's. Nothing a pilot's special does touches another pilot's ship.
+
+NPC ships use theirs too, at one and a half times the recharge, and only frigates and larger carry the mass driver, the null pulse and the swarm. There is always a tell first: a ring closing on the ship, a glow and a line from her (`OSSAR FRIGATE: MASS DRIVER CHARGING`), six tenths of a second before it goes off (the mass driver's own charge, for that one, during which she holds her nose still, so the line of fire can be read and left). A cloaked ship that is not of your party is off the minimap, the map and the target panel, and cannot be selected or locked; a cloaked friend is drawn as a faint ghost. Flares from a jink shake off leech spores that are still in flight, as they do missiles.
+
+In a session the host runs every special. Z travels in a guest's controls; what a special shows and sounds like goes to every guest as one small `fx` event (`Specials.show` draws it, on the host and on every mirror alike); each ship's snapshot says whether her special is in use or charging, and a guest's own says how its recharge stands; drones are ordinary ships.
 
 ### Targeting and missiles
 
@@ -418,11 +441,13 @@ node tools/voxelize.mjs --assets "<path to Razzmatazz/Assets>"
 - `src/render/sun.ts`: each sector's star (disc, corona, flare, lens ghosts) and The Maw's black hole (disc, lensing)
 - `src/render/nebula.ts`: stacked nebula gas
 - `src/render/particles.ts`: particles and laser beams
+- `src/render/specialFx.ts`: what the race specials draw over the picture (rings, the mass driver's beam, tethers, the prism ward's shell)
 - `src/render/post.ts`: ink outline pass
 - `src/render/warp.ts`: jump-gate warp effect
 - `src/render/cubemap.ts`, `framebuffer.ts`, `color.ts`: cube maps, framebuffer, palette helpers
 - `src/world/sector.ts`: the five sector definitions (stations, planets, nebulae, asteroid fields, gate, traffic) and the baked nebula field and asteroid layout
 - `src/game/world.ts`: simulation, AI roles, combat, turret batteries, carrier wings, warp drive, standing, trading, the docking / landing / boarding autopilots, planet ports, repairs, contracts
+- `src/game/specials.ts`: the race specials: the `SPECIALS` table, what each does, the NPCs' rules for using them, and what they show (docs/specials.md)
 - `src/game/pilot.ts`: a pilot: everything that is one player's own (ship, credits, cargo, standing, contracts, armory, and the state of their controls, locks, maneuvers and autopilots)
 - `src/game/port.ts`: port actions, the one interface the port menus and the journal act through (carried out at once, or asked of the host on a guest)
 - `src/game/boarding.ts`, `src/game/boardingArt.ts`: the inside of a boarded warship (deck generation, figures, crew AI, hacking, ship systems, its HUD)
@@ -455,6 +480,7 @@ node tools/voxelize.mjs --assets "<path to Razzmatazz/Assets>"
 - `tools/gallery/`: headless renderers (Node) that save pictures of the sky, port scenes, cockpits, boarding interiors and the opening scenes to `gallery/`
 - `tools/story/`: headless tests of the story (`npm run test:story`): every route through the graph, and the story played in a world
 - `src/net/`: multiplayer: session codes (`code.ts`), the transports (`transport.ts`: WebRTC, a BroadcastChannel between tabs; `memory.ts`: an in-process one with latency, jitter and loss, for tests), signaling (`signal.ts`), clock sync (`clock.ts`), the messages (`protocol.ts`) and the host's and guest's sessions (`session.ts`)
+- `tools/mp/specials.ts`: `npm run test:specials`: every race special on the host, a guest's through the host and on its mirror, and NPCs using theirs with a tell
 - `tools/mp/net.ts`: `npm run test:net`, a host and guests' mirror worlds in one process over a bad line (joining, flying, fighting, dying, leaving, bandwidth, the beat; a guest docking, trading, buying a hull, fitting guns, taking and finishing contracts and side jobs; the party's gate jump; saving a session, loading it and rejoining by name; crewing; boarding together: the shared interior on the host and the guests' mirrors of it, a capture, a reactor breach, a stranded boarder, a death aboard, and what a guest aboard costs in bytes; `RAZZ_SHOTS=1` writes pictures of a guest's view aboard to `.gallery/mp-*.png`)
 - `tools/mp/`: headless tests of the multi-pilot world (`npm run test:mp`: two pilots flying, firing on the beat, trading, fighting, docking and dying side by side, and saves from before there were pilots), `npm run trace:sp`, a scripted single-player session whose trace of the whole world can be compared before and after a change to the simulation, and `npm run trace:board`, the same for the inside of a boarded ship (a scripted boarder on eight ships, with and without the picture drawn); `tools/mp/boardbot.ts` is the scripted boarder the multiplayer tests walk the decks with
 - `tools/judge.mjs`: shows a gallery to a local vision model (Ollama) and writes scores and a ranked report

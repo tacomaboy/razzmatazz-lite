@@ -15,7 +15,8 @@
  */
 import type { Camera } from './camera';
 import type { FrameBuffer } from './framebuffer';
-import { buildShadeTable, hex, SHADE_LEVELS } from './color';
+import { buildShadeTable, hex, mix, SHADE_LEVELS } from './color';
+import { BAYER4 } from '../core/math';
 
 // --------------------------------------------------------------------------------------------
 // Authoring: paint a stack of layers.
@@ -261,11 +262,20 @@ export interface StackInstance {
   bright: number;
   /** Hit flash 0..1. */
   flash: number;
+  /**
+   * Above 0, a ghost: only this share of its pixels is drawn (a dither that shifts with the
+   * renderer's ghostPhase), paled, with no outline. A cloaked friend, a blink's afterimage, and at
+   * a few per cent the heat shimmer of a cloaked ship close by.
+   */
+  ghost?: number;
 }
 
 export function makeInstance(model: StackModel, id: number): StackInstance {
   return { model, x: 0, y: 0, z: 0, yaw: 0, roll: 0, pitch: 0, scale: 1, id, bright: 1, flash: 0 };
 }
+
+/** What a ghost's colours are paled toward. */
+const GHOST_TINT = hex(0xcfeaff);
 
 /** Per-frame lighting / stats shared by all draws. */
 export const stackStats = { instances: 0, splats: 0 };
@@ -281,6 +291,8 @@ export class StackRenderer {
   sunZ = -1;
   /** Sector light level (1 = Origin Reach; dim red suns and black holes are lower). */
   light = 1;
+  /** Shifts the dither ghosts are drawn with: step it a few times a second and they flicker. */
+  ghostPhase = 0;
 
   // Rotation matrix columns of the current instance (world space).
   private m00 = 1; private m10 = 0; private m20 = 0;
@@ -405,6 +417,8 @@ export class StackRenderer {
     const id = inst.id;
     const bright = inst.bright * this.light;
     const flash = inst.flash;
+    const ghost = inst.ghost ?? 0, gx = (this.ghostPhase * 5) & 3, gy = (this.ghostPhase * 3) & 3;
+    const sparse = ghost < 0.25, gseed = Math.imul(this.ghostPhase + 1, 83492791);
     let splats = 0;
     // Level of detail: when several texels share a pixel (a distant capital in the
     // third-person view), splat every 2nd-4th one; the 1-pixel minimum splat fills in.
@@ -447,6 +461,18 @@ export class StackRenderer {
       if (flash > 0 && (flash > 0.55 || ((i + (sx | 0)) & 1) === 0)) c = 0xffffffff;
 
       splats++;
+      if (ghost > 0) {
+        // A ghost: some of its pixels only, paled; the sky shows between them, and no id means no outline.
+        const gc = mix(c, GHOST_TINT, 0.55);
+        for (let y = y0; y < y1; y++)
+          for (let x = x0; x < x1; x++) {
+            // (A faint one is scattered sparkles; a fuller one an even dither.)
+            if ((sparse ? (Math.imul(x * 73856093 ^ y * 19349663 ^ gseed, 0x9e3779b1) >>> 20) / 4096 : BAYER4[(((y + gy) & 3) << 2) | ((x + gx) & 3)]) >= ghost) continue;
+            const idx = y * W + x;
+            if (zc < depth[idx]) { depth[idx] = zc; color[idx] = gc; }
+          }
+        continue;
+      }
       for (let y = y0; y < y1; y++) {
         let idx = y * W + x0;
         const end = y * W + x1;

@@ -8,7 +8,8 @@
  *   ['c', seq, steer, thrust, flags, aimX, aimY, mseq, mkind, mdir]
  *                                              unreliable  the frame's controls (about 35 bytes, every frame); at a gunner's
  *                                                          seat aboard a friend's warship the aim, the trigger and the missile
- *                                                          key in them work that gunner's battery
+ *                                                          key in them work that gunner's battery. Z (the ship's special) is one
+ *                                                          of the flags: the host uses the special, as it does everything
  *   ['f', seq, ix, iy, flags, aimX, aimY]      unreliable  aboard a boarded ship: the frame's controls on foot (walk x and y x100,
  *                                                          flags 1 run, 2 fire, 4 aiming, 8 at a lock; the aim point x10)
  *   ['r', name, ...args]                       reliable    a request: 'warp' (a nav target), 'sel' (a ship id), 'dock' (a station),
@@ -39,7 +40,7 @@ import type { ManeuverKind } from '../game/maneuvers';
 import type { BoardEvent, BoardWire } from '../game/boarding';
 import type { BoltWire, DockWire, MissionsWire, OwnWire, PickupWire, PilotWire, PortWire, RockWire, SectorWire, ShipWire } from '../game/world';
 
-export const PROTOCOL = 5;
+export const PROTOCOL = 6;
 export const MAX_PILOTS = 4;
 /** Snapshots a second. */
 export const SNAP_HZ = 20;
@@ -62,19 +63,20 @@ export const MANEUVERS: ManeuverKind[] = ['roll', 'flip', 'kick', 'jink'];
 export type ControlMsg = ['c', number, number, number, number, number, number, number, number, number];
 
 export function packControls(seq: number, c: Controls, mseq: number, mkind: number, mdir: number): ControlMsg {
-  const flags = (c.boost ? 1 : 0) | (c.fire ? 2 : 0) | (c.missile ? 4 : 0) | (c.aimValid ? 8 : 0);
+  const flags = (c.boost ? 1 : 0) | (c.fire ? 2 : 0) | (c.missile ? 4 : 0) | (c.aimValid ? 8 : 0) | (c.special ? 16 : 0);
   return ['c', seq, Math.round(c.steer * 100), Math.round(c.thrust * 10), flags, Math.round(c.aimX), Math.round(c.aimY), mseq, mkind, mdir];
 }
 
 export function unpackControls(m: ControlMsg, out: Controls): void {
   const clampN = (v: unknown, lo: number, hi: number): number => (typeof v === 'number' && Number.isFinite(v) ? Math.max(lo, Math.min(hi, v)) : 0);
-  const f = clampN(m[4], 0, 15);
+  const f = clampN(m[4], 0, 31);
   out.steer = clampN(m[2], -100, 100) / 100;
   out.thrust = clampN(m[3], -10, 10) / 10;
   out.boost = (f & 1) !== 0;
   out.fire = (f & 2) !== 0;
   out.missile = (f & 4) !== 0;
   out.aimValid = (f & 8) !== 0;
+  out.special = (f & 16) !== 0;
   out.aimX = clampN(m[5], -1e6, 1e6);
   out.aimY = clampN(m[6], -1e6, 1e6);
 }
@@ -90,10 +92,13 @@ export const SF_ANGRY = 8, SF_HUNTING = 16;
 /** The throttle, 0..7 in quarters, in three bits. */
 export const SF_THROTTLE = 5;
 export const SF_HP = 256, SF_ATT = 512;
+/** Her special is in use (which one is her race's: cloaked, warded, guns hitting double...), and charging or winding up. */
+export const SF_SPECIAL = 1024, SF_CHARGE = 2048;
 
 /**
  * The guest's own ship in a snapshot: [ack, held ms, x*100, y*100, vx*10, vy*10, heading*10000,
- * angVel*1000, boost*1000, flags, hull, shield, warp phase, warp t*100, warp dur*100]. `ack` is
+ * angVel*1000, boost*1000, flags, hull, shield, warp phase, warp t*100, warp dur*100, the special's
+ * recharge*10, time in use*10 and charge*100 (-1: not charging)]. `ack` is
  * the last frame of controls the host had applied and `held` how long it had flown on them, so the
  * guest can fly the rest again from here.
  */
@@ -133,6 +138,7 @@ export type Event =
   | ['b+', BoardWire]                     // this pilot is aboard a boarded ship: her interior as it stands
   | ['b-']                                // and off her again (left, lost, or pulled out)
   | ['b', ...BoardEvent]                  // something happened aboard (Boarding.mirrorEvent)
+  | ['fx', string, ...number[]]           // a special's effect to show and sound (Specials.show): its kind and a few numbers
   | ['W', SectorWire]                     // the world's news: wave, wrecks found, the gate jump
   | ['go']                                // the host launched
   | ['end', string];                      // the session is over

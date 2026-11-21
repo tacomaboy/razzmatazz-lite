@@ -78,6 +78,8 @@ const HOST_CLOCK = 5000.25, HOST_EPOCH = 1234.5;
 const hostNow = (): number => T + HOST_CLOCK;
 
 let hostWorld = new World(models, stacks, { multiplayer: true });
+// (The race specials have a suite of their own, test:specials: NPCs do not use theirs here, so this one plays out as it always has.)
+hostWorld.npcSpecials = false;
 hostWorld.host.name = 'HOSTESS';
 hostWorld.beatClock = () => (hostNow() - HOST_EPOCH) / BEAT_MS;
 const HULLS = [{ race: 0, cls: 1 }, { race: 6, cls: 0 }, { race: 2, cls: 2 }];
@@ -1496,6 +1498,7 @@ console.log('Loading the session');
   const saved = readSession('2');
   check(saved !== null && JSON.stringify(saved) === JSON.stringify(savedSession), 'the slot still holds the session');
   hostWorld = new World(models, stacks, { multiplayer: true });
+  hostWorld.npcSpecials = false;
   hostWorld.loadSession(saved!);
   hostWorld.host.name = saved!.hostName;
   hostWorld.beatClock = () => (hostNow() - HOST_EPOCH) / BEAT_MS;
