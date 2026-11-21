@@ -1,7 +1,7 @@
 /**
  * Material and surface work for the interiors: the plated base each race is built from,
  * detail scattered on the plates (vents, hatches, labels, stencils, gauges, wear), the
- * dithered light and shade that give big areas form, and the faint glass effects.
+ * window light and shade that give big areas form, and the faint glass effects.
  */
 import { BAYER4 } from '../../core/math';
 import { hex, mix } from '../../render/color';
@@ -91,7 +91,7 @@ export function paintBase(ctx: Ctx): Plate[] {
   if (m === 'facet') return facets(ctx);
   if (m === 'hex') return hexModules(ctx);
   const [pw0, ph0, cj, rj, off] = GRID[m];
-  const sc = W >= 300 ? 1 : 0.75;
+  const sc = W >= 300 ? 1.3 : 1;
   const plates: Plate[] = [];
   const TRIM = ctx.TRIM;
   const olive = hex(0x4a5a3c), rust = hex(0x7a4a2a);
@@ -119,9 +119,7 @@ export function paintBase(ctx: Ctx): Plate[] {
           else if (lx === 1 || ly === 1) c = hi;
           else if (lx === pw - 1 || ly === ph - 1) c = lo;
           else {
-            const g = h32(xx * 3 + race, yy);
-            c = g > 0.96 ? mix(base, R[3], 0.12) : g < 0.03 ? mix(base, R[0], 0.2) : base;
-            if (ribbed && (xx & 3) === 0) c = mix(c, R[0], 0.25);
+            c = ribbed && (xx & 7) === 0 ? mix(base, R[0], 0.2) : base;
           }
           L.px[yy * W + xx] = c;
         }
@@ -141,7 +139,7 @@ export function paintBase(ctx: Ctx): Plate[] {
   }
   if (m === 'deco') {
     // Quilted velvet: diamond tufting with a brass button at each crossing.
-    const s = 12;
+    const s = 18;
     L.rect(0, 0, W, H, (x, y) => {
       const a = (x + y) % s, b = (x - y + s * 100) % s;
       const base = h32(Math.floor((x + y) / s), Math.floor((x - y + 4000) / s)) > 0.5 ? R[1] : mix(R[1], R[2], 0.35);
@@ -177,7 +175,7 @@ function cells(ctx: Ctx, veins: boolean): Plate[] {
       const e = d2 - d1;
       let c: number;
       if (e < 1.2) {
-        c = veins ? R[0] : (x + y) % 3 === 0 ? resin : R[0];
+        c = veins ? R[0] : resin;
         L.px[y * W + x] = c;
         if (veins && (x * 3 + y * 5) % 13 === 0 && h32(x >> 2, y >> 2) > 0.3) ctx.glow(x, y, x * 0.07 + y * 0.05, 1.3, 0);
         continue;
@@ -186,8 +184,8 @@ function cells(ctx: Ctx, veins: boolean): Plate[] {
       const k = d1 / (size * 0.62);
       c = base;
       if (e < 3.2) c = mix(base, R[0], 0.45);
-      else if (BAYER4[((y & 3) << 2) | (x & 3)] < (1 - k) * 0.5 && x - cx + (y - cy) < 0) c = mix(base, R[3], 0.3);
-      else if (BAYER4[(((y + 1) & 3) << 2) | ((x + 2) & 3)] < k * 0.35 && x - cx + (y - cy) > 0) c = mix(base, R[0], 0.4);
+      else if (k < 0.72 && x - cx + (y - cy) < 0) c = mix(base, R[3], 0.23);
+      else if (k > 0.60 && x - cx + (y - cy) > 0) c = mix(base, R[0], 0.4);
       if (!veins && e > 3.2 && e < 4.4 && x - cx + (y - cy) < 0) c = mix(base, TRIM, 0.25);
       L.px[y * W + x] = c;
     }
@@ -200,7 +198,7 @@ function cells(ctx: Ctx, veins: boolean): Plate[] {
 function facets(ctx: Ctx): Plate[] {
   const { L, R, W, H, race } = ctx;
   const sw = Math.round(28 * (W >= 300 ? 1 : 0.8)), sh = 24;
-  const edge = mix(R[3], hex(0xffffff), 0.35);
+  const edge = mix(R[2], R[3], 0.62);
   for (let y = 0; y < H; y++)
     for (let x = 0; x < W; x++) {
       const gx = Math.floor(x / sw), gy = Math.floor(y / sh), fx = (x % sw) / sw, fy = (y % sh) / sh;
@@ -217,7 +215,7 @@ function facets(ctx: Ctx): Plate[] {
         const lineId = x % sw === 0 ? gx * 3 : y % sh === 0 ? gy * 3 + 1 : (gx * 7 + gy * 5) * 3 + 2;
         if (h32(lineId, race) > 0.82 && x % 2 === 0) ctx.glow(x, y, (x + y) * 0.09, 2.4, 0);
         continue;
-      } else if (BAYER4[((y & 3) << 2) | (x & 3)] < 0.18 * (1 - fy)) c = mix(base, R[3], 0.25);
+      }
       L.px[y * W + x] = c;
     }
   const out: Plate[] = [];
@@ -228,7 +226,7 @@ function facets(ctx: Ctx): Plate[] {
 /** Ixara: identical hex modules, each with a teal cell that lights in travelling waves. */
 function hexModules(ctx: Ctx): Plate[] {
   const { L, R, W, H, TRIM } = ctx;
-  const size = W >= 300 ? 9 : 7, s3 = Math.sqrt(3);
+  const size = W >= 300 ? 12 : 9, s3 = Math.sqrt(3);
   for (let y = 0; y < H; y++)
     for (let x = 0; x < W; x++) {
       const q = ((2 / 3) * x) / size, r = ((-1 / 3) * x + (s3 / 3) * y) / size;
@@ -241,10 +239,10 @@ function hexModules(ctx: Ctx): Plate[] {
       let c: number;
       if (hd > 0.9) c = mix(R[1], R[0], 0.6);
       else if (hd > 0.74) c = dx + dy < 0 ? R[3] : R[1];
-      else if (hd < 0.3) {
+      else if (hd < 0.24 && h32(rx, rz) > 0.72) {
         c = mix(R[1], TRIM, 0.35);
         L.px[y * W + x] = c;
-        if (Math.abs(dx) < 1.2 && Math.abs(dy) < 0.8 && h32(rx, rz) > 0.2) ctx.glow(x, y, cx * 0.05 + cy * 0.035, 1.7, 0);
+        if (Math.abs(dx) < 1.2 && Math.abs(dy) < 0.8) ctx.glow(x, y, cx * 0.05 + cy * 0.035, 1.7, 0);
         continue;
       } else c = h32(rx, rz) > 0.85 ? mix(R[2], R[3], 0.5) : dy < -size * 0.25 ? mix(R[2], R[3], 0.4) : R[2];
       L.px[y * W + x] = c;
@@ -264,7 +262,7 @@ export function scatterDetail(ctx: Ctx, plates: Plate[]): void {
     const x0 = Math.max(0, p.x), y0 = Math.max(0, p.y), x1 = Math.min(ctx.W, p.x + p.w), y1 = Math.min(ctx.H, p.y + p.h);
     if (x1 - x0 < 12 || y1 - y0 < 9 || !solidRect(L, x0, y0, x1, y1)) return;
     const base = L.get((x0 + x1) >> 1, (y0 + y1) >> 1);
-    const r = h32(n + race * 101, p.x * 7 + p.y);
+    const r = h32(n + race * 101, p.x * 7 + p.y) * 1.8;
     let k = -1, acc = 0;
     for (let i = 0; i < cum.length; i++) { acc += cum[i]; if (r < acc) { k = i; break; } }
     const w = x1 - x0, h = y1 - y0, cx = (x0 + x1) >> 1, cy = (y0 + y1) >> 1;
@@ -327,31 +325,25 @@ export function scatterDetail(ctx: Ctx, plates: Plate[]): void {
   });
 }
 
-/** Dithered light and shade: soft light from the glass, ambient falloff, and darker edges. */
+/** A short bevel catches window light. Broad planes fall into shadow toward the pilot. */
 export function shadeAll(ctx: Ctx, arr: Uint32Array, darken: number): void {
-  const { L, W, H, R, dist, win } = ctx;
-  let cyG = 0, nG = 0;
-  for (let i = 0; i < L.px.length; i += 7) if (!L.px[i]) { cyG += (i / W) | 0; nG++; }
-  cyG = nG ? cyG / nG : H * 0.4;
-  const warm = mix(R[3], ctx.TRIM, 0.3);
-  const cx = W / 2;
+  const { W, H, R, dist, win } = ctx;
+  const warm = mix(R[3], ctx.TRIM, 0.2);
   for (let y = 0; y < H; y++) {
-    const below = y > cyG ? 1 : y > win.roof ? 0.55 : 0.3;
     for (let x = 0; x < W; x++) {
       const i = y * W + x, c = arr[i];
       if (!c) continue;
       const d = dist[i] / 2;
-      const b1 = BAYER4[((y & 3) << 2) | (x & 3)], b2 = BAYER4[(((y + 2) & 3) << 2) | ((x + 1) & 3)];
-      const light = d < 14 ? (1 - d / 14) ** 2 * below : 0;
-      const ex = Math.abs(x - cx) / cx;
-      const dk = (Math.min(1, Math.max(0, (d - 9) / 60)) * 0.3 + ex * ex * ex * 0.35) * darken;
-      if (b1 < light * 0.6) arr[i] = mix(c, warm, 0.26);
-      else if (b2 < dk) arr[i] = mix(c, R[0], 0.32);
+      const side = Math.abs(2 * x / W - 1);
+      const shade = (0.09 + side * side * 0.15 + 0.12 * y / H) * darken;
+      // Only the solid frame catches this grazing light. Objects seen against glass keep their colour.
+      const light = d > 0 && d < 8 ? (1 - d / 8) * (y > win.roof ? 0.22 : 0.12) : 0;
+      arr[i] = mix(mix(c, R[0], Math.round(shade * 16) / 16), warm, light);
     }
   }
 }
 
-/** Faint see-through effects: tinted glass edge, a dithered glare streak, scratches and frost. */
+/** Faint see-through effects: tinted glass edge, a corner reflection, scratches and frost. */
 export function glassTints(ctx: Ctx, tintCol: number, scratch: number, frost: boolean): void {
   const { L, W, H } = ctx;
   const glass = new Uint8Array(W * H);
@@ -360,9 +352,6 @@ export function glassTints(ctx: Ctx, tintCol: number, scratch: number, frost: bo
   for (let i = 0; i < solid.length; i++) solid[i] = glass[i] ? 0 : 1;
   const dEdge = chamfer(solid, W, H);
   const white = hex(0xdde8ff);
-  const U = (x: number, y: number) => (x * 0.8 + y * 0.6) / (W * 0.8 + H * 0.6);
-  const V = (x: number, y: number) => (-x * 0.6 + y * 0.8 + W * 0.6) / (W * 0.6 + H * 0.8);
-  const u1 = 0.27, u2 = 0.43;
   for (let y = 0; y < H; y++)
     for (let x = 0; x < W; x++) {
       const i = y * W + x;
@@ -370,12 +359,12 @@ export function glassTints(ctx: Ctx, tintCol: number, scratch: number, frost: bo
       const d = dEdge[i] / 2, b = BAYER4[((y & 3) << 2) | (x & 3)];
       if (d <= 1.2 && b < 0.18) ctx.tint(x, y, tintCol, frost ? 7 : 4);
       else if (frost && d <= 3.6 && h32(x, y) < 0.04) ctx.tint(x, y, white, 6);
-      const v = V(x, y), fade = Math.max(0, 1 - Math.abs(v - 0.5) * 5);
-      const w1 = 1 - Math.abs(U(x, y) - u1) / 0.02, w2 = 1 - Math.abs(U(x, y) - u2) / 0.004;
-      if (w1 > 0 && b < w1 * 0.1 * fade) ctx.tint(x, y, white, 2);
-      else if (w2 > 0 && fade > 0.3 && (x + y) % 6 < 2) ctx.tint(x, y, white, 2);
+      // Short streaks in the upper side glass leave the flight path clear.
+      const streak = x + y * 0.6 - W * 0.86;
+      if (y > H * 0.12 && y < H * 0.23 && (Math.abs(streak) < 0.5 || Math.abs(streak - 4) < 0.45))
+        ctx.tint(x, y, white, 2);
     }
-  const nScratch = Math.round(scratch * 10);
+  const nScratch = Math.round(scratch * 3);
   for (let k = 0; k < nScratch; k++) {
     let sx = 0.1 * W + h32(k, ctx.race) * 0.8 * W, sy = 0.08 * H + h32(k + 40, ctx.race) * 0.4 * H;
     const ang = h32(k + 80, ctx.race) * 6.28, len = 6 + h32(k + 120, ctx.race) * 14;

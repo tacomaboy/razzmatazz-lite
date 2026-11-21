@@ -4,9 +4,8 @@
  * contact shadows, the pillar depth faces, the ship's own nose seen through the glass,
  * and the per-layer haze.
  */
-import { BAYER4 } from '../../core/math';
 import { hex, mix } from '../../render/color';
-import { Ctx, Layer, h32 } from './kit';
+import { Ctx, Layer } from './kit';
 
 type Paint = number | ((x: number, y: number) => number);
 
@@ -60,13 +59,13 @@ export function radial(ctx: Ctx, x: number, y: number, len: number, c: number, o
   ctx.L.line(x, y, x + ((vx - x) / d) * len, y + ((vy - y) / d) * len, 1, c, onto);
 }
 
-/** A dithered contact shadow under a raised edge: darkest at the edge, fading over `rows`. */
+/** A contact shadow under a raised edge: darkest at the edge, fading over `rows`. */
 export function shadow(L: Layer, x0: number, x1: number, y: number, rows: number, dark: number, strength = 0.9): void {
   for (let r = 0; r < rows; r++)
     for (let x = Math.max(0, Math.round(x0)); x < Math.min(L.w, Math.round(x1)); x++) {
       const yy = Math.round(y) + r, i = yy * L.w + x;
       if (yy < 0 || yy >= L.h || !L.px[i]) continue;
-      if (BAYER4[((yy & 3) << 2) | (x & 3)] < strength * (1 - r / rows)) L.px[i] = mix(L.px[i], dark, 0.55);
+      L.px[i] = mix(L.px[i], dark, strength * (1 - r / rows) * 0.55);
     }
 }
 
@@ -131,7 +130,6 @@ export function nose(ctx: Ctx, widthF: number, heightF: number, ySillIn = 0): nu
     // Armoured plates get a pair of gun barrels along the bow.
     for (const s of [-1, 1]) for (let k = 2; k < hn; k++) L.on(cx + s * wb * 0.33 * (1 - k / hn * 0.3), ySill - 1 - k, R[0]);
   }
-  void vy; void h32;
   return count;
 }
 
