@@ -18,6 +18,13 @@
  * trigger and missile key are the ones in their controls; a shot says which gunner fired it; and each
  * snapshot says how the turrets of every pilot's warship are turned.
  *
+ * Boarding together (phase 5): a guest asks to board a ship (or to take a prize's helm) and the host
+ * starts their pilot's approach; a boarded ship has one interior on the host (Ship.raid, a shared
+ * Boarding) which the host's world steps. A guest aboard is told the interior as it stands on
+ * entering, then what happens in it (events) and, with each snapshot, where the party and the
+ * crew are; their controls on foot go to the host every frame, their own avatar walking at once on
+ * their mirror of it; what changes the ship (a locker, a hacked lock, the airlock) is asked for.
+ *
  * GuestSession sits beside a guest's mirror World (World with { mirror: true }): it builds the
  * sector the host describes, keeps the other ships where the host had them a tenth of a second ago
  * (drawn between snapshots), sends the local pilot's controls and lets the mirror fly their ship on
@@ -34,6 +41,7 @@ import {
   packControls, unpackControls, type ControlMsg, type Event, type FiredRec, type OwnRec, type SectorMsg, type ShipRec, type SnapshotMsg,
 } from './protocol';
 import { PREDICTED_SFX, type BoltWire, type MirrorInput, type Pilot, type Ship, type World, type WorldTap } from '../game/world';
+import { FOOT_REST, type Boarding, type BoardEvent, type BoardWire, type FootControls } from '../game/boarding';
 import { PORT_VERBS, type PortResult, type PortVerb } from '../game/port';
 import type { Controls } from '../game/pilot';
 import type { ManeuverKind } from '../game/maneuvers';
@@ -86,6 +94,13 @@ interface Guest {
   mine: string;
   port: string;
   snap: number;
+  /** The interior this guest's mirror has (the boarded ship's they are aboard), and their newest controls on foot. */
+  raid: Boarding | null;
+  foot: FootControls;
+  fseq: number;
+  fat: number;
+  ffresh: boolean;
+  fheld: boolean;
 }
 
 /** A pilot nowhere near a port, as a docking signature. */
@@ -110,6 +125,8 @@ export class HostSession implements WorldTap {
   /** What the guests were last told of each pilot's docking, and of each ship's label and systems. */
   private docks = new Map<number, string>();
   private states = new Map<number, string>();
+  /** The shots fired aboard each interior since the last snapshot. */
+  private raidShots = new Map<Boarding, number[][]>();
   private closed = false;
 
   constructor(readonly world: World, private host: Host, private opts: HostOptions) {
@@ -178,6 +195,7 @@ export class HostSession implements WorldTap {
     const g: Guest = {
       link, pilot: null, ctl: { ...NEUTRAL }, seq: -1, at: -1e9, fresh: false, ack: -1, held: 0, missile: false,
       mseq: 0, mdone: 0, mkind: 0, mdir: 1, out: [], hp: new Map(), yaws: new Map(), own: '', mine: '', port: '', snap: 0,
+      raid: null, foot: { ...FOOT_REST }, fseq: -1, fat: -1e9, ffresh: false, fheld: false,
     };
     this.guests.push(g);
     link.onMessage = (m) => this.receive(g, m);
@@ -201,6 +219,15 @@ export class HostSession implements WorldTap {
       if (g.ctl.missile) g.missile = true;
       const mseq = m[7] as number;
       if (typeof mseq === 'number' && mseq > g.mseq) { g.mseq = mseq; g.mkind = (m[8] as number) | 0; g.mdir = (m[9] as number) < 0 ? -1 : 1; }
+    } else if (m[0] === 'f') {
+      // On foot aboard a boarded ship: [seq, walk x and y x100, flags (1 run, 2 fire, 4 aiming, 8 at a lock), aim x and y x10].
+      const seq = m[1] as number, n = (v: unknown, lim: number): number => (typeof v === 'number' && Number.isFinite(v) ? Math.max(-lim, Math.min(lim, v)) : 0);
+      if (!g.pilot || typeof seq !== 'number' || seq <= g.fseq) return;
+      const fl = n(m[4], 15);
+      g.fseq = seq;
+      g.fat = this.opts.now();
+      g.ffresh = true;
+      g.foot = { ix: n(m[2], 100) / 100, iy: n(m[3], 100) / 100, sprint: (fl & 1) !== 0, fire: (fl & 2) !== 0, aim: (fl & 4) !== 0, aimX: n(m[5], 1e6) / 10, aimY: n(m[6], 1e6) / 10, busy: (fl & 8) !== 0 };
     } else if (m[0] === 'h') this.hello(g, m);
     else if (m[0] === 'r' && g.pilot) this.request(g, g.pilot, m);
   }
@@ -278,6 +305,22 @@ export class HostSession implements WorldTap {
       w.leaveCrew(pilot);
       this.diffShips();
       this.flushOne(g);
+    } else if (m[1] === 'board') {
+      // Enter alongside a ship to board: the host starts the approach, if the pilot is where they say (with room for the line's delay).
+      const t = w.shipByRef(num(m[2])), s = pilot.ship;
+      if (t && s.alive && w.boardable(pilot, t) && w.hullGap(t, s) < s.half + 240 && Math.hypot(s.vx - t.vx, s.vy - t.vy) < 170) w.beginBoard(pilot, t);
+      this.diffShips();
+      this.flushOne(g);
+    } else if (m[1] === 'command') {
+      // Enter alongside a prize: whoever asks first has her helm.
+      const t = w.shipByRef(num(m[2])), s = pilot.ship;
+      if (t && s.alive && w.commandable(t) && w.hullGap(t, s) < s.half + 240 && Math.hypot(s.vx - t.vx, s.vy - t.vy) < 170) w.takeCommand(pilot, t);
+      this.diffShips();
+      this.diffOwn(g, true);
+      this.flushOne(g);
+    } else if (m[1] === 'bd') {
+      // Aboard: E at something, or how a hack came out (the interior checks the boarder is really there).
+      if (pilot.boarding && pilot.boarding === g.raid) pilot.boarding.act(pilot.id, String(m[2] ?? ''), num(m[3]), num(m[4]));
     } else if (m[1] === 'chat') w.chat(pilot, String(m[2] ?? ''));
   }
 
@@ -292,6 +335,7 @@ export class HostSession implements WorldTap {
     g.hp.clear();
     g.yaws.clear();
     g.out.length = 0;
+    g.raid = null;
     const msg: SectorMsg = ['S', w.sectorWire(), w.ships.filter((s) => s.alive || s.pilot).map((s) => w.shipWire(s)), w.pilotWire(), p.id];
     g.link.send(msg);
     for (let i = 0; i < w.rocks.length; i += ROCK_CHUNK) g.link.send(['R', ...w.rocks.slice(i, i + ROCK_CHUNK).map((r) => w.rockWire(r))]);
@@ -340,6 +384,12 @@ export class HostSession implements WorldTap {
       const missile = g.missile && c !== NEUTRAL;
       g.missile = false;
       w.control(p, missile === c.missile ? c : { ...c, missile });
+      // Aboard a boarded ship: their avatar walks on the newest controls on foot (and stands still if none come).
+      const b = p.boarding;
+      if (b && b === g.raid) {
+        if (now - g.fat > HOLD_MS) { if (!g.fheld) { g.fheld = true; b.control(p.id, FOOT_REST, g.fseq); } }
+        else if (g.ffresh) { g.ffresh = false; g.fheld = false; b.control(p.id, g.foot, g.fseq); }
+      }
     }
   }
 
@@ -363,6 +413,8 @@ export class HostSession implements WorldTap {
     }
     this.diff();
     this.flush();
+    this.raidShots.clear();
+    for (const g of this.guests) if (g.raid && !this.raidShots.has(g.raid)) this.raidShots.set(g.raid, g.raid.takeShots());
     for (const g of this.guests) if (g.pilot && g.link.open) g.link.send(this.snapshot(g, g.pilot, now), false);
     this.fired.length = 0;
   }
@@ -441,12 +493,45 @@ export class HostSession implements WorldTap {
     if (mine !== g.mine) { g.mine = mine; g.out.push(['mi', JSON.parse(mine)]); }
   }
 
+  /**
+   * Boarded ships' interiors: what happened aboard each since the last look goes to the guests who
+   * were already aboard her; then a guest who has come aboard is told the interior as it stands, and
+   * one who is off her that they are.
+   */
+  private diffRaids(): void {
+    const seen = new Set<Boarding>();
+    for (const g of this.guests) {
+      const b = g.raid;
+      if (!b || seen.has(b)) continue;
+      seen.add(b);
+      const evs = b.takeEvents();
+      for (const o of this.guests) {
+        if (o.raid !== b || !o.pilot) continue;
+        for (const { to, e } of evs) if (to < 0 || to === o.pilot.id) o.out.push(['b', ...e] as Event);
+      }
+    }
+    for (const g of this.guests) {
+      const p = g.pilot;
+      if (!p || p.boarding === g.raid) continue;
+      if (g.raid) g.out.push(['b-']);
+      const b = (g.raid = p.boarding);
+      g.fseq = -1;
+      g.ffresh = false;
+      g.fat = -1e9;
+      if (!b) continue;
+      // (What happened aboard before now is in the state they are told.)
+      if (!seen.has(b)) { seen.add(b); b.takeEvents(); b.takeShots(); }
+      g.out.push(['b+', b.stateWire()]);
+    }
+  }
+
   private diff(): void {
     const w = this.world, t = this.tick;
     const all = (e: Event): void => this.all(e);
     this.diffShips();
     this.diffPickups();
     this.diffDocks();
+    this.diffRaids();
     // Rocks, five times a second: broken ones and their pieces; twice a second, the ones something shoved.
     if (t % 4 === 0) {
       const shoved = t % 12 === 0;
@@ -495,6 +580,9 @@ export class HostSession implements WorldTap {
     ];
     const ships: ShipRec[] = [];
     const yaws: number[][] = [];
+    // Aboard a boarded ship the guest is not looking at space: it is told of it a quarter as often, and of the deck instead.
+    const raid = g.raid && pilot.boarding === g.raid ? g.raid : null;
+    const thin = raid !== null && t % 4 !== 0;
     for (const s of w.ships) {
       // (A ship stowed aboard a friend's warship is wherever she is.)
       if (s.stowed) continue;
@@ -507,7 +595,7 @@ export class HostSession implements WorldTap {
         if (e[0] !== sig) { e[0] = sig; e[1] = 3; }
         if (e[1] > 0 || (s.inst.id + t) % 20 === 0) { yaws.push(rec); if (e[1] > 0) e[1]--; }
       }
-      if (s === me || (!s.alive && !s.pilot)) continue;
+      if (s === me || thin || (!s.alive && !s.pilot)) continue;
       const id = s.inst.id;
       const near = s.pilot !== null || (Math.abs(s.x - me.x) < NEAR + s.half && Math.abs(s.y - me.y) < NEAR + s.half);
       if (!near && (id + t) % FAR_EVERY !== 0) continue;
@@ -529,13 +617,14 @@ export class HostSession implements WorldTap {
     const fired: FiredRec[] = [];
     const epoch = this.opts.epoch();
     for (const b of this.fired) {
+      if (raid) break;
       if (Math.abs(b.w[2] - me.x) > SHOT_RANGE || Math.abs(b.w[3] - me.y) > SHOT_RANGE) continue;
       const at = Math.round(epoch === null ? now : epoch + (b.line / 4) * BEAT_MS);
       let rec = fired[fired.length - 1];
       if (!rec || rec[0] !== at) { rec = [at]; fired.push(rec); }
       rec.push(b.w);
     }
-    return ['s', ++g.snap, Math.round(now * 10) / 10, own, ships, fired, yaws];
+    return ['s', ++g.snap, Math.round(now * 10) / 10, own, ships, fired, yaws, raid ? raid.snapWire(pilot.id, this.raidShots.get(raid) ?? [], t) : 0];
   }
 }
 
@@ -721,6 +810,10 @@ export class GuestSession {
         break;
       }
       case 'd': w.mirrorDock(e[1]); break;
+      // Aboard a boarded ship: the interior as it stands, what happens in it, and off her again.
+      case 'b+': w.mirrorBoard(e[1] as BoardWire); break;
+      case 'b-': w.mirrorBoard(null); break;
+      case 'b': w.local.boarding?.mirrorEvent(e.slice(1) as BoardEvent); break;
       case 's~': w.mirrorShipState(e[1], e[2]); break;
       case 'W': w.mirrorWorld(e[1]); break;
       case 'go': if (this.state !== 'playing') { this.state = 'playing'; this.onLaunch?.(); } break;
@@ -739,10 +832,12 @@ export class GuestSession {
   }
 
   private snapshot(m: SnapshotMsg): void {
-    const [, seq, at, own, ships, fired, yaws] = m;
+    const [, seq, at, own, ships, fired, yaws, deck] = m;
     if (seq <= this.lastSnap && this.lastSnap - seq < 1000) return;
     this.lastSnap = seq;
     const w = this.world, me = w.local, mine = me.ship;
+    // The deck of the ship the pilot is aboard.
+    if (Array.isArray(deck)) me.boarding?.mirrorSnap(deck, at);
     // The local pilot's ship: the host's word, and our own controls since flown again on top of it.
     const [ack, held, x, y, vx, vy, h, av, boost, f, hull, shield, wp, wt, wd] = own;
     const auto = (f & OF_AUTO) !== 0, alive = (f & OF_ALIVE) !== 0;
@@ -834,6 +929,7 @@ export class GuestSession {
     if (ping && this.link.open) this.link.send(ping, false);
     if (!this.ready) return;
     const hostNow = this.clock.hostNow(now);
+    w.local.boarding?.mirrorNow(hostNow);
     // Events whose moment has come.
     let n = 0;
     while (n < this.later.length && this.later[n].at <= hostNow) this.gone(this.later[n++].e);
@@ -878,6 +974,17 @@ export class GuestSession {
   control(c: Controls, dt: number): void {
     if (this.state === 'ended' || !this.ready) return;
     const w = this.world, s = w.local.ship;
+    const b = w.local.boarding;
+    if (b) {
+      // Aboard a boarded ship: what the interior asks of the host, and this frame's controls on foot (the ship's own are at rest).
+      if (this.link.open) {
+        for (const r of b.takeRequests()) this.link.send(['r', 'bd', ...r]);
+        const f = b.takeControls();
+        if (f) this.link.send(['f', ...f], false);
+      }
+      w.mirrorControl(c);
+      return;
+    }
     const seq = ++this.seq;
     if (this.link.open) this.link.send(packControls(seq, c, this.mseq, this.mkind, this.mdir), false);
     w.mirrorControl(c);

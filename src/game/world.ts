@@ -41,7 +41,7 @@ import { ARMORY_MAX, FIXED, MAX_TIER, SIZE_NAMES, TIER_DMG, arcOf, fits, gunName
 import { PILOT_COLORS, Pilot, SCAN_TIME, noseArcFor, type Controls } from './pilot';
 import { SAVE_VERSION, type PilotSave, type SaveData, type SessionPilot, type SessionSave } from './save';
 import type { PortActions, PortResult, PortVerb } from './port';
-import { Boarding, type BoardingSetup, type ShipSystem } from './boarding';
+import { Boarding, type BoardWire, type BoardingSetup, type ShipSystem, type Tally } from './boarding';
 import { sfx, type SfxName, type SfxOpts } from '../audio/sound';
 import { WRECK_LOGS, WRECK_NAMES, bearingText, compass, jobPos, rollJobs } from './quests';
 
@@ -182,6 +182,12 @@ export class Ship {
   /** Seconds until a breached reactor takes the ship apart (-1 = it is sound), and whose boarding party breached it. */
   overloadT = -1;
   saboteur: Pilot | null = null;
+  /**
+   * In a session: her interior while a boarding party is aboard, one for everyone who boards her
+   * (the host's world steps it; space does not stop). Null in single player, where the interior is
+   * the boarding pilot's own.
+   */
+  raid: Boarding | null = null;
   /** Escort freighter: holding off the station until the pilot comes alongside. */
   holding = false;
   /** Escort freighter: stopped to wait because the pilot fell behind. */
@@ -491,8 +497,12 @@ export type PickupWire = number[];
 export type BoltWire = number[];
 /** The sector as it stands: which, the world's clock and wave, how the stations and wrecks are turned, wrecks on sensors, the gate jump. */
 export interface SectorWire { i: number; t: number; wave: number; yaws: number[]; wrecks: number[]; found: string[]; jump: [number, number] }
-/** A pilot: id, name, colour, their ship's id, the id of the friend's warship they crew (0: none) and their place among her gunners. */
-export type PilotWire = [number, string, number, number, number, number];
+/**
+ * A pilot: id, name, colour, their ship's id, the id of the friend's warship they crew (0: none) and
+ * their place among her gunners; then their boarding as it stands: the phase (BoardSeq), the ship
+ * (World.shipRef; 0: none), the flank they are latched to and where along her keel.
+ */
+export type PilotWire = [number, string, number, number, number, number, number, number, number, number];
 /** What is a pilot's own and changes now and then (their purse, hold, standing, guns). */
 export interface OwnWire { credits: number; kills: number; fuel: number; warpCool: number; cargo: number[]; cargoCost: number[]; standing: number[]; armory: Fit[]; fits: (Fit | null)[] }
 /**
@@ -674,6 +684,10 @@ export class World implements StoryHost {
     // Out of a friend's crew, and their own gunners back in their own ships.
     if (pilot.crewOf) this.unseat(pilot);
     this.clearCrew(pilot.ship, 'launch', `${pilot.name} HAS LEFT - YOU ARE LAUNCHED`);
+    // Off the deck of a ship they were boarding.
+    if (pilot.boarding) { pilot.boarding.remove(pilot.id); pilot.boarding = null; }
+    pilot.boardSeq.phase = 0;
+    pilot.boardSeq.ship = null;
     this.pilots.splice(i, 1);
     const s = pilot.ship;
     s.alive = false;
@@ -717,7 +731,23 @@ export class World implements StoryHost {
 
   /** A pilot's ship nobody may shoot at, chase or shove: docked, on an autopilot, or its pilot aboard another ship. */
   private sheltered(s: Ship): boolean {
-    return s.pilot !== null && s.pilot.berthed;
+    return s.pilot !== null && s.pilot.berthed && !this.latched(s.pilot);
+  }
+
+  /**
+   * In a session: this pilot is aboard a boarded ship, and their own ship rides latched to her flank
+   * in a space that has not stopped. She can be shot at and destroyed there (which strands her pilot
+   * aboard), so friends outside have something to defend.
+   */
+  latched(pilot: Pilot): boolean {
+    return this.multiplayer && pilot.boardSeq.phase === 3;
+  }
+
+  /** In a session: a boarding tube is on this ship (a pilot cutting in, or aboard): her engines are dead while it is. */
+  grappled(s: Ship): boolean {
+    if (!this.multiplayer) return false;
+    for (const q of this.pilots) if (q.boardSeq.ship === s && (q.boardSeq.phase === 2 || q.boardSeq.phase === 3)) return true;
+    return false;
   }
 
   /** The gate has this pilot: the host from the moment the drive charges, everyone else once the party is in transit. */
@@ -1436,6 +1466,8 @@ export class World implements StoryHost {
   private mountTarget(s: Ship, m: Mount, mx: number, my: number, spec: WeaponSpec): Ship | null {
     const ok = (o: Ship | null): o is Ship =>
       !!o && o.alive && o !== s && this.hostile(s, o) && !this.sheltered(o) &&
+      // (A ship latched to her own flank is under her guns: they cannot bear on it.)
+      !(o.pilot !== null && o.pilot.boardSeq.ship === s && this.latched(o.pilot)) &&
       Math.hypot(o.x - mx, o.y - my) - o.rad < spec.range * s.rangeMul && this.inArc(s, m, o.x, o.y, mx, my);
     const pref = s.pilot ? s.pilot.lock : s.target;
     if (ok(pref) && !(m.weapon === W_FLAK && pref.length >= CAPITAL_LEN)) return pref;
@@ -1634,6 +1666,8 @@ export class World implements StoryHost {
     pilot.messages.push({ text, color, age: 0 });
     if (pilot.messages.length > 6) pilot.messages.shift();
     this.tap?.told(pilot, text, color);
+    // In a session the world's news and friends' chat reach a pilot aboard a boarded ship too.
+    if (this.multiplayer && pilot === this.local && pilot.boarding) pilot.boarding.note(text, color);
   }
 
   /** A line on everyone's feed: news of the world rather than of one pilot. */
@@ -2575,7 +2609,7 @@ export class World implements StoryHost {
 
   /** A prize a pilot can take the helm of: captured, still whole, her reactor not counting down. */
   commandable(s: Ship): boolean {
-    return s.alive && !s.pilot && s.captured && !s.derelict && s.overloadT < 0;
+    return s.alive && !s.pilot && s.captured && !s.derelict && s.overloadT < 0 && !s.raid;
   }
 
   /**
@@ -2587,6 +2621,8 @@ export class World implements StoryHost {
   takeCommand(pilot: Pilot, s: Ship): void {
     const p = pilot.ship;
     if (!this.commandable(s) || pilot.berthed || !p.alive) return;
+    // (A guest asks the host.)
+    if (this.mirror) { this.ask?.('command', this.shipRef(s)); return; }
     const oldName = `${RACES[p.race].name} ${p.def.name}`, oldFuel = pilot.fuel;
     let paid = Math.round(p.def.price * 0.6);
     for (const h of pilot.hardpoints()) {
@@ -2630,8 +2666,10 @@ export class World implements StoryHost {
   beginBoard(pilot: Pilot, s: Ship): void {
     const p = pilot.ship, q = pilot.boardSeq;
     if (pilot.berthed || !p.alive || !this.boardable(pilot, s)) return;
-    // One boarding party at a time (phase 5 lets a party board together).
-    if (this.pilots.some((o) => o !== pilot && o.boardSeq.ship === s)) {
+    // (A guest asks the host.)
+    if (this.mirror) { this.ask?.('board', this.shipRef(s)); return; }
+    // One pilot's interior in single player; in a session friends board the same ship together and share hers.
+    if (!this.multiplayer && this.pilots.some((o) => o !== pilot && o.boardSeq.ship === s)) {
       this.tell(pilot, `${s.label}: ANOTHER PARTY IS ALREADY ABOARD`, C.orange);
       return;
     }
@@ -2671,6 +2709,19 @@ export class World implements StoryHost {
     const q = pilot.boardSeq, s = q.ship, p = pilot.ship;
     if (q.phase === 0 || !s) return;
     if (!s.alive || !p.alive) {
+      if (this.multiplayer && pilot.boarding) {
+        // In a session space runs on while they are aboard. She blew up with them still in her: lost with her.
+        if (!s.alive) { this.endBoarding(pilot, true); return; }
+        // Their own ship was shot away from her flank: stranded aboard. They can finish, and leave by escape pod.
+        if (!pilot.stranded) {
+          pilot.stranded = true;
+          this.tell(pilot, 'YOUR SHIP IS LOST - FINISH ABOARD, THEN TAKE THE ESCAPE POD AT THE AIRLOCK', C.red);
+          for (const o of this.pilots) if (o !== pilot) this.tell(o, `${pilot.name} IS STRANDED ABOARD ${s.label}`, C.orange);
+        }
+        s.shield = 0;
+        s.shieldDelay = Math.max(s.shieldDelay, 3);
+        return;
+      }
       // She blew up under the boarders (or took them with her).
       q.phase = 0;
       q.ship = null;
@@ -2701,7 +2752,14 @@ export class World implements StoryHost {
       }
       if (k >= 1) {
         q.phase = 3;
-        pilot.boarding = new Boarding(this.boardingSetup(s));
+        if (this.multiplayer) {
+          // One interior for everyone who boards her: the first aboard makes it, the rest come in at the same airlock.
+          const raid = (s.raid ??= new Boarding(this.boardingSetup(s), { shared: true }));
+          for (const o of this.pilots) if (o.boarding === raid) this.tell(o, `${pilot.name} IS ABOARD WITH YOU`, C.cyan);
+          pilot.boarding = raid;
+          pilot.stranded = false;
+          raid.join(pilot.id, pilot.name, pilot.color, pilot === this.local);
+        } else pilot.boarding = new Boarding(this.boardingSetup(s));
       }
     } else if (q.phase === 3) {
       p.x = tg.x; p.y = tg.y; p.heading = tg.h;
@@ -2738,12 +2796,74 @@ export class World implements StoryHost {
     };
   }
 
-  /** The raid is over: apply what was done aboard, then cast off (or be lost with her). */
-  endBoarding(pilot: Pilot): void {
+  /**
+   * In a session space does not stop for a boarding: every shared interior is stepped here, whoever
+   * is aboard, and what the party does to the ship counts as it happens: a system wrecked, the
+   * bridge taken (the prize money shared among those aboard), a breached reactor counting down
+   * inside and out. Boarders who leave or die are taken off the deck; the last one closes it.
+   */
+  private updateRaids(dt: number): void {
+    for (const list of [this.ships, this.wrecks])
+      for (const s of list) {
+        const b = s.raid;
+        if (!b) continue;
+        if (!s.alive) { s.raid = null; continue; }
+        b.step(dt);
+        const aboard = this.pilots.filter((q) => q.boarding === b);
+        const onFeet = aboard.filter((q) => { const av = b.avatar(q.id); return av !== null && !av.dead && !av.out; });
+        for (const sys of b.result.destroyed) this.knockOut(s, sys, aboard);
+        if (b.result.captured && !s.captured && !s.derelict) {
+          const by = aboard.find((q) => q.id === b.capturedBy) ?? onFeet[0] ?? aboard[0];
+          if (by) {
+            this.capture(by, s, onFeet.includes(by) ? onFeet : [by, ...onFeet]);
+            for (const q of this.pilots) if (!aboard.includes(q)) this.tell(q, `${by.name}'S PARTY HAS TAKEN ${s.label}`, C.gold);
+          }
+        }
+        if (b.result.overload) {
+          if (s.overloadT < 0) {
+            s.saboteur = this.pilots.find((q) => q.id === b.reactorBy) ?? aboard[0] ?? null;
+            for (const q of this.pilots) this.tell(q, aboard.includes(q) ? 'REACTOR CRITICAL - EVERYONE TO THE AIRLOCK' : `${s.label}: REACTOR BREACHED - STAND CLEAR OF HER`, C.red);
+            s.overloadT = b.overTime + 2.5;
+          }
+          // Out in space she goes up a moment after the countdown aboard runs out.
+          if (b.overTime > 0) s.overloadT = b.overTime + 2.5;
+        }
+        for (const q of aboard) {
+          const av = b.avatar(q.id);
+          if (!av || av.out) this.endBoarding(q);
+        }
+        if (!b.avatars.length) {
+          s.raid = null;
+          // Nobody left aboard: she has as long as she would in single player.
+          if (s.overloadT >= 0) s.overloadT = Math.min(s.overloadT, 9);
+        }
+      }
+  }
+
+  /** A system of hers is wrecked for good: the boarders are told. */
+  private knockOut(s: Ship, sys: ShipSystem, who: Pilot[]): void {
+    if (s.down.includes(sys)) return;
+    s.down.push(sys);
+    if (sys === 'shields') { s.shieldMax = 0; s.shield = 0; }
+    const what = sys === 'engines' ? 'ENGINES DEAD' : sys === 'shields' ? 'SHIELDS GONE FOR GOOD' : sys === 'weapons' ? 'GUNS SILENT' : sys === 'reactor' ? 'REACTOR BREACHED' : 'BRIDGE WRECKED';
+    for (const q of who) this.tell(q, `${s.label}: ${what}`, C.orange);
+  }
+
+  /**
+   * The raid is over for this pilot: apply what was done aboard, then cast off (or be lost with her).
+   * In a session (a shared interior) it is this boarder's own kills, loot and cargo; what the party
+   * did to the ship has been applied as it happened (updateRaids), and `lost` says she blew up with
+   * them aboard. A boarder whose own ship was shot away outside leaves in an escape pod.
+   */
+  endBoarding(pilot: Pilot, lost = false): void {
     const b = pilot.boarding, q = pilot.boardSeq, s = q.ship, p = pilot.ship;
     pilot.boarding = null;
     if (!b || !s) { q.phase = 0; q.ship = null; return; }
-    const r = b.result;
+    const shared = s.raid === b;
+    const av = shared ? b.avatar(pilot.id) : null;
+    if (shared) b.remove(pilot.id);
+    const r: Tally = av ? av.tally : shared ? { kills: 0, loot: 0, item: false, cargo: [] } : b.result;
+    const died = shared ? lost || (av !== null && (av.dead || av.out === 'died')) : b.result.died;
     if (r.loot > 0) {
       pilot.credits += r.loot;
       this.tell(pilot, `LOOTED ${r.loot} CR ABOARD`, C.gold);
@@ -2767,25 +2887,33 @@ export class World implements StoryHost {
         s.job = null;
       }
     }
-    for (const sys of r.destroyed) {
-      if (s.down.includes(sys)) continue;
-      s.down.push(sys);
-      if (sys === 'shields') { s.shieldMax = 0; s.shield = 0; }
-      const what = sys === 'engines' ? 'ENGINES DEAD' : sys === 'shields' ? 'SHIELDS GONE FOR GOOD' : sys === 'weapons' ? 'GUNS SILENT' : sys === 'reactor' ? 'REACTOR BREACHED' : 'BRIDGE WRECKED';
-      this.tell(pilot, `${s.label}: ${what}`, C.orange);
+    if (!shared) {
+      for (const sys of b.result.destroyed) this.knockOut(s, sys, [pilot]);
+      if (b.result.captured) this.capture(pilot, s);
+      if (b.result.overload && s.overloadT < 0) {
+        s.overloadT = 9;
+        s.saboteur = pilot;
+        this.tell(pilot, 'REACTOR CRITICAL - GET CLEAR OF HER', C.red);
+      }
     }
-    if (r.captured) this.capture(pilot, s);
-    if (r.overload && s.overloadT < 0) {
-      s.overloadT = 9;
-      s.saboteur = pilot;
-      this.tell(pilot, 'REACTOR CRITICAL - GET CLEAR OF HER', C.red);
-    }
-    if (r.died) {
+    if (died) {
       // The pilot never made it back to the airlock.
       q.phase = 0;
       q.ship = null;
-      this.kill(p, s);
+      pilot.stranded = false;
+      // (Stranded, their ship was gone already: they wait out the same recovery.)
+      if (p.alive) this.kill(p, s);
+      else pilot.deadTimer = 3.5;
       this.tell(pilot, `LOST ABOARD ${s.label}`, C.red);
+      return;
+    }
+    if (!p.alive) {
+      // Stranded (a session): no ship at the airlock, so an escape pod takes them to where a lost ship would be recovered, at the usual price.
+      q.phase = 0;
+      q.ship = null;
+      pilot.stranded = false;
+      this.tell(pilot, `ESCAPE POD AWAY FROM ${s.label}`, C.cyan);
+      this.respawnPilot(pilot, true);
       return;
     }
     q.phase = -1;
@@ -2795,7 +2923,7 @@ export class World implements StoryHost {
   }
 
   /** Her bridge is ours: she strikes her colours. Prize money, and one raider fewer. */
-  private capture(pilot: Pilot, s: Ship): void {
+  private capture(pilot: Pilot, s: Ship, share: Pilot[] = [pilot]): void {
     if (s.captured) return;
     const raider = s.role >= ROLE_PIRATE;
     s.captured = true;
@@ -2803,9 +2931,19 @@ export class World implements StoryHost {
     s.provoked = 0;
     if (!s.down.includes('bridge')) s.down.push('bridge');
     const prize = Math.round((s.def.price * 0.2) / 10) * 10;
-    pilot.credits += prize;
-    this.hear(pilot, 'credits');
-    this.tell(pilot, `${s.label} CAPTURED  PRIZE +${prize} CR`, C.gold);
+    if (share.length <= 1) {
+      pilot.credits += prize;
+      this.hear(pilot, 'credits');
+      this.tell(pilot, `${s.label} CAPTURED  PRIZE +${prize} CR`, C.gold);
+    } else {
+      // A boarding party: the prize money is split evenly among those aboard (the kill and the locals' thanks are the pilot's who took the bridge).
+      const each = Math.round(prize / share.length / 10) * 10;
+      for (const o of share) {
+        o.credits += each;
+        this.hear(o, 'credits');
+        this.tell(o, `${s.label} CAPTURED  PRIZE +${each} CR (A ${share.length}-WAY SPLIT)`, C.gold);
+      }
+    }
     if (raider) {
       pilot.kills++;
       this.waveKills++;
@@ -2852,8 +2990,9 @@ export class World implements StoryHost {
   /** The boarding tube between the pilot's ship and the hull she is latched to (appends x0,y0,z0,x1,y1,z1 per line). */
   boardTube(pilot: Pilot, out: number[]): void {
     const q = pilot.boardSeq, s = q.ship, p = pilot.ship;
-    if (!s || (q.phase !== 2 && q.phase !== -1)) return;
-    const on = q.phase === 2 ? Math.min(1, q.t / (q.dur * 0.4)) : 1 - Math.min(1, (q.t / q.dur) * 3);
+    // (In a session the tube shows from outside for as long as the boarder is aboard.)
+    if (!s || !p.alive || (q.phase !== 2 && q.phase !== -1 && !(q.phase === 3 && this.multiplayer))) return;
+    const on = q.phase === 2 ? Math.min(1, q.t / (q.dur * 0.4)) : q.phase === 3 ? 1 : 1 - Math.min(1, (q.t / q.dur) * 3);
     if (on <= 0) return;
     const fx = Math.sin(s.heading), fy = Math.cos(s.heading);
     // From the pilot's flank across to her hull.
@@ -3774,7 +3913,7 @@ export class World implements StoryHost {
       } else {
         this.think(s, dt);
         // No engines (or no crew): she drifts.
-        const adrift = s.captured || s.overloadT >= 0 || s.down.includes('engines');
+        const adrift = s.captured || s.overloadT >= 0 || s.down.includes('engines') || this.grappled(s);
         this.fly(s, adrift ? 0 : s.aiSteer, adrift ? 0 : s.aiThrust, dt);
         if (s.overloadT >= 0) this.overload(s, dt);
       }
@@ -3786,6 +3925,7 @@ export class World implements StoryHost {
     this.updateBooms(dt);
     for (const pilot of this.pilots) this.updateDock(pilot, dt);
     for (const pilot of this.pilots) this.updateBoard(pilot, dt);
+    if (this.multiplayer) this.updateRaids(dt);
     this.updateWrecks(dt);
     for (const pilot of this.pilots) this.updateJobs(pilot, dt);
     this.updateRocks(dt);
@@ -3852,7 +3992,8 @@ export class World implements StoryHost {
       pilot.commandPrompt = null;
       pilot.crewPrompt = null;
       pilot.deadTimer -= dt;
-      if (pilot.deadTimer <= 0 && !this.mirror) this.respawnPilot(pilot, true);
+      // (Stranded aboard a boarded ship, their own shot away outside: they are still in the fight, and leave by escape pod.)
+      if (pilot.deadTimer <= 0 && !this.mirror && !pilot.boarding) this.respawnPilot(pilot, true);
     }
   }
 
@@ -4226,6 +4367,27 @@ export class World implements StoryHost {
     s.label = `${RACES[race].name} ${s.def.name} (${factionName(race, 'civilian').toUpperCase()})`;
   }
 
+  /**
+   * For trying boarding out (the console's `razz.prey()`): a raider warship dead in space off a pilot's
+   * beam with her shields down for good, her guns silent unless `armed`. Not on a mirror: the host makes her.
+   */
+  spawnPrey(pilot: Pilot, cls = C_FRIGATE, armed = false): Ship | null {
+    if (this.mirror) return null;
+    const p = pilot.ship;
+    const [s] = this.spawnPirates(1, p.x, p.y, null, [clamp(Math.round(cls), C_FRIGATE, 9)]);
+    s.heading = p.heading;
+    s.x = p.x + Math.cos(p.heading) * (s.rad + p.rad + 140);
+    s.y = p.y - Math.sin(p.heading) * (s.rad + p.rad + 140);
+    s.vx = s.vy = 0;
+    s.angVel = 0;
+    s.shield = 0;
+    s.shieldMax = 0;
+    if (!armed) s.down.push('weapons');
+    s.down.push('engines');
+    s.inst.x = s.x; s.inst.y = s.y; s.inst.yaw = s.heading;
+    return s;
+  }
+
   private spawnPirates(n: number, x: number, y: number, prey: Ship | null, classes?: number[]): Ship[] {
     const out: Ship[] = [];
     const gangs = this.sector.def.pirates;
@@ -4509,7 +4671,9 @@ export class World implements StoryHost {
 
   private canHit(owner: Ship, s: Ship): boolean {
     if (s === owner || !s.alive) return false;
-    if (s.pilot && (s.pilot.berthed || s.pilot.dodging)) return false;
+    if (s.pilot && ((s.pilot.berthed && !this.latched(s.pilot)) || s.pilot.dodging)) return false;
+    // (Nor do a boarded ship's own shots hit the ships latched to her.)
+    if (s.pilot && s.pilot.boardSeq.ship === owner && this.latched(s.pilot)) return false;
     // (A mirror knows a friend's maneuver only by the roll or the loop the host says it adds.)
     if (this.mirror && s.pilot && s.pilot !== this.local && (Math.abs(s.xRoll) > 0.5 || Math.abs(s.xPitch) > 0.5)) return false;
     if (owner.pilot) {
@@ -4607,6 +4771,8 @@ export class World implements StoryHost {
     rest += dmg * pen;
     sfx(hadShield && rest <= 0 ? 'shieldHit' : 'hullHit', { x: s.x, y: s.y, size: s.length });
     s.hull -= rest;
+    // With a boarding party aboard she cannot be shot out from under them: she holds together until they are off (or the reactor goes).
+    if (s.raid && s.hull < 1) s.hull = 1;
     this.sparks(x, y, z, rest > 0 ? 8 : 4, SPARK);
     // Shooting lawful ships has consequences.
     if (by && (s.role === ROLE_MERCHANT || s.role === ROLE_PATROL)) {
@@ -4891,7 +5057,31 @@ export class World implements StoryHost {
   }
 
   pilotWire(): PilotWire[] {
-    return this.pilots.map((q) => [q.id, q.name, q.color, q.ship.inst.id, q.crewOf ? q.crewOf.inst.id : 0, q.crewOf ? q.crewOf.crew.indexOf(q) : 0]);
+    return this.pilots.map((q) => [
+      q.id, q.name, q.color, q.ship.inst.id, q.crewOf ? q.crewOf.inst.id : 0, q.crewOf ? q.crewOf.crew.indexOf(q) : 0,
+      q.boardSeq.ship ? q.boardSeq.phase : 0, q.boardSeq.ship ? this.shipRef(q.boardSeq.ship) : 0, q.boardSeq.side, Math.round(q.boardSeq.along),
+    ]);
+  }
+
+  /** A ship or a wreck as a number both ends of a session know her by: a ship's id, or minus (1 + its place among the sector's wrecks). */
+  shipRef(s: Ship): number {
+    const k = this.wrecks.indexOf(s);
+    return k >= 0 ? -(k + 1) : this.mirror ? s.netId : s.inst.id;
+  }
+
+  shipByRef(n: number): Ship | null {
+    if (n < 0) return this.wrecks[-n - 1] ?? null;
+    if (this.mirror) return this.mShips.get(n) ?? null;
+    return this.ships.find((s) => s.inst.id === n) ?? null;
+  }
+
+  /** Mirror: the local pilot is aboard a boarded ship (the host's interior as it stands), or off her (null). */
+  mirrorBoard(w: BoardWire | null): void {
+    const me = this.local;
+    if (!w) { me.boarding = null; return; }
+    const b = new Boarding(w.setup, { mirror: true });
+    b.mirrorState(w, me.id);
+    me.boarding = b;
   }
 
   ownWire(pilot: Pilot): OwnWire {
@@ -5012,6 +5202,7 @@ export class World implements StoryHost {
       q.dockedEvent = null;
       q.dockSeq.phase = 0;
       q.dockSeq.st = null;
+      q.boarding = null;
     }
     const me = this.local;
     me.selected = me.lock = me.lockOn = null;
@@ -5063,6 +5254,17 @@ export class World implements StoryHost {
       q.crewOf = sh;
       sh.crew.push(q);
       q.ship.stowed = true;
+    }
+    // Who is boarding what: coming alongside, cutting in, aboard (their ship latched to her flank) or casting off.
+    for (const w of list) {
+      const q = this.mPilots.get(w[0]);
+      if (!q || !next.includes(q)) continue;
+      const bq = q.boardSeq, ship = w[6] ? this.shipByRef(w[7] ?? 0) : null, phase = ship ? w[6] : 0;
+      if (bq.phase !== phase || bq.ship !== ship) { bq.t = 0; bq.dur = phase === 2 ? 1.2 : 1.3; }
+      bq.phase = phase;
+      bq.ship = ship;
+      bq.side = w[8] ?? 1;
+      bq.along = w[9] ?? 0;
     }
     if (!next.length) return;
     this.pilots.length = 0;
@@ -5344,6 +5546,8 @@ export class World implements StoryHost {
     const [label, down, fit] = state.split('|');
     s.label = label;
     s.down = down ? (down.split(',') as ShipSystem[]) : [];
+    // (A breached reactor: she is not to be boarded or taken, as on the host.)
+    s.overloadT = s.down.includes('reactor') ? Math.max(s.overloadT, 1) : -1;
     // A friend's warship refitted: her mounts carry what the host says they do.
     if (fit) fit.split(',').forEach((t, i) => {
       const m = s.mounts[i];
@@ -5391,6 +5595,7 @@ export class World implements StoryHost {
     const me = this.local;
     me.messages.push({ text, color, age: 0 });
     if (me.messages.length > 6) me.messages.shift();
+    me.boarding?.note(text, color);
   }
 
   /** The local pilot's controls for this frame: the mirror flies and fires on them at once, ahead of the host. */
@@ -5472,6 +5677,8 @@ export class World implements StoryHost {
     // Ships stowed aboard a friend's warship ride in her.
     for (const q of this.pilots) if (q.crewOf) this.stow(q);
     if (me.crewOf) c.x = c.y = c.h = 0;
+    // (The boarding tubes' clocks.)
+    for (const q of this.pilots) if (q.boardSeq.phase !== 0) q.boardSeq.t += dt;
     for (const s of this.ships) {
       if (s.stowed) continue;
       if (s === own && s.alive && !this.mirrorAuto) {

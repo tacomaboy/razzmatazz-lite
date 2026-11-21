@@ -1308,6 +1308,21 @@ export function drawShipBars(fb: FrameBuffer, cam: Camera, world: World): void {
     fillRect(fb, x, y + 3, Math.round(w * f), 2, f > 0.5 ? GREEN : f > 0.25 ? hex(0xf2d36b) : ALERT);
     if (friend && y > 8) text(fb, friend.name, Math.round(projTmp.sx - textWidth(friend.name) / 2), y - 8, hex(friend.color));
   }
+  // In a session: who is aboard which ship. A boarder's own ship rides latched to her flank and can be
+  // shot at, so the line flashes while it is taking fire, and says so when it has been shot away.
+  if (!world.multiplayer) return;
+  const rows = new Map<unknown, number>();
+  for (const q of world.pilots) {
+    const s = q.boardSeq.ship;
+    if (q === world.local || !s || q.boardSeq.phase !== 3 || !s.alive || !projectPoint(cam, s.x, s.y, s.z, projTmp)) continue;
+    const k = rows.get(s) ?? 0;
+    rows.set(s, k + 1);
+    const name = s.label.replace(/ \(PRIZE\)$/, ''), lost = !q.ship.alive, fire = !lost && q.ship.hitT < 1.5;
+    const t = lost ? `${q.name} IS STRANDED ABOARD ${name}` : `${q.name} IS ABOARD ${name}${fire ? ' - SHIP UNDER FIRE' : ''}`;
+    const y = Math.round(projTmp.sy - Math.min(90, (s.rad + s.half * 0.35) * projTmp.scale) - 20 - k * 8);
+    if (y < 2 || y > fb.height - 8) continue;
+    text(fb, t, Math.round(projTmp.sx - textWidth(t) / 2), y, (fire || lost) && Math.floor(world.time * 4) % 2 === 0 ? ALERT : hex(q.color));
+  }
 }
 
 /** Jump drive charge bar while the gate spins up. */

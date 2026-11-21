@@ -1,9 +1,10 @@
 # Multiplayer plan
 
-Status: **phases 1 (the multi-pilot world), 2 (lobby and connection), 3 (ports, travel and saves)
-and 4 (crewing capital ships) are built**; see "As built" under each for where they differ from this
-plan. Phase 2 has been played in two tabs over both transports; phases 3 and 4 have been tested
-headless (`npm run test:mp`, `npm run test:net`) and still need playing in two browsers. Nothing
+Status: **phases 1 (the multi-pilot world), 2 (lobby and connection), 3 (ports, travel and saves),
+4 (crewing capital ships) and 5 (co-op boarding) are built**; see "As built" under each for where
+they differ from this plan. Phase 2 has been played in two tabs over both transports; phases 3, 4
+and 5 have been tested headless (`npm run test:mp`, `npm run test:net`) and still need playing in
+two browsers. Nothing
 has been tried on two machines yet.
 
 ## Goal
@@ -486,6 +487,129 @@ Not done in phase 4, for later:
 - The crew prompt comes before the dock prompt, so beside a friend's warship inside a station's
   ring Enter joins her crew rather than docking.
 
+## Co-op boarding (phase 5): as built
+
+Files: `src/game/boarding.ts` (avatars, the shared interior and the mirror of it), `pilotLook` and
+`buildPilotRing` in `src/game/boardingArt.ts` (a boarder in their pilot's colour), `Ship.raid`,
+`Pilot.stranded`, `latched`, `grappled`, `updateRaids`, `knockOut`, `shipRef` / `shipByRef`,
+`mirrorBoard`, `spawnPrey` and the changed `beginBoard`, `updateBoard`, `endBoarding`, `capture`,
+`takeCommand`, `boardTube`, `pilotWire` and `mirrorPilots` in `src/game/world.ts`, the requests,
+events and the deck in the snapshot in `src/net/session.ts` and `protocol.ts` (protocol 4), the
+wiring in `src/main.ts`, the markers in `drawShipBars` (`src/ui/menus.ts`).
+
+- **Avatars.** Everything that was the one boarder's (place, health, suit, stamina, gun, death) is
+  an `Avatar`; the interior has a list of them. Single player has one, whose tally is the
+  interior's `result`, and runs as before from `update`: `npm run trace:board` (a scripted boarder
+  on eight ships: fights, lockers, pods, hacked doors and a bridge, wrecked machines, a reactor
+  blast, deaths, two derelicts, two cases with the picture drawn) is identical line for line before
+  and after (sha1 `3dc4e379a398ab1ce80d47100ee5b92daee7f50a`), as is `npm run trace:sp`
+  (`9b663ff3547d2c1ff301ac063cf0bd88e35557e1`). Input goes through one `FootCommand` a frame
+  (`update` makes it from the keys and calls `frame`; tests call `frame`).
+- **One interior a ship, on the host.** In a multiplayer world the first pilot through the tube
+  makes `ship.raid = new Boarding(setup, { shared: true })` and every boarder's `pilot.boarding` is
+  that object; `World.update` steps every raid (`updateRaids`), whether or not the host is aboard.
+  `step` walks each avatar on the controls it was last given, then the crew, doors, shots, pickups
+  and the reactor. The host player's own `update` only reads their keys, runs their hacking panel
+  and camera, and sets their avatar's controls. With no one screen to go by, a crewman holds fire
+  unless he is within half a view of his target (115 by 70 units) instead of "on screen".
+- **Crew and loot.** A crewman's target is the nearest boarder in sight (within the three seconds
+  after a hit, the one who shot him counts as 40% nearer); shots, alarms and wrecks alert as before
+  from wherever they happen. A shot remembers whose it was: the kill (and a breached reactor) is
+  theirs. Landed credits drift to the nearest boarder in sight and go to whoever touches them; a
+  medkit to the first hurt boarder in reach; a pod's goods and the quest item to whoever opens or
+  takes them. Each avatar has its own tally, applied to its pilot when they leave (or die).
+- **What the party does counts at once** (single player still applies it on leaving): a wrecked
+  system goes into `ship.down` the same frame (so her guns fall silent or her shields are gone for
+  good out in space); the bridge taken captures her then (`capture(pilot, ship, share)`: the prize
+  split evenly among the boarders on their feet, rounded to 10 CR; the kill count, the bounty
+  contract and the standing to the pilot who took it); a breached reactor sets her space countdown
+  to the interior's plus 2.5 s, and everyone is told.
+- **The rules chosen.**
+  - *Grappled:* with a tube on her (a pilot cutting in or aboard) she flies as adrift.
+  - *Her guns:* keep firing at pilots outside; they cannot target, and her shots cannot hit, a ship
+    latched to her own hull. Everyone else hostile can: a boarder's ship is no longer sheltered
+    while they are aboard (`latched`), unlike a docked one.
+  - *She cannot be shot out from under a party:* with a raid aboard her hull holds at 1.
+  - *Stranded:* a boarder whose latched ship is destroyed stays aboard (no respawn while
+    `pilot.boarding` is set), is told, and the airlock then puts them in an escape pod:
+    `respawnPilot(pilot, true)`, so their last dock (or the gate), a sound ship, a tenth of their
+    credits and the cargo gone, their loot from aboard kept.
+  - *Death aboard, or still aboard at zero:* that pilot's ship is destroyed where it is latched (or,
+    stranded, they simply wait out the same recovery) and they respawn as from any death; the rest
+    carry on. If she blows up with boarders aboard for any other reason they are lost with her.
+  - *The prize:* nobody takes her helm while anyone is aboard; afterwards whoever asks first.
+  - *Closing:* the last boarder off closes the interior (a breached ship then has at most the 9 s
+    single player gives); boarding her again builds a new one from her state, as single player does.
+  - *Leaving the session or the party's jump* takes a pilot off the deck.
+- **Network.** New requests: `board` and `command` (a ship by `shipRef`: her id, or minus her place
+  among the sector's wrecks) and `bd` (aboard: `use` at the airlock, a locker, a pod or the item;
+  `hackOk` / `hackFail` with the lock). The host checks the pilot or the avatar is where it says,
+  with room for the line. `PilotWire` carries each pilot's boarding phase, ship, flank and place
+  along her keel, so every mirror shows the approach, the tube, who is aboard what and who is
+  stranded. A guest coming aboard gets `b+` with the setup (seed, hull, damage, systems down, a
+  derelict's item and log) and the state (locks, machines, lockers, pods, pickups, crew, avatars,
+  the countdown) and builds `new Boarding(setup, { mirror: true })`: the deck is deterministic
+  given the setup and the hull's voxel footprint, and a checksum of tiles and crew says so
+  (`mismatch`). Then `b` events (a door unlocked, a locker or pod opened, a machine wrecked, a kill,
+  pickups thrown and taken, the capture, a line or a sound for one boarder or all, who came and
+  went) and an eighth part of each snapshot: the reactor's seconds, the alarm, the guest's own
+  avatar (the last frame of controls applied and for how long, place, health, suit, stamina, kills,
+  loot), the other boarders, the crewmen that changed (twice over, the far ones one snapshot in
+  four, everyone every two seconds), the machines' health when it changes, and the shots fired.
+  Up: `['f', seq, walk, flags, aim]` every frame instead of the ship's controls.
+- **The mirror.** The guest's avatar walks at once on its own keys with the same collision code;
+  each snapshot puts it at the host's place and walks the unacknowledged frames again, easing the
+  difference in over 50 ms (more than 30 units at once). Its own shots fly at once and the host's
+  copies of them are not drawn. Doors open and close locally from where everyone stands; pickups
+  tumble locally from how they were thrown; the crew and the other boarders are drawn between
+  samples 100 ms back, and shots wait that long too. The hacking panel runs on the guest's machine
+  (its own sequence and clock); only how it came out is sent, and the host refuses it if the
+  boarder is not at the lock or the bridge is not clear. Shots on a mirror only show.
+- **While aboard** a guest is sent the ships in space one snapshot in four and no space shots.
+- **The view.** Party list under the boarder's panel (names in colour, health, HACK or DOWN), then
+  YOUR SHIP with her shield and hull, UNDER FIRE while she is hit, SHIP LOST - POD AT AIRLOCK when
+  stranded; name tags over the other boarders; their dots on the deck map; the world's messages and
+  chat on the boarder's feed; T and Esc work aboard in a session. In space: the tube from every
+  latched ship, and `<NAME> IS ABOARD <SHIP>` over the boarded hull (`- SHIP UNDER FIRE`, flashing,
+  or `IS STRANDED ABOARD`).
+
+Checked by `npm run test:mp` (52 new checks in one world: one interior for two, latched and
+grappled, space running, her turrets firing at the pilot outside and not at the latched ships,
+silent once fire control is wrecked, the crew's choice of target, kill credit, credits and medkits,
+a door hacked for all and refused from afar, the prize split, leaving, the helm, a breach with one
+out and one lost, a latched ship shot at and shot away, the escape pod, a death aboard, the hull
+floor, a pilot leaving the session aboard, and single player's interior still its own) and
+`npm run test:net` (69 new checks over the 40 to 55 ms line with 5% loss: host and guest board one
+frigate; the guest's mirror has the same deck, crew, doors and lockers; the guest walks, fights,
+hacks doors and the bridge on their own screen; the prize split and the guest taking her helm; two
+guests on a destroyer while the host fights outside and her turrets fire at the host; the breach,
+one out and one lost; a raider hitting a latched ship, seen by the pilot outside and on the
+boarder's HUD; stranded, looting, the escape pod; a death aboard; a wreck boarded from a mirror).
+Measured there:
+- a guest's own avatar runs 1.6 units (3.7 at most) ahead of the host's at a walk of 34 units a
+  second; the host's word asks for corrections of about 3 units at most; at rest they agree;
+- the crew are drawn 0.04 units on average (2 at worst) from where the host had them 100 ms before;
+- aboard a destroyer with 9 crew, two boarders fighting and 23 ships outside: about 6 KB/s from the
+  host to a guest aboard (all of it snapshots) and 1.4 KB/s from that guest to the host, against
+  11.9 and 2.1 for a guest in a fight in space.
+(`test:net` was already not the same run every time from its port section on; the new checks hold
+across repeated runs.)
+
+Not done in phase 5, for later:
+- Not played in a browser: the party HUD, the name tags, the markers in space, chat and the Esc
+  menu aboard were drawn headless to pictures and type-checked, not played.
+- The deck map is each boarder's own (rooms a friend has walked are not revealed to the others).
+- Boarders do not block each other or shots; they all enter on the same spot at the airlock.
+- A guest's hacking panel is trusted for the keys (the host checks only place and the bridge).
+- A boarder's tally of kills and loot reaches their HUD with the snapshot; a pod's goods only as
+  the line on the feed.
+- Seats, raids and strandings are not kept in a save: a session saved with a party aboard stores
+  each boarder in their ship at her flank (a stranded one in a ship with no hull left).
+- A big ship's interior with every crewman walking has not been measured (a dreadnought has 25).
+- If a guest's deck does not match the host's (`mismatch`: only if their ship models differ) it is
+  noted on the object, not shown or handled.
+- A crewman's fire rule in a session (half a view from his target) is not the player's real view.
+
 ## What changes in multiplayer
 
 | Feature | Multiplayer |
@@ -497,9 +621,9 @@ Not done in phase 4, for later:
 | Side jobs, escorts, distress calls | Per pilot (an escort freighter belongs to the pilot who signed for it); anyone may help. |
 | Gates | The host leads: the gate prompt for guests reads "THE HOST TAKES THE PARTY THROUGH". When the host jumps, everyone in the sector jumps with them. |
 | Warp drive | Per pilot. |
-| Boarding | Space keeps running; see phase 5. |
+| Boarding | Space keeps running; up to four board the same ship and share her interior. See phase 5, as built. |
 | Crewing a friend's warship | Enter alongside a friend's frigate or bigger: your ship is stowed aboard and you work a battery; Enter again launches. See phase 4, as built. |
-| Taking command of a prize | Whoever asks first while alongside. |
+| Taking command of a prize | Whoever asks first while alongside, once nobody is aboard her. |
 | Death | The pilot respawns at their last dock as now; the others play on. |
 | Difficulty | Ambushes, raids and wave sizes scale with the party's combined combat rating. |
 | Saves | Saving on the host (save slots and autosave) writes the whole session: the world plus every pilot, keyed by name. Loading it hosts that session again, and a friend rejoining under the same name gets their pilot back. Guests keep no save of their own. |

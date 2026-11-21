@@ -5,6 +5,11 @@
  * Then the things that must not have moved: a single-pilot save round-trips, and a save written
  * before there were pilots loads as it did.
  *
+ * Boarding together (phase 5): two pilots board one ship and share her interior while space runs
+ * on (her engines dead, her guns still firing at whoever is outside); the crew go for the nearest
+ * boarder; kills, credits and medkits are each boarder's own; the bridge's prize is split; a reactor
+ * breach with one out and one lost; a latched ship shot away and the escape pod; dying aboard.
+ *
  *   npm run test:mp
  */
 import { readdirSync, readFileSync } from 'node:fs';
@@ -15,6 +20,8 @@ import { addVoxelFile } from '../../src/game/shipModels';
 import { buildModels } from '../../src/game/models';
 import { B_PD, B_PORT, B_STARBOARD, B_HELM, ROLE_MERCHANT, World, crewSeats, gunnerOf, mountBattery, seatOf, type Controls, type Pilot, type Ship } from '../../src/game/world';
 import { journalEntries } from '../../src/game/quests';
+import { FOOT_REST, type Avatar, type FootCommand, type FootControls } from '../../src/game/boarding';
+import { spots, standBy } from './boardbot';
 import type { SaveData } from '../../src/game/save';
 
 class NodeImageData { data: Uint8ClampedArray; constructor(public width: number, public height: number) { this.data = new Uint8ClampedArray(width * height * 4); } }
@@ -593,6 +600,302 @@ console.log('Crewing a friend\'s warship:');
   sp.control(sp.host, IDLE);
   sp.update(1 / 60);
   check(wing.ship.cls === 4 && sp.host.crewPrompt === null, 'single player: the wingman\'s frigate offers no crew prompt');
+}
+
+// ---- boarding together (phase 5): one interior for the party, in a space that does not stop ----------
+
+{
+  /* eslint-disable @typescript-eslint/no-explicit-any */
+  console.log('Boarding together:');
+  const bw = new World(models, stacks, { multiplayer: true });
+  quiet(bw);
+  const cap = bw.host, ann = bw.addPilot({ name: 'ANN' }), ben = bw.addPilot({ name: 'BEN' });
+  const [x, y] = openSpace(bw);
+  const deep = (w: World): any => w;
+  let frameNo = 0, tough = true;
+  /** Each frame: what the local boarder (the host) does, and what the others' controls are. */
+  let hostCmd: () => FootCommand = () => FOOT_REST;
+  const foot = new Map<Pilot, () => FootControls>();
+  function runB(seconds: number, each?: () => void): void {
+    for (let i = 0; i < Math.round(seconds * 60); i++) {
+      frameNo++;
+      for (const p of bw.pilots) bw.control(p, { ...IDLE, ...(fly.get(p)?.() ?? {}) });
+      if (cap.boarding) cap.boarding.frame(1 / 60, hostCmd());
+      for (const [p, f] of foot) if (p.boarding) p.boarding.control(p.id, f(), frameNo);
+      // (Boarders who cannot be shot down, unless a scene wants them mortal.)
+      if (tough) for (const p of bw.pilots) { const av = p.boarding?.avatar(p.id); if (av && !av.dead) av.hp = 100; }
+      each?.();
+      bw.update(1 / 120);
+      bw.update(1 / 120);
+    }
+  }
+  const fly = new Map<Pilot, () => Partial<Controls>>();
+  const prey = (cls: number): Ship => {
+    const [s] = hid(bw).spawnPirates(1, x, y, null, [cls]);
+    put(s, x, y);
+    s.vx = s.vy = 0; s.shield = 0; s.shieldDelay = 600;
+    return s;
+  };
+  const beside = (p: Pilot, s: Ship, side: number): void => { put(p.ship, s.x + side * (s.rad + p.ship.rad + 30), s.y); p.ship.vx = p.ship.vy = 0; };
+  const away = (p: Pilot, k = 0): void => { put(p.ship, x + 4000 + k * 300, y + 3000); p.ship.vx = p.ship.vy = 0; };
+  const board = (s: Ship, ...ps: Pilot[]): void => {
+    ps.forEach((p, k) => beside(p, s, k % 2 ? -1 : 1));
+    runB(0.1);
+    for (const p of ps) bw.beginBoard(p, s);
+    for (let i = 0; i < 600 && ps.some((p) => !p.boarding); i++) runB(1 / 60);
+  };
+  const avOf = (p: Pilot): Avatar => p.boarding!.avatar(p.id)!;
+  /** Stand a boarder somewhere on the deck. */
+  const stand = (p: Pilot, at: [number, number]): void => { const av = avOf(p); av.x = at[0]; av.y = at[1]; };
+  const leave = (p: Pilot): void => {
+    const b = p.boarding!, sp = spots(b);
+    stand(p, standBy(b, sp.hatch.x, sp.hatch.y));
+    b.act(p.id, 'use', 1, 0);
+  };
+
+  check(!bw.stopped(true), 'a session: nothing stops space, not a boarding either');
+  ben.ship.hullMax = ben.ship.hull = 1e6;
+
+  // Two pilots board the same frigate.
+  const f1 = prey(4);
+  away(ben);
+  board(f1, cap, ann);
+  const raid = f1.raid!;
+  check(!!raid && cap.boarding === raid && ann.boarding === raid && raid.avatars.length === 2, 'two pilots board the same frigate: one interior, both on its deck');
+  check(!said(ann, 'ANOTHER PARTY') && (said(cap, 'ANN IS ABOARD WITH YOU') || said(ann, `${cap.name} IS ABOARD WITH YOU`)), 'the second comes in at the same airlock, and the first is told');
+  check(avOf(cap).name === cap.name && avOf(ann).color === ann.color && Math.hypot(avOf(cap).x - avOf(ann).x, avOf(cap).y - avOf(ann).y) < 12, 'each has an avatar of their own, in their name and colour, at the airlock');
+  check(cap.boardSeq.phase === 3 && ann.boardSeq.phase === 3 && cap.berthed && bw.latched(cap) && bw.grappled(f1), 'their ships ride latched to her flanks; she is grappled');
+  const tubes: number[] = [];
+  for (const q of bw.pilots) bw.boardTube(q, tubes);
+  check(tubes.length === 24, 'a boarding tube shows from each latched ship while its pilot is aboard');
+
+  // Space runs on: a third pilot flies, she cannot follow, and her guns go on firing at him, not at the ships on her own flank.
+  put(ben.ship, f1.x + 380, f1.y + 260);
+  const t0 = bw.time, at0 = { x: f1.x, y: f1.y }, benY = ben.ship.y;
+  const hp0 = [cap, ann].map((p) => p.ship.hull + p.ship.shield);
+  let hers = 0;
+  const seenShots = new Set<unknown>();
+  fly.set(ben, () => ({ thrust: 0.3 }));
+  runB(6, () => { for (const b of deep(bw).bolts) if (b.owner === f1 && !seenShots.has(b)) { seenShots.add(b); hers++; } });
+  check(bw.time - t0 > 5.9 && ben.ship.y > benY + 20, 'space keeps running while the party is aboard: the pilot outside flies on');
+  check(Math.hypot(f1.x - at0.x, f1.y - at0.y) < 60 && f1.throttle < 0.05, `grappled, her engines are dead: she has not gone after him (${Math.hypot(f1.x - at0.x, f1.y - at0.y).toFixed(1)} units of drift)`);
+  check(hers > 0, `her turrets keep firing at the pilot outside (${hers} shots in six seconds)`);
+  check([cap, ann].every((p, k) => p.ship.hull + p.ship.shield >= hp0[k] - 0.01), 'but cannot bear on the ships latched to her own flanks');
+  // Until the party wrecks her fire control: that counts at once, out in space.
+  (raid as any).hitMachine(2, 999, avOf(cap));
+  runB(0.1);
+  hers = 0;
+  runB(4, () => { for (const b of deep(bw).bolts) if (b.owner === f1 && !seenShots.has(b)) { seenShots.add(b); hers++; } });
+  check(f1.down.includes('weapons') && hers === 0, 'the party wrecks her fire control from inside: her guns fall silent there and then');
+  fly.delete(ben);
+
+  // Inside: the crew go for the nearest boarder, and for one who shoots them.
+  const R: any = raid;
+  const free = (cx: number, cy: number, near: boolean): [number, number] | null => {
+    let best: [number, number] | null = null, bd = near ? Infinity : -1;
+    for (let oy = -5; oy <= 5; oy++)
+      for (let ox = -5; ox <= 5; ox++) {
+        const px = cx + ox * 6, py = cy + oy * 6, i = R.tileAt(px, py);
+        if (i < 0 || R.solidInset(i) >= 0 || R.deck.tile[i] !== 2 || !R.los(cx, cy, px, py)) continue;
+        const d = Math.hypot(px - cx, py - cy);
+        if (d < 10 || d > 60) continue;
+        if (near ? d < bd : d > bd) { bd = d; best = [px, py]; }
+      }
+    return best;
+  };
+  let guard: any = null, nearSpot: [number, number] | null = null, farSpot: [number, number] | null = null;
+  for (const c of R.crew) {
+    const a = free(c.x, c.y, true), b = free(c.x, c.y, false);
+    if (a && b && Math.hypot(b[0] - c.x, b[1] - c.y) > Math.hypot(a[0] - c.x, a[1] - c.y) + 10) { guard = c; nearSpot = a; farSpot = b; break; }
+  }
+  check(!!guard, 'a crewman with room around him to test on');
+  if (guard && nearSpot && farSpot) {
+    const gx = guard.x, gy = guard.y;
+    guard.tgt = null;
+    guard.think = 0;
+    runB(0.6, () => { guard.x = gx; guard.y = gy; stand(ann, nearSpot!); stand(cap, farSpot!); });
+    check(guard.tgt === avOf(ann) && guard.state === 1, 'a crewman goes for the nearest boarder he can see');
+    R.hitCrew(guard, 5, avOf(cap));
+    check(guard.tgt === avOf(cap), 'and turns on the one who shoots him');
+    R.hitCrew(guard, 999, avOf(ann));
+    check(avOf(ann).tally.kills === 1 && avOf(cap).tally.kills === 0 && guard.state === 4, 'a kill is the boarder\'s whose shot it was');
+  }
+  // Shots are heard, whoever fires them.
+  const idle = R.crew.filter((c: any) => c.state === 0);
+  for (const c of idle) { c.alert = 0; }
+  const sp1 = spots(raid);
+  stand(ann, standBy(raid, sp1.hatch.x, sp1.hatch.y));
+  stand(cap, standBy(raid, sp1.hatch.x, sp1.hatch.y));
+  foot.set(ann, () => ({ ...FOOT_REST, fire: true }));
+  runB(0.5);
+  foot.delete(ann);
+  const inEar = idle.filter((c: any) => Math.hypot(c.x - avOf(ann).x, c.y - avOf(ann).y) < 100);
+  check(inEar.length === 0 || inEar.some((c: any) => c.alert > 0 || c.state !== 0), `the crew hear a shot from any of them (${inEar.length} in earshot of the second boarder's gun)`);
+
+  // Pickups: credits to whoever picks them up, a medkit to whoever needs it.
+  for (const c of R.crew) if (c.state !== 4) R.hitCrew(c, 999, null);
+  R.pickups.length = 0;
+  const lootA = avOf(ann).tally.loot, lootC = avOf(cap).tally.loot;
+  const sA = standBy(raid, sp1.hatch.x, sp1.hatch.y), sC = standBy(raid, sp1.console.x, sp1.console.y);
+  stand(ann, sA);
+  stand(cap, sC);
+  R.addPickup(0, 50, sA[0], sA[1]);
+  tough = false;
+  avOf(ann).hp = 100;
+  avOf(cap).hp = 55;
+  R.addPickup(1, 40, sA[0], sA[1]);
+  R.addPickup(1, 40, sC[0], sC[1]);
+  runB(0.6);
+  tough = true;
+  check(avOf(ann).tally.loot === lootA + 50 && avOf(cap).tally.loot === lootC, 'credits on the deck go to the boarder who walks over them');
+  check(avOf(cap).hp === 95 && R.pickups.length === 1 && R.pickups[0].kind === 1, 'a medkit heals the hurt boarder who reaches it; the unhurt one leaves theirs lying');
+
+  // A locker opened by one, a door hacked by the other: the same doors and lockers for both.
+  const lockedBefore = sp1.lockedDoors.length;
+  if (sp1.lockedDoors.length) {
+    const dr = sp1.lockedDoors[0];
+    stand(ann, standBy(raid, dr.x, dr.y));
+    raid.act(ann.id, 'hackOk', dr.i, 0);
+    check(spots(raid).lockedDoors.length === lockedBefore - 1, 'one boarder hacks a door: it is open for the whole party');
+    stand(ann, sA);
+    const far = spots(raid).lockedDoors.sort((a, b) => Math.hypot(b.x - sA[0], b.y - sA[1]) - Math.hypot(a.x - sA[0], a.y - sA[1]))[0];
+    if (far && Math.hypot(far.x - sA[0], far.y - sA[1]) > 40) {
+      raid.act(ann.id, 'hackOk', far.i, 0);
+      check(spots(raid).lockedDoors.length === lockedBefore - 1, 'but not from the far end of the ship (the host checks the boarder is at the lock)');
+    }
+  }
+
+  // The bridge: any boarder may take her; the prize is split among those aboard.
+  const c0 = [cap.credits, ann.credits], kills0 = ann.kills;
+  const prize = Math.round((f1.def.price * 0.2) / 10) * 10, each = Math.round(prize / 2 / 10) * 10;
+  stand(ann, standBy(raid, sp1.console.x, sp1.console.y));
+  raid.act(ann.id, 'hackOk', -1, 0);
+  runB(0.1);
+  check(f1.captured && f1.label.endsWith('(PRIZE)') && raid.result.captured, 'a boarder hacks the bridge console: she strikes her colours, there and then');
+  check(cap.credits === c0[0] + each && ann.credits === c0[1] + each && said(ann, 'A 2-WAY SPLIT'), `the prize money is split between the two aboard (${each} CR each of ${prize})`);
+  check(ann.kills === kills0 + 1 && cap.kills === 0, 'the capture counts for the pilot who took the bridge');
+  check(!bw.commandable(f1), 'nobody takes her helm while the party is still aboard');
+  // Out through the airlock: each keeps what they picked up.
+  const lootAnn = avOf(ann).tally.loot, annC = ann.credits;
+  leave(ann);
+  runB(0.1);
+  check(ann.boarding === null && ann.boardSeq.phase === -1 && cap.boarding === raid && raid.avatars.length === 1 && ann.credits === annC + lootAnn, 'one leaves by the airlock and casts off with their loot; the other is still aboard');
+  hostCmd = () => ({ ...FOOT_REST, use: true });
+  stand(cap, standBy(raid, sp1.hatch.x, sp1.hatch.y));
+  runB(0.2);
+  hostCmd = () => FOOT_REST;
+  check(cap.boarding === null && f1.raid === null, 'the last one out closes the interior');
+  runB(2);
+  check(cap.boardSeq.phase === 0 && ann.boardSeq.phase === 0 && !cap.berthed && cap.ship.alive && ann.ship.alive, 'both cast off and fly again');
+  check(bw.commandable(f1), 'and now she can be taken');
+  beside(ben, f1, 1);
+  runB(0.1);
+  check(ben.commandPrompt === f1, 'a pilot who was never aboard is offered her helm too');
+  ben.ship.hullMax = ben.ship.hull = ben.ship.def.hull;
+  bw.takeCommand(ben, f1);
+  check(ben.ship.cls === 4 && !bw.ships.includes(f1), 'whoever asks first has her');
+  ben.ship.hullMax = ben.ship.hull = 1e6;
+
+  // A reactor breach: everyone runs; one makes the airlock, one does not.
+  away(cap);
+  const d1 = prey(5);
+  board(d1, ann, ben);
+  const raid2 = d1.raid!, R2: any = raid2;
+  check(ann.boarding === raid2 && ben.boarding === raid2, 'two more board a destroyer');
+  for (const c of R2.crew) R2.hitCrew(c, 999, null);
+  R2.hitMachine(3, 999, avOf(ann));
+  runB(0.1);
+  check(d1.overloadT > 20 && d1.down.includes('reactor') && said(ann, 'EVERYONE TO THE AIRLOCK') && said(ben, 'EVERYONE TO THE AIRLOCK') && said(cap, 'REACTOR BREACHED - STAND CLEAR'), 'the reactor is breached: the countdown runs in space too, and everyone is told');
+  check(!bw.boardable(cap, d1), 'nobody else boards her now');
+  leave(ben);
+  runB(2);
+  check(ben.boarding === null && ben.ship.alive && ben.boardSeq.phase === 0 && ann.boarding === raid2, 'one reaches the airlock and casts off; the other is still aboard');
+  put(ben.ship, d1.x + 3000, d1.y);
+  const annKills = ann.kills, annCr = ann.credits;
+  R2.overT = 0.5;
+  runB(1);
+  check(avOf(ann).dead && avOf(ann).blast && ann.boarding === raid2, 'the countdown runs out: the boarder still aboard is caught in the blast');
+  runB(2.2);
+  check(ann.boarding === null && !ann.ship.alive && said(ann, 'LOST ABOARD'), 'and is lost with their ship, like dying in space');
+  runB(1.5);
+  check(!d1.alive && ann.kills === annKills + 1 && ann.credits > annCr, 'she blows up moments later; the kill and its bounty are the saboteur\'s');
+  check(ben.ship.alive, 'the one who got clear is unhurt');
+  runB(4);
+  check(ann.ship.alive && said(ann, 'RECOVERED AT'), 'the lost boarder comes back at their last dock, as from any death');
+
+  // A boarder's own ship shot away while they are aboard: stranded, then out by escape pod.
+  away(ann); away(ben, 1);
+  const f2 = prey(4);
+  board(f2, cap);
+  const raid3 = f2.raid!, R3: any = raid3;
+  for (const c of R3.crew) R3.hitCrew(c, 999, null);
+  const [raider] = hid(bw).spawnPirates(1, f2.x + 260, f2.y - 200, cap.ship, [0]);
+  const h0 = cap.ship.hull + cap.ship.shield;
+  for (let i = 0; i < 40 && cap.ship.hull + cap.ship.shield >= h0 && raider.alive; i++) runB(0.5);
+  check(cap.ship.hull + cap.ship.shield < h0, 'a latched ship can be shot at: a raider outside hits the boarder\'s ship');
+  raider.alive = false;
+  const before = bw.time;
+  hid(bw).kill(cap.ship, null);
+  runB(0.2);
+  check(cap.stranded && said(cap, 'YOUR SHIP IS LOST') && said(ann, `${cap.name} IS STRANDED ABOARD`), 'her ship is destroyed outside: she is stranded aboard, and the others are told');
+  runB(5);
+  check(bw.time - before > 4.9 && cap.boarding === raid3 && !cap.ship.alive && !avOf(cap).dead, 'not sent home: still on her feet aboard five seconds on, with no ship');
+  // She can still finish what she came for.
+  const sp3 = spots(raid3);
+  let opened = false;
+  // (A locker well away from the airlock, so E is the locker's.)
+  const li = sp3.lockers.findIndex((l) => Math.hypot(l.x - sp3.hatch.x, l.y - sp3.hatch.y) > 36);
+  if (li >= 0) {
+    stand(cap, standBy(raid3, sp3.lockers[li].x, sp3.lockers[li].y));
+    hostCmd = () => ({ ...FOOT_REST, use: true });
+    runB(0.2);
+    hostCmd = () => FOOT_REST;
+    opened = R3.lockers[li].open;
+    runB(1.5);
+  }
+  check(li < 0 || opened, 'she can go on looting');
+  const loot3 = avOf(cap).tally.loot, cr3 = cap.credits;
+  stand(cap, standBy(raid3, sp3.hatch.x, sp3.hatch.y));
+  hostCmd = () => ({ ...FOOT_REST, use: true });
+  runB(0.2);
+  hostCmd = () => FOOT_REST;
+  const st = cap.lastDock && cap.lastDockSector === bw.sectorIndex ? cap.lastDock : null;
+  const home = st ? { x: st.x, y: st.y, r: st.dockRange + 400 } : { x: bw.gate.x, y: bw.gate.y, r: 1200 };
+  check(cap.boarding === null && !cap.stranded && cap.ship.alive && cap.boardSeq.phase === 0 && said(cap, 'ESCAPE POD AWAY'), 'out through the airlock in an escape pod');
+  check(Math.hypot(cap.ship.x - home.x, cap.ship.y - home.y) < home.r && cap.credits === cr3 + loot3 - Math.floor((cr3 + loot3) * 0.1), 'which drops her at her last dock in a recovered ship, at the price of any lost ship, with what she looted');
+
+  // Dying aboard: that boarder is lost; the other carries on. And she cannot be shot out from under a party.
+  board(f2, ann, ben);
+  const raid4 = f2.raid!, R4: any = raid4;
+  check(raid4 !== raid3 && ann.boarding === raid4 && ben.boarding === raid4, 'boarded again, she has a new interior');
+  for (const c of R4.crew) R4.hitCrew(c, 999, null);
+  R4.hitPlayer(avOf(ann), 999);
+  check(avOf(ann).dead, 'a boarder is shot down aboard');
+  runB(2.3);
+  check(ann.boarding === null && !ann.ship.alive && said(ann, 'LOST ABOARD') && ben.boarding === raid4 && raid4.avatars.length === 1, 'they are lost (their ship with them); the other boarder carries on');
+  deep(bw).damage(f2, 1e7, f2.x, f2.y, 0, null);
+  check(f2.alive && f2.hull === 1, 'with a party aboard she cannot be destroyed from outside: her hull holds at 1');
+  runB(4);
+  check(ann.ship.alive, 'the lost boarder is back at their dock');
+  // A pilot who leaves the session while aboard is off the deck.
+  bw.removePilot(ben);
+  runB(0.1);
+  check(f2.raid === null && !bw.pilots.includes(ben), 'a pilot who leaves the session while aboard is taken off the deck, and the empty interior closes');
+
+  // Single player: the interior is the pilot's own, and space stops for it.
+  const sw = new World(models, stacks);
+  talk(sw);
+  quiet(sw);
+  const [sx, sy] = openSpace(sw);
+  const [sprey] = hid(sw).spawnPirates(1, sx, sy, null, [4]);
+  put(sprey, sx, sy);
+  sprey.vx = sprey.vy = 0; sprey.shield = 0; sprey.shieldDelay = 600;
+  put(sw.host.ship, sx + sprey.rad + sw.host.ship.rad + 30, sy);
+  run(sw, 5);
+  sw.beginBoard(sw.host, sprey);
+  for (let i = 0; i < 600 && !sw.host.boarding; i++) run(sw, 1);
+  const sb: any = sw.host.boarding;
+  check(!!sb && sprey.raid === null && sb.mode === 0 && sb.avatars.length === 1 && sb.avatars[0].tally === sb.result && sw.stopped(true) && !sw.grappled(sprey) && !sw.latched(sw.host), 'single player: the interior is the pilot\'s own, space stops for it, and nothing is grappled or latched');
 }
 
 // ---- single player has not moved: saves ----------------------------------------------------------------

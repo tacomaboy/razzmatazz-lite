@@ -111,8 +111,10 @@ export class Pilot {
    * `side` is the flank of the target the pilot's ship latches on to, `along` where on her keel.
    */
   readonly boardSeq: BoardSeq = { phase: 0, t: 0, dur: 0, ship: null, side: 1, along: 0, fromX: 0, fromY: 0, fromH: 0 };
-  /** The fight inside a boarded ship, while this pilot is aboard her. */
+  /** The fight inside a boarded ship, while this pilot is aboard her (in a session: the ship's one interior, shared with whoever else boards her; on a guest, their mirror of it). */
   boarding: Boarding | null = null;
+  /** In a session: aboard a boarded ship with their own ship shot away from her flank (they leave by escape pod). */
+  stranded = false;
   /**
    * Crewing a friend's warship: the ship this pilot is a gunner aboard (their own is stowed in her,
    * out of space, until they launch). Their seat is their place in her `crew` list.

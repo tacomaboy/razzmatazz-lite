@@ -41,9 +41,9 @@ function step(b: Boarding, n: number): void {
 
 /** Put the boarder (and the camera) somewhere for a picture; the title card is skipped. */
 function stand(b: Boarding, x: number, y: number): void {
-  const a = b as unknown as { px: number; py: number; camX: number; camY: number; player: { x: number; y: number }; titleT: number };
-  a.px = x; a.py = y; a.camX = x; a.camY = y;
-  a.player.x = x; a.player.y = y;
+  const a = b as unknown as { me: { x: number; y: number; inst: { x: number; y: number } }; camX: number; camY: number; titleT: number };
+  a.me.x = x; a.me.y = y; a.camX = x; a.camY = y;
+  a.me.inst.x = x; a.me.inst.y = y;
   a.titleT = 9;
 }
 

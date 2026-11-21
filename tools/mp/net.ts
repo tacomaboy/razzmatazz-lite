@@ -19,9 +19,18 @@
  * jump, are thrown clear when she is destroyed and launched when she docks; and the same with a
  * guest's warship and the host (or another guest) at her guns.
  *
+ * Phase 5: the host and a guest board the same frigate and share her interior (the guest's mirror
+ * of it builds the same deck; its own avatar walks ahead of the host's word; the crew are shown where
+ * the host had them); the guest kills, hacks a door and the bridge, the prize is split and the guest
+ * takes her helm; two guests board a destroyer while the host fights outside, her reactor goes, one
+ * escapes and one is lost; a boarder's latched ship is shot away and they leave by escape pod; a guest
+ * dies aboard and respawns at their dock; and what a guest aboard costs in bytes.
+ * (RAZZ_SHOTS=1 writes pictures of a guest's view aboard to .gallery/mp-*.png.)
+ *
  *   npm run test:net
  */
-import { readdirSync, readFileSync } from 'node:fs';
+import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { PNG } from 'pngjs';
 import { FrameBuffer } from '../../src/render/framebuffer';
 import { Camera } from '../../src/render/camera';
 import { StackRenderer } from '../../src/render/stack';
@@ -36,6 +45,8 @@ import { MemoryNet } from '../../src/net/memory';
 import { GuestSession, HostSession } from '../../src/net/session';
 import { BEAT_MS, INTERP_MS } from '../../src/net/protocol';
 import { Music } from '../../src/audio/music';
+import { FOOT_REST, type Avatar, type Boarding, type FootCommand } from '../../src/game/boarding';
+import { botFrame, meOf, spots, standBy } from './boardbot';
 
 class NodeImageData { data: Uint8ClampedArray; constructor(public width: number, public height: number) { this.data = new Uint8ClampedArray(width * height * 4); } }
 (globalThis as unknown as { ImageData: unknown }).ImageData = NodeImageData;
@@ -72,12 +83,12 @@ hostWorld.beatClock = () => (hostNow() - HOST_EPOCH) / BEAT_MS;
 const HULLS = [{ race: 0, cls: 1 }, { race: 6, cls: 0 }, { race: 2, cls: 2 }];
 let host = new HostSession(hostWorld, net.host('TESTAB'), { now: hostNow, epoch: () => HOST_EPOCH, hulls: HULLS });
 
-interface G { name: string; clock: number; world: World; session: GuestSession; link: ReturnType<MemoryNet['join']>; fly: () => Partial<Controls>; ended: string | null; launched: boolean; /** Frames to each of the host's (a faster display). */ rate: number }
+interface G { name: string; clock: number; world: World; session: GuestSession; link: ReturnType<MemoryNet['join']>; fly: () => Partial<Controls>; /** Aboard a boarded ship: the frame's command on foot. */ foot: (b: Boarding) => FootCommand; ended: string | null; launched: boolean; /** Frames to each of the host's (a faster display). */ rate: number }
 const guests: G[] = [];
 function addGuest(name: string, clock: number, hull = 0, rate = 1): G {
   const world = new World(models, stacks, { mirror: true });
   const link = net.join();
-  const g: G = { name, clock, world, link, fly: () => ({}), ended: null, launched: false, rate, session: null as unknown as GuestSession };
+  const g: G = { name, clock, world, link, fly: () => ({}), foot: () => FOOT_REST, ended: null, launched: false, rate, session: null as unknown as GuestSession };
   g.session = new GuestSession(world, link, { name, hull, now: () => T + clock });
   g.session.onEnd = (why) => { g.ended = why; };
   g.session.onLaunch = () => { g.launched = true; };
@@ -89,6 +100,7 @@ function addGuest(name: string, clock: number, hull = 0, rate = 1): G {
 /** Where the host had each ship, frame by frame (to compare a mirror's picture with the moment it shows). */
 const history = new Map<number, { t: number; x: number; y: number }[]>();
 let hostFly: () => Partial<Controls> = () => ({});
+let hostFoot: () => FootCommand = () => FOOT_REST;
 let each: (() => void) | null = null;
 
 function frame(): void {
@@ -101,6 +113,8 @@ function frame(): void {
   }
   // As main.ts does it: the beat read once, controls, then the world in steps of 1/120 s.
   hostWorld.beginFrame();
+  // (Aboard a boarded ship the interior takes the host's own command first, as main.ts has it.)
+  if (hostWorld.host.boarding) hostWorld.host.boarding.frame(DT, hostFoot());
   host.before();
   hostWorld.control(hostWorld.host, { ...IDLE, ...hostFly() });
   hostWorld.update(DT / 2);
@@ -120,6 +134,8 @@ function guestFrame(g: G): void {
   const dt = DT / g.rate, steps = Math.max(1, Math.ceil(dt / (1 / 120) - 1e-9));
   g.world.beginFrame();
   g.session.before();
+  const aboard = g.world.local.boarding;
+  if (aboard) aboard.frame(dt, g.foot(aboard));
   g.session.control({ ...IDLE, ...g.fly() }, dt);
   for (let i = 0; i < steps; i++) g.world.update(dt / steps);
 }
@@ -972,6 +988,442 @@ console.log('Crewing a friend\'s warship');
   give(p2, hull2.race, hull2.cls);
   run(1);
   check(!p2.berthed && p2.ship.cls === hull2.cls && hp.ship.cls === hull0.cls && w.ships.every((s) => !s.stowed && s.crew.length === 0), 'everyone is back in their own light hulls, nobody aboard anybody');
+}
+
+// ---- 11c. boarding together (phase 5) -------------------------------------------------------------------
+
+console.log('Boarding together');
+{
+  /* eslint-disable @typescript-eslint/no-explicit-any */
+  quiet();
+  const w = hostWorld, hp = w.host, p1 = pilotOf(g1), p2 = pilotOf(g2);
+  const m1 = (): Pilot => g1.world.local, m2 = (): Pilot => g2.world.local;
+  const [bx, by] = openSpace();
+  const told = (g: G, re: RegExp): boolean => g.world.local.messages.some((m) => re.test(m.text));
+  const toldH = (p: Pilot, re: RegExp): boolean => p.messages.some((m) => re.test(m.text));
+  const on = (g: G, s: Ship): Ship => g.world.mirrorShipOf(s.inst.id)!;
+  const beside = (p: Pilot, s: Ship, side = 1): void => place(p.ship, s.x + side * (s.rad + p.ship.rad + 30), s.y);
+  const prey = (cls: number): Ship => {
+    const [s] = hid(w).spawnPirates(1, bx, by, null, [cls]);
+    place(s, bx, by);
+    s.shield = 0; s.shieldDelay = 600;
+    return s;
+  };
+  /** A boarder's avatar on the host, and a guest's mirror of the interior. */
+  const av = (p: Pilot): Avatar => p.boarding!.avatar(p.id)!;
+  const mb = (g: G): any => g.world.local.boarding;
+  const stand = (p: Pilot, at: [number, number]): void => { const a = av(p); a.x = at[0]; a.y = at[1]; };
+  let tough = true, fno = 0;
+  /** Every frame of this section: boarders who cannot be shot down (unless a scene wants them mortal), then the scene's own look. */
+  let look: (() => void) | null = null;
+  each = () => {
+    fno++;
+    if (tough) for (const p of w.pilots) { const a = p.boarding?.avatar(p.id); if (a && !a.dead) a.hp = 100; }
+    if (mb(g1)?.hack || mb(g2)?.hack) panel = true;
+    look?.();
+  };
+  const until = (ok: () => boolean, seconds: number): boolean => { for (let i = 0; i < seconds * 60 && !ok(); i++) frame(); return ok(); };
+  /** How far a guest's mirror draws the living crew from where the host had them a tenth of a second before (by the guest's own reckoning of the host's clock). */
+  const crewTrack = (g: G, RR: any): { look(): void; avg(): number; max: number; n: number } => {
+    const hist: { t: number; pos: number[] }[] = [];
+    const o = {
+      max: 0, n: 0, sum: 0,
+      look(): void {
+        hist.push({ t: hostNow(), pos: RR.crew.flatMap((c: any) => [c.x, c.y]) });
+        if (hist.length > 30) hist.shift();
+        const t = g.session.hostNow() - INTERP_MS;
+        let k = hist.length - 1;
+        while (k > 0 && hist[k - 1].t >= t) k--;
+        if (k === 0) return;
+        const A0 = hist[k - 1], B0 = hist[k], f = (t - A0.t) / (B0.t - A0.t);
+        mb(g).crew.forEach((c: any, i: number) => {
+          if (c.state >= 3 || RR.crew[i].state >= 3) return;
+          const x = A0.pos[i * 2] + (B0.pos[i * 2] - A0.pos[i * 2]) * f, y = A0.pos[i * 2 + 1] + (B0.pos[i * 2 + 1] - A0.pos[i * 2 + 1]) * f;
+          const e = Math.hypot(c.x - x, c.y - y);
+          o.sum += e; o.max = Math.max(o.max, e); o.n++;
+        });
+      },
+      avg(): number { return o.sum / Math.max(1, o.n); },
+    };
+    return o;
+  };
+  /** A guest had the hacking panel up on their own screen at some point. */
+  let panel = false;
+  const lockedOf = (b: any): string => b.doors.map((d: any) => (d.locked ? 1 : 0)).join('');
+  const statesOf = (b: any): string => b.crew.map((c: any) => c.state).join('');
+  const shot = (b: Boarding, name: string): void => {
+    fb.beginFrame();
+    b.draw(fb, stacks, T / 1000);
+    if (process.env.RAZZ_SHOTS) {
+      const png = new PNG({ width: fb.width, height: fb.height });
+      for (let i = 0; i < fb.color.length; i++) { const c = fb.color[i]; png.data[i * 4] = c & 255; png.data[i * 4 + 1] = (c >> 8) & 255; png.data[i * 4 + 2] = (c >> 16) & 255; png.data[i * 4 + 3] = 255; }
+      writeFileSync(`.gallery/mp-${name}.png`, PNG.sync.write(png));
+    }
+  };
+
+  // ---- the host and a guest board the same frigate
+  const A = prey(4);
+  beside(hp, A, 1);
+  beside(p1, A, -1);
+  place(p2.ship, bx + 700, by + 500);
+  run(1.2);
+  check(m1().boardPrompt === on(g1, A) && hp.boardPrompt === A, 'alongside a warship with her shields down, a guest\'s mirror offers the boarding as the host\'s world does');
+  g1.world.beginBoard(m1(), m1().boardPrompt!);
+  check(m1().boardSeq.phase === 0 && m1().boarding === null, 'Enter on a mirror only asks');
+  w.beginBoard(hp, A);
+  run(0.4);
+  check(p1.boardSeq.phase === 1 && m1().boardSeq.phase === 1 && m1().boardSeq.ship === on(g1, A) && m1().berthed, 'the host starts the guest\'s approach, and their mirror shows the autopilot has it');
+  until(() => !!hp.boarding && !!p1.boarding && !!mb(g1), 10);
+  run(0.3);
+  const raid = A.raid!, R: any = raid;
+  const locked0 = lockedOf(R);
+  check(!!raid && hp.boarding === raid && p1.boarding === raid && raid.avatars.length === 2, 'both come aboard the one interior the host runs');
+  check(!!mb(g1) && mb(g1).mode === 2 && !mb(g1).mismatch && mb(g1).sig === raid.sig, 'the guest has a mirror of it, and its deck came out the same as the host\'s');
+  check(mb(g1).crew.length === R.crew.length && mb(g1).doors.length === R.doors.length && lockedOf(mb(g1)) === lockedOf(R) && mb(g1).lockers.length === R.lockers.length && mb(g1).pickups.length === R.pickups.length,
+    `the same crew, doors, lockers and pickups (${R.crew.length} crew, ${R.doors.length} doors, ${R.lockers.length} lockers)`);
+  check(mb(g1).avatars.map((a: Avatar) => a.name).sort().join() === 'ADA,HOSTESS' && meOf(mb(g1)).id === p1.id && mb(g1).avatars.every((a: Avatar) => a.color === w.pilots.find((q) => q.id === a.id)!.color), 'both boarders are on the guest\'s deck, each in their name and colour, and it knows which is its own');
+  const ada2 = g2.world.pilots.find((q) => q.name === 'ADA')!, host2 = g2.world.host;
+  check(ada2.boardSeq.phase === 3 && ada2.boardSeq.ship === on(g2, A) && host2.boardSeq.phase === 3 && g2.world.latched(ada2), 'the guest still out in space knows who is aboard her (for the markers over her hull)');
+  const tubes: number[] = [];
+  for (const q of g2.world.pilots) g2.world.boardTube(q, tubes);
+  check(tubes.length === 24, 'and sees a boarding tube from each latched ship');
+  check(w.grappled(A) && A.throttle < 0.05, 'she is grappled: engines dead');
+  mb(g1).outside = { hull: 0.8, shield: 0.4, fire: true, lost: false };
+  shot(mb(g1), 'guest-aboard');
+  raid.outside = { hull: 1, shield: 1, fire: false, lost: false };
+  shot(raid, 'host-aboard');
+
+  // The guest walks: their avatar at once on their mirror, the host's a line's delay behind; the crew are shown a tenth of a second back.
+  {
+    const ct = crewTrack(g1, R);
+    let n = 0, lead = 0, leadMax = 0, corrMax = 0, moved = 0;
+    const start = { x: av(p1).x, y: av(p1).y };
+    const sp = spots(mb(g1)), bridge = { x: sp.console.x, y: sp.console.y };
+    g1.foot = (b) => botFrame(b, bridge, fno, false);
+    look = () => {
+      ct.look();
+      const me = meOf(mb(g1)), h = av(p1);
+      const d = Math.hypot(me.x - h.x, me.y - h.y);
+      lead += d; leadMax = Math.max(leadMax, d); n++;
+      corrMax = Math.max(corrMax, mb(g1).lastError);
+    };
+    run(5);
+    moved = Math.hypot(av(p1).x - start.x, av(p1).y - start.y);
+    look = null;
+    g1.foot = () => FOOT_REST;
+    check(moved > 12, `the guest walks the deck: the host has their avatar ${moved.toFixed(0)} units from the airlock`);
+    check(lead / n < 6 && leadMax < 14, `their own avatar runs ahead of the host's by ${(lead / n).toFixed(2)} units on average (${leadMax.toFixed(2)} at most; about what a line's delay is worth at a walk)`);
+    check(corrMax < 6, `and the host's word asks for corrections of ${corrMax.toFixed(2)} units at most`);
+    check(ct.n > 0 && ct.avg() < 1.2 && ct.max < 12, `the crew are drawn ${ct.avg().toFixed(2)} units on average (${ct.max.toFixed(2)} at worst) from where the host had them 100 ms before`);
+    run(0.5);
+    check(Math.hypot(meOf(mb(g1)).x - av(p1).x, meOf(mb(g1)).y - av(p1).y) < 0.6, 'standing still, the two agree');
+  }
+
+  // The guest fights: kills are theirs, and show on both machines.
+  {
+    const sp = spots(mb(g1)), bridge = { x: sp.console.x, y: sp.console.y };
+    g1.foot = (b) => botFrame(b, bridge, fno, true);
+    let shots = 0;
+    look = () => { shots = Math.max(shots, mb(g1).blife.filter((v: number) => v > 0).length); };
+    const got = until(() => av(p1).tally.kills >= 1, 60);
+    look = null;
+    g1.foot = () => FOOT_REST;
+    run(0.4);
+    const deadH = R.crew.map((c: any, i: number) => (c.state === 4 ? i : -1)).filter((i: number) => i >= 0);
+    check(got && av(p1).tally.kills >= 1 && av(hp).tally.kills === 0, `the guest shoots a crewman down: the kill is theirs (${av(p1).tally.kills})`);
+    check(deadH.length >= 1 && deadH.every((i: number) => mb(g1).crew[i].state === 4) && statesOf(mb(g1)) === statesOf(R), 'the body lies on the guest\'s deck as on the host\'s, and every crewman is in the same state on both');
+    check(meOf(mb(g1)).tally.kills === av(p1).tally.kills && shots > 0, 'the guest\'s HUD has the count, and its own shots flew on its own screen');
+  }
+
+  // The guest hacks a door: it opens for everyone.
+  {
+    // (On the way to the bridge the guest has had to hack whatever was locked in their way.)
+    const opened = [...locked0].filter((c, i) => c === '1' && lockedOf(R)[i] === '0').length;
+    check(locked0.includes('1') && (opened > 0 || spots(raid).lockedDoors.length > 0), `she has locked doors (${[...locked0].filter((c) => c === '1').length}); the guest has hacked ${opened} of them on the way`);
+    if (opened > 0) check(panel && lockedOf(mb(g1)) === lockedOf(R), 'each on the hacking panel of their own screen, and the host opened the door: the same doors are unlocked on both decks');
+    const door = spots(raid).lockedDoors[0];
+    if (door) {
+      panel = false;
+      stand(p1, standBy(raid, door.x, door.y));
+      run(0.5);
+      check(Math.hypot(meOf(mb(g1)).x - av(p1).x, meOf(mb(g1)).y - av(p1).y) < 1, 'put somewhere else by the host, the mirror\'s avatar is there too');
+      g1.foot = (b) => botFrame(b, { x: door.x, y: door.y }, fno, false);
+      const open = until(() => !R.doors[door.i].locked, 15);
+      g1.foot = () => FOOT_REST;
+      run(0.4);
+      check(panel && open, 'the guest works the lock on their own screen, and the host opens the door');
+      check(!mb(g1).doors[door.i].locked && lockedOf(mb(g1)) === lockedOf(R) && mb(g1).feed.some((l: any) => l.text === 'DOOR UNLOCKED') && R.feed.some((l: any) => l.text === 'DOOR UNLOCKED'), 'it is unlocked on both decks, and both boarders are told');
+    }
+  }
+
+  // The guest takes the bridge: she strikes her colours, and the prize is split.
+  {
+    for (const c of R.crew) if (c.state !== 4) R.hitCrew(c, 999, null);
+    const sp = spots(raid);
+    stand(p1, standBy(raid, sp.console.x, sp.console.y));
+    run(0.5);
+    const c0 = [hp.credits, p1.credits], prize = Math.round((A.def.price * 0.2) / 10) * 10, share = Math.round(prize / 2 / 10) * 10;
+    g1.foot = (b) => botFrame(b, spots(b).console, fno, false);
+    const taken = until(() => A.captured, 20);
+    g1.foot = () => FOOT_REST;
+    run(0.6);
+    check(taken && A.captured && A.label.endsWith('(PRIZE)') && raid.capturedBy === p1.id, 'the guest hacks the bridge console: she is captured');
+    check(hp.credits === c0[0] + share && p1.credits === c0[1] + share && m1().credits === p1.credits, `the prize money is split between the boarders (${share} CR each), and the guest's purse shows it`);
+    check(mb(g1).captured && on(g1, A).label.endsWith('(PRIZE)') && on(g2, A).label.endsWith('(PRIZE)') && told(g2, /PARTY HAS TAKEN/), 'every mirror has her as a prize; the pilot outside is told');
+    run(1);
+    check(on(g1, A).captured && on(g2, A).captured, 'and adrift, her colours struck, in space on both mirrors');
+    check(statesOf(mb(g1)) === statesOf(R), 'her crew, hands up or fallen, are the same on both decks');
+    shot(mb(g1), 'guest-captured');
+  }
+
+  // Out through the airlock, both.
+  {
+    const sp = spots(raid);
+    stand(p1, standBy(raid, sp.hatch.x, sp.hatch.y));
+    stand(hp, standBy(raid, sp.hatch.x, sp.hatch.y));
+    run(0.5);
+    const loot = av(p1).tally.loot, cr = p1.credits;
+    g1.foot = (b) => botFrame(b, spots(b).hatch, fno, false);
+    hostFoot = () => ({ ...FOOT_REST, use: true });
+    const out = until(() => !p1.boarding && !hp.boarding, 6);
+    g1.foot = () => FOOT_REST;
+    hostFoot = () => FOOT_REST;
+    run(0.3);
+    check(out && A.raid === null && m1().boarding === null && p1.credits === cr + loot, 'both leave by the airlock: the interior closes, the guest\'s mirror is back in space, and their loot is theirs');
+    run(2);
+    check(p1.boardSeq.phase === 0 && m1().boardSeq.phase === 0 && !m1().berthed && dist(m1().ship, p1.ship) < 6, 'cast off and flying again, where the host has them');
+  }
+
+  // Either can take her helm afterwards: the guest asks first.
+  {
+    beside(p1, A, -1);
+    beside(hp, A, 1);
+    run(1);
+    check(hp.commandPrompt === A && m1().commandPrompt === on(g1, A), 'both boarders are offered her helm from outside');
+    g1.world.takeCommand(m1(), m1().commandPrompt!);
+    check(m1().ship.cls !== 4, 'Enter on a mirror only asks');
+    run(1);
+    check(p1.ship.cls === 4 && !w.ships.includes(A) && m1().ship.cls === 4 && toldH(p1, /YOU HAVE THE HELM/), 'the guest who asks first has her: in command on the host and on their mirror');
+    check(g2.world.pilots.find((q) => q.name === 'ADA')!.ship.cls === 4 && hp.commandPrompt === null, 'the others see her under her new captain, and are not offered her any more');
+  }
+
+  // ---- two guests board a destroyer; the host fights on outside; the reactor goes
+  const B = prey(5);
+  beside(p1, B, 1);
+  beside(p2, B, -1);
+  place(hp.ship, bx + 900, by + 600);
+  run(1.2);
+  g1.world.beginBoard(m1(), m1().boardPrompt!);
+  g2.world.beginBoard(m2(), m2().boardPrompt!);
+  until(() => !!mb(g1) && !!mb(g2) && !!p1.boarding && !!p2.boarding, 10);
+  run(0.5);
+  const raid2 = B.raid!, R2: any = raid2;
+  check(!!raid2 && p1.boarding === raid2 && p2.boarding === raid2 && hp.boarding === null, 'two guests board a destroyer together; the host stays outside');
+  check(mb(g1).sig === raid2.sig && mb(g2).sig === raid2.sig && !mb(g1).mismatch && !mb(g2).mismatch, 'both mirrors built the same deck as the host');
+  check(lockedOf(mb(g1)) === lockedOf(R2) && lockedOf(mb(g2)) === lockedOf(R2) && statesOf(mb(g1)) === statesOf(mb(g2)) && mb(g1).crew.length === R2.crew.length, `the same doors and the same crew on both (${R2.crew.length} crew)`);
+  {
+    const b1on2 = mb(g2).avatar(p1.id), b2on1 = mb(g1).avatar(p2.id);
+    check(!!b1on2 && !!b2on1 && Math.hypot(b1on2.x - av(p1).x, b1on2.y - av(p1).y) < 3 && Math.hypot(b2on1.x - av(p2).x, b2on1.y - av(p2).y) < 3, 'each sees the other\'s avatar where the host has it');
+  }
+  // Space runs on: the host fights a raider while they are aboard, and the bytes are counted.
+  {
+    // (A raider dead ahead of the host, close: it shoots, the host shoots back.)
+    const hx = hp.ship.x, hy = hp.ship.y;
+    const [raider] = hid(w).spawnPirates(1, hx, hy + 320, hp.ship, [0]);
+    const cr = hp.credits, t0 = w.time, hull0 = raider.hull + raider.shield;
+    hostFly = () => ({ fire: raider.alive, aimX: hx, aimY: hy + 320, aimValid: true });
+    const ct = crewTrack(g1, R2);
+    const sp1 = spots(mb(g1));
+    g1.foot = (b) => botFrame(b, { x: sp1.console.x, y: sp1.console.y }, fno, true);
+    g2.foot = (b) => botFrame(b, sp1.machine(0), fno, true);
+    // (A stray shot is not to breach the reactor before the scene that does.)
+    R2.machines.find((m: any) => m.sys === 3).hp = 1e6;
+    const s0 = { ...net.stats(g1.link, 'host') }, u0 = { ...net.stats(g1.link, 'guest') };
+    let moving = 0, near = 0;
+    const hers = new Set<unknown>();
+    const latched0 = [p1, p2].map((q) => q.ship.hull + q.ship.shield);
+    look = () => {
+      moving += R2.crew.filter((c: any) => c.moving).length; near += w.ships.filter((s) => !s.stowed && s.alive).length;
+      ct.look();
+      // (Pinned nose to nose, and the host kept in one piece: this is about space running on, not about who wins.)
+      if (raider.alive) { place(raider, hx, hy + 320, Math.PI); place(hp.ship, hx, hy); }
+      hp.ship.hull = hp.ship.hullMax;
+      // The boarded destroyer's own guns: still firing, at whoever is outside.
+      for (const b of (w as any).bolts) if (b.owner === B && !hers.has(b)) hers.add(b);
+    };
+    const f0 = fno;
+    until(() => !raider.alive, 40);
+    const fought = !raider.alive;
+    const paid = hp.credits > cr;
+    void hull0;
+    run(Math.max(0, 10 - (fno - f0) / 60));
+    const secs = (fno - f0) / 60;
+    look = null;
+    hostFly = () => ({});
+    g1.foot = g2.foot = () => FOOT_REST;
+    const s1 = net.stats(g1.link, 'host'), u1 = net.stats(g1.link, 'guest');
+    check(fought && paid && w.time - t0 > 1, 'space keeps running: the pilot outside fights a raider and is paid while the party is aboard');
+    check(hers.size > 0 && [p1, p2].every((q, k) => q.ship.alive && q.ship.hull + q.ship.shield >= latched0[k] - 0.01), `the boarded destroyer's turrets keep firing at the pilot outside (${hers.size} shots), and cannot bear on the ships latched to her`);
+    const down = (s1.reliable + s1.unreliable - s0.reliable - s0.unreliable) / 1024 / secs, up = (u1.reliable + u1.unreliable - u0.reliable - u0.unreliable) / 1024 / secs;
+    note(`aboard a destroyer with ${R2.crew.length} crew (${(moving / (secs * 60)).toFixed(1)} of them walking at a time), two boarders fighting, ${(near / (secs * 60)).toFixed(0)} ships outside: ${down.toFixed(1)} KB/s from host to a guest aboard (${((s1.unreliable - s0.unreliable) / 1024 / secs).toFixed(1)} of it snapshots), ${up.toFixed(1)} KB/s from that guest to the host`);
+    check(down < 16 && up < 4, 'a guest aboard costs no more than one in a fight in space');
+    check(ct.n > 0 && ct.avg() < 1.5, `with the crew in a fight they are drawn ${ct.avg().toFixed(2)} units on average (${ct.max.toFixed(2)} at worst) from where the host had them`);
+    check(statesOf(mb(g1)) === statesOf(R2) && statesOf(mb(g2)) === statesOf(R2), `after ten seconds of it (${av(p1).tally.kills} and ${av(p2).tally.kills} kills) both mirrors agree with the host on every crewman`);
+  }
+  // The reactor is breached: one makes the airlock, one does not.
+  {
+    for (const c of R2.crew) if (c.state !== 4) R2.hitCrew(c, 999, null);
+    R2.machines.find((m: any) => m.sys === 3).hp = 260;
+    R2.hitMachine(3, 999, av(p1));
+    run(0.5);
+    check(B.overloadT > 20 && raid2.result.overload && B.down.includes('reactor'), 'a boarder breaches the reactor: the countdown runs aboard and in space');
+    check(mb(g1).result.overload && mb(g2).result.overload && Math.abs(mb(g1).overT - R2.overT) < 0.6 && Math.abs(mb(g2).overT - R2.overT) < 0.6, `both mirrors count down with the host (${mb(g2).overT.toFixed(1)} s against ${R2.overT.toFixed(1)} s)`);
+    check(told(g1, /EVERYONE TO THE AIRLOCK/) && told(g2, /EVERYONE TO THE AIRLOCK/) && toldH(hp, /REACTOR BREACHED - STAND CLEAR/) && on(g1, B).down.includes('reactor'), 'everyone aboard is told to run; the pilot outside to stand clear');
+    const sp = spots(raid2);
+    stand(p1, standBy(raid2, sp.hatch.x, sp.hatch.y));
+    run(0.4);
+    g1.foot = (b) => botFrame(b, spots(b).hatch, fno, false);
+    const out = until(() => !p1.boarding, 5);
+    g1.foot = () => FOOT_REST;
+    run(1.8);
+    check(out && m1().boarding === null && p1.ship.alive && p1.boardSeq.phase === 0 && p2.boarding === raid2 && !!mb(g2), 'one runs for the airlock and casts off; the other is still aboard');
+    place(p1.ship, B.x + 2500, B.y);
+    const k1 = p1.kills;
+    R2.overT = 1;
+    run(1.4);
+    check(av(p2).dead && av(p2).blast && meOf(mb(g2)).dead && mb(g2).me.blast, 'the countdown runs out: the boarder still aboard is caught in the blast, on the host and on their own screen');
+    shot(mb(g2), 'guest-blast');
+    run(2.4);
+    check(p2.boarding === null && m2().boarding === null && !p2.ship.alive && told(g2, /LOST ABOARD/), 'and is lost with their ship, like dying in space');
+    run(1.2);
+    check(!B.alive && p1.kills === k1 + 1 && (g1.world.mirrorShipOf(B.inst.id) === null || !on(g1, B).alive), 'she blows up; the kill is the boarder\'s who breached her reactor');
+    check(p1.ship.alive && m1().ship.alive, 'the one who got out is unhurt');
+    run(4.5);
+    check(p2.ship.alive && m2().ship.alive && dist(m2().ship, p2.ship) < 6 && told(g2, /RECOVERED AT/), 'the lost boarder comes back at their last dock, on the host and on their mirror');
+  }
+
+  // ---- a boarder's latched ship is shot away while they are aboard
+  const C = prey(4);
+  beside(p2, C, 1);
+  place(p1.ship, bx + 500, by - 400);
+  place(hp.ship, bx - 600, by - 500);
+  run(1.2);
+  g2.world.beginBoard(m2(), m2().boardPrompt!);
+  until(() => !!mb(g2) && !!p2.boarding, 10);
+  run(0.4);
+  const raid3 = C.raid!, R3: any = raid3;
+  check(!!raid3 && p2.boarding === raid3 && raid3.avatars.length === 1, 'a guest boards a frigate alone');
+  for (const c of R3.crew) R3.hitCrew(c, 999, null);
+  {
+    const bo1 = g1.world.pilots.find((q) => q.name === 'BO')!;
+    const [raider] = hid(w).spawnPirates(1, p2.ship.x + 260, p2.ship.y - 220, p2.ship, [0]);
+    const h0 = p2.ship.hull + p2.ship.shield;
+    let seenOutside = false, seenAboard = false;
+    look = () => {
+      if (bo1.boardSeq.phase === 3 && bo1.ship.alive && bo1.ship.hitT < 1.5 && bo1.ship.hull + bo1.ship.shield < h0 - 0.5) seenOutside = true;
+      if (m2().ship.hitT < 1.5 && m2().ship.hull + m2().ship.shield < h0 - 0.5) seenAboard = true;
+    };
+    until(() => p2.ship.hull + p2.ship.shield < h0 - 3 || !raider.alive, 25);
+    run(0.5);
+    look = null;
+    check(p2.ship.hull + p2.ship.shield < h0, 'a raider outside shoots at the boarder\'s latched ship, and hits it');
+    check(seenOutside && seenAboard, 'the pilot outside sees it taking fire, and so does the boarder on their HUD');
+    raider.alive = false;
+    hid(w).kill(p2.ship, null);
+    run(0.6);
+    check(p2.stranded && told(g2, /YOUR SHIP IS LOST/) && told(g1, /BO IS STRANDED ABOARD/), 'the latched ship is destroyed: its pilot is stranded aboard, and everyone is told');
+    run(5);
+    check(p2.boarding === raid3 && !!mb(g2) && !p2.ship.alive && !m2().ship.alive && !meOf(mb(g2)).dead && bo1.boardSeq.phase === 3 && !bo1.ship.alive, 'not sent home: still aboard five seconds on, on the host and on both mirrors');
+    mb(g2).outside = { hull: 0, shield: 0, fire: false, lost: true };
+    shot(mb(g2), 'guest-stranded');
+    // They can still finish aboard.
+    const sp = spots(raid3);
+    const li = sp.lockers.findIndex((l) => Math.hypot(l.x - sp.hatch.x, l.y - sp.hatch.y) > 36);
+    if (li >= 0) {
+      R3.lockers[li].credits = 120;
+      stand(p2, standBy(raid3, sp.lockers[li].x, sp.lockers[li].y));
+      run(0.5);
+      g2.foot = (b) => botFrame(b, spots(b).lockers[li], fno, false);
+      const open = until(() => R3.lockers[li].open, 6);
+      // (They walk over what spilled.)
+      g2.foot = (b) => { const pk = (b as any).pickups.find((q: any) => q.kind === 0); return botFrame(b, pk ? { x: pk.x, y: pk.y } : null, fno, false); };
+      until(() => av(p2).tally.loot >= 120, 10);
+      g2.foot = () => FOOT_REST;
+      run(0.6);
+      g2.foot = () => FOOT_REST;
+      check(open && mb(g2).lockers[li].open && av(p2).tally.loot > 0 && av(p2).tally.loot === meOf(mb(g2)).tally.loot && mb(g2).pickups.length === R3.pickups.length, `stranded, the guest opens a locker and picks up what spills (${av(p2).tally.loot} CR; the same pickups left on both decks)`);
+    }
+    const loot = av(p2).tally.loot, cr = p2.credits;
+    stand(p2, standBy(raid3, sp.hatch.x, sp.hatch.y));
+    run(0.5);
+    check(mb(g2).prompt === 'E - LEAVE BY ESCAPE POD', 'the airlock offers an escape pod');
+    g2.foot = (b) => botFrame(b, spots(b).hatch, fno, false);
+    const out = until(() => !p2.boarding, 6);
+    g2.foot = () => FOOT_REST;
+    run(1.2);
+    const st = p2.lastDock && p2.lastDockSector === w.sectorIndex ? p2.lastDock : null;
+    const home = st ? { x: st.x, y: st.y, r: st.dockRange + 500 } : { x: w.gate.x, y: w.gate.y, r: 1400 };
+    check(out && m2().boarding === null && !p2.stranded && told(g2, /ESCAPE POD AWAY/), 'they leave by the airlock in an escape pod');
+    check(p2.ship.alive && m2().ship.alive && dist(p2.ship, home) < home.r && dist(m2().ship, p2.ship) < 6, 'which drops them where a lost ship is recovered, in a sound one');
+    check(p2.credits === cr + loot - Math.floor((cr + loot) * 0.1) && m2().credits === p2.credits, 'at the usual price of a lost ship, with what they looted');
+    check(C.raid === null && C.alive, 'the frigate is left adrift, her interior closed');
+  }
+
+  // ---- dying aboard: that pilot comes back at their dock; the other carries on
+  beside(p1, C, 1);
+  beside(p2, C, -1);
+  run(1.2);
+  g1.world.beginBoard(m1(), m1().boardPrompt!);
+  g2.world.beginBoard(m2(), m2().boardPrompt!);
+  until(() => !!mb(g1) && !!mb(g2) && !!p1.boarding && !!p2.boarding, 10);
+  run(0.4);
+  {
+    const raid4 = C.raid!, R4: any = raid4;
+    check(!!raid4 && raid4 !== raid3 && p1.boarding === raid4 && p2.boarding === raid4, 'two guests board her again: a new interior');
+    for (const c of R4.crew) R4.hitCrew(c, 999, null);
+    tough = false;
+    R4.hitPlayer(av(p2), 999);
+    run(0.4);
+    check(av(p2).dead && meOf(mb(g2)).dead && mb(g1).avatar(p2.id).dead, 'a guest is shot down aboard: dead on the host, on their own screen and on the other boarder\'s');
+    run(2.2);
+    tough = true;
+    check(p2.boarding === null && m2().boarding === null && !p2.ship.alive && told(g2, /LOST ABOARD/), 'they are lost, their ship with them');
+    check(p1.boarding === raid4 && !!mb(g1) && raid4.avatars.length === 1 && mb(g1).avatars.length === 1, 'the other boarder carries on, alone on the deck');
+    run(4.5);
+    check(p2.ship.alive && m2().ship.alive && dist(m2().ship, p2.ship) < 6, 'the dead boarder respawns at their last dock, as in space');
+    const sp = spots(raid4);
+    stand(p1, standBy(raid4, sp.hatch.x, sp.hatch.y));
+    run(0.4);
+    g1.foot = (b) => botFrame(b, spots(b).hatch, fno, false);
+    until(() => !p1.boarding, 5);
+    g1.foot = () => FOOT_REST;
+    run(2);
+    check(!p1.boarding && m1().boarding === null && p1.ship.alive && p1.boardSeq.phase === 0, 'and leaves when they are done');
+  }
+  // ---- a wreck adrift: a guest boards it from their mirror, by helmet lamp
+  if (w.wrecks.length) {
+    const wreck = w.wrecks[0], mw = g1.world.wrecks[0];
+    place(p1.ship, wreck.x + wreck.rad + p1.ship.rad + 30, wreck.y);
+    run(1.2);
+    check(m1().boardPrompt === mw, 'beside a wreck, the guest\'s mirror offers to board it');
+    g1.world.beginBoard(m1(), mw);
+    until(() => !!mb(g1) && !!p1.boarding, 10);
+    run(0.4);
+    const rw = wreck.raid!;
+    check(!!rw && p1.boarding === rw && !!mb(g1) && mb(g1).derelict && mb(g1).sig === rw.sig && !mb(g1).mismatch && mb(g1).lockers.length === (rw as any).lockers.length, 'the host puts them aboard the derelict, and their mirror builds the same dead ship');
+    shot(mb(g1), 'guest-derelict');
+    const sp = spots(rw);
+    stand(p1, standBy(rw, sp.hatch.x, sp.hatch.y));
+    run(0.4);
+    g1.foot = (b) => botFrame(b, spots(b).hatch, fno, false);
+    until(() => !p1.boarding, 5);
+    g1.foot = () => FOOT_REST;
+    run(2);
+    check(!p1.boarding && m1().boarding === null && wreck.raid === null && p1.boardSeq.phase === 0, 'and leave it again');
+  }
+  each = null;
+  quiet();
+  run(0.5);
 }
 
 // ---- 12. a full session, leaving and coming back, the end -------------------------------------------

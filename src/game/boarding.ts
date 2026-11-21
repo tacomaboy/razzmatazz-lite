@@ -7,6 +7,17 @@
  * to wreck them, or hack the bridge's command console to make her strike her colours.
  * The mode owns its own camera, simulation and HUD; the host only calls update/draw
  * and reads `result` once `done` is set.
+ *
+ * A boarder is an Avatar. Single player has one and plays exactly as it always did: `update`
+ * reads the keys, runs the whole interior and sets `done`. In a session (multiplayer phase 5)
+ * a boarded ship has ONE interior on the host, shared by up to four boarders ({ shared: true }):
+ * the host's World steps it (`step`) whoever is aboard, each avatar on its own pilot's controls
+ * (`control`), and `update` only reads the local player's keys and runs their own screen (the
+ * hacking panel, prompts, camera). A guest has a mirror of it ({ mirror: true }), built from the
+ * same setup (the deck comes out the same), told its state on entering (`mirrorState`), then
+ * events (`mirrorEvent`) and twenty snapshots a second (`mirrorSnap`): it walks its own avatar
+ * at once on the local keys and is put right by the host's word, shows everyone else a tenth of a
+ * second in the past, and asks the host for anything that changes the ship (`takeRequests`).
  */
 import type { FrameBuffer } from '../render/framebuffer';
 import type { StackRenderer } from '../render/stack';
@@ -17,9 +28,9 @@ import { Particles, drawBeam, projectPoint } from '../render/particles';
 import { outlinePass } from '../render/post';
 import { hex, mix, PAL } from '../render/color';
 import { drawText, drawTextScaled, fillRect, shadeRect, textWidth } from '../ui/font';
-import { BAYER4, DEG, TAU, clamp, damp, dampAngle } from '../core/math';
+import { BAYER4, DEG, TAU, clamp, damp, dampAngle, wrapAngle } from '../core/math';
 import { mulberry32 } from '../core/noise';
-import { sfx } from '../audio/sound';
+import { sfx, type SfxName } from '../audio/sound';
 import { modelId } from './races';
 import { voxelFootprint } from './shipModels';
 import {
@@ -67,6 +78,108 @@ export interface BoardingResult {
   /** Trade goods found in cargo pods: [good index 0..5, quantity] pairs. */
   cargo: [number, number][];
 }
+
+/** One frame of a boarder's controls on foot (what a guest sends the host). */
+export interface FootControls {
+  /** Which way to walk (a unit vector, or zero). */
+  ix: number;
+  iy: number;
+  sprint: boolean;
+  fire: boolean;
+  /** The gun is aimed at (aimX, aimY) on the deck; without it the boarder faces the way they walk. */
+  aim: boolean;
+  aimX: number;
+  aimY: number;
+  /** At a lock or a console (or reading): standing still, facing the aim point. */
+  busy: boolean;
+}
+
+/** A frame of the local player's input: the controls, and the keys that act once. */
+export interface FootCommand extends FootControls {
+  /** E. */
+  use: boolean;
+  /** A hacking key: 0 up, 1 right, 2 down, 3 left (-1: none). */
+  key: number;
+  esc: boolean;
+}
+
+export const FOOT_REST: FootCommand = { ix: 0, iy: 0, sprint: false, fire: false, aim: false, aimX: 0, aimY: 0, busy: false, use: false, key: -1, esc: false };
+
+/** What one boarder did and took aboard. */
+export interface Tally {
+  kills: number;
+  loot: number;
+  item: boolean;
+  cargo: [number, number][];
+}
+
+/** A boarder on foot: the single player's, or one of a party's. */
+export interface Avatar {
+  /** Their pilot's id (0 in single player). */
+  id: number;
+  name: string;
+  /** 0xRRGGBB. */
+  color: number;
+  x: number;
+  y: number;
+  yaw: number;
+  hp: number;
+  suit: number;
+  suitT: number;
+  stamina: number;
+  walk: number;
+  moving: boolean;
+  fireCd: number;
+  noiseCd: number;
+  lastMx: number;
+  lastMy: number;
+  dead: boolean;
+  deathT: number;
+  blast: boolean;
+  /** Shared interiors: how they went ('left' through the airlock, 'died'), once they have; the world takes them off the deck. */
+  out: '' | 'left' | 'died';
+  /** At a lock or a console. */
+  busy: boolean;
+  set: FigureSet;
+  inst: StackInstance;
+  ring: StackInstance;
+  tally: Tally;
+  /** Shared: the controls they are walking on, the last frame of them the host had applied and for how long. */
+  ctl: FootControls;
+  ack: number;
+  held: number;
+  /** Shared: what this boarder's guest was last told of each crewman and machine, and how many more snapshots repeat it. */
+  sentCrew: Int32Array;
+  repCrew: Uint8Array;
+  sentMach: string;
+  repMach: number;
+  /** Mirror: where the host had them, to be drawn between. */
+  samples: { t: number; x: number; y: number; yaw: number }[];
+}
+
+/** The setup of an interior and how it stands now, for a guest coming aboard (see Boarding.stateWire). */
+export interface BoardWire {
+  setup: BoardingSetup;
+  /** A check that the guest's deck came out as the host's did. */
+  sig: number;
+  doors: number[];
+  mach: number[];
+  lockers: number[];
+  pods: number[];
+  item: number;
+  captured: number;
+  over: [number, number];
+  alarm: number;
+  /** id, kind, value, x*10, y*10. */
+  pickups: number[][];
+  /** x*10, y*10, yaw*100, state, hp. */
+  crew: number[][];
+  /** id, name, colour, x*10, y*10, yaw*100, hp, dead. */
+  avatars: [number, string, number, number, number, number, number, number][];
+}
+
+/** Something that happened aboard, for the guests' mirrors (see Boarding.mirrorEvent). */
+export type BoardEvent = (number | string)[];
 
 const GOOD_NAMES = ['FUEL', 'MINERALS', 'WEAPONS', 'MEDICINE', 'CONTRABAND', 'TECH PARTS'];
 const SYS: ShipSystem[] = ['engines', 'shields', 'weapons', 'reactor', 'bridge'];
@@ -132,6 +245,10 @@ interface Crew {
   stuckT: number;
   stuckX: number;
   stuckY: number;
+  /** The boarder he is after (the nearest he can see, or whoever shot him). */
+  tgt: Avatar | null;
+  /** Mirror: where the host had him, to be drawn between. */
+  samples: { t: number; x: number; y: number; yaw: number }[];
 }
 
 interface DoorRt {
@@ -173,6 +290,7 @@ interface LockerRt {
 
 /** Something lying on the deck to walk over: credits (always taken) or a medkit (taken only when hurt). */
 interface Pickup {
+  id: number;
   kind: number;
   /** Credits, or the health a medkit gives back. */
   value: number;
@@ -201,11 +319,21 @@ interface Floater {
 }
 
 const PK_CREDITS = 0, PK_MEDKIT = 1;
+const SOLO = 0, HOST = 1, MIRROR = 2;
+/** Sounds a mirror works out from what it is shown (shots in the snapshot, its own avatar's hurts), so they are not sent. */
+const DERIVED_SFX: ReadonlySet<string> = new Set(['bGun', 'bGunEnemy', 'bHurt', 'bDoor', 'bCountdown']);
+/** What a crewman may see of a boarder's screen in a shared interior (half a view either way): they hold fire beyond it. */
+const VIEW_X = 115, VIEW_Y = 70;
+/** How far in the past a mirror shows the crew and the other boarders (ms), as space is. */
+const B_INTERP = 100;
 const MEDKIT_HP = 40;
 /** Pickups are taken within this distance of the pilot; landed credits drift to her from MAGNET away. */
 const PICK_R = 4.5, MAGNET = 15;
 
 interface Hack {
+  /** Where the lock is (the boarder faces it). */
+  x: number;
+  y: number;
   door: number;
   seq: number[];
   idx: number;
@@ -221,11 +349,51 @@ interface Line {
 }
 
 const BOLTS = 96;
+const r10 = (v: number): number => Math.round(v * 10);
 
 export class Boarding {
-  /** True once the pilot has left through the airlock, or is dead and the short death beat has played. */
+  /** True once the pilot has left through the airlock, or is dead and the short death beat has played (single player; a shared interior says it avatar by avatar: Avatar.out). */
   done = false;
+  /**
+   * What was done aboard. In single player all of it is the one boarder's; in a shared interior the
+   * systems, the bridge and the reactor are the ship's (the world applies them as they happen) and
+   * each boarder's kills, loot and cargo are on their Avatar.tally.
+   */
   readonly result: BoardingResult = { destroyed: [], captured: false, overload: false, died: false, kills: 0, loot: 0, item: false, cargo: [] };
+  /** Everyone on the deck (single player: the one boarder). */
+  readonly avatars: Avatar[] = [];
+  /** Shared: the pilots whose avatars took the bridge and breached the reactor (-1: nobody yet). */
+  capturedBy = -1;
+  reactorBy = -1;
+  /** The local boarder's own ship outside, for their HUD in a session (main.ts fills it in): hull and shield 0..1, hit lately, destroyed. */
+  outside: { hull: number; shield: number; fire: boolean; lost: boolean } | null = null;
+  /** SOLO, HOST (a shared interior on the session's host) or MIRROR (a guest's picture of one). */
+  private readonly mode: number;
+  /**
+   * The boarder this machine shows and plays. In a shared interior nobody at this machine may be
+   * aboard (the host out in space while guests raid): then it is a stand-in at the airlock that
+   * is not on the deck (`here` is false) and nothing is drawn or heard.
+   */
+  private me: Avatar;
+  private here = false;
+  private readonly entry = { x: 0, y: 0, yaw: 0, mx: 0 };
+  private pickupSeq = 0;
+  /** Shared: events for the guests' mirrors since they were last taken, each with whom it is for (-1: everyone aboard), and the shots fired. */
+  private out: { to: number; e: BoardEvent }[] = [];
+  private shots: number[][] = [];
+  /** Mirror: requests for the host, the controls to send, the frames the host has yet to acknowledge, and the host's clock. */
+  private asks: (number | string)[][] = [];
+  private footSeq = 0;
+  private footMsg: number[] | null = null;
+  private pending: { seq: number; vx: number; vy: number; dt: number }[] = [];
+  private corrX = 0;
+  private corrY = 0;
+  private hostMs = 0;
+  private lateShots: { at: number; w: number[] }[] = [];
+  /** Mirror: a hack's outcome is on its way to the host: no new panel until its answer has had time to come back. */
+  private hackWait = 0;
+  /** Mirror: the host's deck did not come out as this one did. */
+  mismatch = false;
 
   private readonly setup: BoardingSetup;
   private readonly race: number;
@@ -257,25 +425,8 @@ export class Boarding {
   private readonly consoleModels: StackModel[];
 
   // Actors and objects.
-  private readonly playerSet: FigureSet;
-  private readonly player: StackInstance;
-  private px = 0;
-  private py = 0;
-  private pyaw = 0;
-  private hp = 100;
-  private suit = 60;
-  private suitT = 99;
-  private stamina = 1;
-  private pwalk = 0;
-  private pmoving = false;
-  private fireCd = 0;
-  private lastMx = 0;
-  private lastMy = 1;
   private aimX = 0;
   private aimY = 0;
-  private dead = false;
-  private deathT = 0;
-  private blast = false;
   private readonly crew: Crew[] = [];
   private readonly doors: DoorRt[] = [];
   private readonly machines: MachineRt[] = [];
@@ -295,6 +446,8 @@ export class Boarding {
   private readonly blife = new Float32Array(BOLTS);
   private readonly bdmg = new Float32Array(BOLTS);
   private readonly bown = new Uint8Array(BOLTS);
+  /** The boarder whose shot it is (a kill and a breached reactor are theirs). */
+  private readonly bfrom: (Avatar | null)[] = new Array<Avatar | null>(BOLTS).fill(null);
 
   // Path finding scratch.
   private readonly prev: Int32Array;
@@ -312,7 +465,6 @@ export class Boarding {
   private fireSpread = 0;
   private alarmT = 0;
   private hitFlash = 0;
-  private noiseCd = 0;
   private revealT = 0;
   private hack: Hack | null = null;
   private readonly pads = new Int16Array(12);
@@ -329,8 +481,9 @@ export class Boarding {
   private banner: Line = { text: '', color: 0, t: 0 };
   private readonly fx = { x: 0, y: 0 };
 
-  constructor(setup: BoardingSetup) {
+  constructor(setup: BoardingSetup, opts: { shared?: boolean; mirror?: boolean } = {}) {
     this.setup = setup;
+    this.mode = opts.mirror ? MIRROR : opts.shared ? HOST : SOLO;
     this.race = clamp(Math.round(setup.race) || 0, 0, STYLES.length - 1);
     // A derelict is dead throughout: every system counts as already down.
     this.derelict = !!setup.derelict;
@@ -366,18 +519,11 @@ export class Boarding {
       }
 
     // Figures.
-    this.playerSet = buildFigureSet('pilot', pilotLook());
     // Crew in the boarded race's own look (guards, heavies, officers); scavengers on a derelict.
     const stolen = STYLES[(this.race + 1 + Math.floor(this.rnd() * 8)) % 9].trim;
     const sets = this.derelict
       ? [buildFigureSet('scav', scavLook(false, stolen)), buildFigureSet('scav-heavy', scavLook(true, stolen)), buildFigureSet('scav', scavLook(false, stolen))]
       : [0, 1, 2].map((type) => buildFigureSet(['guard', 'heavy', 'officer'][type], crewLook(this.race, type)));
-    this.player = makeInstance(this.playerSet.walk[0], 1999);
-    this.player.z = FLOOR_Z;
-    this.player.scale = FIG_SCALE;
-    this.pilotRing = makeInstance(buildPilotRing(), 1000);
-    this.pilotRing.z = FLOOR_Z;
-    this.pilotRing.scale = FIG_SCALE;
     // Open space around the hull: a deep tint of the race's darkness, far and near stars.
     {
       const deep = mixRGB(bg, 0x02030a, 0.55);
@@ -508,7 +654,7 @@ export class Boarding {
         type: c.type, x, y, yaw: this.rnd() * TAU, hp: C_HP[c.type], set: sets[c.type], inst, home: c.room, state: ST_IDLE,
         path: new Int32Array(512), pathLen: 0, pathI: 0, wait: 1 + this.rnd() * 4, think: this.rnd() * 0.3, sees: false, seeT: 0,
         lastX: x, lastY: y, fire: 0, tele: 0, burst: 0, burstT: 0, strafe: 1, strafeT: 0, alert: 0, hitT: 99, walk: 0, moving: false,
-        stuckT: 0, stuckX: x, stuckY: y,
+        stuckT: 0, stuckX: x, stuckY: y, tgt: null, samples: [],
       };
       if (this.down[K_BRIDGE] && c.room === d.systemRoom[K_BRIDGE]) cr.state = ST_IDLE;
       this.crew.push(cr);
@@ -526,25 +672,68 @@ export class Boarding {
     // The pilot steps in through the hatch.
     const inner = d.hatch - d.hatchDir;
     const ix = inner % d.W, iy = (inner / d.W) | 0;
-    this.px = (ix + 0.5) * TILE - d.hatchDir * 2;
-    this.py = (iy + 0.5) * TILE;
-    this.pyaw = d.hatchDir < 0 ? Math.PI / 2 : -Math.PI / 2;
-    this.lastMx = -d.hatchDir;
-    this.lastMy = 0;
-    this.camX = this.px;
-    this.camY = this.py;
+    this.entry.x = (ix + 0.5) * TILE - d.hatchDir * 2;
+    this.entry.y = (iy + 0.5) * TILE;
+    this.entry.yaw = d.hatchDir < 0 ? Math.PI / 2 : -Math.PI / 2;
+    this.entry.mx = -d.hatchDir;
+    this.me = this.newAvatar(0, '', 0);
+    if (this.mode === SOLO) {
+      // Single player: the one boarder, whose tally is the result itself.
+      this.me.tally = this.result;
+      this.avatars.push(this.me);
+      this.here = true;
+    }
+    this.camX = this.me.x;
+    this.camY = this.me.y;
     this.entered[d.airlock] = 1;
     this.seen[d.airlock] = 1;
   }
 
+  /** A boarder standing just inside the hatch (not yet on the deck's list). */
+  private newAvatar(id: number, name: string, color: number): Avatar {
+    const e = this.entry, slot = this.avatars.length;
+    const set = figureFor(this.mode === SOLO ? 0 : color);
+    const inst = makeInstance(set.walk[0], 1999 - (slot & 3));
+    inst.z = FLOOR_Z;
+    inst.scale = FIG_SCALE;
+    inst.x = e.x;
+    inst.y = e.y;
+    inst.yaw = facing(e.yaw);
+    const ring = makeInstance(ringFor(this.mode === SOLO ? 0 : color), 1000);
+    ring.z = FLOOR_Z;
+    ring.scale = FIG_SCALE;
+    const n = this.crew.length;
+    return {
+      id, name, color, x: e.x, y: e.y, yaw: e.yaw, hp: 100, suit: 60, suitT: 99, stamina: 1, walk: 0, moving: false, fireCd: 0, noiseCd: 0,
+      lastMx: e.mx, lastMy: 0, dead: false, deathT: 0, blast: false, out: '', busy: false, set, inst, ring,
+      tally: { kills: 0, loot: 0, item: false, cargo: [] }, ctl: { ...FOOT_REST }, ack: -1, held: 0,
+      sentCrew: new Int32Array(n), repCrew: new Uint8Array(n), sentMach: '', repMach: 0, samples: [],
+    };
+  }
+
   private readonly lockOpenModel: StackModel;
-  private readonly pilotRing: StackInstance;
   /** Space behind the hull: two background tones, star brightnesses, a race-tinted bright star. */
   private readonly spaceCols: number[];
   private readonly podOpenModel: StackModel;
   /** Already-looted lockers on a stripped derelict: scenery only. */
   private readonly wreckage: StackInstance[] = [];
   private readonly shadow: StackInstance;
+
+  /** Shared: something the guests' mirrors must hear of (`to`: one boarder's pilot id, or everyone aboard). */
+  private ev(e: BoardEvent, to = -1): void {
+    if (this.mode === HOST) this.out.push({ to, e });
+  }
+
+  /**
+   * A sound aboard. In single player it simply plays. In a shared interior it plays here only if
+   * this machine's boarder is aboard (and it is theirs, if it is one boarder's own), and goes to the
+   * guests it is for; a mirror plays what it works out itself.
+   */
+  private snd(name: SfxName, av?: Avatar): void {
+    if (this.mode === SOLO) { sfx(name); return; }
+    if (this.here && (!av || av === this.me)) sfx(name);
+    if (this.mode === HOST && !DERIVED_SFX.has(name)) this.ev(['s', name], av ? av.id : -1);
+  }
 
   /**
    * Put a pickup on the deck at (x, y). With `spill` > 0 it is thrown out from there toward `dir` (a heading,
@@ -556,9 +745,20 @@ export class Boarding {
     inst.scale = FIG_SCALE;
     const a = dir + (this.rnd() - 0.5) * 1.5, s = spill * (0.55 + this.rnd() * 0.7);
     const p: Pickup = {
-      kind, value, x, y, h: spill > 0 ? 3 : 0, vx: Math.sin(a) * s, vy: Math.cos(a) * s, vh: spill > 0 ? 16 + this.rnd() * 10 : 0,
+      id: ++this.pickupSeq, kind, value, x, y, h: spill > 0 ? 3 : 0, vx: Math.sin(a) * s, vy: Math.cos(a) * s, vh: spill > 0 ? 16 + this.rnd() * 10 : 0,
       inst, taken: false, t: 0, phase: this.rnd() * TAU,
     };
+    this.pickups.push(p);
+    this.placePickup(p);
+    if (this.mode === HOST) this.ev(['p+', p.id, kind, value, r10(x), r10(y), r10(p.vx), r10(p.vy), r10(p.vh), r10(p.h), Math.round(p.phase * 100)]);
+  }
+
+  /** Mirror: a pickup the host put on the deck, tumbling as it does there. */
+  private mirrorPickup(id: number, kind: number, value: number, x: number, y: number, vx: number, vy: number, vh: number, h: number, phase: number): void {
+    if (this.pickups.some((p) => p.id === id)) return;
+    const inst = makeInstance(kind === PK_MEDKIT ? this.medkit : this.creditModels[value >= 60 ? 1 : 0], 1500 + (this.pickups.length % 90));
+    inst.scale = FIG_SCALE;
+    const p: Pickup = { id, kind, value, x, y, h, vx, vy, vh, inst, taken: false, t: 0, phase };
     this.pickups.push(p);
     this.placePickup(p);
   }
@@ -584,7 +784,7 @@ export class Boarding {
     i.yaw = p.phase + p.t * (landed ? 1.3 : 6);
   }
 
-  /** Pickups tumble out and settle; landed credits drift to a nearby pilot; anything in reach is taken. */
+  /** Pickups tumble out and settle; landed credits drift to a nearby boarder; anything in reach is taken (a mirror is told when). */
   private updatePickups(dt: number): void {
     for (const p of this.pickups) {
       if (p.taken) continue;
@@ -604,37 +804,56 @@ export class Boarding {
           }
         }
         if (p.vx || p.vy) this.move(p, p.vx * dt, p.vy * dt, 1.2);
-      } else if (!this.dead && p.kind === PK_CREDITS && p.t > 0.6) {
-        const dx = this.px - p.x, dy = this.py - p.y, d = Math.hypot(dx, dy);
-        if (d < MAGNET && d > 0.5 && this.los(p.x, p.y, this.px, this.py)) {
+      } else if (p.kind === PK_CREDITS && p.t > 0.6) {
+        // To the nearest boarder in sight.
+        let to: Avatar | null = null, bd = MAGNET;
+        for (const av of this.avatars) {
+          if (av.dead || av.out) continue;
+          const d = Math.hypot(av.x - p.x, av.y - p.y);
+          if (d < bd && d > 0.5 && this.los(p.x, p.y, av.x, av.y)) { bd = d; to = av; }
+        }
+        if (to) {
+          const dx = to.x - p.x, dy = to.y - p.y, d = bd;
           const sp = Math.min(d / dt, 14 + (MAGNET - d) * 6) * dt;
           this.move(p, (dx / d) * sp, (dy / d) * sp, 1);
         }
       }
-      if (!this.dead && p.t > 0.3 && Math.hypot(this.px - p.x, this.py - p.y) < PICK_R) this.collect(p);
+      if (this.mode !== MIRROR && p.t > 0.3)
+        for (const av of this.avatars) {
+          if (av.dead || av.out || Math.hypot(av.x - p.x, av.y - p.y) >= PICK_R) continue;
+          this.collect(p, av);
+          if (p.taken) break;
+        }
       this.placePickup(p);
     }
     for (let i = this.pickups.length - 1; i >= 0; i--) if (this.pickups[i].taken) this.pickups.splice(i, 1);
     for (let i = this.floaters.length - 1; i >= 0; i--) if ((this.floaters[i].t += dt) > 1.4) this.floaters.splice(i, 1);
   }
 
-  private collect(p: Pickup): void {
+  private collect(p: Pickup, av: Avatar): void {
     if (p.kind === PK_MEDKIT) {
-      // A medkit stays where it is until the pilot actually needs it.
-      if (this.hp >= 100) return;
+      // A medkit stays where it is until a boarder actually needs it.
+      if (av.hp >= 100) return;
       p.taken = true;
-      this.floater(p.x, p.y, this.heal(p.value), 'HP', GREEN);
+      this.floater(p.x, p.y, this.heal(av, p.value), 'HP', GREEN);
+      this.ev(['p-', p.id, av.id]);
       return;
     }
     p.taken = true;
-    this.result.loot += p.value;
-    sfx('pickup');
+    av.tally.loot += p.value;
+    this.snd('pickup', av);
     this.floater(p.x, p.y, p.value, 'CR', GOLD);
-    for (let n = 0; n < 8; n++) this.particles.spawn(p.x, p.y, FLOOR_Z + 2, (this.rnd() - 0.5) * 16, (this.rnd() - 0.5) * 16, 8 + this.rnd() * 12, 0.45, 1, FX_GOLD, 30, 1);
+    this.fxCollect(p.x, p.y);
+    this.ev(['p-', p.id, av.id]);
+  }
+
+  private fxCollect(x: number, y: number): void {
+    for (let n = 0; n < 8; n++) this.particles.spawn(x, y, FLOOR_Z + 2, (this.rnd() - 0.5) * 16, (this.rnd() - 0.5) * 16, 8 + this.rnd() * 12, 0.45, 1, FX_GOLD, 30, 1);
   }
 
   /** Announce a pickup; several taken together add up into one rising total. */
   private floater(x: number, y: number, amount: number, unit: string, color: number): void {
+    this.ev(['f', r10(x), r10(y), amount, unit, color]);
     const f = unit !== 'CR' ? undefined : this.floaters.find((q) => q.unit === unit && q.t < 0.5 && Math.hypot(q.x - x, q.y - y) < 12);
     if (f) {
       f.amount += amount;
@@ -779,62 +998,93 @@ export class Boarding {
   // Simulation
   // ------------------------------------------------------------------------------------------
 
-  /** One step of input + simulation. (mx, my) is the pointer in framebuffer pixels, (-100,-100) when outside. */
-  update(dt: number, input: Input, mx: number, my: number): void {
+  /**
+   * One step of input + simulation. (mx, my) is the pointer in framebuffer pixels, (-100,-100) when
+   * outside. `quiet`: the keys are someone else's this frame (a line of chat, a menu over the game).
+   * In a shared interior this is only the local boarder's side of it (see `step`).
+   */
+  update(dt: number, input: Input, mx: number, my: number, quiet = false): void {
     if (this.done) return;
-    dt = clamp(dt, 0, 0.05);
-    this.t += dt;
-    this.titleT += dt;
     this.mx = mx;
     this.my = my;
     this.pointerIn = mx > -50 && my > -50;
+    this.frame(dt, quiet ? FOOT_REST : this.readInput(input));
+  }
+
+  /** The keys and the pointer as one frame's command (the aim point is worked out from the pointer in the turn itself). */
+  private readInput(input: Input): FootCommand {
+    let ix = 0, iy = 0;
+    if (input.down('KeyD') || input.down('ArrowRight')) ix += 1;
+    if (input.down('KeyA') || input.down('ArrowLeft')) ix -= 1;
+    if (input.down('KeyW') || input.down('ArrowUp')) iy += 1;
+    if (input.down('KeyS') || input.down('ArrowDown')) iy -= 1;
+    const il = Math.hypot(ix, iy);
+    if (il > 0) {
+      ix /= il;
+      iy /= il;
+    }
+    let key = -1;
+    if (input.pressed('ArrowUp') || input.pressed('KeyW')) key = 0;
+    else if (input.pressed('ArrowRight') || input.pressed('KeyD')) key = 1;
+    else if (input.pressed('ArrowDown') || input.pressed('KeyS')) key = 2;
+    else if (input.pressed('ArrowLeft') || input.pressed('KeyA')) key = 3;
+    else if (input.mousePressed(0) && this.padS > 0) {
+      for (let k = 0; k < 4; k++) {
+        const x = this.pads[k * 2], y = this.pads[k * 2 + 1];
+        if (this.mx >= x && this.mx < x + this.padS && this.my >= y && this.my < y + this.padS) key = k;
+      }
+    }
+    return {
+      ix, iy, sprint: input.down('ShiftLeft') || input.down('ShiftRight'), fire: (this.pointerIn && input.mouseDown(0)) || input.down('Space'),
+      aim: this.pointerIn, aimX: NaN, aimY: NaN, busy: false, use: input.pressed('KeyE'), key, esc: input.pressed('Escape'),
+    };
+  }
+
+  /**
+   * One frame for the local boarder on a command (what `update` makes of the keys; tests hand one in:
+   * an `aimX` that is a number aims there, NaN takes the pointer's). Single player: the whole interior
+   * moves on. A shared interior: only this boarder's screen and their word to their avatar (the world
+   * steps the deck). A mirror: their avatar walks at once, the rest is shown as the host said.
+   */
+  frame(dt: number, cmd: FootCommand): void {
+    if (this.done) return;
+    dt = clamp(dt, 0, 0.05);
+    const me = this.me;
+    if (this.mode !== HOST) this.simClocks(dt);
+    this.titleT += dt;
     this.hitFlash = Math.max(0, this.hitFlash - dt * 2.5);
     this.shake = Math.max(0, this.shake - dt * 1.8);
-    this.alarmT = Math.max(0, this.alarmT - dt);
-    this.noiseCd -= dt;
-    this.consoleCool = Math.max(0, this.consoleCool - dt);
     this.banner.t -= dt;
     for (let i = this.feed.length - 1; i >= 0; i--) if ((this.feed[i].t -= dt) <= 0) this.feed.splice(i, 1);
 
-    if (this.dead) {
-      this.deathT += dt;
-      if (this.deathT >= 2) {
-        this.result.died = true;
-        this.done = true;
-      }
-    } else this.updatePlayer(dt, input);
-
-    if (this.result.overload && !this.dead) {
-      const overSec = Math.ceil(this.overT);
-      this.overT -= dt;
-      if (Math.ceil(this.overT) !== overSec) sfx('bCountdown');
-      this.shake = Math.max(this.shake, 0.25 + 0.5 * (1 - this.overT / this.overTotal));
-      this.fireSpread -= dt;
-      if (this.fireSpread <= 0 && this.fires.length < 150) {
-        this.fireSpread = 0.35;
-        const m = this.machines.find((q) => q.sys === K_REACTOR)!;
-        const rad = (2 + (this.overTotal - this.overT) * 0.6) * TILE;
-        const a = this.rnd() * TAU, r = this.rnd() * rad;
-        const i = this.tileAt(m.x + Math.cos(a) * r, m.y + Math.sin(a) * r);
-        if (i >= 0 && this.deck.tile[i] === T_FLOOR) this.fires.push(m.x + Math.cos(a) * r, m.y + Math.sin(a) * r, 0.6);
-      }
-      if (this.overT <= 0) this.kill(true);
+    if (this.mode === SOLO) {
+      if (me.dead) {
+        me.deathT += dt;
+        if (me.deathT >= 2) {
+          this.result.died = true;
+          this.done = true;
+        }
+      } else this.localTurn(dt, cmd);
+      this.simulate(dt);
+    } else if (this.mode === HOST) {
+      if (this.here && !me.dead && !me.out) this.localTurn(dt, cmd);
+    } else {
+      this.footMsg = null;
+      this.hackWait = Math.max(0, this.hackWait - dt);
+      if (this.here && !me.dead) this.localTurn(dt, cmd);
+      else if (me.dead) me.deathT += dt;
+      this.mirrorOthers(dt);
+      this.simulate(dt);
     }
 
-    this.updateDoors(dt);
-    this.updateCrew(dt);
-    this.updateBolts(dt);
-    this.updateFx(dt);
-    this.particles.update(dt, () => FLOOR_Z);
-
     // Camera follow with a little lead toward the aim.
-    const lx = clamp((this.aimX - this.px) * 0.15, -10, 10), ly = clamp((this.aimY - this.py) * 0.15, -8, 8);
-    const useLead = this.pointerIn && !this.dead && !this.hack;
-    this.camX = damp(this.camX, this.px + (useLead ? lx : 0), 7, dt);
-    this.camY = damp(this.camY, this.py + (useLead ? ly : 0), 7, dt);
+    const lx = clamp((this.aimX - me.x) * 0.15, -10, 10), ly = clamp((this.aimY - me.y) * 0.15, -8, 8);
+    const useLead = (this.pointerIn || (cmd.aim && !Number.isNaN(cmd.aimX))) && !me.dead && !this.hack;
+    this.camX = damp(this.camX, me.x + (useLead ? lx : 0), 7, dt);
+    this.camY = damp(this.camY, me.y + (useLead ? ly : 0), 7, dt);
 
     // Rooms are revealed on the minimap as they are entered and spotted.
-    const here = this.tileAt(this.px, this.py);
+    const here = this.tileAt(me.x, me.y);
     if (here >= 0 && this.deck.region[here] >= 0) {
       this.entered[this.deck.region[here]] = 1;
       this.seen[this.deck.region[here]] = 1;
@@ -845,12 +1095,85 @@ export class Boarding {
       this.deck.rooms.forEach((rm, r) => {
         if (this.seen[r]) return;
         const x = rm.cx * TILE, y = rm.cy * TILE;
-        if (Math.hypot(x - this.px, y - this.py) < SEE && this.los(this.px, this.py, x, y)) this.seen[r] = 1;
+        if (Math.hypot(x - me.x, y - me.y) < SEE && this.los(me.x, me.y, x, y)) this.seen[r] = 1;
       });
     }
   }
 
-  private updatePlayer(dt: number, input: Input): void {
+  /**
+   * Shared: one step of the deck for everyone aboard, whoever is watching (the session's host calls
+   * it from the world's update): each avatar on the controls it was last given, then the crew, the
+   * doors, the shots and the reactor.
+   */
+  step(dt: number): void {
+    if (this.mode !== HOST) return;
+    dt = clamp(dt, 0, 0.05);
+    this.simClocks(dt);
+    // (Nobody listening: the events are not kept for ever.)
+    if (this.out.length > 600) this.out.splice(0, this.out.length - 600);
+    if (this.shots.length > 200) this.shots.splice(0, this.shots.length - 200);
+    for (const av of this.avatars) {
+      if (av.out) continue;
+      if (av.dead) {
+        av.deathT += dt;
+        if (av.deathT >= 2) av.out = 'died';
+        continue;
+      }
+      av.held += dt;
+      this.stepAvatar(av, av.ctl, dt, av.ctl.busy);
+      this.pose(av, dt);
+    }
+    this.simulate(dt);
+  }
+
+  /** The deck's own clocks. */
+  private simClocks(dt: number): void {
+    this.t += dt;
+    this.alarmT = Math.max(0, this.alarmT - dt);
+    for (const av of this.avatars) av.noiseCd -= dt;
+    this.consoleCool = Math.max(0, this.consoleCool - dt);
+  }
+
+  /** Somebody is on their feet aboard. */
+  private get anyone(): boolean {
+    for (const av of this.avatars) if (!av.dead && !av.out) return true;
+    return false;
+  }
+
+  /** The reactor's countdown, the doors, the crew, the shots and the fires. */
+  private simulate(dt: number): void {
+    if (this.result.overload && this.anyone) {
+      const overSec = Math.ceil(this.overT);
+      this.overT -= dt;
+      if (Math.ceil(this.overT) !== overSec) this.snd('bCountdown');
+      if (this.here) this.shake = Math.max(this.shake, 0.25 + 0.5 * (1 - this.overT / this.overTotal));
+      this.fireSpread -= dt;
+      if (this.fireSpread <= 0 && this.fires.length < 150) {
+        this.fireSpread = 0.35;
+        const m = this.machines.find((q) => q.sys === K_REACTOR)!;
+        const rad = (2 + (this.overTotal - this.overT) * 0.6) * TILE;
+        const a = this.rnd() * TAU, r = this.rnd() * rad;
+        const i = this.tileAt(m.x + Math.cos(a) * r, m.y + Math.sin(a) * r);
+        if (i >= 0 && this.deck.tile[i] === T_FLOOR) this.fires.push(m.x + Math.cos(a) * r, m.y + Math.sin(a) * r, 0.6);
+      }
+      // She goes up: everyone still aboard goes with her (a mirror waits for the host to say so).
+      if (this.overT <= 0) {
+        if (this.mode === MIRROR) this.overT = 0;
+        else for (const av of this.avatars) if (!av.dead && !av.out) this.kill(av, true);
+      }
+    }
+
+    this.updateDoors(dt);
+    if (this.mode === MIRROR) this.mirrorCrew(dt);
+    else this.updateCrew(dt);
+    this.updateBolts(dt);
+    this.updateFx(dt);
+    this.particles.update(dt, () => FLOOR_Z);
+  }
+
+  /** The local boarder's turn: the aim, the log or the hacking panel if one is open, else their controls; then what E does. */
+  private localTurn(dt: number, cmd: FootCommand): void {
+    const av = this.me;
     // Aim: the floor point under the pointer, else the last move direction.
     if (this.pointerIn && this.camReady) {
       const t = this.cam.planeDepthAt(this.mx + 0.5, this.my + 0.5, GUN_Z, this.ray);
@@ -859,121 +1182,148 @@ export class Boarding {
         this.aimY = this.ray.oy + this.ray.dy * t;
       }
     }
-    this.suitT += dt;
-    if (this.suitT > 4) this.suit = Math.min(60, this.suit + 18 * dt);
-    this.fireCd -= dt;
-
+    if (cmd.aim && !Number.isNaN(cmd.aimX)) {
+      this.aimX = cmd.aimX;
+      this.aimY = cmd.aimY;
+    }
+    let ctl: FootControls, busy = true;
     if (this.logOpen) {
       this.logT += dt;
-      this.pmoving = false;
-      if (input.pressed('Escape') || input.pressed('KeyE')) this.logOpen = false;
+      if (cmd.esc || cmd.use) this.logOpen = false;
+      ctl = { ...FOOT_REST, busy: true };
     } else if (this.hack) {
-      this.updateHack(dt, input);
-      this.pmoving = false;
+      // (Others see the boarder standing at the lock, facing it.)
+      const h = this.hack;
+      ctl = { ...FOOT_REST, busy: true, aim: true, aimX: h.x, aimY: h.y };
+      this.updateHack(dt, cmd);
     } else {
-      let ix = 0, iy = 0;
-      if (input.down('KeyD') || input.down('ArrowRight')) ix += 1;
-      if (input.down('KeyA') || input.down('ArrowLeft')) ix -= 1;
-      if (input.down('KeyW') || input.down('ArrowUp')) iy += 1;
-      if (input.down('KeyS') || input.down('ArrowDown')) iy -= 1;
-      const il = Math.hypot(ix, iy);
-      this.pmoving = il > 0;
-      const sprint = this.pmoving && (input.down('ShiftLeft') || input.down('ShiftRight')) && this.stamina > 0.02;
-      this.stamina = clamp(this.stamina + (sprint ? -dt / 3.5 : dt / 5), 0, 1);
-      if (this.pmoving) {
-        ix /= il;
-        iy /= il;
-        this.lastMx = ix;
-        this.lastMy = iy;
-        const sp = SPEED * (sprint ? 1.5 : 1);
-        const o = { x: this.px, y: this.py };
-        this.move(o, ix * sp * dt, iy * sp * dt, R_BODY);
-        this.px = o.x;
-        this.py = o.y;
-        this.pwalk += (dt * sp) / STRIDE;
-      }
-      // Face the aim point; with the pointer outside, face the way we walk.
-      if (this.pointerIn) {
-        const ax = this.aimX - this.px, ay = this.aimY - this.py;
-        if (ax * ax + ay * ay > 1) this.pyaw = Math.atan2(ax, ay);
-      } else if (this.pmoving) this.pyaw = Math.atan2(this.lastMx, this.lastMy);
-
-      const firing = (this.pointerIn && input.mouseDown(0)) || input.down('Space');
-      if (firing && this.fireCd <= 0) {
-        this.fireCd = 0.25;
-        this.titleT = Math.max(this.titleT, 3);
-        const fx = Math.sin(this.pyaw), fy = Math.cos(this.pyaw);
-        const mo = muzzleOffset(0);
-        const sx = this.px + fx * mo[1] * 0.8 + fy * mo[0], sy = this.py + fy * mo[1] * 0.8 - fx * mo[0];
-        let dx = fx, dy = fy;
-        if (this.pointerIn) {
-          const ax = this.aimX - sx, ay = this.aimY - sy, al = Math.hypot(ax, ay);
-          if (al > 4) { dx = ax / al; dy = ay / al; }
-        }
-        this.spawnBolt(sx, sy, dx, dy, 210, 0, PLAYER_DMG);
-        sfx('bGun');
-        for (let k = 0; k < 4; k++) this.particles.spawn(sx, sy, GUN_Z, dx * 30 + (this.rnd() - 0.5) * 30, dy * 30 + (this.rnd() - 0.5) * 30, this.rnd() * 10, 0.12, 1.6, FX_GOLD, 0, 4);
-        if (this.noiseCd <= 0) {
-          this.noiseCd = 0.5;
-          this.alert(this.px, this.py, NOISE, false);
-        }
-      }
-
-      this.findUse();
-      if (input.pressed('KeyE')) this.use();
+      busy = false;
+      ctl = { ix: cmd.ix, iy: cmd.iy, sprint: cmd.sprint, fire: cmd.fire, aim: cmd.aim, aimX: this.aimX, aimY: this.aimY, busy: false };
     }
+    if (this.mode === HOST) av.ctl = ctl;
+    else {
+      this.stepAvatar(av, ctl, dt, busy);
+      if (this.mode === MIRROR) this.sendFoot(ctl, dt);
+    }
+    if (!busy) {
+      this.findUse();
+      if (cmd.use) this.use();
+    }
+    if (this.mode !== HOST) this.pose(av, dt);
+  }
 
-    const inst = this.player;
-    inst.model = this.pmoving ? this.playerSet.walk[walkFrame(this.pwalk)] : this.playerSet.walk[0];
-    inst.x = this.px;
-    inst.y = this.py;
-    inst.yaw = facing(this.pyaw);
+  /** A boarder's frame on their controls: the suit recovers, they walk, turn and fire. `busy`: at a lock, a console or the log. */
+  private stepAvatar(av: Avatar, c: FootControls, dt: number, busy: boolean): void {
+    av.suitT += dt;
+    if (av.suitT > 4) av.suit = Math.min(60, av.suit + 18 * dt);
+    av.fireCd -= dt;
+    av.busy = busy;
+    if (busy) {
+      av.moving = false;
+      if (this.mode === HOST && c.aim && Math.hypot(c.aimX - av.x, c.aimY - av.y) > 1) av.yaw = Math.atan2(c.aimX - av.x, c.aimY - av.y);
+      return;
+    }
+    av.moving = c.ix !== 0 || c.iy !== 0;
+    const sprint = av.moving && c.sprint && av.stamina > 0.02;
+    av.stamina = clamp(av.stamina + (sprint ? -dt / 3.5 : dt / 5), 0, 1);
+    if (av.moving) {
+      av.lastMx = c.ix;
+      av.lastMy = c.iy;
+      const sp = SPEED * (sprint ? 1.5 : 1);
+      const o = { x: av.x, y: av.y };
+      this.move(o, c.ix * sp * dt, c.iy * sp * dt, R_BODY);
+      av.x = o.x;
+      av.y = o.y;
+      av.walk += (dt * sp) / STRIDE;
+    }
+    // Face the aim point; with the pointer outside, face the way we walk.
+    if (c.aim) {
+      const ax = c.aimX - av.x, ay = c.aimY - av.y;
+      if (ax * ax + ay * ay > 1) av.yaw = Math.atan2(ax, ay);
+    } else if (av.moving) av.yaw = Math.atan2(av.lastMx, av.lastMy);
+
+    if (c.fire && av.fireCd <= 0) {
+      av.fireCd = 0.25;
+      if (av === this.me) this.titleT = Math.max(this.titleT, 3);
+      const fx = Math.sin(av.yaw), fy = Math.cos(av.yaw);
+      const mo = muzzleOffset(0);
+      const sx = av.x + fx * mo[1] * 0.8 + fy * mo[0], sy = av.y + fy * mo[1] * 0.8 - fx * mo[0];
+      let dx = fx, dy = fy;
+      if (c.aim) {
+        const ax = c.aimX - sx, ay = c.aimY - sy, al = Math.hypot(ax, ay);
+        if (al > 4) { dx = ax / al; dy = ay / al; }
+      }
+      this.spawnBolt(sx, sy, dx, dy, 210, 0, PLAYER_DMG, av);
+      this.snd('bGun');
+      this.fxMuzzle(sx, sy, dx, dy, 30, FX_GOLD);
+      if (this.mode !== MIRROR && av.noiseCd <= 0) {
+        av.noiseCd = 0.5;
+        this.alert(av.x, av.y, NOISE, false);
+      }
+    }
+  }
+
+  private fxMuzzle(x: number, y: number, dx: number, dy: number, v: number, ramp: Uint32Array): void {
+    for (let k = 0; k < 4; k++) this.particles.spawn(x, y, GUN_Z, dx * v + (this.rnd() - 0.5) * v, dy * v + (this.rnd() - 0.5) * v, this.rnd() * 10, 0.12, 1.6, ramp, 0, 4);
+  }
+
+  /** A living boarder's figure: where they stand, the way they face, the walk cycle. */
+  private pose(av: Avatar, dt: number): void {
+    const inst = av.inst;
+    inst.model = av.moving ? av.set.walk[walkFrame(av.walk)] : av.set.walk[0];
+    inst.x = av.x;
+    inst.y = av.y;
+    inst.yaw = facing(av.yaw);
     inst.flash = Math.max(0, inst.flash - dt * 6);
   }
 
   /** Heal up to `amount` (never past full); returns the health actually given back. */
-  private heal(amount: number): number {
-    const before = this.hp;
-    this.hp = Math.min(100, this.hp + amount);
-    sfx('bMedkit');
-    for (let k = 0; k < 14; k++) this.particles.spawn(this.px + (this.rnd() - 0.5) * 5, this.py + (this.rnd() - 0.5) * 5, FLOOR_Z + 2 + this.rnd() * 8, 0, 0, 8 + this.rnd() * 8, 0.7, 1.4, FX_HEAL, 0, 1);
-    return Math.max(1, Math.round(this.hp - before));
+  private heal(av: Avatar, amount: number): number {
+    const before = av.hp;
+    av.hp = Math.min(100, av.hp + amount);
+    this.snd('bMedkit', av);
+    this.fxHeal(av);
+    return Math.max(1, Math.round(av.hp - before));
+  }
+
+  private fxHeal(av: Avatar): void {
+    for (let k = 0; k < 14; k++) this.particles.spawn(av.x + (this.rnd() - 0.5) * 5, av.y + (this.rnd() - 0.5) * 5, FLOOR_Z + 2 + this.rnd() * 8, 0, 0, 8 + this.rnd() * 8, 0.7, 1.4, FX_HEAL, 0, 1);
   }
 
   /** Pick the nearest thing E acts on and set the prompt. */
   private findUse(): void {
-    const d = this.deck;
+    const d = this.deck, me = this.me;
     let best = USE, kind = 0, idx = -1;
     const hx = ((d.hatch % d.W) + 0.5) * TILE, hy = (((d.hatch / d.W) | 0) + 0.5) * TILE;
-    const dh = Math.hypot(hx - this.px, hy - this.py);
+    const dh = Math.hypot(hx - me.x, hy - me.y);
     if (dh < best + 1.5) { best = dh; kind = 1; }
     this.doors.forEach((dr, i) => {
       if (!dr.locked) return;
-      const dd = Math.hypot(dr.x - this.px, dr.y - this.py);
+      const dd = Math.hypot(dr.x - me.x, dr.y - me.y);
       if (dd < best) { best = dd; kind = 2; idx = i; }
     });
     this.lockers.forEach((l, i) => {
       if (l.open) return;
-      const dd = Math.hypot(l.x - this.px, l.y - this.py);
+      const dd = Math.hypot(l.x - me.x, l.y - me.y);
       if (dd < best - 1) { best = dd; kind = 3; idx = i; }
     });
     this.pods.forEach((l, i) => {
       if (l.open) return;
-      const dd = Math.hypot(l.x - this.px, l.y - this.py);
+      const dd = Math.hypot(l.x - me.x, l.y - me.y);
       if (dd < best - 1) { best = dd; kind = 5; idx = i; }
     });
     if (this.item && !this.item.taken) {
-      const dd = Math.hypot(this.item.x - this.px, this.item.y - this.py);
+      const dd = Math.hypot(this.item.x - me.x, this.item.y - me.y);
       if (dd < best) { best = dd; kind = 6; }
     }
     const canLog = this.derelict && (this.setup.log?.length ?? 0) > 0;
     if (canLog || (!this.derelict && !this.captured && !this.down[K_BRIDGE])) {
-      const dd = Math.hypot(this.consoleInst.x - this.px, this.consoleInst.y - this.py);
+      const dd = Math.hypot(this.consoleInst.x - me.x, this.consoleInst.y - me.y);
       if (dd < best + 1) { best = dd; kind = canLog ? 7 : 4; }
     }
     this.promptKind = kind;
     this.promptIdx = idx;
-    if (kind === 1) this.prompt = 'E - RETURN TO SHIP';
+    if (kind === 1) this.prompt = this.outside && this.outside.lost ? 'E - LEAVE BY ESCAPE POD' : 'E - RETURN TO SHIP';
     else if (kind === 2) this.prompt = this.doors[idx].cool > 0 ? `LOCK RESETTING ${this.doors[idx].cool.toFixed(1)}` : 'E - HACK DOOR';
     else if (kind === 3) this.prompt = 'E - OPEN LOCKER';
     else if (kind === 4) this.prompt = this.bridgeCrew() > 0 ? 'CLEAR THE BRIDGE FIRST' : this.consoleCool > 0 ? `CONSOLE RESETTING ${this.consoleCool.toFixed(1)}` : 'E - HACK COMMAND CONSOLE';
@@ -999,83 +1349,99 @@ export class Boarding {
     return n;
   }
 
+  /** E at the prompt. The hacking panel and the log are the local player's own; the rest changes the ship (a mirror asks the host). */
   private use(): void {
     const k = this.promptKind, i = this.promptIdx;
+    if (k === 2) {
+      if (this.doors[i].cool <= 0 && this.hackWait <= 0) this.startHack(i, this.doors[i].spot.hack);
+    } else if (k === 4) {
+      if (this.bridgeCrew() === 0 && this.consoleCool <= 0 && this.hackWait <= 0) this.startHack(-1, 8);
+    } else if (k === 7) {
+      this.logOpen = true;
+      this.logT = 0;
+    } else if (this.mode === MIRROR) {
+      if (k > 0) this.asks.push(['use', k, i]);
+    } else this.doUse(this.me, k, i);
+  }
+
+  /** What E does for a boarder at the airlock (1), a locker (3), a cargo pod (5) or the quest item (6). */
+  private doUse(av: Avatar, k: number, i: number): void {
     if (k === 1) {
-      this.done = true;
-    } else if (k === 2 && this.doors[i].cool <= 0) {
-      this.startHack(i, this.doors[i].spot.hack);
+      if (this.mode === SOLO) this.done = true;
+      else av.out = 'left';
     } else if (k === 3) {
       const l = this.lockers[i];
+      if (!l || l.open) return;
       l.open = true;
-      sfx('bLoot');
+      this.snd('bLoot', av);
       l.inst.model = this.lockOpenModel;
       // Whatever was inside spills out onto the deck in front of it, to be picked up.
       const yaw = l.inst.yaw, ox = l.x + Math.sin(yaw) * 2.5, oy = l.y + Math.cos(yaw) * 2.5;
       if (l.credits > 0) {
         this.spillCredits(l.credits, ox, oy, yaw, 1.2, 16);
         if (this.rnd() < 0.2) this.addPickup(PK_MEDKIT, MEDKIT_HP, ox, oy, yaw, 12);
-        for (let n = 0; n < 10; n++) this.particles.spawn(ox, oy, FLOOR_Z + 6, (this.rnd() - 0.5) * 20, (this.rnd() - 0.5) * 20, 10 + this.rnd() * 10, 0.6, 1.2, FX_GOLD, 30, 1);
+        this.fxBurst(ox, oy, 10, FX_GOLD);
       } else this.addPickup(PK_MEDKIT, MEDKIT_HP, ox, oy, yaw, 12);
-    } else if (k === 4 && this.bridgeCrew() === 0 && this.consoleCool <= 0) {
-      this.startHack(-1, 8);
+      this.ev(['L', i]);
     } else if (k === 5) {
       const p = this.pods[i];
+      if (!p || p.open) return;
       p.open = true;
-      sfx('bLoot');
+      this.snd('bLoot', av);
       p.inst.model = this.podOpenModel;
-      const slot = this.result.cargo.find((c) => c[0] === p.good);
+      const slot = av.tally.cargo.find((c) => c[0] === p.good);
       if (slot) slot[1] += p.credits;
-      else this.result.cargo.push([p.good, p.credits]);
-      this.say(`+${p.credits} ${GOOD_NAMES[p.good]}`, hex(GOOD_COLORS[p.good]));
-      for (let n = 0; n < 10; n++) this.particles.spawn(p.x, p.y, FLOOR_Z + 6, (this.rnd() - 0.5) * 20, (this.rnd() - 0.5) * 20, 10 + this.rnd() * 10, 0.6, 1.2, FX_SPARK, 30, 1);
-    } else if (k === 6 && this.item) {
+      else av.tally.cargo.push([p.good, p.credits]);
+      this.say(`+${p.credits} ${GOOD_NAMES[p.good]}`, hex(GOOD_COLORS[p.good]), av);
+      this.fxBurst(p.x, p.y, 10, FX_SPARK);
+      this.ev(['D', i]);
+    } else if (k === 6 && this.item && !this.item.taken) {
       this.item.taken = true;
-      sfx('bLoot');
-      this.result.item = true;
+      this.snd('bLoot', av);
+      av.tally.item = true;
       this.big(`${this.itemName()} RECOVERED`, GOLD);
-      for (let n = 0; n < 20; n++) this.particles.spawn(this.item.x, this.item.y, FLOOR_Z + 4, (this.rnd() - 0.5) * 20, (this.rnd() - 0.5) * 20, 10 + this.rnd() * 20, 0.8, 1.2, FX_GOLD, 20, 1);
-    } else if (k === 7) {
-      this.logOpen = true;
-      this.logT = 0;
+      this.fxItem();
+      this.ev(['I']);
     }
+  }
+
+  /** A puff of sparks from an opened locker or pod. */
+  private fxBurst(x: number, y: number, n: number, ramp: Uint32Array): void {
+    for (let k = 0; k < n; k++) this.particles.spawn(x, y, FLOOR_Z + 6, (this.rnd() - 0.5) * 20, (this.rnd() - 0.5) * 20, 10 + this.rnd() * 10, 0.6, 1.2, ramp, 30, 1);
+  }
+
+  private fxItem(): void {
+    if (!this.item) return;
+    for (let n = 0; n < 20; n++) this.particles.spawn(this.item.x, this.item.y, FLOOR_Z + 4, (this.rnd() - 0.5) * 20, (this.rnd() - 0.5) * 20, 10 + this.rnd() * 20, 0.8, 1.2, FX_GOLD, 20, 1);
   }
 
   private startHack(door: number, len: number): void {
     const seq: number[] = [];
     for (let k = 0; k < len; k++) seq.push(Math.floor(this.rnd() * 4));
     const total = 1.6 + len * 0.55 - this.deck.ci * 0.05 * len;
-    this.hack = { door, seq, idx: 0, time: total, total, err: 0 };
     const tx = door >= 0 ? this.doors[door].x : this.consoleInst.x, ty = door >= 0 ? this.doors[door].y : this.consoleInst.y;
-    this.pyaw = Math.atan2(tx - this.px, ty - this.py);
+    this.hack = { door, seq, idx: 0, time: total, total, err: 0, x: tx, y: ty };
+    this.me.yaw = Math.atan2(tx - this.me.x, ty - this.me.y);
   }
 
   /** Arrow sequence input: keys or the four clickable pads; Escape cancels. */
-  private updateHack(dt: number, input: Input): void {
+  private updateHack(dt: number, cmd: FootCommand): void {
     const h = this.hack!;
     h.time -= dt;
     h.err = Math.max(0, h.err - dt * 3);
-    if (input.pressed('Escape')) {
+    if (cmd.esc) {
       this.hack = null;
       return;
     }
-    let dir = -1;
-    if (input.pressed('ArrowUp') || input.pressed('KeyW')) dir = 0;
-    else if (input.pressed('ArrowRight') || input.pressed('KeyD')) dir = 1;
-    else if (input.pressed('ArrowDown') || input.pressed('KeyS')) dir = 2;
-    else if (input.pressed('ArrowLeft') || input.pressed('KeyA')) dir = 3;
-    else if (input.mousePressed(0) && this.padS > 0) {
-      for (let k = 0; k < 4; k++) {
-        const x = this.pads[k * 2], y = this.pads[k * 2 + 1];
-        if (this.mx >= x && this.mx < x + this.padS && this.my >= y && this.my < y + this.padS) dir = k;
-      }
-    }
+    const dir = cmd.key;
     if (dir >= 0) {
       if (dir === h.seq[h.idx]) {
         h.idx++;
-        sfx('hackKey');
+        this.snd('hackKey', this.me);
         if (h.idx >= h.seq.length) {
-          this.hackDone();
+          this.hack = null;
+          if (this.mode === MIRROR) { this.asks.push(['hackOk', h.door]); this.hackWait = 0.8; }
+          else this.hackDone(this.me, h.door);
           return;
         }
       } else {
@@ -1086,29 +1452,36 @@ export class Boarding {
     }
     if (h.time <= 0) {
       this.hack = null;
-      if (h.door >= 0) this.doors[h.door].cool = 3;
-      else this.consoleCool = 3;
-      this.say('HACK FAILED - ALARM', ALERT);
-      sfx('hackFail');
-      if (this.alarmT <= 0) sfx('bAlarm');
-      this.alert(this.px, this.py, ALARM, true);
-      this.alarmT = 6;
+      if (this.mode === MIRROR) { this.asks.push(['hackFail', h.door]); this.hackWait = 0.8; }
+      else this.hackFail(this.me, h.door);
     }
   }
 
-  private hackDone(): void {
-    const h = this.hack!;
-    this.hack = null;
-    sfx('hackOk');
-    if (h.door >= 0) {
-      const dr = this.doors[h.door];
+  /** The lock held: it resets, and the alarm brings the crew. */
+  private hackFail(av: Avatar, door: number): void {
+    if (door >= 0) this.doors[door].cool = 3;
+    else this.consoleCool = 3;
+    this.say('HACK FAILED - ALARM', ALERT);
+    this.snd('hackFail', av);
+    if (this.alarmT <= 0) this.snd('bAlarm');
+    this.alert(av.x, av.y, ALARM, true);
+    this.alarmT = 6;
+    this.ev(['hf', door]);
+  }
+
+  private hackDone(av: Avatar, door: number): void {
+    this.snd('hackOk', av);
+    if (door >= 0) {
+      const dr = this.doors[door];
       dr.locked = false;
       dr.lamp.model = this.lampGreen;
       this.say('DOOR UNLOCKED', GREEN);
+      this.ev(['U', door]);
       return;
     }
     this.captured = true;
     this.result.captured = true;
+    this.capturedBy = av.id;
     this.consoleInst.model = this.consoleModels[1];
     this.big(`BRIDGE TAKEN - ${this.setup.label} STRIKES HER COLOURS`, GOLD);
     for (const c of this.crew) if (c.state !== ST_DEAD) {
@@ -1116,6 +1489,7 @@ export class Boarding {
       c.burst = 0;
       c.tele = 0;
     }
+    this.ev(['C']);
   }
 
   /** Put crew within `radius` on alert toward a point (gunfire, alarms, explosions). */
@@ -1141,14 +1515,14 @@ export class Boarding {
       const wasOpen = dr.open;
       let want = false;
       if (!dr.locked) {
-        if (!this.dead && Math.abs(this.px - dr.x) < 10 && Math.abs(this.py - dr.y) < 10) want = true;
+        for (const av of this.avatars) if (!av.dead && !av.out && Math.abs(av.x - dr.x) < 10 && Math.abs(av.y - dr.y) < 10) { want = true; break; }
         for (let k = 0; k < this.crew.length && !want; k++) {
           const c = this.crew[k];
           if (c.state !== ST_DEAD && Math.abs(c.x - dr.x) < 10 && Math.abs(c.y - dr.y) < 10) want = true;
         }
       }
       dr.open = dr.stuck >= 0 ? dr.stuck : clamp(dr.open + (want ? dt : -dt) * 4, 0, 1);
-      if (wasOpen <= 0 && dr.open > 0) sfx('bDoor');
+      if (wasOpen <= 0 && dr.open > 0) this.snd('bDoor');
       const s = 1.5 + dr.open * 3.2;
       if (dr.spot.axis === 0) {
         dr.leafA.x = dr.x - s; dr.leafA.y = dr.y;
@@ -1160,8 +1534,13 @@ export class Boarding {
     }
   }
 
+  /** Whether a crewman is in his target's view (crew never open fire from off screen; a shared interior has no one screen, so half a view either way of the boarder). */
+  private inView(c: Crew, av: Avatar | null): boolean {
+    if (this.mode === SOLO) return this.onScreen(c.x, c.y);
+    return av !== null && Math.abs(c.x - av.x) < VIEW_X && Math.abs(c.y - av.y) < VIEW_Y;
+  }
+
   private updateCrew(dt: number): void {
-    const P = { x: this.px, y: this.py };
     for (const c of this.crew) {
       c.inst.flash = Math.max(0, c.inst.flash - dt * 6);
       if (c.state === ST_DEAD) continue;
@@ -1173,14 +1552,23 @@ export class Boarding {
         this.place(c);
         continue;
       }
-      const dx = P.x - c.x, dy = P.y - c.y, dist = Math.hypot(dx, dy);
       c.think -= dt;
       if (c.think <= 0) {
         c.think = 0.2 + this.rnd() * 0.1;
-        c.sees = !this.dead && dist <= SEE && this.los(c.x, c.y + 0, P.x, P.y);
-        if (c.sees) {
-          c.lastX = P.x;
-          c.lastY = P.y;
+        // The nearest boarder he can see (one who has just shot him counts as nearer); out of sight, he stays after the last.
+        let best: Avatar | null = null, bk = Infinity;
+        for (const av of this.avatars) {
+          if (av.dead || av.out) continue;
+          const d = Math.hypot(av.x - c.x, av.y - c.y);
+          if (d > SEE) continue;
+          const key = av === c.tgt && c.hitT < 3 ? d * 0.6 : d;
+          if (key < bk && this.los(c.x, c.y + 0, av.x, av.y)) { bk = key; best = av; }
+        }
+        c.sees = best !== null;
+        if (best) {
+          c.tgt = best;
+          c.lastX = best.x;
+          c.lastY = best.y;
           c.seeT = 0;
           if (c.state !== ST_COMBAT) {
             c.state = ST_COMBAT;
@@ -1189,7 +1577,9 @@ export class Boarding {
           }
         }
       }
-      if (this.dead) c.sees = false;
+      const P = c.tgt ?? this.avatars[0] ?? null;
+      if (!P || P.dead || P.out) c.sees = false;
+      const dx = P ? P.x - c.x : 0, dy = P ? P.y - c.y : 0, dist = Math.hypot(dx, dy);
       const sp = C_SPEED[c.type];
       let wantYaw = c.yaw;
 
@@ -1198,7 +1588,7 @@ export class Boarding {
           wantYaw = Math.atan2(dx, dy);
           const ux = dx / (dist || 1), uy = dy / (dist || 1);
           let mvx = 0, mvy = 0;
-          if (dist > 8 * TILE || !this.onScreen(c.x, c.y)) { mvx = ux; mvy = uy; }
+          if (dist > 8 * TILE || !this.inView(c, P)) { mvx = ux; mvy = uy; }
           else if (dist < 4 * TILE) { mvx = -ux; mvy = -uy; }
           c.strafeT -= dt;
           if (c.strafeT <= 0) {
@@ -1260,8 +1650,7 @@ export class Boarding {
           c.tele = 0;
           c.fire = 0.4;
         } else {
-          this.muzzle(c);
-          if ((Math.floor(this.t * 30) & 1) === 0) this.particles.spawn(this.fx.x, this.fx.y, GUN_Z, 0, 0, 0, 0.06, 1.6 + (C_TELE[c.type] - c.tele) * 3, FX_RED, 0, 0);
+          this.fxWindUp(c);
           if (c.tele <= 0) {
             c.burst = C_BURST[c.type];
             c.burstT = 0;
@@ -1275,7 +1664,7 @@ export class Boarding {
           c.burstT = 0.13;
           if (c.burst === 0) c.fire = C_CD[c.type] + this.rnd() * 0.6;
         }
-      } else if (c.state === ST_COMBAT && c.sees && c.fire <= 0 && dist <= FIRE && this.onScreen(c.x, c.y)) c.tele = C_TELE[c.type];
+      } else if (c.state === ST_COMBAT && c.sees && c.fire <= 0 && dist <= FIRE && this.inView(c, P)) c.tele = C_TELE[c.type];
 
       c.yaw = dampAngle(c.yaw, wantYaw, 12, dt);
       if (c.moving) c.walk += (dt * sp) / STRIDE;
@@ -1293,7 +1682,7 @@ export class Boarding {
       }
     }
 
-    // Bodies keep apart from each other and from the pilot.
+    // Bodies keep apart from each other and from the boarders.
     const n = this.crew.length;
     for (let i = 0; i < n; i++) {
       const a = this.crew[i];
@@ -1309,8 +1698,9 @@ export class Boarding {
         this.resolve(a, R_BODY);
         this.resolve(b, R_BODY);
       }
-      if (!this.dead) {
-        const dx = a.x - this.px, dy = a.y - this.py, d2 = dx * dx + dy * dy;
+      for (const av of this.avatars) {
+        if (av.dead || av.out) continue;
+        const dx = a.x - av.x, dy = a.y - av.y, d2 = dx * dx + dy * dy;
         if (d2 < 4.4 * 4.4 && d2 > 1e-6) {
           const dd = Math.sqrt(d2);
           a.x += (dx / dd) * (4.4 - dd);
@@ -1320,6 +1710,12 @@ export class Boarding {
       }
       this.place(a);
     }
+  }
+
+  /** The red glint at a crewman's muzzle while he winds up a shot. */
+  private fxWindUp(c: Crew): void {
+    this.muzzle(c);
+    if ((Math.floor(this.t * 30) & 1) === 0) this.particles.spawn(this.fx.x, this.fx.y, GUN_Z, 0, 0, 0, 0.06, 1.6 + (C_TELE[c.type] - c.tele) * 3, FX_RED, 0, 0);
   }
 
   private place(c: Crew): void {
@@ -1364,23 +1760,28 @@ export class Boarding {
   }
 
   private crewShoot(c: Crew): void {
+    const P = c.tgt ?? this.avatars[0];
+    if (!P) return;
     this.muzzle(c);
     const sx = this.fx.x, sy = this.fx.y;
-    let ax = this.px, ay = this.py;
+    let ax = P.x, ay = P.y;
     if (c.type === 2) {
       // Officers lead a moving target a little.
       const lead = Math.hypot(ax - sx, ay - sy) / 120;
-      ax += this.lastMx * (this.pmoving ? SPEED : 0) * lead * 0.6;
-      ay += this.lastMy * (this.pmoving ? SPEED : 0) * lead * 0.6;
+      ax += P.lastMx * (P.moving ? SPEED : 0) * lead * 0.6;
+      ay += P.lastMy * (P.moving ? SPEED : 0) * lead * 0.6;
     }
     const a = Math.atan2(ax - sx, ay - sy) + (this.rnd() + this.rnd() - 1) * C_SPREAD[c.type];
     const dmg = C_DMG[c.type] + Math.floor(this.rnd() * (c.type === 2 ? 3 : 4));
-    this.spawnBolt(sx, sy, Math.sin(a), Math.cos(a), c.type === 2 ? 125 : 110, 1, dmg);
-    sfx('bGunEnemy');
-    for (let k = 0; k < 4; k++) this.particles.spawn(sx, sy, GUN_Z, Math.sin(a) * 25 + (this.rnd() - 0.5) * 25, Math.cos(a) * 25 + (this.rnd() - 0.5) * 25, this.rnd() * 10, 0.12, 1.6, FX_RED, 0, 4);
+    this.spawnBolt(sx, sy, Math.sin(a), Math.cos(a), c.type === 2 ? 125 : 110, 1, dmg, null);
+    this.snd('bGunEnemy');
+    this.fxMuzzle(sx, sy, Math.sin(a), Math.cos(a), 25, FX_RED);
   }
 
-  private spawnBolt(x: number, y: number, dx: number, dy: number, speed: number, owner: number, dmg: number): void {
+  /** A shot: `owner` 0 a boarder's (`by`), 1 the crew's. */
+  private spawnBolt(x: number, y: number, dx: number, dy: number, speed: number, owner: number, dmg: number, by: Avatar | null): void {
+    // (A mirror's own boarder's shots are flown there at once: every other mirror is told.)
+    if (this.mode === HOST) this.shots.push([r10(x), r10(y), Math.round(Math.atan2(dx, dy) * 1000), speed, by ? by.id + 1 : 0]);
     for (let i = 0; i < BOLTS; i++) {
       if (this.blife[i] > 0) continue;
       this.bx[i] = x;
@@ -1390,6 +1791,7 @@ export class Boarding {
       this.blife[i] = 1.2;
       this.bown[i] = owner;
       this.bdmg[i] = dmg;
+      this.bfrom[i] = by;
       if (this.shotStop(this.tileAt(x, y))) this.impact(i, x, y);
       return;
     }
@@ -1413,18 +1815,22 @@ export class Boarding {
             if (c.state === ST_DEAD || c.state === ST_SURRENDER) continue;
             const ex = c.x - x, ey = c.y - y;
             if (ex * ex + ey * ey < 2.7 * 2.7) {
-              this.hitCrew(c, this.bdmg[i]);
+              this.hitCrew(c, this.bdmg[i], this.bfrom[i]);
               this.blife[i] = 0;
               this.sparks(x, y, GUN_Z, 5, FX_GOLD);
               break;
             }
           }
-        } else if (!this.dead) {
-          const ex = this.px - x, ey = this.py - y;
-          if (ex * ex + ey * ey < 2.4 * 2.4) {
-            this.hitPlayer(this.bdmg[i]);
-            this.blife[i] = 0;
-            this.sparks(x, y, GUN_Z, 5, FX_RED);
+        } else {
+          for (const av of this.avatars) {
+            if (av.dead || av.out) continue;
+            const ex = av.x - x, ey = av.y - y;
+            if (ex * ex + ey * ey < 2.4 * 2.4) {
+              this.hitPlayer(av, this.bdmg[i]);
+              this.blife[i] = 0;
+              this.sparks(x, y, GUN_Z, 5, FX_RED);
+              break;
+            }
           }
         }
       }
@@ -1437,7 +1843,7 @@ export class Boarding {
     const ix = x - this.bvx[i] * back * 1.2, iy = y - this.bvy[i] * back * 1.2;
     this.sparks(ix, iy, GUN_Z, 6, this.bown[i] === 0 ? FX_SPARK : FX_RED);
     const t = this.tileAt(x, y);
-    if (t >= 0 && this.bown[i] === 0 && this.deck.machAt[t] >= 0) this.hitMachine(this.deck.machAt[t], this.bdmg[i]);
+    if (t >= 0 && this.bown[i] === 0 && this.deck.machAt[t] >= 0) this.hitMachine(this.deck.machAt[t], this.bdmg[i], this.bfrom[i]);
   }
 
   private sparks(x: number, y: number, z: number, n: number, rmp: Uint32Array): void {
@@ -1447,7 +1853,9 @@ export class Boarding {
     }
   }
 
-  private hitCrew(c: Crew, dmg: number): void {
+  private hitCrew(c: Crew, dmg: number, by: Avatar | null): void {
+    // (On a mirror a shot only shows: the host says what it did.)
+    if (this.mode === MIRROR) return;
     c.hp -= dmg;
     c.inst.flash = 1;
     c.hitT = 0;
@@ -1456,13 +1864,13 @@ export class Boarding {
       c.inst.model = c.set.dead;
       c.inst.yaw = this.fallYaw(c.yaw);
       c.inst.flash = 0;
-      this.result.kills++;
-      sfx('bKill');
-      this.sparks(c.x, c.y, FLOOR_Z + 6, 10, FX_SPARK);
-      for (let k = 0; k < 6; k++) this.particles.spawn(c.x, c.y, FLOOR_Z + 4, (this.rnd() - 0.5) * 8, (this.rnd() - 0.5) * 8, 6 + this.rnd() * 6, 0.9, 1.6, FX_SMOKE, 0, 1);
+      (by ?? this.me).tally.kills++;
+      this.snd('bKill');
+      this.fxKill(c);
       // What he carried spills from the body: some credits, now and then a medkit.
       if (this.rnd() < [0.6, 0.7, 0.9][c.type]) this.spillCredits(Math.round((10 + this.rnd() * [20, 35, 60][c.type]) / 5) * 5, c.x, c.y, this.rnd() * TAU, 2, 10);
       if (this.rnd() < [0.15, 0.4, 0.25][c.type]) this.addPickup(PK_MEDKIT, MEDKIT_HP, c.x, c.y, this.rnd() * TAU, 9);
+      if (this.mode === HOST) this.ev(['k', this.crew.indexOf(c), Math.round(c.inst.yaw * 100)]);
       return;
     }
     if (c.state !== ST_COMBAT) {
@@ -1470,9 +1878,16 @@ export class Boarding {
       c.alert = 1;
       c.fire = Math.max(c.fire, 0.15);
     }
-    c.lastX = this.px;
-    c.lastY = this.py;
+    const from = by ?? this.me;
+    c.lastX = from.x;
+    c.lastY = from.y;
     c.seeT = 0;
+    c.tgt = from;
+  }
+
+  private fxKill(c: Crew): void {
+    this.sparks(c.x, c.y, FLOOR_Z + 6, 10, FX_SPARK);
+    for (let k = 0; k < 6; k++) this.particles.spawn(c.x, c.y, FLOOR_Z + 4, (this.rnd() - 0.5) * 8, (this.rnd() - 0.5) * 8, 6 + this.rnd() * 6, 0.9, 1.6, FX_SMOKE, 0, 1);
   }
 
   /** Bodies fall across the view, not along it: lying head-up-screen, one would read as standing. */
@@ -1480,29 +1895,53 @@ export class Boarding {
     return (Math.sin(yaw) >= 0 ? -Math.PI / 2 : Math.PI / 2) + (this.rnd() - 0.5) * 0.7;
   }
 
-  private hitPlayer(dmg: number): void {
-    if (this.dead) return;
-    this.suitT = 0;
-    const absorbed = Math.min(this.suit, dmg);
-    this.suit -= absorbed;
-    this.hp -= dmg - absorbed;
-    sfx('bHurt');
-    this.hitFlash = 1;
-    this.shake = Math.max(this.shake, 0.25);
-    this.player.flash = 0.8;
-    if (this.hp <= 0) this.kill(false);
+  private hitPlayer(av: Avatar, dmg: number): void {
+    if (av.dead || this.mode === MIRROR) return;
+    av.suitT = 0;
+    const absorbed = Math.min(av.suit, dmg);
+    av.suit -= absorbed;
+    av.hp -= dmg - absorbed;
+    this.snd('bHurt', av);
+    if (av === this.me && this.here) {
+      this.hitFlash = 1;
+      this.shake = Math.max(this.shake, 0.25);
+    }
+    av.inst.flash = 0.8;
+    if (av.hp <= 0) this.kill(av, false);
   }
 
-  private hitMachine(sys: number, dmg: number): void {
+  private hitMachine(sys: number, dmg: number, by: Avatar | null = null): void {
     const m = this.machines.find((q) => q.sys === sys);
     if (!m || m.wrecked) return;
+    if (this.mode === MIRROR) {
+      // (Only the flash: the host says what is left of it.)
+      for (const inst of m.insts) inst.flash = 0.7;
+      return;
+    }
     m.hp -= dmg;
     m.hitT = 0;
     for (const inst of m.insts) inst.flash = 0.7;
     if (m.hp > 0) return;
     m.wrecked = true;
-    sfx('bBreak');
+    this.snd('bBreak');
     m.hp = 0;
+    this.fxWreck(m);
+    if (this.here) this.shake = Math.max(this.shake, 0.7);
+    this.result.destroyed.push(SYS[sys]);
+    this.big(SYS_MSG[sys], sys === K_REACTOR ? ALERT : GREEN);
+    if (this.alarmT <= 0) this.snd('bAlarm');
+    this.alert(m.x, m.y, NOISE, true);
+    if (sys === K_REACTOR) {
+      this.result.overload = true;
+      this.overTotal = this.overT = [30, 30, 40, 40, 50, 50][this.deck.ci];
+      this.alarmT = 1e9;
+      this.reactorBy = by ? by.id : -1;
+    }
+    this.ev(['M', sys, sys === K_REACTOR ? this.overTotal : 0]);
+  }
+
+  /** A machine goes up: its wreck in its place, debris, smoke, and a fire that stays. */
+  private fxWreck(m: MachineRt): void {
     m.insts.forEach((inst, k) => {
       inst.model = m.wreck[k];
       inst.flash = 1;
@@ -1513,33 +1952,25 @@ export class Boarding {
       for (let n = 0; n < 12; n++) this.particles.spawn(inst.x + (this.rnd() - 0.5) * 8, inst.y + (this.rnd() - 0.5) * 8, FLOOR_Z + 8, (this.rnd() - 0.5) * 6, (this.rnd() - 0.5) * 6, 8 + this.rnd() * 10, 1.4 + this.rnd(), 2.2, FX_SMOKE, 0, 0.8);
       this.fires.push(inst.x, inst.y, 0.9);
     });
-    this.shake = Math.max(this.shake, 0.7);
-    this.result.destroyed.push(SYS[sys]);
-    this.big(SYS_MSG[sys], sys === K_REACTOR ? ALERT : GREEN);
-    if (this.alarmT <= 0) sfx('bAlarm');
-    this.alert(m.x, m.y, NOISE, true);
-    if (sys === K_REACTOR) {
-      this.result.overload = true;
-      this.overTotal = this.overT = [30, 30, 40, 40, 50, 50][this.deck.ci];
-      this.alarmT = 1e9;
-    }
   }
 
-  private kill(reactor: boolean): void {
-    if (this.dead) return;
-    this.dead = true;
-    this.deathT = 0;
-    this.blast = reactor;
-    this.hack = null;
-    this.logOpen = false;
-    this.hp = 0;
-    this.player.model = this.playerSet.dead;
-    this.player.yaw = this.fallYaw(this.pyaw);
+  private kill(av: Avatar, reactor: boolean): void {
+    if (av.dead) return;
+    av.dead = true;
+    av.deathT = 0;
+    av.blast = reactor;
+    if (av === this.me) {
+      this.hack = null;
+      this.logOpen = false;
+    }
+    av.hp = 0;
+    av.inst.model = av.set.dead;
+    av.inst.yaw = this.fallYaw(av.yaw);
     if (reactor) {
-      this.shake = 1.5;
+      if (av === this.me && this.here) this.shake = 1.5;
       for (let n = 0; n < 160; n++) {
         const a = this.rnd() * TAU, s = 20 + this.rnd() * 90;
-        this.particles.spawn(this.px + Math.cos(a) * 20, this.py + Math.sin(a) * 20, FLOOR_Z + 4, Math.cos(a) * s, Math.sin(a) * s, this.rnd() * 30, 0.6 + this.rnd(), 2.4 + this.rnd() * 2, FX_FIRE, 0, 0.8);
+        this.particles.spawn(av.x + Math.cos(a) * 20, av.y + Math.sin(a) * 20, FLOOR_Z + 4, Math.cos(a) * s, Math.sin(a) * s, this.rnd() * 30, 0.6 + this.rnd(), 2.4 + this.rnd() * 2, FX_FIRE, 0, 0.8);
       }
     }
   }
@@ -1580,14 +2011,549 @@ export class Boarding {
     this.updatePickups(dt);
   }
 
-  private say(text: string, color: number): void {
+  /** A line on the feed: everyone's aboard, or (shared) one boarder's own. */
+  private say(text: string, color: number, av?: Avatar): void {
+    if (this.mode === HOST) {
+      this.ev(['m', text, color, 0], av ? av.id : -1);
+      if (!this.here || (av && av !== this.me)) return;
+    }
+    this.line(text, color);
+  }
+
+  private big(text: string, color: number): void {
+    if (this.mode === HOST) {
+      this.ev(['m', text, color, 1]);
+      if (!this.here) return;
+    }
+    this.banner = { text, color, t: 3.5 };
+    this.line(text, color);
+  }
+
+  private line(text: string, color: number): void {
     this.feed.push({ text, color, t: 3.2 });
     if (this.feed.length > 4) this.feed.shift();
   }
 
-  private big(text: string, color: number): void {
-    this.banner = { text, color, t: 3.5 };
-    this.say(text, color);
+  /** A line from outside for the local boarder's feed (in a session: the world's news, a friend's chat). */
+  note(text: string, color: number): void {
+    if (this.here) this.line(text, color);
+  }
+
+  /** The local player has a panel open (the hacking pads, the ship's log): Escape is its own. */
+  get busy(): boolean {
+    return this.hack !== null || this.logOpen;
+  }
+
+  // ------------------------------------------------------------------------------------------
+  // A shared interior: the host's side
+  // ------------------------------------------------------------------------------------------
+
+  /** A check that two machines built the same deck from the same setup. */
+  get sig(): number {
+    const d = this.deck;
+    let h = (d.W * 73856093) ^ (d.H * 19349663) ^ (this.crew.length * 83492791) ^ (this.doors.length * 2971);
+    for (let i = 0; i < d.tile.length; i++) h = (Math.imul(h, 16777619) ^ (d.tile[i] + d.block[i] * 7)) | 0;
+    for (const c of this.crew) h = (Math.imul(h, 16777619) ^ (c.type + c.home * 5)) | 0;
+    return h;
+  }
+
+  /** How long the breached reactor has left (seconds; meaningful once `result.overload` is set). */
+  get overTime(): number {
+    return Math.max(0, this.overT);
+  }
+
+  avatar(id: number): Avatar | null {
+    for (const av of this.avatars) if (av.id === id) return av;
+    return null;
+  }
+
+  /** Shared: a pilot comes aboard through the airlock. `local`: they are this machine's player. */
+  join(id: number, name: string, color: number, local = false): Avatar {
+    const had = this.avatar(id);
+    if (had) return had;
+    const av = this.newAvatar(id, name, color);
+    this.avatars.push(av);
+    this.ev(['A+', id, name, color]);
+    if (local) {
+      this.me = av;
+      this.here = true;
+      this.camX = av.x;
+      this.camY = av.y;
+      this.titleT = 0;
+    }
+    return av;
+  }
+
+  /** Shared: a boarder is off the deck (left, lost, or their pilot is gone from the session). */
+  remove(id: number): void {
+    const av = this.avatar(id);
+    if (!av) return;
+    this.avatars.splice(this.avatars.indexOf(av), 1);
+    this.ev(['A-', id]);
+    if (av === this.me) {
+      this.here = false;
+      this.hack = null;
+      this.logOpen = false;
+    }
+  }
+
+  /** Shared: a guest's newest controls for their avatar (frame `seq` of them). */
+  control(id: number, c: FootControls, seq: number): void {
+    const av = this.avatar(id);
+    if (!av) return;
+    const l = Math.hypot(c.ix, c.iy), k = l > 1 ? 1 / l : 1;
+    av.ctl = { ix: l < 0.05 ? 0 : c.ix * k, iy: l < 0.05 ? 0 : c.iy * k, sprint: c.sprint, fire: c.fire, aim: c.aim, aimX: c.aimX, aimY: c.aimY, busy: c.busy };
+    if (seq !== av.ack) { av.ack = seq; av.held = 0; }
+  }
+
+  /**
+   * Shared: something a guest asks for their avatar: 'use' (E at the airlock 1, a locker 3, a cargo
+   * pod 5, the quest item 6, with its index), 'hackOk' and 'hackFail' (the lock they were at: a
+   * door's index, or -1 for the bridge console; the panel itself ran on their machine). Done only
+   * if their avatar is really there, with some room for the line's delay.
+   */
+  act(id: number, what: string, a: number, b: number): void {
+    const av = this.avatar(id);
+    if (this.mode !== HOST || !av || av.dead || av.out) return;
+    const SLACK = 9, d = this.deck;
+    const near = (x: number, y: number, r: number): boolean => Math.hypot(x - av.x, y - av.y) < r + SLACK;
+    if (what === 'use') {
+      if (a === 1) {
+        if (near(((d.hatch % d.W) + 0.5) * TILE, (((d.hatch / d.W) | 0) + 0.5) * TILE, USE + 1.5)) av.out = 'left';
+      } else if (a === 3) {
+        const l = this.lockers[b];
+        if (l && !l.open && near(l.x, l.y, USE)) this.doUse(av, 3, b);
+      } else if (a === 5) {
+        const l = this.pods[b];
+        if (l && !l.open && near(l.x, l.y, USE)) this.doUse(av, 5, b);
+      } else if (a === 6) {
+        if (this.item && !this.item.taken && near(this.item.x, this.item.y, USE)) this.doUse(av, 6, 0);
+      }
+    } else if (what === 'hackOk' || what === 'hackFail') {
+      if (a >= 0) {
+        const dr = this.doors[a];
+        if (!dr || !dr.locked || !near(dr.x, dr.y, USE)) return;
+      } else if (this.derelict || this.captured || this.down[K_BRIDGE] || !near(this.consoleInst.x, this.consoleInst.y, USE + 1)) return;
+      if (what === 'hackFail') this.hackFail(av, a);
+      else if (a < 0 && this.bridgeCrew() > 0) this.say('CLEAR THE BRIDGE FIRST', ORANGE, av);
+      else this.hackDone(av, a);
+    }
+  }
+
+  /** Shared: what happened since this was last asked, each with whom it is for (-1: everyone aboard). */
+  takeEvents(): { to: number; e: BoardEvent }[] {
+    const o = this.out;
+    this.out = [];
+    return o;
+  }
+
+  /** Shared: the shots fired since this was last asked: x*10, y*10, heading*1000, speed, the boarder's pilot id + 1 (0: the crew's). */
+  takeShots(): number[][] {
+    const o = this.shots;
+    this.shots = [];
+    return o;
+  }
+
+  /** Shared: the interior as it stands, for a guest coming aboard. */
+  stateWire(): BoardWire {
+    return {
+      setup: this.setup, sig: this.sig,
+      doors: this.doors.map((dr) => (dr.locked ? 1 : 0)),
+      mach: this.machines.map((m) => Math.max(0, Math.round(m.hp))),
+      lockers: this.lockers.map((l) => (l.open ? 1 : 0)),
+      pods: this.pods.map((l) => (l.open ? 1 : 0)),
+      item: this.item && this.item.taken ? 1 : 0,
+      captured: this.captured ? 1 : 0,
+      over: this.result.overload ? [Math.round(this.overT * 10) / 10, this.overTotal] : [-1, 0],
+      alarm: this.alarmT > 0 ? 1 : 0,
+      pickups: this.pickups.filter((p) => !p.taken).map((p) => [p.id, p.kind, p.value, r10(p.x), r10(p.y)]),
+      crew: this.crew.map((c) => [r10(c.x), r10(c.y), Math.round((c.state === ST_DEAD ? c.inst.yaw : c.yaw) * 100), c.state, Math.max(0, Math.round(c.hp))]),
+      avatars: this.avatars.map((av) => [av.id, av.name, av.color, r10(av.x), r10(av.y), Math.round(av.yaw * 100), Math.max(0, Math.round(av.hp)), av.dead ? 1 : 0]),
+    };
+  }
+
+  /**
+   * Shared: one guest's snapshot of the deck: [reactor seconds x10 (-1: sound), alarm, their own
+   * avatar, the other boarders, the crew that changed, the machines' health, the shots fired].
+   *   own:   [ack, held ms, x*10, y*10, hp, suit, stamina*100, flags (1 dead, 2 in the blast), kills, loot]
+   *   other: [pilot id, x*10, y*10, yaw*100, hp, flags (1 walking, 2 dead, 4 at a lock, 8 in the blast)]
+   *   crew:  [index, x*10, y*10, yaw*20, hp, state | 8 walking | 16 sees a boarder | 32 alerted | 64 winding up]
+   * A crewman is in it when something about him changed (twice over, since a snapshot may be lost;
+   * the far ones one snapshot in four) and every two seconds regardless.
+   */
+  snapWire(id: number, shots: number[][], tick: number): unknown[] {
+    const me = this.avatar(id);
+    if (!me) return [];
+    const own = [me.ack, Math.round(me.held * 1000), r10(me.x), r10(me.y), Math.max(0, Math.round(me.hp)), Math.round(me.suit), Math.round(me.stamina * 100), (me.dead ? 1 : 0) | (me.blast ? 2 : 0), me.tally.kills, me.tally.loot];
+    const others: number[][] = [];
+    for (const av of this.avatars) {
+      if (av === me) continue;
+      others.push([av.id, r10(av.x), r10(av.y), Math.round(wrapAngle(av.yaw) * 100), Math.max(0, Math.round(av.hp)), (av.moving ? 1 : 0) | (av.dead ? 2 : 0) | (av.busy ? 4 : 0) | (av.blast ? 8 : 0)]);
+    }
+    const crew: number[][] = [];
+    if (me.sentCrew.length < this.crew.length) { me.sentCrew = new Int32Array(this.crew.length); me.repCrew = new Uint8Array(this.crew.length); }
+    for (let i = 0; i < this.crew.length; i++) {
+      const c = this.crew[i];
+      const f = c.state | (c.moving ? 8 : 0) | (c.sees ? 16 : 0) | (c.alert > 0 ? 32 : 0) | (c.tele > 0 ? 64 : 0);
+      const x = r10(c.x), y = r10(c.y), yaw = Math.round(wrapAngle(c.yaw) * 20), hp = Math.max(0, Math.round(c.hp));
+      const sig = (Math.imul(x, 73856093) ^ Math.imul(y, 19349663) ^ Math.imul(yaw + 100, 83492791) ^ (hp << 8) ^ f) | 0;
+      if (sig !== me.sentCrew[i]) { me.sentCrew[i] = sig; me.repCrew[i] = 2; }
+      const far = Math.abs(c.x - me.x) > 260 || Math.abs(c.y - me.y) > 260;
+      if (me.repCrew[i] > 0 ? !far || (i + tick) % 4 === 0 : (i + tick) % 40 === 0) {
+        crew.push([i, x, y, yaw, hp, f]);
+        if (me.repCrew[i] > 0) me.repCrew[i]--;
+      }
+    }
+    const ms = this.machines.map((m) => Math.max(0, Math.round(m.hp)));
+    const msig = ms.join();
+    if (msig !== me.sentMach) { me.sentMach = msig; me.repMach = 3; }
+    const mach = me.repMach > 0 || tick % 40 === 0 ? ms : 0;
+    if (me.repMach > 0) me.repMach--;
+    return [this.result.overload ? Math.round(this.overT * 10) : -1, this.alarmT > 0 ? 1 : 0, own, others, crew, mach, shots];
+  }
+
+  // ------------------------------------------------------------------------------------------
+  // A guest's mirror of a shared interior
+  // ------------------------------------------------------------------------------------------
+
+  /** Mirror: the interior as the host has it now (on coming aboard), and which boarder is this machine's. */
+  mirrorState(w: BoardWire, localId: number): void {
+    this.mismatch = w.sig !== this.sig;
+    w.doors.forEach((v, i) => {
+      const dr = this.doors[i];
+      if (!dr || dr.locked === (v === 1)) return;
+      dr.locked = v === 1;
+      dr.lamp.model = dr.locked ? this.lampRed : this.lampGreen;
+    });
+    w.mach.forEach((hp, i) => {
+      const m = this.machines[i];
+      if (!m) return;
+      m.hp = hp;
+      if (hp <= 0 && !m.wrecked) {
+        m.wrecked = true;
+        m.insts.forEach((inst, k) => { inst.model = m.wreck[k]; this.fires.push(inst.x, inst.y, 0.9); });
+        if (!this.result.destroyed.includes(SYS[m.sys])) this.result.destroyed.push(SYS[m.sys]);
+      }
+    });
+    w.lockers.forEach((v, i) => { const l = this.lockers[i]; if (l && v) { l.open = true; l.inst.model = this.lockOpenModel; } });
+    w.pods.forEach((v, i) => { const l = this.pods[i]; if (l && v) { l.open = true; l.inst.model = this.podOpenModel; } });
+    if (this.item && w.item) this.item.taken = true;
+    if (w.captured) { this.captured = this.result.captured = true; this.consoleInst.model = this.consoleModels[1]; }
+    if (w.over[0] >= 0) { this.result.overload = true; this.overT = w.over[0]; this.overTotal = w.over[1]; this.alarmT = 1e9; }
+    else if (w.alarm) this.alarmT = 1;
+    this.pickups.length = 0;
+    for (const [id, kind, value, x, y] of w.pickups) this.mirrorPickup(id, kind, value, x / 10, y / 10, 0, 0, 0, 0, (id * 1.7) % TAU);
+    w.crew.forEach(([x, y, yaw, state, hp], i) => {
+      const c = this.crew[i];
+      if (!c) return;
+      c.x = x / 10; c.y = y / 10; c.yaw = yaw / 100; c.hp = hp; c.state = state;
+      c.samples.length = 0;
+      c.inst.model = state === ST_DEAD ? c.set.dead : state === ST_SURRENDER ? c.set.up : c.set.walk[0];
+      this.place(c);
+      if (state === ST_DEAD) c.inst.yaw = yaw / 100;
+    });
+    this.avatars.length = 0;
+    for (const [id, name, color, x, y, yaw, hp, dead] of w.avatars) {
+      const av = this.newAvatar(id, name, color);
+      av.x = x / 10; av.y = y / 10; av.yaw = yaw / 100; av.hp = hp;
+      this.avatars.push(av);
+      this.pose(av, 0);
+      if (dead) { av.dead = true; av.inst.model = av.set.dead; }
+      if (id === localId) { this.me = av; this.here = true; }
+    }
+    this.camX = this.me.x;
+    this.camY = this.me.y;
+    this.pending.length = 0;
+    this.corrX = this.corrY = 0;
+  }
+
+  /** Mirror: the host's clock now (ms), by this machine's reckoning: everyone else is shown a tenth of a second behind it. */
+  mirrorNow(ms: number): void {
+    this.hostMs = ms;
+  }
+
+  /** Mirror: something that happened aboard (see the `ev` calls for what each carries). */
+  mirrorEvent(e: BoardEvent): void {
+    const n = (i: number): number => (typeof e[i] === 'number' ? (e[i] as number) : 0);
+    switch (e[0]) {
+      case 'm':
+        if (n(3)) this.banner = { text: String(e[1]), color: n(2), t: 3.5 };
+        this.line(String(e[1]), n(2));
+        break;
+      case 's': sfx(e[1] as SfxName); break;
+      case 'f': this.floater(n(1) / 10, n(2) / 10, n(3), String(e[4]), n(5)); break;
+      case 'p+': this.mirrorPickup(n(1), n(2), n(3), n(4) / 10, n(5) / 10, n(6) / 10, n(7) / 10, n(8) / 10, n(9) / 10, n(10) / 100); break;
+      case 'p-': {
+        const p = this.pickups.find((q) => q.id === n(1)), av = this.avatar(n(2));
+        if (!p) break;
+        p.taken = true;
+        if (p.kind === PK_MEDKIT) { if (av) this.fxHeal(av); } else this.fxCollect(p.x, p.y);
+        break;
+      }
+      case 'U': {
+        const dr = this.doors[n(1)];
+        if (dr) { dr.locked = false; dr.lamp.model = this.lampGreen; }
+        // (Someone else got it open first.)
+        if (this.hack && this.hack.door === n(1)) this.hack = null;
+        break;
+      }
+      case 'hf':
+        if (n(1) >= 0) { const dr = this.doors[n(1)]; if (dr) dr.cool = 3; } else this.consoleCool = 3;
+        this.alarmT = Math.max(this.alarmT, 6);
+        break;
+      case 'L': {
+        const l = this.lockers[n(1)];
+        if (!l || l.open) break;
+        l.open = true;
+        l.inst.model = this.lockOpenModel;
+        const yaw = l.inst.yaw;
+        if (l.credits > 0) this.fxBurst(l.x + Math.sin(yaw) * 2.5, l.y + Math.cos(yaw) * 2.5, 10, FX_GOLD);
+        break;
+      }
+      case 'D': {
+        const l = this.pods[n(1)];
+        if (!l || l.open) break;
+        l.open = true;
+        l.inst.model = this.podOpenModel;
+        this.fxBurst(l.x, l.y, 10, FX_SPARK);
+        break;
+      }
+      case 'I':
+        if (this.item && !this.item.taken) { this.item.taken = true; this.fxItem(); }
+        break;
+      case 'M': {
+        const m = this.machines.find((q) => q.sys === n(1));
+        if (!m || m.wrecked) break;
+        m.wrecked = true;
+        m.hp = 0;
+        this.fxWreck(m);
+        this.shake = Math.max(this.shake, 0.7);
+        this.result.destroyed.push(SYS[m.sys]);
+        if (m.sys === K_REACTOR) { this.result.overload = true; this.overTotal = this.overT = n(2); this.alarmT = 1e9; }
+        break;
+      }
+      case 'C':
+        this.captured = this.result.captured = true;
+        this.consoleInst.model = this.consoleModels[1];
+        if (this.hack && this.hack.door < 0) this.hack = null;
+        break;
+      case 'k': { const c = this.crew[n(1)]; if (c) this.mirrorDead(c, n(2) / 100); break; }
+      case 'A+':
+        if (!this.avatar(n(1))) this.avatars.push(this.newAvatar(n(1), String(e[2]), n(3)));
+        break;
+      case 'A-': {
+        const av = this.avatar(n(1));
+        if (av && av !== this.me) this.avatars.splice(this.avatars.indexOf(av), 1);
+        break;
+      }
+    }
+  }
+
+  private mirrorDead(c: Crew, fall: number): void {
+    if (c.state === ST_DEAD) return;
+    c.state = ST_DEAD;
+    c.hp = 0;
+    c.moving = false;
+    // (He falls where the picture has him.)
+    c.inst.model = c.set.dead;
+    c.inst.yaw = fall;
+    c.inst.flash = 0;
+    this.fxKill(c);
+  }
+
+  /**
+   * Mirror: a snapshot of the deck from the host (see `snapWire`), stamped with the host's clock.
+   * The local boarder is put where the host has them and walked forward again through the frames it
+   * had not seen; everyone else gets a sample to be drawn between.
+   */
+  mirrorSnap(rec: unknown[], at: number): void {
+    if (!Array.isArray(rec) || rec.length < 7) return;
+    const [over, alarm, own, others, crew, mach, shots] = rec as [number, number, number[], number[][], number[][], number[] | 0, number[][]];
+    const me = this.me;
+    if (over >= 0) {
+      if (!this.result.overload) { this.result.overload = true; this.overTotal = Math.max(this.overTotal, over / 10); this.alarmT = 1e9; }
+      if (Math.abs(this.overT - over / 10) > 0.35) this.overT = over / 10;
+    } else if (alarm) this.alarmT = Math.max(this.alarmT, 0.3);
+    else this.alarmT = 0;
+
+    // This machine's own boarder.
+    if (this.here && Array.isArray(own) && own.length >= 8) {
+      const [ack, held, x, y, hp, suit, stam, fl] = own;
+      if (hp + suit < me.hp + me.suit - 0.5 && !me.dead) {
+        me.suitT = 0;
+        this.hitFlash = 1;
+        this.shake = Math.max(this.shake, 0.25);
+        me.inst.flash = 0.8;
+        sfx('bHurt');
+      }
+      me.hp = hp;
+      me.suit = suit;
+      if (Math.abs(me.stamina - stam / 100) > 0.12) me.stamina = stam / 100;
+      if (own.length >= 10) { me.tally.kills = own[8]; me.tally.loot = own[9]; }
+      if ((fl & 1) && !me.dead) this.kill(me, (fl & 2) !== 0);
+      if (!me.dead) {
+        while (this.pending.length && this.pending[0].seq < ack) this.pending.shift();
+        const o = { x: x / 10, y: y / 10 };
+        for (const p of this.pending) {
+          const dt = p.seq === ack ? p.dt - held / 1000 : p.dt;
+          if (dt > 0.0005) this.move(o, p.vx * dt, p.vy * dt, R_BODY);
+        }
+        const ex = o.x - me.x, ey = o.y - me.y;
+        this.lastError = Math.hypot(ex, ey);
+        if (this.lastError > 30) {
+          me.x = o.x;
+          me.y = o.y;
+          this.corrX = this.corrY = 0;
+        } else {
+          this.corrX = ex;
+          this.corrY = ey;
+        }
+      }
+    }
+
+    for (const r of others) {
+      const av = this.avatar(r[0]);
+      if (!av || av === me) continue;
+      const fl = r[5];
+      if (r[4] < av.hp) av.inst.flash = 0.8;
+      av.hp = r[4];
+      av.moving = (fl & 1) !== 0;
+      av.busy = (fl & 4) !== 0;
+      if ((fl & 2) && !av.dead) {
+        // (He falls where the picture has him.)
+        const s = av.samples[av.samples.length - 1];
+        if (s) { av.x = s.x; av.y = s.y; }
+        this.kill(av, (fl & 8) !== 0);
+      }
+      this.sample(av.samples, at, r[1] / 10, r[2] / 10, r[3] / 100);
+    }
+
+    for (const r of crew) {
+      const c = this.crew[r[0]];
+      if (!c) continue;
+      const f = r[5], state = f & 7;
+      if (r[4] < c.hp && state !== ST_DEAD) { c.hitT = 0; c.inst.flash = 1; }
+      c.hp = r[4];
+      this.sample(c.samples, at, r[1] / 10, r[2] / 10, r[3] / 20);
+      if (state === ST_DEAD) this.mirrorDead(c, this.fallYaw(r[3] / 20));
+      else if (c.state !== ST_DEAD) c.state = state;
+      c.moving = (f & 8) !== 0;
+      c.sees = (f & 16) !== 0;
+      c.alert = f & 32 ? Math.max(c.alert, 0.2) : 0;
+      c.tele = f & 64 ? Math.max(c.tele, 0.12) : 0;
+    }
+
+    if (Array.isArray(mach)) mach.forEach((hp, i) => {
+      const m = this.machines[i];
+      if (!m || m.wrecked) return;
+      if (hp < m.hp) { m.hitT = 0; for (const inst of m.insts) inst.flash = 0.7; }
+      m.hp = hp;
+    });
+
+    // Shots show when the picture of who fired them has caught up.
+    if (Array.isArray(shots)) for (const w of shots) if (w[4] !== me.id + 1 || !this.here) this.lateShots.push({ at: at + B_INTERP, w });
+  }
+
+  /** How far the local boarder was from the host's word at the last snapshot (deck units), for tests. */
+  lastError = 0;
+
+  /** Mirror: a sample of where the host had someone. One who had been still gets a sample just before, so they are not shown setting off early. */
+  private sample(list: { t: number; x: number; y: number; yaw: number }[], t: number, x: number, y: number, yaw: number): void {
+    const last = list[list.length - 1];
+    if (last) {
+      if (t <= last.t) return;
+      if (t - last.t > 120) list.push({ t: t - 55, x: last.x, y: last.y, yaw: last.yaw });
+    }
+    list.push({ t, x, y, yaw });
+    while (list.length > 8) list.shift();
+  }
+
+  /** Where a list of samples puts someone at host time `t`. */
+  private between(list: { t: number; x: number; y: number; yaw: number }[], t: number, o: { x: number; y: number; yaw: number }): void {
+    if (!list.length) return;
+    let b = list.length - 1;
+    while (b > 0 && list[b - 1].t >= t) b--;
+    const B = list[b], A = b > 0 ? list[b - 1] : null;
+    if (!A || t >= B.t) { o.x = B.x; o.y = B.y; o.yaw = B.yaw; return; }
+    const k = clamp((t - A.t) / (B.t - A.t), 0, 1);
+    o.x = A.x + (B.x - A.x) * k;
+    o.y = A.y + (B.y - A.y) * k;
+    o.yaw = A.yaw + wrapAngle(B.yaw - A.yaw) * k;
+  }
+
+  /** Mirror: this frame's controls for the host, and the frame kept to be walked again from the host's next word. */
+  private sendFoot(c: FootControls, dt: number): void {
+    const me = this.me, seq = ++this.footSeq;
+    const flags = (c.sprint ? 1 : 0) | (c.fire ? 2 : 0) | (c.aim ? 4 : 0) | (c.busy ? 8 : 0);
+    this.footMsg = [seq, Math.round(c.ix * 100), Math.round(c.iy * 100), flags, c.aim ? r10(c.aimX) : 0, c.aim ? r10(c.aimY) : 0];
+    // What the avatar walked this frame (as fast as it was going), without what walls took off it.
+    const sp = me.moving && dt > 0 ? SPEED * (c.sprint && me.stamina > 0.02 ? 1.5 : 1) : 0;
+    this.pending.push({ seq, vx: c.ix * sp, vy: c.iy * sp, dt });
+    if (this.pending.length > 120) this.pending.shift();
+    // What is left of the host's last correction eases in.
+    const k = 1 - Math.exp(-dt / 0.05);
+    if (this.corrX || this.corrY) {
+      this.move(me, this.corrX * k, this.corrY * k, R_BODY);
+      this.corrX -= this.corrX * k;
+      this.corrY -= this.corrY * k;
+    }
+  }
+
+  /** Mirror: the frame's controls to send (unreliable), or null if the local boarder is not walking the deck. */
+  takeControls(): number[] | null {
+    const m = this.footMsg;
+    this.footMsg = null;
+    return m;
+  }
+
+  /** Mirror: what to ask the host since this was last asked (reliable): ['use', kind, index], ['hackOk', door], ['hackFail', door]. */
+  takeRequests(): (number | string)[][] {
+    const a = this.asks;
+    this.asks = [];
+    return a;
+  }
+
+  /** Mirror: the other boarders where the host had them a moment ago, and the shots whose moment has come. */
+  private mirrorOthers(dt: number): void {
+    const t = this.hostMs - B_INTERP, o = { x: 0, y: 0, yaw: 0 };
+    for (const av of this.avatars) {
+      if (av === this.me && this.here) continue;
+      if (av.dead) { av.inst.flash = Math.max(0, av.inst.flash - dt * 6); continue; }
+      o.x = av.x; o.y = av.y; o.yaw = av.yaw;
+      this.between(av.samples, t, o);
+      av.x = o.x; av.y = o.y; av.yaw = o.yaw;
+      if (av.moving) av.walk += (dt * SPEED) / STRIDE;
+      this.pose(av, dt);
+    }
+    let n = 0;
+    while (n < this.lateShots.length && this.lateShots[n].at <= this.hostMs) {
+      const [x, y, a, speed, who] = this.lateShots[n++].w;
+      const dx = Math.sin(a / 1000), dy = Math.cos(a / 1000);
+      this.spawnBolt(x / 10, y / 10, dx, dy, speed, who ? 0 : 1, 0, null);
+      if (this.here) sfx(who ? 'bGun' : 'bGunEnemy');
+      this.fxMuzzle(x / 10, y / 10, dx, dy, who ? 30 : 25, who ? FX_GOLD : FX_RED);
+    }
+    if (n) this.lateShots.splice(0, n);
+  }
+
+  /** Mirror: the crew where the host had them a moment ago, walking, winding up, hands up or fallen as it said. */
+  private mirrorCrew(dt: number): void {
+    const t = this.hostMs - B_INTERP, o = { x: 0, y: 0, yaw: 0 };
+    for (const c of this.crew) {
+      c.inst.flash = Math.max(0, c.inst.flash - dt * 6);
+      if (c.state === ST_DEAD) continue;
+      c.hitT += dt;
+      o.x = c.x; o.y = c.y; o.yaw = c.yaw;
+      this.between(c.samples, t, o);
+      c.x = o.x; c.y = o.y; c.yaw = o.yaw;
+      if (c.state === ST_SURRENDER) c.inst.model = c.set.up;
+      else {
+        if (c.moving) c.walk += (dt * C_SPEED[c.type]) / STRIDE;
+        c.inst.model = c.moving ? c.set.walk[walkFrame(c.walk)] : c.set.walk[0];
+        if (c.tele > 0) { c.tele -= dt; this.fxWindUp(c); }
+      }
+      this.place(c);
+    }
   }
 
   // ------------------------------------------------------------------------------------------
@@ -1640,12 +2606,17 @@ export class Boarding {
       if (c.state !== ST_DEAD) this.drawShadow(stacks, c.x, c.y);
       stacks.draw(c.inst);
     }
-    if (!this.dead) {
-      this.pilotRing.x = this.px;
-      this.pilotRing.y = this.py;
-      stacks.draw(this.pilotRing);
-    }
-    stacks.draw(this.player);
+    // The boarders, this machine's own last (each stands in a ring of their colour while on their feet).
+    for (let pass = 0; pass < 2; pass++)
+      for (const av of this.avatars) {
+        if ((av === this.me) !== (pass === 1)) continue;
+        if (!av.dead) {
+          av.ring.x = av.x;
+          av.ring.y = av.y;
+          stacks.draw(av.ring);
+        }
+        stacks.draw(av.inst);
+      }
     this.drawSpace(fb);
     outlinePass(fb, cam);
     if (this.derelict) this.lampMask(fb, time);
@@ -1670,7 +2641,7 @@ export class Boarding {
       drawBeam(fb, cam, this.bx[i] - vx * k, this.by[i] - vy * k, GUN_Z, this.bx[i], this.by[i], GUN_Z, pl ? hex(0xfff6d0) : hex(0xffe0d8), pl ? hex(0xffb040) : hex(0xff3030), true);
     }
 
-    if (this.result.overload && !this.dead) this.tint(fb, 0.5 + 0.5 * Math.sin(time * 7));
+    if (this.result.overload && !this.me.dead) this.tint(fb, 0.5 + 0.5 * Math.sin(time * 7));
     this.drawWorldHud(fb, time);
     this.drawHud(fb, time);
   }
@@ -1701,7 +2672,7 @@ export class Boarding {
     const L = this.lights;
     L.length = 0;
     const flick = 0.92 + 0.08 * Math.sin(time * 23) * Math.sin(time * 7.3);
-    if (!this.dead) this.addLight(this.px, this.py, 2.6 * TILE, 7 * TILE, flick);
+    for (const av of this.avatars) if (!av.dead) this.addLight(av.x, av.y, 2.6 * TILE, 7 * TILE, flick);
     for (const l of this.emLamps) if (this.lampOn(l.phase, time)) this.addLight(l.inst.x, l.inst.y, 0, 2.4 * TILE, 0.5);
     const f = this.fires;
     for (let i = 0; i < f.length; i += 3) this.addLight(f[i], f[i + 1], 0, 2 * TILE, 0.42 + 0.08 * Math.sin(time * 9 + i));
@@ -1880,6 +2851,11 @@ export class Boarding {
       fillRect(fb, x - 1, y - 1, w + 2, 4, INK);
       fillRect(fb, x, y, Math.round((w * m.hp) / SYS_HP[m.sys]), 2, hex(ACCENT[m.sys]));
     }
+    // The rest of the party: each under their name.
+    for (const av of this.avatars) {
+      if (av === this.me || !projectPoint(this.cam, av.x, av.y, FLOOR_Z + (av.dead ? 6 : 17), pp)) continue;
+      drawText(fb, av.name, Math.round(pp.sx - textWidth(av.name) / 2), Math.round(pp.sy - 6), av.dead ? DIM : hex(av.color), INK);
+    }
     for (const c of this.crew) {
       if (c.state === ST_DEAD || c.state === ST_SURRENDER) continue;
       if (!projectPoint(this.cam, c.x, c.y, FLOOR_Z + 15, pp)) continue;
@@ -1897,7 +2873,8 @@ export class Boarding {
     const blink = (time * 2.5) % 1 < 0.6;
 
     // Hit flash: red screen edges.
-    if (this.hitFlash > 0 && !this.dead) {
+    const me = this.me;
+    if (this.hitFlash > 0 && !me.dead) {
       const e = Math.round(3 + this.hitFlash * 6), red = hex(0xc01818);
       shadeRect(fb, 0, 0, W, e, red);
       shadeRect(fb, 0, H - e, W, e, red);
@@ -1925,9 +2902,9 @@ export class Boarding {
       fillRect(fb, 23, y + 1, Math.round((50 * clamp(v, 0, max)) / max), 3, col);
       drawText(fb, `${Math.ceil(clamp(v, 0, max))}`, 78, y, WHITE, INK);
     };
-    bar(12, 'HP', this.hp, 100, this.hp < 30 ? (blink ? ALERT : hex(0x802020)) : hex(0x5ae07a));
-    bar(19, 'SUIT', this.suit, 60, CYAN);
-    if (this.stamina < 1) fillRect(fb, 23, 25, Math.round(50 * this.stamina), 1, hex(0xd8d8a0));
+    bar(12, 'HP', me.hp, 100, me.hp < 30 ? (blink ? ALERT : hex(0x802020)) : hex(0x5ae07a));
+    bar(19, 'SUIT', me.suit, 60, CYAN);
+    if (me.stamina < 1) fillRect(fb, 23, 25, Math.round(50 * me.stamina), 1, hex(0xd8d8a0));
     let y = 29;
     if (this.derelict) {
       // Salvage list instead of the five systems.
@@ -1940,7 +2917,7 @@ export class Boarding {
         drawText(fb, itemLine, 4, y, this.item.taken ? GREEN : GOLD, INK);
         y += 7;
       }
-      drawText(fb, `LOOT ${this.result.loot} CR${this.result.kills ? `  KILLS ${this.result.kills}` : ''}`, 4, y + 1, DIM, INK);
+      drawText(fb, `LOOT ${me.tally.loot} CR${me.tally.kills ? `  KILLS ${me.tally.kills}` : ''}`, 4, y + 1, DIM, INK);
     }
     for (let s = 0; s < 5 && !this.derelict; s++) {
       let state = 'ONLINE', col = ORANGE;
@@ -1956,12 +2933,13 @@ export class Boarding {
       drawText(fb, state, 41, y, col, INK);
       y += 7;
     }
-    if (!this.derelict) drawText(fb, `KILLS ${this.result.kills}  LOOT ${this.result.loot} CR`, 4, y + 1, DIM, INK);
+    if (!this.derelict) drawText(fb, `KILLS ${me.tally.kills}  LOOT ${me.tally.loot} CR`, 4, y + 1, DIM, INK);
+    if (this.mode !== SOLO) this.drawParty(fb, this.derelict ? (this.item ? 62 : 55) : 75, blink);
 
     this.drawMinimap(fb, blink);
 
     // Reactor countdown.
-    if (this.result.overload && !this.dead) {
+    if (this.result.overload && !me.dead) {
       const s = Math.max(0, Math.ceil(this.overT));
       const txt = `REACTOR CRITICAL ${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
       const sc = W >= 360 ? 2 : 1;
@@ -1983,7 +2961,7 @@ export class Boarding {
     }
 
     // Context prompt.
-    if (this.prompt && !this.hack && !this.logOpen && !this.dead) {
+    if (this.prompt && !this.hack && !this.logOpen && !me.dead) {
       const tw = textWidth(this.prompt), x = Math.round((W - tw) / 2), py = H - 40;
       shadeRect(fb, x - 4, py - 3, tw + 8, 11, INK);
       drawText(fb, this.prompt, x, py, this.prompt.startsWith('E') ? WHITE : ORANGE, INK);
@@ -1993,7 +2971,7 @@ export class Boarding {
     if (this.logOpen) this.drawLog(fb, time);
 
     // Title card.
-    if (this.titleT < 3.2 && !this.dead) {
+    if (this.titleT < 3.2 && !me.dead) {
       const t1 = `BOARDING ${this.derelict ? 'DERELICT ' : ''}${this.setup.label}`, t2 = 'WASD MOVE  MOUSE AIM  LMB FIRE  E USE';
       const sc = textWidth(t1) * 2 <= W - 8 ? 2 : 1;
       const by = Math.round(H * 0.32);
@@ -2005,10 +2983,10 @@ export class Boarding {
     }
 
     // Death beat.
-    if (this.dead) {
-      const k = clamp(this.deathT / 1.2, 0, 1);
+    if (me.dead) {
+      const k = clamp(me.deathT / 1.2, 0, 1);
       const c = fb.color;
-      const flash = this.blast ? clamp(1 - this.deathT * 1.5, 0, 1) : 0;
+      const flash = me.blast ? clamp(1 - me.deathT * 1.5, 0, 1) : 0;
       for (let i = 0; i < c.length; i++) {
         const v = c[i];
         let r = v & 255, g = (v >> 8) & 255, b = (v >> 16) & 255;
@@ -2018,7 +2996,7 @@ export class Boarding {
         if (flash > 0) { r += (255 - r) * flash; g += (230 - g) * flash; b += (200 - b) * flash; }
         c[i] = (0xff000000 | ((b | 0) << 16) | ((g | 0) << 8) | (r | 0)) >>> 0;
       }
-      if (this.deathT > 0.5) {
+      if (me.deathT > 0.5) {
         const t = `YOU DIED ABOARD ${this.setup.label}`;
         const sc = textWidth(t) * 2 <= W - 8 ? 2 : 1;
         drawTextScaled(fb, t, Math.round((W - textWidth(t) * sc) / 2), Math.round(H / 2 - 5), ALERT, sc, INK);
@@ -2026,7 +3004,7 @@ export class Boarding {
     }
 
     // Crosshair.
-    if (this.pointerIn && !this.dead) {
+    if (this.pointerIn && !me.dead) {
       const x = Math.round(this.mx), y = Math.round(this.my), col = this.hack ? CYAN : WHITE;
       for (const [ax, ay, w, h] of [[x - 4, y, 3, 1], [x + 2, y, 3, 1], [x, y - 4, 1, 3], [x, y + 2, 1, 3]]) {
         fillRect(fb, ax + 1, ay + 1, w, h, INK);
@@ -2093,7 +3071,35 @@ export class Boarding {
       if (c.state !== ST_COMBAT || !c.sees) continue;
       fillRect(fb, x0 + Math.floor((c.x / TILE) * s), y0 + Math.floor((d.H - c.y / TILE) * s), 1, 1, cRed);
     }
-    if (blink || this.dead) fillRect(fb, x0 + Math.floor((this.px / TILE) * s) - (s >= 1.5 ? 1 : 0), y0 + Math.floor((d.H - this.py / TILE) * s) - (s >= 1.5 ? 1 : 0), s >= 1.5 ? 2 : 1, s >= 1.5 ? 2 : 1, WHITE);
+    // The rest of the boarding party, each in their colour.
+    for (const av of this.avatars) if (av !== this.me) fillRect(fb, x0 + Math.floor((av.x / TILE) * s) - (s >= 1.5 ? 1 : 0), y0 + Math.floor((d.H - av.y / TILE) * s) - (s >= 1.5 ? 1 : 0), s >= 1.5 ? 2 : 1, s >= 1.5 ? 2 : 1, av.dead ? DIM : hex(av.color));
+    if (blink || this.me.dead) fillRect(fb, x0 + Math.floor((this.me.x / TILE) * s) - (s >= 1.5 ? 1 : 0), y0 + Math.floor((d.H - this.me.y / TILE) * s) - (s >= 1.5 ? 1 : 0), s >= 1.5 ? 2 : 1, s >= 1.5 ? 2 : 1, WHITE);
+  }
+
+  /** A session's boarding party under the boarder's own panel: each name in its colour with their health, and how the boarder's own ship outside is faring. */
+  private drawParty(fb: FrameBuffer, top: number, blink: boolean): void {
+    const rows = this.avatars.length + (this.outside ? 1 : 0);
+    shadeRect(fb, 0, top, 106, 3 + rows * 7, INK);
+    let y = top + 2;
+    for (const av of this.avatars) {
+      const name = (av === this.me ? 'YOU' : av.name).slice(0, 9);
+      drawText(fb, name, 4, y, av.dead ? DIM : hex(av.color), INK);
+      fillRect(fb, 50, y, 32, 5, INK);
+      if (!av.dead) fillRect(fb, 51, y + 1, Math.round((30 * clamp(av.hp, 0, 100)) / 100), 3, av.hp < 30 ? ALERT : hex(0x5ae07a));
+      drawText(fb, av.dead ? 'DOWN' : av.busy ? 'HACK' : `${Math.ceil(clamp(av.hp, 0, 100))}`, 85, y, av.dead ? ALERT : WHITE, INK);
+      y += 7;
+    }
+    const o = this.outside;
+    if (o) {
+      // Their ship, latched outside in a space that has not stopped.
+      if (o.lost) drawText(fb, 'SHIP LOST - POD AT AIRLOCK', 4, y, blink ? ALERT : ORANGE, INK);
+      else {
+        drawText(fb, o.fire && blink ? 'UNDER FIRE' : 'YOUR SHIP', 4, y, o.fire ? ALERT : DIM, INK);
+        fillRect(fb, 50, y, 32, 5, INK);
+        fillRect(fb, 51, y + 1, Math.round(30 * clamp(o.shield, 0, 1)), 1, CYAN);
+        fillRect(fb, 51, y + 2, Math.round(30 * clamp(o.hull, 0, 1)), 2, o.hull < 0.3 ? ALERT : hex(0x5ae07a));
+      }
+    }
   }
 
   /** The ship's log, typed out line by line on emergency power. */
@@ -2174,6 +3180,21 @@ export class Boarding {
     const hint = 'ARROWS/WASD OR CLICK  ESC CANCEL';
     drawText(fb, hint, Math.round(px + (pw - textWidth(hint)) / 2), py + ph - 8, DIM, INK);
   }
+}
+
+const figureSets = new Map<number, FigureSet>();
+/** The boarder's figure: the single player's white and gold (0), or a party member's in their pilot's colour. */
+function figureFor(color: number): FigureSet {
+  let f = figureSets.get(color);
+  if (!f) { f = buildFigureSet(color ? `pilot-${color.toString(16)}` : 'pilot', pilotLook(color || undefined)); figureSets.set(color, f); }
+  return f;
+}
+
+const rings = new Map<number, StackModel>();
+function ringFor(color: number): StackModel {
+  let r = rings.get(color);
+  if (!r) { r = buildPilotRing(color || undefined); rings.set(color, r); }
+  return r;
 }
 
 /** Walk-cycle model index (1..WALK_FRAMES) for a phase counted in cycles. */

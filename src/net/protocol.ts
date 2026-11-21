@@ -9,10 +9,14 @@
  *                                              unreliable  the frame's controls (about 35 bytes, every frame); at a gunner's
  *                                                          seat aboard a friend's warship the aim, the trigger and the missile
  *                                                          key in them work that gunner's battery
+ *   ['f', seq, ix, iy, flags, aimX, aimY]      unreliable  aboard a boarded ship: the frame's controls on foot (walk x and y x100,
+ *                                                          flags 1 run, 2 fire, 4 aiming, 8 at a lock; the aim point x10)
  *   ['r', name, ...args]                       reliable    a request: 'warp' (a nav target), 'sel' (a ship id), 'dock' (a station),
  *                                                          'port' (a number for the answer, a port action and its arguments: game/port.ts),
  *                                                          'chat' (a line), 'crew' (a friend's warship's id: join her crew),
- *                                                          'launch' (leave it, in one's own ship)
+ *                                                          'launch' (leave it, in one's own ship), 'board' (a ship to board:
+ *                                                          World.shipRef), 'command' (a prize to take the helm of), 'bd' (aboard:
+ *                                                          'use' with what and which, 'hackOk' or 'hackFail' with the lock)
  *   {t:'ping', c}                              unreliable  clock sync (clock.ts)
  *
  * Host to guest
@@ -21,9 +25,10 @@
  *   ['S', sector, ships, pilots, yourId]       reliable    the sector as it stands (on joining, and when the party jumps)
  *   ['R', ...rocks]                            reliable    its rocks, some 150 to a message
  *   ['e', hostMs, ...events]                   reliable    what happened since the last (see Event), about 20 a second at most
- *   ['s', seq, hostMs, own, ships, fired, yaws] unreliable a snapshot, 20 a second: the guest's own ship, the ships near
- *                                                          them (the far ones in turn, twice a second), shots fired, and
- *                                                          how the turrets of pilots' warships are turned
+ *   ['s', seq, hostMs, own, ships, fired, yaws, deck] unreliable a snapshot, 20 a second: the guest's own ship, the ships near
+ *                                                          them (the far ones in turn, twice a second), shots fired, how
+ *                                                          the turrets of pilots' warships are turned and, aboard a boarded
+ *                                                          ship, her deck (Boarding.snapWire; 0 otherwise)
  *   {t:'pong', c, h, e}                        unreliable  clock sync, with the host's beat epoch
  *
  * Reliable messages arrive in order; a snapshot or a frame of controls that is lost is simply
@@ -31,9 +36,10 @@
  */
 import type { Controls } from '../game/pilot';
 import type { ManeuverKind } from '../game/maneuvers';
+import type { BoardEvent, BoardWire } from '../game/boarding';
 import type { BoltWire, DockWire, MissionsWire, OwnWire, PickupWire, PilotWire, PortWire, RockWire, SectorWire, ShipWire } from '../game/world';
 
-export const PROTOCOL = 3;
+export const PROTOCOL = 4;
 export const MAX_PILOTS = 4;
 /** Snapshots a second. */
 export const SNAP_HZ = 20;
@@ -103,7 +109,7 @@ export type FiredRec = [number, ...BoltWire[]];
 /** A pilot's warship's turrets: her id, then each mount's bearing off the nose, x100. */
 export type YawRec = number[];
 
-export type SnapshotMsg = ['s', number, number, OwnRec, ShipRec[], FiredRec[], YawRec[]];
+export type SnapshotMsg = ['s', number, number, OwnRec, ShipRec[], FiredRec[], YawRec[], unknown[] | 0];
 
 /** Something that happened, in an 'e' message. */
 export type Event =
@@ -122,6 +128,9 @@ export type Event =
   | ['pr', number, string, number]        // the answer to a port action: its number, the line for the menu, whether it went through
   | ['d', DockWire]                       // a pilot's docking, landing or lift-off (anyone's: everybody sees it)
   | ['s~', number, string]                // a ship's label and knocked-out systems changed
+  | ['b+', BoardWire]                     // this pilot is aboard a boarded ship: her interior as it stands
+  | ['b-']                                // and off her again (left, lost, or pulled out)
+  | ['b', ...BoardEvent]                  // something happened aboard (Boarding.mirrorEvent)
   | ['W', SectorWire]                     // the world's news: wave, wrecks found, the gate jump
   | ['go']                                // the host launched
   | ['end', string];                      // the session is over

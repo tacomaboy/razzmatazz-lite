@@ -141,11 +141,15 @@ export function scavLook(bulky: boolean, stolen: number): Look {
   };
 }
 
-/** The boarder: white hardsuit, gold pads and trim, a big cyan visor, cyan-lit pack. */
-export function pilotLook(): Look {
+/**
+ * The boarder: white hardsuit, gold pads and trim, a big cyan visor, cyan-lit pack. One of a boarding
+ * party (`tint`, their pilot's colour) wears that colour where the single player wears gold.
+ */
+export function pilotLook(tint?: number): Look {
+  const c = tint ?? 0xf2c14e;
   return {
-    boot: 0x4a4e5c, suit: 0xb8bcc8, armor: 0xf4f6fa, helm: 0xffffff, helm2: 0xf2c14e, pad: 0xf2c14e, trim: 0xf2c14e, visor: 0x203040, gun: 0x34384a,
-    glow: 0xffe08a, mark: 0xf2c14e, pack: 0xd8dce6, skin: 0xe0b088, eye: 0x6ff3ff, cloth: 0x6ff3ff, head: 'pilot', bulky: false, officer: false,
+    boot: 0x4a4e5c, suit: 0xb8bcc8, armor: 0xf4f6fa, helm: 0xffffff, helm2: c, pad: c, trim: c, visor: 0x203040, gun: 0x34384a,
+    glow: 0xffe08a, mark: c, pack: 0xd8dce6, skin: 0xe0b088, eye: 0x6ff3ff, cloth: tint ?? 0x6ff3ff, head: 'pilot', bulky: false, officer: false,
   };
 }
 
@@ -881,7 +885,7 @@ export function buildCommandConsole(p: MachinePalette, state: 'live' | 'captured
 }
 
 /** A dithered ring of pale light on the deck under the pilot, so the figure reads on busy floors. */
-export function buildPilotRing(): StackModel {
+export function buildPilotRing(tint?: number): StackModel {
   // Drawn at FIG_SCALE: a fine dotted ring with brighter ticks fore, aft and abeam.
   const c = new StackCanvas(28, 28, 1);
   c.layer(0, (x, y) => {
@@ -890,5 +894,5 @@ export function buildPilotRing(): StackModel {
     const tick = Math.abs(dx) < 1.2 || Math.abs(dy) < 1.3;
     return tick ? 1 : d > 10.6 && d < 11.8 && ((x + y) & 1) === 0 ? 0 : -1;
   });
-  return new StackModel('pilot-ring', c, { colors: [0x8ff0ff, 0xd8fcff], emissive: [0, 1], pivot: [14, 14, 0] });
+  return new StackModel(tint ? `pilot-ring-${tint.toString(16)}` : 'pilot-ring', c, { colors: tint ? [tint, mixRGB(tint, 0xffffff, 0.6)] : [0x8ff0ff, 0xd8fcff], emissive: [0, 1], pivot: [14, 14, 0] });
 }

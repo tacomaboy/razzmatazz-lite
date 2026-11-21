@@ -36,6 +36,7 @@ import { SECTOR, SECTORS, STATION_MODEL } from './world/sector';
 import { buildSectorImage } from './render/sectorImage';
 import { buildModels } from './game/models';
 import { BATTERY_NAMES, BATTERY_SHORT, B_HELM, ROLE_MERCHANT, ROLE_PATROL, World, crewSeats, gunnerOf, seatOf } from './game/world';
+import { FOOT_REST } from './game/boarding';
 import { WEAPONS } from './game/weapons';
 import { arcOf } from './game/outfit';
 import { CameraRig, VIEW_FIRST, VIEW_NAMES, VIEW_THIRD } from './game/cameraRig';
@@ -58,8 +59,6 @@ import { makeCode, normaliseCode } from './net/code';
 import { host as openHost, join as joinHost, type TransportKind } from './net/transport';
 import { GuestSession, HostSession } from './net/session';
 
-/** What a guest is told at a prize or a ship to board (co-op boarding is a later phase of multiplayer). */
-const HOST_ONLY = 'BOARDING IS HOST-ONLY FOR NOW';
 
 const canvas = document.getElementById('screen') as HTMLCanvasElement;
 const ctx = canvas.getContext('2d', { alpha: false })!;
@@ -171,6 +170,7 @@ async function boot(): Promise<void> {
   let shownSector = world.sectorIndex, titleLeft = 0;
   /** 1 -> 0 after launching from a station: the dissolve back to space. */
   let cutFade = 0;
+  let wasAboard = false;
   const titleMenu = new GameMenu('title', menuOpts);
   const pauseMenu = new GameMenu('pause', menuOpts);
   /** The pause menu is open (Esc in flight). */
@@ -382,6 +382,8 @@ async function boot(): Promise<void> {
     addPilot: (o: Parameters<World['addPilot']>[0] = {}) => world.addPilot({ auto: 'wingman', ...o }),
     // The session this machine hosts or has joined, if any.
     net: () => ({ kind: netKind, host: hostS, guest: guestS }),
+    // A raider warship (class 4 frigate .. 9 dreadnought) dead in space beside the local pilot, shields down, her guns silent unless `armed`: something to board (on the host, or in single player).
+    prey: (cls = 4, armed = false) => world.spawnPrey(world.local, cls, armed),
   };
 
   /** What the cockpit or bridge instruments show this frame. */
@@ -545,7 +547,11 @@ async function boot(): Promise<void> {
       // A game was loaded (or quit): this frame's pilot belongs to the world that is gone.
       if (world.local !== me) { input.endFrame(); return; }
     } else if (me.boarding) {
-      // Aboard a warship: the interior reads the controls itself (below).
+      // Aboard a warship: the interior reads the controls itself (below). In a session a line of chat and the session's menu are still to hand.
+      if ((hostS || guestS) && !me.boarding.busy) {
+        if (input.pressed('KeyT')) { chat = ''; sfx('uiSelect'); }
+        else if (input.pressed('Escape')) { pauseMenu.reset(); pauseMenu.crewing = ''; pausedMenu = true; sfx('uiSelect'); }
+      }
     } else if (journal.open) {
       journal.handle(input, world, clicked);
     } else if (me.docked) {
@@ -592,9 +598,7 @@ async function boot(): Promise<void> {
         // Aboard a friend's warship Enter launches; alongside one with a seat free it joins her crew (a guest asks the host).
         else if (me.crewOf) world.leaveCrew(me);
         else if (me.crewPrompt && p.alive) world.joinCrew(me, me.crewPrompt);
-        // A guest docks by asking the host (the mirror world does); boarding and prizes are the host's for now.
-        else if (guestS && me.dockPrompt && p.alive) world.beginDock(me, me.dockPrompt);
-        else if (guestS) { if ((me.commandPrompt || me.boardPrompt) && p.alive) world.tell(me, HOST_ONLY, hex(0x9aa4c8)); }
+        // (A guest's prize, boarding and docking are asked of the host: the mirror world does the asking.)
         else if (me.commandPrompt && p.alive) world.takeCommand(me, me.commandPrompt);
         else if (me.boardPrompt && p.alive) world.beginBoard(me, me.boardPrompt);
         else if (me.dockPrompt && p.alive) world.beginDock(me, me.dockPrompt);
@@ -641,7 +645,12 @@ async function boot(): Promise<void> {
     const overlay = paused || pausedMenu || journal.open || warp.menu;
     const held = world.stopped(overlay);
     const dt = held ? 0 : dtRaw;
-    if (me.boarding && !paused) me.boarding.update(dtRaw, input, mx, my);
+    if (me.boarding && world.multiplayer) {
+      // In a session space has not stopped: the boarder's HUD says how their own ship, latched outside, is faring.
+      const sh = me.ship;
+      me.boarding.outside = { hull: sh.alive ? sh.hull / sh.hullMax : 0, shield: sh.alive && sh.shieldMax > 0 ? sh.shield / sh.shieldMax : 0, fire: sh.alive && sh.hitT < 1.5, lost: !sh.alive };
+    }
+    if (me.boarding && !paused) me.boarding.update(dtRaw, input, mx, my, typing || chat !== null || pausedMenu);
     if (!held && !world.stopped(me.boarding !== null)) {
       const menuOpen = jump.menu || warp.menu || story.choosing;
       const flying = !me.berthed && !menuOpen && !overlay && !typing;
@@ -742,8 +751,12 @@ async function boot(): Promise<void> {
     fb.beginFrame();
     sharpTextBegin(fb);
     // Aboard a boarded warship: the interior is the whole picture.
+    // (In a session the host's world says when a boarder is off the ship: the picture cuts back to space.)
+    if (world.multiplayer && wasAboard && !me.boarding) cutFade = 1;
+    wasAboard = me.boarding !== null;
     if (me.boarding) {
       me.boarding.draw(fb, stacks, performance.now() / 1000);
+      if (chat !== null) drawPrompt(fb, `SAY: ${chat}${Math.floor(performance.now() / 500) % 2 ? '_' : ' '}`, hex(me.color), fb.height - 52);
       if (me.boarding.done) {
         world.endBoarding(me);
         cutFade = 1;
@@ -809,7 +822,7 @@ async function boot(): Promise<void> {
 
     // Docking tethers between a berthed capital ship and the station.
     world.dockTethers(me, tethers);
-    world.boardTube(me, tethers);
+    for (const q of world.pilots) world.boardTube(q, tethers);
     for (let i = 0; i < tethers.length; i += 6)
       drawBeam(fb, cam, tethers[i], tethers[i + 1], tethers[i + 2], tethers[i + 3], tethers[i + 4], tethers[i + 5], hex(0xd8f4ff), hex(0x3a9aff), false);
 
@@ -1029,8 +1042,6 @@ async function boot(): Promise<void> {
           drawPrompt(fb, me !== world.host ? `${world.host.name} TAKES THE PARTY THROUGH` : links.length > 1 ? 'ENTER - OPEN JUMP ROUTES' : `ENTER - JUMP TO ${SECTORS[links[0]].name}`, hex(0xc890ff), promptY);
         } else if (me.gateTooFast) drawPrompt(fb, 'SLOW DOWN TO JUMP', hex(0xc890ff), promptY);
         else if (me.crewPrompt && me.crewPrompt.pilot) drawPrompt(fb, `ENTER - JOIN ${me.crewPrompt.pilot.name}'S CREW`, hex(0x6ff3ff), promptY);
-        else if (guestS && me.dockPrompt && me.scanning <= 0) drawPrompt(fb, me.dockPrompt.planet ? `ENTER - LAND ON ${me.dockPrompt.def.name}` : `ENTER - DOCK AT ${me.dockPrompt.def.name}`, undefined, promptY);
-        else if (guestS && (me.commandPrompt || me.boardPrompt)) drawPrompt(fb, HOST_ONLY, hex(0x7a84a8), promptY);
         else if (me.commandPrompt) drawPrompt(fb, `ENTER - TAKE COMMAND  (YOUR ${me.ship.def.name} SELLS FOR ${me.hullSale()} CR)`, hex(0xffd166), promptY);
         else if (me.boardPrompt) drawPrompt(fb, me.boardPrompt.derelict ? `ENTER - BOARD THE ${me.boardPrompt.label}` : `ENTER - BOARD ${me.boardPrompt.label}`, hex(0xff9a4a), promptY);
         else if (me.scanning > 0) drawPrompt(fb, `SCANNING ${Math.round(me.scanning * 100)}% - HOLD STILL`, hex(0x6ff3ff), promptY);
@@ -1076,6 +1087,8 @@ async function boot(): Promise<void> {
       const dt = Math.min(left, 1 / 30);
       left -= dt;
       world.beginFrame();
+      // (Aboard a boarded ship: this machine's boarder stands still.)
+      world.local.boarding?.frame(dt, FOOT_REST);
       if (guestS) guestS.control(REST, dt);
       else { hostS?.before(); world.control(world.local, REST); }
       const steps = Math.max(1, Math.ceil(dt / (1 / 120)));
