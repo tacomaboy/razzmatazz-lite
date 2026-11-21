@@ -1222,20 +1222,39 @@ console.log('Boarding together');
     shot(mb(g1), 'guest-captured');
   }
 
-  // Out through the airlock, both.
+  // A friend outside can still come aboard to join them, now she is a prize (a captured ship is not
+  // boardable on her own account; friends aboard keep her open, whoever she is or was angry with).
+  {
+    // (Waiting out the fight, the pilot outside may have been shot down: they come back first.)
+    until(() => p2.ship.alive, 6);
+    run(0.5);
+    guard = [p2.ship];
+    beside(p2, A, 1);
+    run(1.2);
+    check(A.captured && m2().boardPrompt === on(g2, A), 'the pilot outside is offered to board the prize, to join the friends aboard');
+    g2.world.beginBoard(m2(), m2().boardPrompt!);
+    const joined = until(() => p2.boarding === raid && !!mb(g2), 10);
+    run(0.5);
+    check(joined && raid.avatars.some((a: Avatar) => a.id === p2.id) && !!mb(g2)?.avatar(p1.id), 'they come aboard the same interior, beside their friends');
+  }
+
+  // Out through the airlock, all three.
   {
     const sp = spots(raid);
     stand(p1, standBy(raid, sp.hatch.x, sp.hatch.y));
     stand(hp, standBy(raid, sp.hatch.x, sp.hatch.y));
+    stand(p2, standBy(raid, sp.hatch.x, sp.hatch.y));
     run(0.5);
     const loot = av(p1).tally.loot, cr = p1.credits;
     g1.foot = (b) => botFrame(b, spots(b).hatch, fno, false);
+    g2.foot = (b) => botFrame(b, spots(b).hatch, fno, false);
     hostFoot = () => ({ ...FOOT_REST, use: true });
-    const out = until(() => !p1.boarding && !hp.boarding, 6);
+    const out = until(() => !p1.boarding && !hp.boarding && !p2.boarding, 6);
     g1.foot = () => FOOT_REST;
+    g2.foot = () => FOOT_REST;
     hostFoot = () => FOOT_REST;
     run(0.3);
-    check(out && A.raid === null && m1().boarding === null && p1.credits === cr + loot, 'both leave by the airlock: the interior closes, the guest\'s mirror is back in space, and their loot is theirs');
+    check(out && A.raid === null && m1().boarding === null && m2().boarding === null && p1.credits === cr + loot, 'all leave by the airlock: the interior closes, the guests\' mirrors are back in space, and their loot is theirs');
     run(2);
     check(p1.boardSeq.phase === 0 && m1().boardSeq.phase === 0 && !m1().berthed && dist(m1().ship, p1.ship) < 6, 'cast off and flying again, where the host has them');
   }

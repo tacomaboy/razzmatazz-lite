@@ -2688,6 +2688,10 @@ export class World implements StoryHost {
   /** A hostile warship (frigate and up) with her shields down and her bridge still fighting. */
   boardable(pilot: Pilot, s: Ship): boolean {
     if (s.derelict) return s.alive;
+    // In a session a ship a friend is aboard can always be boarded to join them, whoever she is angry
+    // with (anger is per pilot) and even once she has struck her colours: their way in is still open.
+    // Not once her reactor is breached, though: then everyone aboard is running for the airlock.
+    if (s.overloadT < 0 && this.friendAboard(pilot, s)) return true;
     return s.alive && !s.pilot && s.cls >= C_FRIGATE && !s.captured && s.shield <= 0 && s.overloadT < 0 && this.hostile(pilot.ship, s);
   }
 
@@ -2742,6 +2746,11 @@ export class World implements StoryHost {
   /** A prize a pilot can take the helm of: captured, still whole, her reactor not counting down. */
   commandable(s: Ship): boolean {
     return s.alive && !s.pilot && s.captured && !s.derelict && s.overloadT < 0 && !s.raid;
+  }
+
+  /** Another pilot of the session is aboard this ship now (their boarding tube is latched to her). */
+  friendAboard(pilot: Pilot, s: Ship): boolean {
+    return this.multiplayer && s.alive && this.pilots.some((o) => o !== pilot && o.boardSeq.ship === s && o.boardSeq.phase === 3);
   }
 
   /**
