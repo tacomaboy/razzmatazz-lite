@@ -7,7 +7,9 @@
  *   ['h', PROTOCOL, name, hull]                reliable    hello: the pilot's name and the light hull picked
  *   ['c', seq, steer, thrust, flags, aimX, aimY, mseq, mkind, mdir]
  *                                              unreliable  the frame's controls (about 35 bytes, every frame)
- *   ['r', name, ...args]                       reliable    a request: 'warp' (a nav target), 'sel' (a ship id)
+ *   ['r', name, ...args]                       reliable    a request: 'warp' (a nav target), 'sel' (a ship id), 'dock' (a station),
+ *                                                          'port' (a number for the answer, a port action and its arguments: game/port.ts),
+ *                                                          'chat' (a line)
  *   {t:'ping', c}                              unreliable  clock sync (clock.ts)
  *
  * Host to guest
@@ -25,9 +27,9 @@
  */
 import type { Controls } from '../game/pilot';
 import type { ManeuverKind } from '../game/maneuvers';
-import type { BoltWire, OwnWire, PickupWire, PilotWire, RockWire, SectorWire, ShipWire } from '../game/world';
+import type { BoltWire, DockWire, MissionsWire, OwnWire, PickupWire, PilotWire, PortWire, RockWire, SectorWire, ShipWire } from '../game/world';
 
-export const PROTOCOL = 1;
+export const PROTOCOL = 2;
 export const MAX_PILOTS = 4;
 /** Snapshots a second. */
 export const SNAP_HZ = 20;
@@ -108,6 +110,11 @@ export type Event =
   | ['a', string]                         // a sound for this pilot (their own ship or interface)
   | ['P', PilotWire[]]                    // who is in the session
   | ['me', OwnWire]                       // this pilot's purse, hold, standing and guns
+  | ['mi', MissionsWire]                  // this pilot's contracts and side jobs, with their progress
+  | ['pt', PortWire]                      // the port this pilot is in: stock, contracts on offer, the barkeep's jobs
+  | ['pr', number, string, number]        // the answer to a port action: its number, the line for the menu, whether it went through
+  | ['d', DockWire]                       // a pilot's docking, landing or lift-off (anyone's: everybody sees it)
+  | ['s~', number, string]                // a ship's label and knocked-out systems changed
   | ['W', SectorWire]                     // the world's news: wave, wrecks found, the gate jump
   | ['go']                                // the host launched
   | ['end', string];                      // the session is over

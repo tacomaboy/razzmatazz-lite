@@ -30,7 +30,7 @@ import { Intro } from './ui/intro';
 import { GameMenu, type MenuAction } from './ui/gameMenu';
 import { Opening, STARTERS } from './ui/opening';
 import { ComboReader } from './game/maneuvers';
-import { latestSave, readSave, writeSave, type SaveData } from './game/save';
+import { latestSave, readSave, readSession, writeSave, writeSession, type SaveData, type SlotId } from './game/save';
 import { sharpTextBegin, sharpTextDraw, sharpTextOn, sharpTextResolve, sharpTextToggle } from './ui/font';
 import { SECTOR, SECTORS, STATION_MODEL } from './world/sector';
 import { buildSectorImage } from './render/sectorImage';
@@ -56,8 +56,8 @@ import { makeCode, normaliseCode } from './net/code';
 import { host as openHost, join as joinHost, type TransportKind } from './net/transport';
 import { GuestSession, HostSession } from './net/session';
 
-/** What a guest is told at a port, a prize or a ship to board, until the next phase of multiplayer. */
-const LATER = 'PORTS, BOARDING AND PRIZES FOR GUESTS: COMING IN A LATER UPDATE';
+/** What a guest is told at a prize or a ship to board (co-op boarding is a later phase of multiplayer). */
+const HOST_ONLY = 'BOARDING IS HOST-ONLY FOR NOW';
 
 const canvas = document.getElementById('screen') as HTMLCanvasElement;
 const ctx = canvas.getContext('2d', { alpha: false })!;
@@ -187,6 +187,10 @@ async function boot(): Promise<void> {
   /** Counts sessions asked for, so an answer that comes back after the player has moved on is dropped. */
   let netTry = 0;
   const REST: Controls = { steer: 0, thrust: 0, boost: false, fire: false, missile: false, aimX: 0, aimY: 0, aimValid: false };
+  /** The line of chat being typed (T in flight, in a session), or null. */
+  let chat: string | null = null;
+  /** The session this machine hosts, written to the sessions' autosave slot (the world and every pilot in it). */
+  const autosaveSession = (): void => { if (hostS && hostS.launched) writeSession('auto', hostS.world.sessionState()); };
   const hullName = (i: number): string => `${RACES[STARTERS[i].race].name} ${CLASSES[STARTERS[i].cls].name}`;
   /** Every new or loaded world autosaves when the pilot docks or arrives in a sector. */
   const adopt = (w: typeof world): void => {
@@ -196,9 +200,13 @@ async function boot(): Promise<void> {
     world.beatTime = (b: number) => music.timeOfBeat(b);
     world.hatAt = (t: number) => music.hatNear(t);
     world.hatsActive = (t: number) => music.hatsLately(t);
-    // (A session is not a saved game yet: it must not write over the single player's autosave.)
-    world.onAutosave = () => { if (!world.multiplayer) writeSave('auto', world.saveState()); };
+    // (A session autosaves into a slot of its own, on its host: never over the single player's.)
+    world.onAutosave = () => {
+      if (!world.multiplayer) writeSave('auto', world.saveState());
+      else if (hostS && hostS.world === world) autosaveSession();
+    };
     journal.open = false;
+    chat = null;
     (window as unknown as Record<string, unknown>).razz = { ...((window as unknown as Record<string, Record<string, unknown>>).razz ?? {}), world };
   };
   const fresh = (d: SaveData | null): void => {
@@ -209,6 +217,8 @@ async function boot(): Promise<void> {
   /** Out of any session (closing it, if this machine hosts), and the menus back to single player. */
   const dropSession = (): void => {
     netTry++;
+    // A session closing is kept as it stood (LOAD SESSION, AUTOSAVE).
+    autosaveSession();
     hostS?.close();
     guestS?.leave();
     hostS = null;
@@ -230,14 +240,24 @@ async function boot(): Promise<void> {
     titleMenu.reset();
     if (why) titleMenu.notice(why);
   };
-  /** HOST GAME: a sandbox world of this machine's, a code for it, and the lobby while friends join. */
-  const hostGame = (name: string, hull: number): void => {
+  /**
+   * HOST GAME: a sandbox world of this machine's (a new one, or a saved session's: its world, the
+   * host's pilot, and every friend's pilot waiting for them to join under their name), a code for
+   * it, and the lobby while friends join.
+   */
+  const hostGame = (name: string, hull: number, load?: SlotId): void => {
+    // (Read before anything is closed: closing a session writes the autosave slot.)
+    const saved = load ? readSession(load) : null;
     dropSession();
+    if (load && !saved) { titleMenu.showMain(); titleMenu.notice('THAT SESSION COULD NOT BE READ'); return; }
     const mine = ++netTry, code = makeCode();
     const w = new World(models, stacks, { multiplayer: true });
-    w.host.name = name || 'HOST';
-    const st = STARTERS[hull] ?? STARTERS[1];
-    w.chooseStarter(w.host, st.race, st.cls);
+    if (saved) w.loadSession(saved);
+    else {
+      const st = STARTERS[hull] ?? STARTERS[1];
+      w.chooseStarter(w.host, st.race, st.cls);
+    }
+    w.host.name = name || saved?.hostName || 'HOST';
     adopt(w);
     opening = null;
     titleMenu.lobby = { role: 'host', code, pilots: [w.host.name], status: 'OPENING THE SESSION...', busy: true };
@@ -309,7 +329,7 @@ async function boot(): Promise<void> {
   /** What a menu chose. Returns true when the game should start (from the title). */
   const act = (a: MenuAction | null): boolean => {
     if (!a) return false;
-    if (a.type === 'host') { hostGame(a.name, a.hull); return false; }
+    if (a.type === 'host') { hostGame(a.name, a.hull, a.load); return false; }
     if (a.type === 'join') { joinGame(a.code, a.name, a.hull); return false; }
     if (a.type === 'launch') { if (!hostS) return false; hostS.launch(); return true; }
     if (a.type === 'leave') { if (hostS || guestS || titleMenu.lobby.role) { dropSession(); fresh(null); } return false; }
@@ -319,7 +339,12 @@ async function boot(): Promise<void> {
     if (a.type === 'new') { fresh(null); opening = new Opening(); return true; }
     if (a.type === 'continue') { const l = latestSave(); if (l) { fresh(l.data); opening = null; return true; } return false; }
     if (a.type === 'load') { const d = readSave(a.slot); if (d) { fresh(d); opening = null; return true; } return false; }
-    if (a.type === 'save') { writeSave(a.slot, world.saveState()); return false; }
+    // The host's save is the whole session, in the sessions' slots; a single player's is their own.
+    if (a.type === 'save') {
+      if (hostS) writeSession(a.slot, world.sessionState());
+      else if (!world.multiplayer) writeSave(a.slot, world.saveState());
+      return false;
+    }
     if (a.type === 'resume') return true;
     if (a.type === 'quit') { toTitle(); return false; }
     return false;
@@ -497,7 +522,14 @@ async function boot(): Promise<void> {
 
     // ---- input ---------------------------------------------------------------------------
     const journalWasOpen = journal.open;
-    if (pausedMenu) {
+    const typing = chat !== null;
+    if (chat !== null) {
+      // A line of chat: the keys type, Enter sends it to everyone's feed, Esc drops it.
+      for (const ch of input.typed) if (chat.length < 48 && ch >= ' ') chat += ch.toUpperCase();
+      if (input.pressed('Backspace')) chat = chat.slice(0, -1);
+      if (input.pressed('Enter')) { world.chat(me, chat); chat = null; }
+      else if (input.pressed('Escape')) chat = null;
+    } else if (pausedMenu) {
       // The pause menu has the keys and the pointer.
       const a = pauseMenu.handle(input, mx * pixelScale, my * pixelScale, ptr.click);
       const was = world;
@@ -552,24 +584,30 @@ async function boot(): Promise<void> {
       if (input.pressed('Enter') || clicked === 'comms') {
         if (world.story.talking) world.story.advance();
         else if (me.gatePrompt) world.requestJump(me);
-        // A guest's ports, boarding parties and prizes wait for the next phase of multiplayer.
-        else if (guestS) { if ((me.commandPrompt || me.boardPrompt || me.dockPrompt) && p.alive) world.tell(me, LATER, hex(0x9aa4c8)); }
+        // A guest docks by asking the host (the mirror world does); boarding and prizes are the host's for now.
+        else if (guestS && me.dockPrompt && p.alive) world.beginDock(me, me.dockPrompt);
+        else if (guestS) { if ((me.commandPrompt || me.boardPrompt) && p.alive) world.tell(me, HOST_ONLY, hex(0x9aa4c8)); }
         else if (me.commandPrompt && p.alive) world.takeCommand(me, me.commandPrompt);
         else if (me.boardPrompt && p.alive) world.beginBoard(me, me.boardPrompt);
         else if (me.dockPrompt && p.alive) world.beginDock(me, me.dockPrompt);
       }
       // With friends in the world it does not stop: the menu opens over it and the ship flies on, controls at rest.
+      // In a session, T opens a line of chat.
+      if ((hostS || guestS) && input.pressed('KeyT')) { chat = ''; sfx('uiSelect'); }
       if (input.pressed('Escape')) { pauseMenu.reset(); pausedMenu = true; paused = !world.multiplayer; sfx('uiSelect'); }
     }
-    if (!journalWasOpen && !me.boarding && !story.choosing && input.pressed('KeyJ')) journal.open = true;
-    if (input.pressed('KeyH')) showHelp = !showHelp;
-    if (input.pressed('KeyO')) outlines = !outlines;
-    if (input.pressed('F3')) debug = !debug;
-    if (input.pressed('KeyP') && !pausedMenu && !world.multiplayer) paused = !paused;
-    if (input.pressed('F2')) world.tell(me, sharpTextToggle() ? 'SHARP TEXT' : 'PIXEL TEXT', hex(0x9aa4c8));
-    if (input.pressed('KeyB')) world.tell(me, music.toggle() ? 'MUSIC ON' : 'MUSIC OFF', hex(0x9aa4c8));
-    if (input.pressed('KeyN')) world.tell(me, sound.toggle() ? 'SOUND ON' : 'SOUND OFF', hex(0x9aa4c8));
-    if (input.pressed('Minus') || input.pressed('Equal')) world.tell(me, `VOLUME ${Math.round(sound.volume(input.pressed('Equal') ? 0.1 : -0.1) * 10)}/10`, hex(0x9aa4c8));
+    // (While a line of chat is being typed the keys are letters, not commands.)
+    if (!typing) {
+      if (!journalWasOpen && !me.boarding && !story.choosing && input.pressed('KeyJ')) journal.open = true;
+      if (input.pressed('KeyH')) showHelp = !showHelp;
+      if (input.pressed('KeyO')) outlines = !outlines;
+      if (input.pressed('F3')) debug = !debug;
+      if (input.pressed('KeyP') && !pausedMenu && !world.multiplayer) paused = !paused;
+      if (input.pressed('F2')) world.tell(me, sharpTextToggle() ? 'SHARP TEXT' : 'PIXEL TEXT', hex(0x9aa4c8));
+      if (input.pressed('KeyB')) world.tell(me, music.toggle() ? 'MUSIC ON' : 'MUSIC OFF', hex(0x9aa4c8));
+      if (input.pressed('KeyN')) world.tell(me, sound.toggle() ? 'SOUND ON' : 'SOUND OFF', hex(0x9aa4c8));
+      if (input.pressed('Minus') || input.pressed('Equal')) world.tell(me, `VOLUME ${Math.round(sound.volume(input.pressed('Equal') ? 0.1 : -0.1) * 10)}/10`, hex(0x9aa4c8));
+    }
     if (input.wheel !== 0 && !me.boarding) rig.zoomBy(Math.exp(-input.wheel * 0.0012));
 
     // Aim: cast the cursor ray onto the flight plane (one function for HUD + weapons).
@@ -598,7 +636,7 @@ async function boot(): Promise<void> {
     if (me.boarding && !paused) me.boarding.update(dtRaw, input, mx, my);
     if (!held && !world.stopped(me.boarding !== null)) {
       const menuOpen = jump.menu || warp.menu || story.choosing;
-      const flying = !me.berthed && !menuOpen && !overlay;
+      const flying = !me.berthed && !menuOpen && !overlay && !typing;
       const steer = flying ? (input.down('KeyD') || input.down('ArrowRight') ? 1 : 0) - (input.down('KeyA') || input.down('ArrowLeft') ? 1 : 0) : 0;
       const thrust = flying ? (input.down('KeyW') || input.down('ArrowUp') ? 1 : 0) - (input.down('KeyS') || input.down('ArrowDown') ? 0.6 : 0) : 0;
       // A click that landed on a menu or the comms panel is not a trigger pull.
@@ -608,7 +646,7 @@ async function boot(): Promise<void> {
       if (flying && input.mousePressed(2) && aimValid) world.selectAt(me, aimX, aimY);
       // Quick rhythms on the flight keys call evasive maneuvers (maneuvers.ts).
       const call = combos.read(input, now / 1000, flying);
-      const ctl: Controls = { steer, thrust, boost: input.down('ShiftLeft') || input.down('ShiftRight'), fire, missile, aimX, aimY, aimValid };
+      const ctl: Controls = { steer, thrust, boost: !typing && (input.down('ShiftLeft') || input.down('ShiftRight')), fire, missile, aimX, aimY, aimValid };
       if (guestS) {
         // A guest's controls go to the host, and fly the mirror's ship at once.
         if (call) guestS.maneuver(call.kind, call.dir);
@@ -723,7 +761,8 @@ async function boot(): Promise<void> {
     instances.push(world.gate.inst);
     for (const r of world.rocks) instances.push(r.inst);
     for (const s of world.ships) {
-      if (!s.alive || (s === pl0 && (eyeInHull || me.landed))) continue;
+      // (A pilot down on a planet is out of sight, whoever they are.)
+      if (!s.alive || (s === pl0 && (eyeInHull || me.landed)) || (s.pilot !== null && s.pilot !== me && s.pilot.landed)) continue;
       instances.push(s.inst);
       for (const m of s.mounts) if (m.inst) instances.push(m.inst);
     }
@@ -894,7 +933,7 @@ async function boot(): Promise<void> {
       mouseX: me.docked || jump.menu || warp.menu || story.choosing || journal.open ? -100 : mx,
       mouseY: me.docked || jump.menu || warp.menu || story.choosing || journal.open ? -100 : my,
       locked, lockX, lockY, lockProgress: me.lockT,
-      feedBottom: promptY - 8,
+      feedBottom: promptY - 8 - (chat !== null ? 9 : 0),
       minimap: { img: gfx.minimap, size: MINI, px: p.x * mm, py: MINI - p.y * mm, heading: p.heading, blips, frustum },
       debug: debug
         ? [
@@ -938,7 +977,8 @@ async function boot(): Promise<void> {
           // The host takes the party through; a guest waits in the ring.
           drawPrompt(fb, me !== world.host ? `${world.host.name} TAKES THE PARTY THROUGH` : links.length > 1 ? 'ENTER - OPEN JUMP ROUTES' : `ENTER - JUMP TO ${SECTORS[links[0]].name}`, hex(0xc890ff), promptY);
         } else if (me.gateTooFast) drawPrompt(fb, 'SLOW DOWN TO JUMP', hex(0xc890ff), promptY);
-        else if (guestS && (me.commandPrompt || me.boardPrompt || (me.dockPrompt && me.scanning <= 0))) drawPrompt(fb, LATER, hex(0x7a84a8), promptY);
+        else if (guestS && me.dockPrompt && me.scanning <= 0) drawPrompt(fb, me.dockPrompt.planet ? `ENTER - LAND ON ${me.dockPrompt.def.name}` : `ENTER - DOCK AT ${me.dockPrompt.def.name}`, undefined, promptY);
+        else if (guestS && (me.commandPrompt || me.boardPrompt)) drawPrompt(fb, HOST_ONLY, hex(0x7a84a8), promptY);
         else if (me.commandPrompt) drawPrompt(fb, `ENTER - TAKE COMMAND  (YOUR ${me.ship.def.name} SELLS FOR ${me.hullSale()} CR)`, hex(0xffd166), promptY);
         else if (me.boardPrompt) drawPrompt(fb, me.boardPrompt.derelict ? `ENTER - BOARD THE ${me.boardPrompt.label}` : `ENTER - BOARD ${me.boardPrompt.label}`, hex(0xff9a4a), promptY);
         else if (me.scanning > 0) drawPrompt(fb, `SCANNING ${Math.round(me.scanning * 100)}% - HOLD STILL`, hex(0x6ff3ff), promptY);
@@ -956,6 +996,8 @@ async function boot(): Promise<void> {
           : dq.phase === -1 ? (onPlanet ? 'LIFTING OFF' : dq.mode === 'berth' ? 'CASTING OFF' : 'LIFTING OFF') : 'DEPARTING';
         drawPrompt(fb, `AUTOPILOT - ${what}`, undefined, promptY);
       }
+      // The line of chat being typed, in the pilot's colour, just above the prompt.
+      if (chat !== null) drawPrompt(fb, `SAY: ${chat}${Math.floor(t * 2) % 2 ? '_' : ' '}`, hex(me.color), promptY - 9);
     } else {
       menu.draw(fb, world, me.docked, stacks, dtRaw, story.talking);
       drawComms(fb, world, t, dtRaw);
@@ -994,7 +1036,7 @@ async function boot(): Promise<void> {
     window.setInterval(hiddenTick, 33);
   }
   // Closing the tab closes the session (guests are told) or leaves it.
-  window.addEventListener('pagehide', () => { hostS?.close('THE HOST LEFT'); guestS?.leave(); });
+  window.addEventListener('pagehide', () => { autosaveSession(); hostS?.close('THE HOST LEFT'); guestS?.leave(); });
 
   // Frame pacing. A frame that takes 12 ms on a 240 Hz display lands on a different refresh
   // each time (8, 13, 17 ms apart), and uneven steps read as judder however high the average

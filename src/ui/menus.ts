@@ -34,6 +34,7 @@ import { TRADER_VOICES, pickLine } from './traderLines';
 import { BaseScene, type SceneContext, type ServiceId } from './baseScene';
 import { RoomScene, type RoomId } from './roomScene';
 import { BAR_VOICES, ROUND_COST, barLook, rumour, tradeTip, troubleReport } from './barTalk';
+import type { PortVerb } from '../game/port';
 import { BAYER4 } from '../core/math';
 import { jobPos, jobRisk, jobStatus } from '../game/quests';
 import type { Mission } from '../game/economy';
@@ -363,19 +364,30 @@ export class DockMenu {
       if (this.sel >= rows) this.sel = rows - 1;
     }
     if (this.sel !== selWas) sfx('uiMove');
-    const credits = world.local.credits, active = world.local.missions.length;
-    let acted = false;
-    let act: 'buy' | 'sell' | 'repair' | 'refuel' | 'accept' = 'buy';
     const yardWas = this.yardRace;
+    /**
+     * Something done at the counter, through the world's port actions (game/port.ts): carried out at
+     * once in a world of this machine's, asked of the host on a guest. Either way the line flashes
+     * and the quartermaster reacts when the result is known.
+     */
+    const go = (act: 'buy' | 'sell' | 'repair' | 'refuel' | 'accept', verb: PortVerb, ...args: number[]): void => {
+      world.port.do(verb, args, (r) => {
+        this.flash(r.text);
+        this.react(st.def.race, r.ok);
+        // (world fires missionAccept itself)
+        if (!r.ok) sfx('uiError');
+        else if (act !== 'accept') sfx(act);
+      });
+    };
     if (this.tab === TAB_MARKET) {
-      if (right || enter || kind === 'buy') { this.flash(world.buy(world.local, this.sel, many)); acted = true; act = 'buy'; }
-      if (left || kind === 'sell') { this.flash(world.sell(world.local, this.sel, many)); acted = true; act = 'sell'; }
+      if (right || enter || kind === 'buy') go('buy', 'buy', this.sel, many);
+      if (left || kind === 'sell') go('sell', 'sell', this.sel, many);
     } else if (this.tab === TAB_YARD && st.def.yard.length) {
       const n = st.def.yard.length;
       if (left || clicked === 'maker:-1') this.yardRace = (this.yardRace + n - 1) % n;
       if (right || clicked === 'maker:1') this.yardRace = (this.yardRace + 1) % n;
       if (this.yardRace !== yardWas) sfx('uiMove');
-      if (enter || clicked === 'buyship') { this.flash(world.buyShip(world.local, st.def.yard[this.yardRace % n], this.sel)); acted = true; act = 'buy'; }
+      if (enter || clicked === 'buyship') go('buy', 'buyShip', st.def.yard[this.yardRace % n], this.sel);
     } else if (this.tab === TAB_OUTFIT) {
       // A/D (or a click) picks the hardpoint, W/S the gun; ENTER buys and fits it, X sells what is fitted.
       const hps = world.local.hardpoints(), hpWas = this.hpSel;
@@ -388,33 +400,21 @@ export class DockMenu {
       // The list is the port's stock (what fits this hardpoint), then the spares in the armory.
       const stock = this.outfitStock(world, st), spare = this.sel - stock.length;
       if (enter || kind === 'fit') {
-        if (spare >= 0 && world.local.armory[spare]) { this.flash(world.fitSpare(world.local, this.hpSel, spare)); acted = true; act = 'buy'; }
-        else if (spare < 0 && stock[this.sel]) { this.flash(world.fitGun(world.local, this.hpSel, stock[this.sel])); acted = true; act = 'buy'; }
+        if (spare >= 0 && world.local.armory[spare]) go('buy', 'fitSpare', this.hpSel, spare);
+        else if (spare < 0 && stock[this.sel]) go('buy', 'fitGun', this.hpSel, stock[this.sel].weapon, stock[this.sel].tier);
       }
-      if ((input.pressed('KeyG') || clicked === 'spare') && spare < 0 && stock[this.sel]) { this.flash(world.buySpare(world.local, stock[this.sel])); acted = true; act = 'buy'; }
-      if ((input.pressed('Delete') || clicked === 'sellspare') && spare >= 0 && world.local.armory[spare]) { this.flash(world.sellSpare(world.local, spare)); acted = true; act = 'sell'; }
-      if (input.pressed('KeyU') || clicked === 'upgrade') { this.flash(world.upgradeGun(world.local, this.hpSel, stockAt(st.def.type))); acted = true; act = 'buy'; }
-      if (input.pressed('KeyR') || clicked === 'store') { this.flash(world.storeGun(world.local, this.hpSel)); acted = true; act = 'sell'; }
-      if (input.pressed('KeyX') || clicked === 'strip') { this.flash(world.stripGun(world.local, this.hpSel)); acted = true; act = 'sell'; }
+      if ((input.pressed('KeyG') || clicked === 'spare') && spare < 0 && stock[this.sel]) go('buy', 'buySpare', stock[this.sel].weapon, stock[this.sel].tier);
+      if ((input.pressed('Delete') || clicked === 'sellspare') && spare >= 0 && world.local.armory[spare]) go('sell', 'sellSpare', spare);
+      if (input.pressed('KeyU') || clicked === 'upgrade') go('buy', 'upgradeGun', this.hpSel);
+      if (input.pressed('KeyR') || clicked === 'store') go('sell', 'storeGun', this.hpSel);
+      if (input.pressed('KeyX') || clicked === 'strip') go('sell', 'stripGun', this.hpSel);
     } else if (this.tab === TAB_CONTRACTS && (enter || kind === 'accept')) {
-      this.flash(world.acceptMission(world.local, st, this.sel));
-      acted = true;
-      act = 'accept';
+      const m = st.missions[this.sel];
+      go('accept', 'acceptMission', m ? world.missionId(m) : 0);
     } else if (this.tab === TAB_REPAIR && (enter || clicked === 'repair')) {
-      this.flash(world.repair(world.local));
-      acted = true;
-      act = 'repair';
+      go('repair', 'repair');
     } else if (this.tab === TAB_REPAIR && (input.pressed('KeyF') || clicked === 'refuel')) {
-      this.flash(world.refuel(world.local));
-      acted = true;
-      act = 'refuel';
-    }
-    if (acted) {
-      const ok = world.local.credits !== credits || world.local.missions.length !== active;
-      this.react(st.def.race, ok);
-      // (world fires missionAccept itself)
-      if (!ok) sfx('uiError');
-      else if (act !== 'accept') sfx(act);
+      go('refuel', 'refuel');
     }
     return false;
   }
@@ -504,11 +504,12 @@ export class DockMenu {
       this.barOffer = null;
       this.barSel = 0;
       if (pick === 0) {
-        const msg = world.takeJob(world.local, st, offer);
-        if (msg.startsWith('JOB TAKEN')) {
-          this.barSay('DONE. IT IS IN YOUR JOURNAL: PRESS J. THE CYAN MARKER WILL TAKE YOU THERE.');
-          this.flash(msg);
-        } else { sfx('uiError'); this.barSay(`${msg}. FINISH SOMETHING FIRST.`); }
+        world.port.do('takeJob', [world.missionId(offer)], (r) => {
+          if (r.text.startsWith('JOB TAKEN')) {
+            this.barSay('DONE. IT IS IN YOUR JOURNAL: PRESS J. THE CYAN MARKER WILL TAKE YOU THERE.');
+            this.flash(r.text);
+          } else { sfx('uiError'); this.barSay(r.text.startsWith('THREE') ? `${r.text}. FINISH SOMETHING FIRST.` : `${r.text || 'NOT TONIGHT'}.`); }
+        });
       } else {
         this.barPassed++;
         this.barSay('SUIT YOURSELF. SOMEONE ELSE WILL TAKE IT.');
@@ -527,12 +528,14 @@ export class DockMenu {
       } else this.barSay(v.noWork);
     } else if (pick === 4) {
       if (this.barRound) { sfx('uiError'); this.barSay('ONE ROUND A VISIT. THEY HAVE WORK IN THE MORNING.'); }
-      else if (world.buyRound(world.local, ROUND_COST)) {
-        sfx('buy');
-        this.barRound = true;
-        this.barSay(v.round);
-        this.flash(`STANDING WITH ${RACES[race].name} +2`);
-      } else { sfx('uiError'); this.barSay(v.broke); }
+      else world.port.do('buyRound', [ROUND_COST], (r) => {
+        if (r.ok) {
+          sfx('buy');
+          this.barRound = true;
+          this.barSay(v.round);
+          this.flash(`STANDING WITH ${RACES[race].name} +2`);
+        } else { sfx('uiError'); this.barSay(v.broke); }
+      });
     } else {
       this.barSay(v.bye);
       this.barLeave = 1.3;

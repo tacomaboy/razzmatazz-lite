@@ -6,6 +6,13 @@
  * it reads off what changed (ships, pickups and rocks that came and went, shots fired) and, twenty
  * times a second, sends each guest the events and a snapshot of what is near them.
  *
+ * Ports, contracts and saves (phase 3): a guest asks to dock and the host docks their pilot, telling
+ * every mirror how the sequence goes; what a guest does in port is a request the host carries out
+ * with World.portDo, answering with the menu's line and the pilot's own state; each guest is sent
+ * their contracts and side jobs as they change, and the port they are in. A pilot who leaves is
+ * kept on the world's bench, so the same name coming back (in this session, or one loaded from its
+ * save) gets them again.
+ *
  * GuestSession sits beside a guest's mirror World (World with { mirror: true }): it builds the
  * sector the host describes, keeps the other ships where the host had them a tenth of a second ago
  * (drawn between snapshots), sends the local pilot's controls and lets the mirror fly their ship on
@@ -22,6 +29,7 @@ import {
   packControls, unpackControls, type ControlMsg, type Event, type FiredRec, type OwnRec, type SectorMsg, type ShipRec, type SnapshotMsg,
 } from './protocol';
 import { PREDICTED_SFX, type BoltWire, type MirrorInput, type Pilot, type Ship, type World, type WorldTap } from '../game/world';
+import { PORT_VERBS, type PortResult, type PortVerb } from '../game/port';
 import type { Controls } from '../game/pilot';
 import type { ManeuverKind } from '../game/maneuvers';
 import { sfx, type SfxName } from '../audio/sound';
@@ -66,9 +74,16 @@ interface Guest {
   out: Event[];
   /** What this guest was last told of each ship's hull and shield, and how many more snapshots repeat it. */
   hp: Map<number, [number, number, number]>;
+  /** What this guest was last told of their own state, their contracts and the port they are in. */
   own: string;
+  mine: string;
+  port: string;
   snap: number;
 }
+
+/** A pilot nowhere near a port, as a docking signature. */
+const NO_DOCK = '-1|0|-1';
+const dockSig = (p: Pilot): string => `${p.docked ? p.docked.index : -1}|${p.dockSeq.phase}|${p.dockSeq.st ? p.dockSeq.st.index : -1}`;
 
 export class HostSession implements WorldTap {
   launched = false;
@@ -85,6 +100,9 @@ export class HostSession implements WorldTap {
   private tick = 0;
   private pilotsSig = '';
   private worldSig = '';
+  /** What the guests were last told of each pilot's docking, and of each ship's label and systems. */
+  private docks = new Map<number, string>();
+  private states = new Map<number, string>();
   private closed = false;
 
   constructor(readonly world: World, private host: Host, private opts: HostOptions) {
@@ -152,7 +170,7 @@ export class HostSession implements WorldTap {
   private joined(link: Link): void {
     const g: Guest = {
       link, pilot: null, ctl: { ...NEUTRAL }, seq: -1, at: -1e9, fresh: false, ack: -1, held: 0, missile: false,
-      mseq: 0, mdone: 0, mkind: 0, mdir: 1, out: [], hp: new Map(), own: '', snap: 0,
+      mseq: 0, mdone: 0, mkind: 0, mdir: 1, out: [], hp: new Map(), own: '', mine: '', port: '', snap: 0,
     };
     this.guests.push(g);
     link.onMessage = (m) => this.receive(g, m);
@@ -195,7 +213,8 @@ export class HostSession implements WorldTap {
     const hull = this.opts.hulls[(m[3] as number) | 0] ?? this.opts.hulls[0];
     // The first guest: what they are about to be told is what guests know.
     if (!this.guests.some((o) => o.pilot)) this.learn();
-    g.pilot = this.world.addPilot({ name, race: hull.race, cls: hull.cls });
+    // Someone who has flown in this session before (or in the save it was loaded from) gets their pilot back.
+    g.pilot = this.world.rejoin(name) ?? this.world.addPilot({ name, race: hull.race, cls: hull.cls });
     this.sendLobby(g);
     this.sendSector(g);
     for (const o of this.guests) if (o !== g && o.pilot) this.sendLobby(o);
@@ -207,6 +226,8 @@ export class HostSession implements WorldTap {
     if (i >= 0) this.guests.splice(i, 1);
     if (!g.pilot || this.closed) return;
     const w = this.world;
+    // Kept as they are, should they come back (and for the session's save).
+    w.benched.set(g.pilot.name, w.benchState(g.pilot));
     // Their ship jumps out.
     if (g.pilot.ship.alive) w.departFx(g.pilot.ship);
     w.removePilot(g.pilot);
@@ -223,8 +244,24 @@ export class HostSession implements WorldTap {
     } else if (m[1] === 'sel') {
       const id = num(m[2]);
       pilot.selected = id ? this.knownShips.get(id) ?? w.wrecks.find((s) => s.inst.id === id) ?? null : null;
-    }
-    void g;
+    } else if (m[1] === 'dock') {
+      // Enter at a station: the host docks the pilot, if they are where they say (the mirror runs a little ahead).
+      const st = w.stations[num(m[2])], s = pilot.ship;
+      if (st && st.lawful && pilot.standing[st.def.race] > -50 && s.alive && !pilot.berthed && w.jump.phase === 0 && pilot.warp.phase === 0
+        && Math.hypot(st.x - s.x, st.y - s.y) < st.dockRange + 120 && s.speed < 140) w.beginDock(pilot, st);
+      this.diffDocks();
+    } else if (m[1] === 'port') {
+      const id = num(m[2]), verb = m[3] as PortVerb;
+      if (!PORT_VERBS.includes(verb)) return;
+      const r = w.portDo(pilot, verb, m.slice(4).map(num));
+      // What it changed goes back ahead of the answer: a hull bought or a job's ships and pods, then the pilot's own state.
+      this.diffShips();
+      this.diffPickups();
+      this.diffDocks();
+      this.diffOwn(g, true);
+      g.out.push(['pr', id, r.text, r.ok ? 1 : 0]);
+      this.flushOne(g);
+    } else if (m[1] === 'chat') w.chat(pilot, String(m[2] ?? ''));
   }
 
   private sendLobby(g: Guest): void {
@@ -241,8 +278,11 @@ export class HostSession implements WorldTap {
     g.link.send(msg);
     for (let i = 0; i < w.rocks.length; i += ROCK_CHUNK) g.link.send(['R', ...w.rocks.slice(i, i + ROCK_CHUNK).map((r) => w.rockWire(r))]);
     for (const c of w.pickups) g.out.push(['p+', w.pickupWire(c)]);
-    g.own = JSON.stringify(w.ownWire(p));
-    g.out.push(['me', JSON.parse(g.own)]);
+    // Ships that have changed since they were made, pilots in port, and what is this pilot's own.
+    for (const s of w.ships) if ((s.alive || s.pilot) && s.down.length) g.out.push(['s~', s.inst.id, w.shipState(s)]);
+    for (const q of w.pilots) if (dockSig(q) !== NO_DOCK) g.out.push(['d', w.dockWire(q)]);
+    g.own = g.mine = g.port = '';
+    this.diffOwn(g, true);
     this.flushOne(g);
   }
 
@@ -251,7 +291,10 @@ export class HostSession implements WorldTap {
     const w = this.world;
     this.sector = w.sectorIndex;
     this.knownShips.clear();
-    for (const s of w.ships) if (s.alive || s.pilot) this.knownShips.set(s.inst.id, s);
+    this.states.clear();
+    for (const s of w.ships) if (s.alive || s.pilot) { this.knownShips.set(s.inst.id, s); this.states.set(s.inst.id, w.shipState(s)); }
+    this.docks.clear();
+    for (const q of w.pilots) this.docks.set(q.id, dockSig(q));
     this.knownPickups.clear();
     for (const c of w.pickups) this.knownPickups.add(c.inst.id);
     this.knownRocks.clear();
@@ -307,31 +350,85 @@ export class HostSession implements WorldTap {
   }
 
   /** What came and went since the last look, as events for everyone. */
-  private diff(): void {
-    const w = this.world, t = this.tick;
-    const all = (e: Event): void => { for (const g of this.guests) if (g.pilot) g.out.push(e); };
-    // Ships.
+  private all(e: Event): void {
+    for (const g of this.guests) if (g.pilot) g.out.push(e);
+  }
+
+  /** Ships that came or went, a ship whose label or systems changed, and who flies what. */
+  private diffShips(): void {
+    const w = this.world;
     const seen = new Set<number>();
     for (const s of w.ships) {
       if (!s.alive && !s.pilot) continue;
       const id = s.inst.id;
       seen.add(id);
-      if (!this.knownShips.has(id)) { this.knownShips.set(id, s); all(['+', w.shipWire(s)]); }
+      const state = w.shipState(s);
+      if (!this.knownShips.has(id)) {
+        this.knownShips.set(id, s);
+        this.all(['+', w.shipWire(s)]);
+        // (Her label goes with her; systems already down do not.)
+        this.states.set(id, s.label);
+      }
+      if (this.states.get(id) !== state) { this.states.set(id, state); this.all(['s~', id, state]); }
     }
     for (const id of this.knownShips.keys()) if (!seen.has(id)) {
       this.knownShips.delete(id);
-      all(['-', id]);
+      this.states.delete(id);
+      this.all(['-', id]);
       for (const g of this.guests) g.hp.delete(id);
     }
     const ps = JSON.stringify(w.pilotWire());
-    if (ps !== this.pilotsSig) { this.pilotsSig = ps; all(['P', w.pilotWire()]); }
-    // Pickups.
+    if (ps !== this.pilotsSig) { this.pilotsSig = ps; this.all(['P', w.pilotWire()]); }
+  }
+
+  private diffPickups(): void {
+    const w = this.world;
     const got = new Set<number>();
     for (const c of w.pickups) {
       got.add(c.inst.id);
-      if (!this.knownPickups.has(c.inst.id)) { this.knownPickups.add(c.inst.id); all(['p+', w.pickupWire(c)]); }
+      if (!this.knownPickups.has(c.inst.id)) { this.knownPickups.add(c.inst.id); this.all(['p+', w.pickupWire(c)]); }
     }
-    for (const id of this.knownPickups) if (!got.has(id)) { this.knownPickups.delete(id); all(['p-', id]); }
+    for (const id of this.knownPickups) if (!got.has(id)) { this.knownPickups.delete(id); this.all(['p-', id]); }
+  }
+
+  /** Pilots docking, landing, in port and lifting off: every mirror is told each phase as it begins. */
+  private diffDocks(): void {
+    const w = this.world;
+    for (const q of w.pilots) {
+      const sig = dockSig(q);
+      if (sig === (this.docks.get(q.id) ?? NO_DOCK)) continue;
+      this.docks.set(q.id, sig);
+      this.all(['d', w.dockWire(q)]);
+      // In port (or out of it): the pilot's guest has its shelves, board and purse with the news.
+      const g = this.guestOf(q);
+      if (g) this.diffOwn(g, true);
+    }
+  }
+
+  /**
+   * What is one guest's own, when it has changed: their contracts and side jobs (every time: a scan
+   * or a count moves as they fly) and, with `slow` (four times a second, and with the answer to a
+   * port action), their purse, hold and guns and the port they are in.
+   */
+  private diffOwn(g: Guest, slow: boolean): void {
+    const w = this.world, p = g.pilot;
+    if (!p) return;
+    if (slow) {
+      const own = JSON.stringify(w.ownWire(p));
+      if (own !== g.own) { g.own = own; g.out.push(['me', JSON.parse(own)]); }
+      const pw = w.portWire(p), port = pw ? JSON.stringify(pw) : '';
+      if (port !== g.port) { g.port = port; if (pw) g.out.push(['pt', JSON.parse(port)]); }
+    }
+    const mine = JSON.stringify(w.missionsWire(p));
+    if (mine !== g.mine) { g.mine = mine; g.out.push(['mi', JSON.parse(mine)]); }
+  }
+
+  private diff(): void {
+    const w = this.world, t = this.tick;
+    const all = (e: Event): void => this.all(e);
+    this.diffShips();
+    this.diffPickups();
+    this.diffDocks();
     // Rocks, five times a second: broken ones and their pieces; twice a second, the ones something shoved.
     if (t % 4 === 0) {
       const shoved = t % 12 === 0;
@@ -354,12 +451,8 @@ export class HostSession implements WorldTap {
       const sw = w.sectorWire();
       const sig = JSON.stringify({ ...sw, t: 0, yaws: 0, wrecks: 0 });
       if (sig !== this.worldSig) { this.worldSig = sig; all(['W', { ...sw, yaws: [], wrecks: [] }]); }
-      for (const g of this.guests) {
-        if (!g.pilot) continue;
-        const own = JSON.stringify(w.ownWire(g.pilot));
-        if (own !== g.own) { g.own = own; g.out.push(['me', JSON.parse(own)]); }
-      }
     }
+    for (const g of this.guests) this.diffOwn(g, t % 5 === 0);
   }
 
   private flush(): void {
@@ -473,11 +566,25 @@ export class GuestSession {
   private mdir = 1;
   private selected: Ship | null = null;
   private ready = false;
+  /** Port actions the host has yet to answer, by their numbers. */
+  private asked = new Map<number, (r: PortResult) => void>();
+  private askSeq = 0;
 
   constructor(readonly world: World, private link: Link, private opts: GuestOptions) {
     link.onMessage = (m) => this.receive(m);
     link.onClose = () => this.end('THE CONNECTION TO THE HOST WAS LOST');
     world.ask = (name, ...args) => { if (this.link.open) this.link.send(['r', name, ...args]); };
+    // What the menus do in port and in the journal: the host does it for this pilot, and answers.
+    world.port = {
+      do: (verb, args, then) => {
+        if (!this.link.open) return;
+        const id = ++this.askSeq;
+        if (then) this.asked.set(id, then);
+        // The HUD's waypoint moves at once (the host's books follow).
+        if (verb === 'track') { const me = world.local; me.tracked = me.missions.find((q) => world.missionId(q) === args[0]) ?? null; }
+        this.link.send(['r', 'port', id, verb, ...args]);
+      },
+    };
     link.send(['h', PROTOCOL, opts.name, opts.hull]);
   }
 
@@ -575,6 +682,16 @@ export class GuestSession {
       case 'a': sfx(e[1] as SfxName); break;
       case 'P': w.mirrorPilots(e[1], w.local.id); break;
       case 'me': w.mirrorMe(e[1]); break;
+      case 'mi': w.mirrorMissions(e[1]); break;
+      case 'pt': w.mirrorPort(e[1]); break;
+      case 'pr': {
+        const then = this.asked.get(e[1]);
+        this.asked.delete(e[1]);
+        then?.({ text: e[2], ok: e[3] === 1 });
+        break;
+      }
+      case 'd': w.mirrorDock(e[1]); break;
+      case 's~': w.mirrorShipState(e[1], e[2]); break;
       case 'W': w.mirrorWorld(e[1]); break;
       case 'go': if (this.state !== 'playing') { this.state = 'playing'; this.onLaunch?.(); } break;
       case 'end': this.end(e[1]); break;

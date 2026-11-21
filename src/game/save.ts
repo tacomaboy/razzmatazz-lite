@@ -75,6 +75,46 @@ export function readSave(slot: SlotId): SaveData | null {
   } catch { return null; }
 }
 
+// ---- hosted sessions ----------------------------------------------------------------------------
+
+/** A friend's pilot in a saved session: theirs by name, with the sector they were in when it was written. */
+export interface SessionPilot extends PilotSave {
+  name: string;
+  sector: number;
+}
+
+/**
+ * A hosted session, saved by its host: the world and the host's own pilot exactly as a single-player
+ * save has them, the host's name, and every friend's pilot by name (those flying when it was
+ * written, and those who had been in the session and left). Kept in slots of its own
+ * (razz.session.auto|1|2|3), so single-player saves are untouched.
+ */
+export interface SessionSave extends SaveData {
+  session: true;
+  hostName: string;
+  pilots: SessionPilot[];
+}
+
+const sessionKey = (slot: SlotId): string => `razz.session.${slot}`;
+
+export function writeSession(slot: SlotId, d: SessionSave): boolean {
+  try { localStorage.setItem(sessionKey(slot), JSON.stringify(d)); return true; } catch { return false; }
+}
+
+export function readSession(slot: SlotId): SessionSave | null {
+  try {
+    const raw = localStorage.getItem(sessionKey(slot));
+    if (!raw) return null;
+    const d = JSON.parse(raw) as SessionSave;
+    return d && d.v === SAVE_VERSION && d.session === true && Array.isArray(d.pilots) ? d : null;
+  } catch { return null; }
+}
+
+/** A saved session for the slot list: where the party was, who was in it (the host first), and when. */
+export function describeSession(d: SessionSave): { title: string; detail: string; when: string } {
+  return { title: SECTORS[d.sector]?.name ?? '?', detail: [d.hostName, ...d.pilots.map((p) => p.name)].join(', '), when: describe(d).when };
+}
+
 /** The newest save of all (for CONTINUE). */
 export function latestSave(): { slot: SlotId; data: SaveData } | null {
   let best: { slot: SlotId; data: SaveData } | null = null;

@@ -37,9 +37,10 @@ import { voxelEngines, voxelModel, voxelModelTinted, voxelModelWreck, voxelSize 
 import { GOODS, G_CONTRABAND, G_FUEL, G_MINERALS, G_TECH, G_WEAPONS, Market, ST_DEN, ST_MILITARY, ST_MINING, ST_REFINERY, generateMissions, type Mission } from './economy';
 import { Story, spawnTag, type Spawn, type StoryHost } from './story';
 import { MANEUVER_COST, MANEUVER_DUR, MANEUVER_NAME, type ManeuverKind } from './maneuvers';
-import { ARMORY_MAX, FIXED, MAX_TIER, SIZE_NAMES, TIER_DMG, arcOf, fits, gunName, gunPrice, mountSize, resale, type Fit } from './outfit';
+import { ARMORY_MAX, FIXED, MAX_TIER, SIZE_NAMES, TIER_DMG, arcOf, fits, gunName, gunPrice, mountSize, resale, stockAt, type Fit } from './outfit';
 import { PILOT_COLORS, Pilot, SCAN_TIME, noseArcFor, type Controls } from './pilot';
-import { SAVE_VERSION, type PilotSave, type SaveData } from './save';
+import { SAVE_VERSION, type PilotSave, type SaveData, type SessionPilot, type SessionSave } from './save';
+import type { PortActions, PortResult, PortVerb } from './port';
 import { Boarding, type BoardingSetup, type ShipSystem } from './boarding';
 import { sfx, type SfxName, type SfxOpts } from '../audio/sound';
 import { WRECK_LOGS, WRECK_NAMES, bearingText, compass, jobPos, rollJobs } from './quests';
@@ -447,7 +448,25 @@ export interface SectorWire { i: number; t: number; wave: number; yaws: number[]
 /** A pilot: id, name, colour, their ship's id. */
 export type PilotWire = [number, string, number, number];
 /** What is a pilot's own and changes now and then (their purse, hold, standing, guns). */
-export interface OwnWire { credits: number; kills: number; fuel: number; warpCool: number; cargo: number[]; standing: number[]; armory: Fit[]; fits: (Fit | null)[] }
+export interface OwnWire { credits: number; kills: number; fuel: number; warpCool: number; cargo: number[]; cargoCost: number[]; standing: number[]; armory: Fit[]; fits: (Fit | null)[] }
+/**
+ * A pilot's docking or landing as it stands: pilot id, the station docked at (-1), the sequence's
+ * phase, t x100 and length x100, its station (-1), the pad x100 (three numbers), where it began
+ * (x, y, heading x1000), the speed carried in (vx, vy), the dive's course x1000, the mode (0 pad,
+ * 1 berth, 2 planet), and how that station is turned (x1000). Sent when the phase changes; a mirror
+ * flies the phase itself from there.
+ */
+export type DockWire = number[];
+/**
+ * One of a pilot's contracts or side jobs: its number (World.missionId), the job itself, and what
+ * it hangs on in the sector: the escorted freighter's id (0: none) and whether she is holding (1)
+ * or lagging (2), the quarry's or the caller's id (0), and its cargo pods' ids.
+ */
+export type MissionWire = [number, Mission, number, number, number, number[]];
+/** A pilot's own books: every job on them, and the one the HUD's waypoint is on (0: none). */
+export interface MissionsWire { tracked: number; list: MissionWire[] }
+/** The port a guest is docked at: which station, every station's stock (prices come from the definitions), its contract board and its barkeep's jobs, each with its number. */
+export interface PortWire { st: number; stock: number[][]; missions: [number, Mission][]; jobs: [number, Mission][] }
 /** Where the host has a guest's ship, as of the last of their controls it had applied. */
 export interface OwnState { x: number; y: number; vx: number; vy: number; heading: number; angVel: number }
 /** Controls a guest has flown on that the host had not yet seen: they are flown again from the host's state. */
@@ -487,6 +506,19 @@ export class World implements StoryHost {
   readonly mirror: boolean;
   /** A hosted session listening in: told of what guests must hear about (see WorldTap). Null in single player. */
   tap: WorldTap | null = null;
+  /**
+   * What the menus do for the local pilot at a port and in the journal (port.ts): carried out here
+   * at once. A guest's session puts its own in, which asks the host.
+   */
+  port: PortActions = { do: (verb, args, then) => { const r = this.portDo(this.local, verb, args); then?.(r); } };
+  /**
+   * A hosted session: pilots who have been in it and are not now (from the save it was loaded
+   * from, or having left), by name. A friend who joins under one of these names gets that pilot
+   * back (rejoin), and a saved session keeps them.
+   */
+  readonly benched = new Map<string, SessionPilot>();
+  private missionIds = new WeakMap<Mission, number>();
+  private missionSeq = 0;
   readonly story: Story;
   wave = 1;
   waveKills = 0;
@@ -566,21 +598,25 @@ export class World implements StoryHost {
     const pilot = new Pilot(id, opts.name ?? `PILOT ${id + 1}`, PILOT_COLORS[id % PILOT_COLORS.length], this.makeShip(opts.race ?? R_HELIOS, opts.cls ?? C_FIGHTER, ROLE_PLAYER));
     pilot.auto = opts.auto ?? null;
     this.pilots.push(pilot);
-    const host = this.host, h = host.ship;
+    const host = this.host;
     pilot.lastDock = host.lastDock;
     pilot.lastDockSector = host.lastDockSector;
     this.respawnPilot(pilot, false);
-    if (h.alive && !host.berthed) {
-      // Off the host's wing, going the same way.
-      const p = pilot.ship, off = h.rad + p.rad + 60 + (this.pilots.length - 2) * 50;
-      p.x = clamp(h.x + Math.cos(h.heading) * off, 150, SECTOR - 150);
-      p.y = clamp(h.y - Math.sin(h.heading) * off, 150, SECTOR - 150);
-      p.heading = h.heading;
-      p.vx = h.vx;
-      p.vy = h.vy;
-    }
+    this.besideHost(pilot);
     this.say(`${pilot.name} HAS JOINED`, C.cyan);
     return pilot;
+  }
+
+  /** Put a pilot off the host's wing, going the same way (left where they are if the host is in port or down). */
+  private besideHost(pilot: Pilot): void {
+    const host = this.host, h = host.ship;
+    if (!h.alive || host.berthed) return;
+    const p = pilot.ship, off = h.rad + p.rad + 60 + (this.pilots.length - 2) * 50;
+    p.x = clamp(h.x + Math.cos(h.heading) * off, 150, SECTOR - 150);
+    p.y = clamp(h.y - Math.sin(h.heading) * off, 150, SECTOR - 150);
+    p.heading = h.heading;
+    p.vx = h.vx;
+    p.vy = h.vy;
   }
 
   /** A pilot leaves the world (never the host): their contracts lapse and their ship goes with them. */
@@ -871,6 +907,44 @@ export class World implements StoryHost {
     this.tell(host, `GAME LOADED - ${SECTORS[d.sector].name}`, C.cyan);
   }
 
+  /** One pilot's state for a saved session: theirs by name, with the sector they were in. */
+  benchState(pilot: Pilot): SessionPilot {
+    return { ...this.pilotState(pilot), name: pilot.name, sector: this.sectorIndex };
+  }
+
+  /**
+   * A hosted session as plain data: a saved game (the world and the host's own pilot) with every
+   * friend's pilot beside it, by name: those flying now, and those who have been in the session
+   * and are not (see `benched`).
+   */
+  sessionState(): SessionSave {
+    const pilots = this.pilots.filter((q) => q !== this.host && !q.auto).map((q) => this.benchState(q));
+    for (const [name, d] of this.benched) if (!pilots.some((q) => q.name === name)) pilots.push(d);
+    return { ...this.saveState(), session: true, hostName: this.host.name, pilots };
+  }
+
+  /** Restore a saved session into this (freshly made, multiplayer) world: the world and the host now, each friend as they join again (rejoin). */
+  loadSession(d: SessionSave): void {
+    this.loadState(d);
+    this.benched.clear();
+    for (const q of d.pilots) if (q && typeof q.name === 'string' && q.name) this.benched.set(q.name, q);
+  }
+
+  /**
+   * A pilot who has been in this session joins it again under their name: the same ship, purse,
+   * hold, guns, standing and contracts, where they were (beside the host if the party has changed
+   * sector since). Null if nobody of that name has been here.
+   */
+  rejoin(name: string): Pilot | null {
+    const d = this.benched.get(name);
+    if (!d) return null;
+    this.benched.delete(name);
+    if (d.sector === this.sectorIndex) return this.loadPilot(d);
+    const q = this.loadPilot({ ...d, dockedAt: 0 });
+    this.besideHost(q);
+    return q;
+  }
+
   // ------------------------------------------------------------------------------------------
   // Sectors + jump gates
   // ------------------------------------------------------------------------------------------
@@ -925,7 +999,7 @@ export class World implements StoryHost {
     // The rest of this frame's update still queries rocks: index the new ones now.
     this.rebuildGrid();
     // Escorted freighters cannot follow you through the gate.
-    for (const s of this.ships) if (s.escortOf) {
+    for (const s of this.ships) if (s.escortOf && !this.mirror) {
       const owner = this.ownerOf(s.escortOf);
       s.escortOf.failed = true;
       if (!owner) continue;
@@ -978,12 +1052,15 @@ export class World implements StoryHost {
     if (!this.mirror) for (let k = 0; k < 5; k++) this.spawnMerchant(true);
     // Side jobs in this sector get their ships and cargo pods back; a distress call does not wait.
     for (const pilot of this.pilots) {
-      for (const m of pilot.missions) {
-        if (!m.side || m.done || m.failed) continue;
-        if (m.kind === 'distress') m.failed = true;
-        else if (m.sector === i) this.spawnJob(m);
+      // (A mirror is told how its pilot's jobs stand.)
+      if (!this.mirror) {
+        for (const m of pilot.missions) {
+          if (!m.side || m.done || m.failed) continue;
+          if (m.kind === 'distress') m.failed = true;
+          else if (m.sector === i) this.spawnJob(m);
+        }
+        this.pruneMissions(pilot);
       }
-      this.pruneMissions(pilot);
       pilot.warp.phase = 0;
       pilot.warp.menu = false;
       pilot.dockSeq.phase = 0;
@@ -1052,6 +1129,7 @@ export class World implements StoryHost {
     // The gate takes everyone: they all hear it spin up.
     sfx('gateJump');
     this.say(`JUMP DRIVE CHARGING - ${SECTORS[dest].name}`, C.cyan);
+    for (const q of this.pilots) if (q !== pilot && q.berthed && !q.docked) this.tell(q, `${pilot.name} IS TAKING THE PARTY THROUGH THE GATE - YOU GO WITH THEM`, C.orange);
   }
 
   private updateJump(dt: number): void {
@@ -1100,6 +1178,12 @@ export class World implements StoryHost {
     }
     j.t += dt;
     if (j.phase === 1) {
+      // A pilot in port is warned and launched, to come along with the rest.
+      for (const q of this.pilots) {
+        if (q === host || !q.docked) continue;
+        this.tell(q, `${host.name} IS TAKING THE PARTY TO ${SECTORS[j.dest].name} - LAUNCHING`, C.orange);
+        this.undock(q);
+      }
       // Charging: hold the ship in the ring while the gate spins up.
       p.x += (gate.x - p.x) * Math.min(1, dt * 3);
       p.y += (gate.y - p.y) * Math.min(1, dt * 3);
@@ -1905,6 +1989,9 @@ export class World implements StoryHost {
   undock(pilot: Pilot): void {
     const st = pilot.docked;
     if (!st) return;
+    // A mirror asks the host, and starts the lift-off itself meanwhile (quietly: the host's word and sound are on their way).
+    const hushed = this.hush;
+    if (this.mirror) { this.port.do('undock', []); this.hush = true; }
     pilot.docked = null;
     const d = pilot.dockSeq, p = pilot.ship;
     d.st = st;
@@ -1921,12 +2008,15 @@ export class World implements StoryHost {
     d.dur = d.mode === 'planet' ? 2.6 : d.mode === 'berth' ? 1.4 : 1.2;
     this.hear(pilot, 'launch');
     this.tell(pilot, d.mode === 'planet' ? `LIFTING OFF FROM ${st.def.name}` : `DEPARTING ${st.def.name}`, C.cyan);
+    this.hush = hushed;
   }
 
   /** Begin the docking / landing approach to a station or planet port. */
   beginDock(pilot: Pilot, st: Station): void {
     const p = pilot.ship, d = pilot.dockSeq;
     if (d.phase !== 0 || pilot.docked || !p.alive) return;
+    // A mirror asks: the host docks the pilot, and says how the approach goes.
+    if (this.mirror) { this.ask?.('dock', st.index); return; }
     d.st = st;
     d.phase = 1;
     d.t = 0;
@@ -2084,7 +2174,7 @@ export class World implements StoryHost {
       p.z = tg.z;
     } else {
       const t0 = d.t;
-      d.t += dt;
+      d.t = this.mirror ? Math.min(d.dur, d.t + dt) : d.t + dt;
       const k = Math.min(1, d.t / d.dur), e = sm(k);
       // Pad lights: four beacons blink around the landing spot while the ship comes in.
       if (pad && (d.phase === 1 || d.phase === 2) && Math.floor(d.t * 7) !== Math.floor(t0 * 7)) {
@@ -2105,7 +2195,7 @@ export class World implements StoryHost {
         const want = d.mode === 'berth' ? tg.h : far ? Math.atan2(tg.x - d.fromX, tg.y - d.fromY) : d.fromH;
         p.heading = lerpA(d.fromH, want, d.mode === 'berth' ? e : Math.min(1, e * 2.2));
         p.z = 0;
-        if (k >= 1) {
+        if (k >= 1 && !this.mirror) {
           // The drop to the pad takes as long as its depth asks for.
           d.phase = 2; d.t = 0; d.dur = pad ? clamp(Math.abs(tg.z) / 45, 1.5, 3.2) : 1;
           d.fromH = p.heading;
@@ -2115,7 +2205,7 @@ export class World implements StoryHost {
         p.x = tg.x; p.y = tg.y;
         p.heading = lerpA(d.fromH, tg.h, e);
         if (pad) p.z = tg.z * e;
-        if (k >= 1) { d.phase = 3; d.t = 0; d.dur = 0.9; }
+        if (k >= 1 && !this.mirror) { d.phase = 3; d.t = 0; d.dur = 0.9; }
       } else if (d.phase === 3) {
         // Clamps engage: lights blink along the hull.
         p.x = tg.x; p.y = tg.y; p.heading = tg.h;
@@ -2125,7 +2215,7 @@ export class World implements StoryHost {
             this.stacks.localToWorld(p.inst, (s * p.rad) / p.scale, 0, 0, this.tmp);
             this.particles.spawn(this.tmp.x, this.tmp.y, this.tmp.z, 0, 0, 5, 0.3, 2.4, SALVAGE, 0, 2);
           }
-        if (k >= 1) {
+        if (k >= 1 && !this.mirror) {
           d.phase = 0;
           this.dock(pilot, st);
           pilot.dockedEvent = st;
@@ -2134,7 +2224,7 @@ export class World implements StoryHost {
         // Lift off the pad, or ease out of the berth.
         p.x = tg.x; p.y = tg.y; p.heading = tg.h;
         p.z = pad ? tg.z * (1 - e) : 0;
-        if (k >= 1) {
+        if (k >= 1 && !this.mirror) {
           d.phase = -2; d.t = 0; d.dur = 1.5;
           d.fromX = p.x; d.fromY = p.y; d.fromH = p.heading;
           p.z = 0;
@@ -2153,7 +2243,7 @@ export class World implements StoryHost {
         p.z = 0;
         p.heading = lerpA(d.fromH, Math.atan2(hx, hy), Math.min(1, e * 2.5));
         p.throttle = 0.8;
-        if (k >= 1) {
+        if (k >= 1 && !this.mirror) {
           d.phase = 0;
           d.st = null;
           p.vx = Math.sin(p.heading) * 40;
@@ -2526,7 +2616,7 @@ export class World implements StoryHost {
       p.heading = d.course;
       size = LAND_SIZE;
     } else {
-      d.t += dt;
+      d.t = this.mirror ? Math.min(d.dur, d.t + dt) : d.t + dt;
       const k = Math.min(1, d.t / d.dur), e = k * k * (3 - 2 * k);
       const air = st.planet !== null && st.planet.atmo >= 0;
       if (d.phase === 1) {
@@ -2536,7 +2626,7 @@ export class World implements StoryHost {
         p.y = d.fromY + d.vy * carry;
         p.heading = d.fromH + wrapAngle(d.course - d.fromH) * e;
         p.z = 0;
-        if (k >= 1) {
+        if (k >= 1 && !this.mirror) {
           d.phase = 2; d.t = 0;
           this.hear(pilot, 'reentry');
           d.fromX = p.x; d.fromY = p.y;
@@ -2555,12 +2645,12 @@ export class World implements StoryHost {
           const a = this.rnd() * TAU, r = p.rad * size;
           this.particles.spawn(p.x + Math.cos(a) * r, p.y + Math.sin(a) * r, p.z, -Math.sin(d.course) * 60, -Math.cos(d.course) * 60, 70 + this.rnd() * 50, 0.2 + this.rnd() * 0.2, (1 + p.length / 60) * size, FIRE, 0, 1.5);
         }
-        if (k >= 1) { d.phase = 3; d.t = 0; d.dur = 0.5; }
+        if (k >= 1 && !this.mirror) { d.phase = 3; d.t = 0; d.dur = 0.5; }
       } else if (d.phase === 3) {
         p.x = lx; p.y = ly; p.z = lz;
         p.heading = d.course;
         size = LAND_SIZE;
-        if (k >= 1) {
+        if (k >= 1 && !this.mirror) {
           d.phase = 0;
           this.dock(pilot, st);
           pilot.dockedEvent = st;
@@ -2575,7 +2665,7 @@ export class World implements StoryHost {
         pitch = 0.85 * Math.sin(Math.PI * Math.pow(k, 0.8));
         size = LAND_SIZE + (1 - LAND_SIZE) * (1 - (1 - k) * (1 - k));
         p.throttle = 1.2;
-        if (k >= 1) {
+        if (k >= 1 && !this.mirror) {
           d.phase = -2; d.t = 0; d.dur = 1.2;
           d.fromX = p.x; d.fromY = p.y; d.fromH = p.heading;
         }
@@ -2585,7 +2675,7 @@ export class World implements StoryHost {
         p.y = d.fromY + Math.cos(d.fromH) * 220 * e;
         p.z = 0;
         p.throttle = 0.8;
-        if (k >= 1) {
+        if (k >= 1 && !this.mirror) {
           d.phase = 0;
           d.st = null;
           p.vx = Math.sin(p.heading) * 60;
@@ -2851,6 +2941,72 @@ export class World implements StoryHost {
     }
     this.pruneMissions(pilot);
     return `GAVE UP: ${m.title}`;
+  }
+
+  /**
+   * The number a contract or side job goes by between a host and its guests, and in port actions:
+   * given the first time it is asked for; on a mirror, the one the host gave (0: not one of the host's).
+   */
+  missionId(m: Mission): number {
+    let id = this.missionIds.get(m);
+    if (!id && !this.mirror) { id = ++this.missionSeq; this.missionIds.set(m, id); }
+    return id ?? 0;
+  }
+
+  /**
+   * Carry out a port action (port.ts) for a pilot with the methods above, checking what it asks for
+   * (a guest's request arrives through here): the line for the menu, and whether it went through
+   * (credits moved or a job was taken, as the menus have always judged it).
+   */
+  portDo(pilot: Pilot, verb: PortVerb, a: number[]): PortResult {
+    const n = (i: number): number => { const v = a[i]; return typeof v === 'number' && Number.isFinite(v) ? Math.floor(v) : -1; };
+    const own = (id: number): Mission | null => (id > 0 ? pilot.missions.find((m) => this.missionId(m) === id) ?? null : null);
+    if (verb === 'track') { this.track(pilot, own(n(0))); return { text: '', ok: true }; }
+    if (verb === 'abandon') {
+      const m = own(n(0)), text = m ? this.abandon(pilot, m) : '';
+      return { text, ok: text !== '' };
+    }
+    const st = pilot.docked;
+    if (!st) return { text: '', ok: false };
+    if (verb === 'undock') { this.undock(pilot); return { text: '', ok: true }; }
+    const credits = pilot.credits, active = pilot.missions.length;
+    const good = n(0) >= 0 && n(0) < GOODS.length;
+    const sells = (w: number, t: number): boolean => stockAt(st.def.type).some((g) => g.weapon === w && g.tier === t);
+    let text = '';
+    switch (verb) {
+      case 'buy': if (good) text = this.buy(pilot, n(0), clamp(n(1), 1, 100)); break;
+      case 'sell': if (good) text = this.sell(pilot, n(0), clamp(n(1), 1, 100)); break;
+      case 'buyShip': if (st.def.yard.includes(n(0)) && CLASSES[n(1)]) text = this.buyShip(pilot, n(0), n(1)); break;
+      case 'fitGun': if (sells(n(1), n(2))) text = this.fitGun(pilot, n(0), { weapon: n(1), tier: n(2) }); break;
+      case 'buySpare': if (sells(n(0), n(1))) text = this.buySpare(pilot, { weapon: n(0), tier: n(1) }); break;
+      case 'fitSpare': text = this.fitSpare(pilot, n(0), n(1)); break;
+      case 'storeGun': text = this.storeGun(pilot, n(0)); break;
+      case 'sellSpare': text = this.sellSpare(pilot, n(0)); break;
+      case 'upgradeGun': text = this.upgradeGun(pilot, n(0), stockAt(st.def.type)); break;
+      case 'stripGun': text = this.stripGun(pilot, n(0)); break;
+      case 'acceptMission': {
+        const i = st.missions.findIndex((m) => this.missionId(m) === n(0));
+        text = i >= 0 ? this.acceptMission(pilot, st, i) : n(0) > 0 ? 'THAT CONTRACT HAS GONE' : '';
+        break;
+      }
+      case 'takeJob': {
+        const m = st.jobs.find((q) => this.missionId(q) === n(0));
+        text = m ? this.takeJob(pilot, st, m) : 'SOMEONE ELSE TOOK IT';
+        break;
+      }
+      case 'repair': text = this.repair(pilot); break;
+      case 'refuel': text = this.refuel(pilot); break;
+      case 'buyRound': return { text: '', ok: this.buyRound(pilot, Math.max(1, n(0))) };
+    }
+    return { text, ok: pilot.credits !== credits || pilot.missions.length !== active };
+  }
+
+  /** A line of chat from a pilot, on everyone's feed in their colour (a mirror asks the host to pass it on). */
+  chat(pilot: Pilot, text: string): void {
+    const t = text.toUpperCase().replace(/[^A-Z0-9 .,:;!?'+()\/-]/g, '').trim().slice(0, 48);
+    if (!t) return;
+    if (this.mirror) { this.ask?.('chat', t); return; }
+    this.say(`${pilot.name}: ${t}`, hex(pilot.color));
   }
 
   /** Put a side job's ships and cargo pods into the sector: when it is taken, and again on coming back to its sector. */
@@ -4070,6 +4226,8 @@ export class World implements StoryHost {
   private canHit(owner: Ship, s: Ship): boolean {
     if (s === owner || !s.alive) return false;
     if (s.pilot && (s.pilot.berthed || s.pilot.dodging)) return false;
+    // (A mirror knows a friend's maneuver only by the roll or the loop the host says it adds.)
+    if (this.mirror && s.pilot && s.pilot !== this.local && (Math.abs(s.xRoll) > 0.5 || Math.abs(s.xPitch) > 0.5)) return false;
     if (owner.pilot) {
       // A pilot can shoot anyone (and live with it), except another pilot or another pilot's wing: no friendly fire.
       const theirs = s.pilot ?? s.mother?.pilot ?? null;
@@ -4412,6 +4570,8 @@ export class World implements StoryHost {
   private mRocks = new Map<number, Rock>();
   private mPickups = new Map<number, Pickup>();
   private mPilots = new Map<number, Pilot>();
+  /** Mirror: the host's contracts and side jobs by their numbers (the pilot's own, and the boards of the port they are in). */
+  private mMissions = new Map<number, Mission>();
   /** Mirror: what is left of the host's last correction to the local ship, eased in over about 150 ms. */
   private corr = { x: 0, y: 0, h: 0 };
 
@@ -4451,9 +4611,59 @@ export class World implements StoryHost {
   ownWire(pilot: Pilot): OwnWire {
     return {
       credits: pilot.credits, kills: pilot.kills, fuel: pilot.fuel, warpCool: Math.ceil(pilot.warpCool),
-      cargo: [...pilot.cargo], standing: pilot.standing.map((v) => Math.round(v * 10) / 10),
+      cargo: [...pilot.cargo], cargoCost: pilot.cargoCost.map((v) => Math.round(v)), standing: pilot.standing.map((v) => Math.round(v * 10) / 10),
       armory: pilot.armory.map((g) => ({ ...g })), fits: pilot.fitsState(),
     };
+  }
+
+  /** A pilot's docking or landing as it stands (see DockWire). */
+  dockWire(pilot: Pilot): DockWire {
+    const d = pilot.dockSeq, st = pilot.docked ?? d.st;
+    return [
+      pilot.id, pilot.docked ? pilot.docked.index : -1, d.phase, Math.round(d.t * 100), Math.round(d.dur * 100), st ? st.index : -1,
+      Math.round(d.pad[0] * 100), Math.round(d.pad[1] * 100), Math.round(d.pad[2] * 100),
+      Math.round(d.fromX), Math.round(d.fromY), Math.round(d.fromH * 1000), Math.round(d.vx), Math.round(d.vy), Math.round(d.course * 1000),
+      d.mode === 'pad' ? 0 : d.mode === 'berth' ? 1 : 2, st ? Math.round(st.inst.yaw * 1000) : 0,
+    ];
+  }
+
+  /** A pilot's contracts and side jobs with their progress, and the ships and pods each hangs on (see MissionWire). */
+  missionsWire(pilot: Pilot): MissionsWire {
+    const list: MissionWire[] = [];
+    for (const m of pilot.missions) {
+      if (m.done || m.failed) continue;
+      let esc = 0, flags = 0, lead = 0;
+      for (const s of this.ships) {
+        if (!s.alive) continue;
+        if (s.escortOf === m) { esc = s.inst.id; flags = (s.holding ? 1 : 0) | (s.lagging ? 2 : 0); }
+        if (s.job === m && s.lead) lead = s.inst.id;
+      }
+      const pods: number[] = [];
+      for (const c of this.pickups) if (c.job === m) pods.push(c.inst.id);
+      // Clocks that run every frame go coarsely: the job is sent whenever it changes.
+      const data: Mission = { ...m };
+      if (data.scan !== undefined) data.scan = Math.round(data.scan * 20) / 20;
+      if (data.timer !== undefined) data.timer = Math.ceil(data.timer);
+      if (m.kind === 'distress' && data.x !== undefined && data.y !== undefined) { data.x = Math.round(data.x / 100) * 100; data.y = Math.round(data.y / 100) * 100; }
+      list.push([this.missionId(m), data, esc, flags, lead, pods]);
+    }
+    return { tracked: pilot.tracked ? this.missionId(pilot.tracked) : 0, list };
+  }
+
+  /** The port a pilot is docked at, for their mirror: stock everywhere, and this station's contracts and side jobs (null in flight). */
+  portWire(pilot: Pilot): PortWire | null {
+    const st = pilot.docked;
+    if (!st) return null;
+    return {
+      st: st.index, stock: this.stations.map((s) => [...s.market.stock]),
+      missions: st.missions.map((m): [number, Mission] => [this.missionId(m), m]),
+      jobs: st.jobs.map((m): [number, Mission] => [this.missionId(m), m]),
+    };
+  }
+
+  /** What may change about a ship after guests have been told of her: her label (a prize) and the systems boarders knocked out. */
+  shipState(s: Ship): string {
+    return s.down.length ? `${s.label}|${s.down.join(',')}` : s.label;
   }
 
   /** The shots fired since this was last asked, each once. */
@@ -4505,6 +4715,13 @@ export class World implements StoryHost {
     this.corr.x = this.corr.y = this.corr.h = 0;
     for (const sw of ships) this.mirrorShip(sw);
     this.mirrorPilots(pilots, localId);
+    // Nobody is in port until the host says so (the stations may be new ones).
+    for (const q of this.pilots) {
+      q.docked = null;
+      q.dockedEvent = null;
+      q.dockSeq.phase = 0;
+      q.dockSeq.st = null;
+    }
     const me = this.local;
     me.selected = me.lock = me.lockOn = null;
     me.warp.phase = 0;
@@ -4720,10 +4937,106 @@ export class World implements StoryHost {
     me.fuel = d.fuel;
     me.warpCool = d.warpCool;
     d.cargo.forEach((v, i) => { if (i < me.cargo.length) me.cargo[i] = v; });
+    d.cargoCost.forEach((v, i) => { if (i < me.cargoCost.length) me.cargoCost[i] = v; });
     d.standing.forEach((v, i) => { if (i < me.standing.length) me.standing[i] = v; });
     me.armory = d.armory.map((g) => ({ ...g }));
     const now = me.fitsState();
     if (JSON.stringify(now) !== JSON.stringify(d.fits)) this.loadFits(me, d.fits);
+  }
+
+  /**
+   * How a pilot's docking or landing stands on the host. The mirror flies each phase itself from
+   * here (updateDock, the same code) and waits at its end for the host's next word; docked, the
+   * local pilot's base opens (`dockedEvent`, as on the host).
+   */
+  mirrorDock(w: DockWire): void {
+    const q = this.mPilots.get(w[0]);
+    if (!q) return;
+    const d = q.dockSeq, st = this.stations[w[5]] ?? null, was = q.docked;
+    d.phase = w[2];
+    d.t = w[3] / 100;
+    d.dur = w[4] / 100;
+    d.st = st;
+    d.pad = [w[6] / 100, w[7] / 100, w[8] / 100];
+    d.fromX = w[9]; d.fromY = w[10]; d.fromH = w[11] / 1000;
+    d.vx = w[12]; d.vy = w[13];
+    d.course = w[14] / 1000;
+    d.mode = w[15] === 0 ? 'pad' : w[15] === 1 ? 'berth' : 'planet';
+    // The pad turns with the station: both ends must have it turned alike.
+    if (st) st.inst.yaw = w[16] / 1000;
+    q.docked = w[1] >= 0 ? this.stations[w[1]] ?? null : null;
+    if (q.docked) {
+      q.lastDock = q.docked;
+      q.lastDockSector = this.sectorIndex;
+      if (q === this.local && was !== q.docked) q.dockedEvent = q.docked;
+    } else if (d.phase === 0) {
+      // Clear of the base (or pulled out of it): back on the flight plane, full size.
+      const p = q.ship;
+      p.z = 0;
+      p.inst.z = 0;
+      p.inst.scale = p.scale;
+      p.inst.pitch = 0;
+    }
+  }
+
+  /** One of the host's contracts or side jobs, by its number: the same object every time it is told of. */
+  private mirrorMission(id: number, data: Mission): Mission {
+    let m = this.mMissions.get(id);
+    if (m) Object.assign(m, data);
+    else {
+      m = { ...data };
+      this.mMissions.set(id, m);
+      this.missionIds.set(m, id);
+    }
+    return m;
+  }
+
+  /** The local pilot's contracts and side jobs as the host has them, tied to the ships, pods and wrecks they hang on here. */
+  mirrorMissions(w: MissionsWire): void {
+    const me = this.local;
+    me.missions.length = 0;
+    for (const s of this.ships) { s.escortOf = null; s.job = null; s.lead = false; }
+    for (const c of this.pickups) c.job = undefined;
+    for (const k of this.wrecks) k.job = null;
+    for (const [id, data, esc, flags, lead, pods] of w.list) {
+      const m = this.mirrorMission(id, data);
+      me.missions.push(m);
+      const f = this.mShips.get(esc);
+      if (f) { f.escortOf = m; f.holding = (flags & 1) !== 0; f.lagging = (flags & 2) !== 0; }
+      const q = this.mShips.get(lead);
+      if (q) { q.job = m; q.lead = true; }
+      for (const pid of pods) {
+        const c = this.mPickups.get(pid);
+        if (c) c.job = m;
+      }
+      if (m.kind === 'salvage' && (m.stage ?? 0) === 0) {
+        const k = this.wrecks.find((x) => x.wreckKey === m.key);
+        if (k) k.job = m;
+      }
+    }
+    const t = this.mMissions.get(w.tracked);
+    me.tracked = t && me.missions.includes(t) ? t : null;
+  }
+
+  /** The port the local pilot is in, as the host has it: the stock on every shelf in the sector, this base's contracts and its barkeep's jobs. */
+  mirrorPort(w: PortWire): void {
+    w.stock.forEach((row, i) => {
+      const st = this.stations[i];
+      if (st) row.forEach((v, k) => { if (k < st.market.stock.length) st.market.stock[k] = v; });
+    });
+    const st = this.stations[w.st];
+    if (!st) return;
+    st.missions = w.missions.map(([id, m]) => this.mirrorMission(id, m));
+    st.jobs = w.jobs.map(([id, m]) => this.mirrorMission(id, m));
+  }
+
+  /** A ship's label (she is a prize now) and the systems a boarding party knocked out. */
+  mirrorShipState(id: number, state: string): void {
+    const s = this.mShips.get(id);
+    if (!s) return;
+    const [label, down] = state.split('|');
+    s.label = label;
+    s.down = down ? (down.split(',') as ShipSystem[]) : [];
   }
 
   /** A line from the host for the local pilot's feed. */
@@ -4835,6 +5148,8 @@ export class World implements StoryHost {
       }
     }
     this.updateBooms(dt);
+    // Pilots docking, landing, in port or lifting off: each phase flown here as the host flies it.
+    for (const q of this.pilots) this.updateDock(q, dt);
     this.updateWrecks(dt);
     this.updateRocks(dt);
     this.updateBolts(dt);

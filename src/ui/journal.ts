@@ -42,15 +42,14 @@ export class Journal {
     const m = entries[this.sel]?.mission ?? null;
     if (!m) return;
     if (input.pressed('Enter') || input.pressed('Space') || input.pressed('KeyT') || clicked === 'jr:track') {
-      world.track(world.local, world.local.tracked === m ? null : m);
+      world.port.do('track', [world.local.tracked === m ? 0 : world.missionId(m)]);
       sfx('uiSelect');
       this.confirm = false;
     }
     if (input.pressed('KeyX') || input.pressed('Delete') || clicked === 'jr:drop') {
       if (!this.confirm) { this.confirm = true; sfx('uiSelect'); }
       else {
-        this.msg = world.abandon(world.local, m);
-        this.msgT = 3;
+        world.port.do('abandon', [world.missionId(m)], (r) => { this.msg = r.text; this.msgT = 3; });
         this.confirm = false;
       }
     }

@@ -7,6 +7,12 @@
  * mirrors along, and the host closing ends it for everyone; and measures the bytes a guest costs
  * and how well the beat lines up.
  *
+ * Phase 3: a guest docks (the sequence playing on the mirrors), buys and sells, buys a hull, fits a
+ * gun, repairs and refuels; accepts contracts and a side job, works them and is paid; the host
+ * jumps with one guest in port and one flying and everyone arrives together; the host saves the
+ * session, a new host loads it, and a guest who joins under the same name has their pilot back
+ * while a new name starts fresh.
+ *
  *   npm run test:net
  */
 import { readdirSync, readFileSync } from 'node:fs';
@@ -16,6 +22,10 @@ import { StackRenderer } from '../../src/render/stack';
 import { addVoxelFile } from '../../src/game/shipModels';
 import { buildModels } from '../../src/game/models';
 import { World, type Controls, type Pilot, type Ship } from '../../src/game/world';
+import type { PortResult, PortVerb } from '../../src/game/port';
+import { fits, stockAt } from '../../src/game/outfit';
+import { jobPos, journalEntries } from '../../src/game/quests';
+import { describeSession, readSave, readSession, writeSession, type SessionSave } from '../../src/game/save';
 import { MemoryNet } from '../../src/net/memory';
 import { GuestSession, HostSession } from '../../src/net/session';
 import { BEAT_MS, INTERP_MS } from '../../src/net/protocol';
@@ -46,14 +56,15 @@ const IDLE: Controls = { steer: 0, thrust: 0, boost: false, fire: false, missile
 
 const DT = 1 / 60;
 let T = 0; // true time, ms
-const net = new MemoryNet({ latency: 40, jitter: 15, loss: 0.05 });
+let net = new MemoryNet({ latency: 40, jitter: 15, loss: 0.05 });
 const HOST_CLOCK = 5000.25, HOST_EPOCH = 1234.5;
 const hostNow = (): number => T + HOST_CLOCK;
 
-const hostWorld = new World(models, stacks, { multiplayer: true });
+let hostWorld = new World(models, stacks, { multiplayer: true });
 hostWorld.host.name = 'HOSTESS';
 hostWorld.beatClock = () => (hostNow() - HOST_EPOCH) / BEAT_MS;
-const host = new HostSession(hostWorld, net.host('TESTAB'), { now: hostNow, epoch: () => HOST_EPOCH, hulls: [{ race: 0, cls: 1 }, { race: 6, cls: 0 }, { race: 2, cls: 2 }] });
+const HULLS = [{ race: 0, cls: 1 }, { race: 6, cls: 0 }, { race: 2, cls: 2 }];
+let host = new HostSession(hostWorld, net.host('TESTAB'), { now: hostNow, epoch: () => HOST_EPOCH, hulls: HULLS });
 
 interface G { name: string; clock: number; world: World; session: GuestSession; link: ReturnType<MemoryNet['join']>; fly: () => Partial<Controls>; ended: string | null; launched: boolean; /** Frames to each of the host's (a faster display). */ rate: number }
 const guests: G[] = [];
@@ -448,7 +459,290 @@ console.log('The beat');
   hm.stop(); gm.stop();
 }
 
-// ---- 8. a full session, leaving, the party's jump, the end --------------------------------------------
+// ---- 8. a guest in port -----------------------------------------------------------------------------
+
+/** A port action from a guest's menu: what the host answered (null until it has). */
+function portDo(g: G, verb: PortVerb, ...args: number[]): { r: PortResult | null } {
+  const out: { r: PortResult | null } = { r: null };
+  g.world.port.do(verb, args, (r) => { out.r = r; });
+  return out;
+}
+/** A guest flies to a station (put there), presses Enter at the prompt, and the docking plays out. */
+function dockGuest(g: G, stIndex: number, watch?: () => void): void {
+  const st = hostWorld.stations[stIndex], p = pilotOf(g);
+  place(p.ship, st.x + 40, st.y + 30);
+  run(1);
+  const prompt = g.world.local.dockPrompt;
+  check(prompt !== null && prompt.index === stIndex, `${g.name}'s mirror offers the dock at ${st.def.name}`);
+  if (prompt) g.world.beginDock(g.world.local, prompt);
+  each = watch ?? null;
+  run(9);
+  each = null;
+}
+
+console.log('A guest in port');
+quiet();
+const YARD = hostWorld.stations.findIndex((s) => s.lawful && !s.planet && s.def.yard.length > 0);
+const adaBefore = { credits: 0, cargo: [] as number[] };
+{
+  const p = pilotOf(g1), me = (): Pilot => g1.world.local, st = hostWorld.stations[YARD], mst = g1.world.stations[YARD];
+  const phases = new Set<number>();
+  let lowest = 0, lowestSeen = 0, early = false;
+  dockGuest(g1, YARD, () => {
+    phases.add(me().dockSeq.phase);
+    lowest = Math.min(lowest, me().ship.z);
+    lowestSeen = Math.min(lowestSeen, g2.world.mirrorShipOf(p.ship.inst.id)?.z ?? 0);
+    if (me().docked && !p.docked) early = true;
+  });
+  check(p.docked === st, 'the guest asks, and the host docks their pilot');
+  check(me().docked === mst && me().dockedEvent === mst, 'the mirror is docked too, and its base opens');
+  me().dockedEvent = null;
+  check(phases.has(1) && phases.has(2) && phases.has(3) && lowest < -5 && !early, `the docking sequence played on the mirror: approach, settle, clamps, down to the pad (z ${lowest.toFixed(0)})`);
+  check(lowestSeen < -5, `and the other guest watched them set down (z ${lowestSeen.toFixed(0)})`);
+  check(dist(me().ship, p.ship) < 2 && Math.abs(me().ship.z - p.ship.z) < 2, `on the same pad (${dist(me().ship, p.ship).toFixed(2)} apart)`);
+  check(p.berthed && me().berthed, 'docked, the pilot is out of the fight');
+  // (Shelves restock a unit at a time as the test runs: the mirror may be one behind for a moment.)
+  const sameStock = (): boolean => hostWorld.stations.every((s, i) => s.market.stock.every((v, k) => Math.abs(v - g1.world.stations[i].market.stock[k]) <= 1));
+  check(sameStock(), 'the mirror has the host\'s stock on every shelf');
+  check(mst.missions.length === st.missions.length && st.missions.length === 3 && mst.missions.every((m, i) => m.title === st.missions[i].title), `and the station's contract board (${mst.missions.map((m) => m.kind).join(', ')})`);
+  check(mst.jobs.length === st.jobs.length && st.jobs.length > 0, `and the barkeep's jobs (${mst.jobs.map((m) => m.kind).join(', ')})`);
+
+  // The market.
+  p.credits = 5000;
+  p.cargo.fill(0);
+  p.cargoCost.fill(0);
+  run(0.5);
+  const c0 = p.credits, s0 = st.market.stock[0];
+  const buy = portDo(g1, 'buy', 0, 3);
+  check(me().credits === c0 && buy.r === null, 'a purchase waits for the host (the mirror decides nothing)');
+  run(0.5);
+  check(!!buy.r && buy.r.ok && buy.r.text.startsWith('BOUGHT 3 FUEL'), `the guest buys: "${buy.r?.text}"`);
+  check(p.credits < c0 && p.cargo[0] === 3 && st.market.stock[0] <= s0 - 2, 'on the host: credits down, cargo aboard, stock down');
+  check(me().credits === p.credits && me().cargo[0] === 3 && sameStock() && me().paidFor(0) > 0, 'and on the guest, with what it cost');
+  const c1 = p.credits;
+  const sell = portDo(g1, 'sell', 0, 2);
+  run(0.5);
+  check(!!sell.r && sell.r.ok && sell.r.text.startsWith('SOLD 2 FUEL') && p.credits > c1 && p.cargo[0] === 1, `the guest sells: "${sell.r?.text}"`);
+  check(me().credits === p.credits && me().cargo[0] === 1 && sameStock(), 'credits and cargo follow on the guest');
+  const broke = portDo(g1, 'buy', 99, 1);
+  run(0.5);
+  check(!!broke.r && !broke.r.ok, 'a request for something that is not sold is refused');
+  st.market.stock[1] = 7;
+  run(0.6);
+  check(mst.market.stock[1] <= 9 && sameStock(), 'stock that changes on the host (someone else\'s trade) changes on the docked guest\'s shelves');
+
+  // The shipyard and the outfitter.
+  p.credits = 60000;
+  run(0.5);
+  const race = st.def.yard[0], oldShip = p.ship.inst.id;
+  const hull = portDo(g1, 'buyShip', race, 2);
+  run(0.8);
+  check(!!hull.r && hull.r.ok && hull.r.text.startsWith('PURCHASED'), `the guest buys a hull: "${hull.r?.text}"`);
+  check(p.ship.race === race && p.ship.cls === 2 && p.ship.inst.id !== oldShip, 'the host has them in it');
+  check(me().ship.race === race && me().ship.cls === 2 && me().ship.netId === p.ship.inst.id && me().credits === p.credits, 'and so has the mirror');
+  check(g2.world.mirrorShipOf(p.ship.inst.id)?.cls === 2 && g2.world.mirrorShipOf(oldShip) === null, 'the other guest sees the new hull, and the old one gone');
+  const wrong = portDo(g1, 'buyShip', 8, 9);
+  run(0.5);
+  check(!!wrong.r && !wrong.r.ok && p.ship.cls === 2, 'a hull this yard does not build is not sold');
+  const hp = p.hardpoints()[0];
+  const gun = stockAt(st.def.type).find((f) => fits(f.weapon, hp.size) && !(hp.fit && hp.fit.weapon === f.weapon && hp.fit.tier === f.tier))!;
+  const fit = portDo(g1, 'fitGun', 0, gun.weapon, gun.tier);
+  run(0.5);
+  const hostFit = p.hardpoints()[0].fit, mirrorFit = me().hardpoints()[0].fit;
+  check(!!fit.r && fit.r.text.startsWith('FITTED') && hostFit?.weapon === gun.weapon && hostFit.tier === gun.tier, `the guest fits a gun: "${fit.r?.text}"`);
+  check(mirrorFit?.weapon === gun.weapon && mirrorFit.tier === gun.tier, 'and the mirror\'s ship carries it');
+  const spare = portDo(g1, 'buySpare', gun.weapon, gun.tier);
+  run(0.5);
+  check(!!spare.r && spare.r.ok && p.armory.length === 1 && me().armory.length === 1, `a spare goes to the armory on both: "${spare.r?.text}"`);
+  p.ship.hull = p.ship.hullMax - 10;
+  p.fuel -= 2;
+  run(0.5);
+  const rep = portDo(g1, 'repair'), fuel = portDo(g1, 'refuel');
+  run(0.5);
+  check(!!rep.r && rep.r.text.startsWith('HULL REPAIRED') && p.ship.hull === p.ship.hullMax && me().ship.hull === p.ship.hullMax, `repairs: "${rep.r?.text}"`);
+  check(!!fuel.r && fuel.r.text.startsWith('TOOK ON 2 FUEL') && p.fuel === p.fuelMax && me().fuel === p.fuel, `and fuel: "${fuel.r?.text}"`);
+  const stood = p.standing[st.def.race];
+  const round = portDo(g1, 'buyRound', 25);
+  run(0.5);
+  check(!!round.r && round.r.ok && me().standing[st.def.race] === p.standing[st.def.race] && p.standing[st.def.race] === stood + 2, `a round for the house moves their standing, on both (${stood} to ${me().standing[st.def.race]})`);
+}
+
+// ---- 9. contracts and side jobs ---------------------------------------------------------------------
+
+console.log('Contracts and side jobs');
+{
+  const p = pilotOf(g1), me = (): Pilot => g1.world.local, st = hostWorld.stations[YARD], mst = g1.world.stations[YARD];
+  const bounty = mst.missions.find((m) => m.kind === 'bounty')!, deliver = mst.missions.find((m) => m.kind === 'deliver')!;
+  const a1 = portDo(g1, 'acceptMission', g1.world.missionId(bounty));
+  run(0.5);
+  check(!!a1.r && a1.r.ok && a1.r.text.startsWith('ACCEPTED: BOUNTY'), `the guest accepts a contract: "${a1.r?.text}"`);
+  check(p.contracts.length === 1 && p.contracts[0].kind === 'bounty' && st.missions.length === 2, 'it is on the pilot\'s books on the host, and off the board');
+  check(me().contracts.length === 1 && me().contracts[0] === bounty && me().tracked === bounty && mst.missions.length === 2, 'and on the guest\'s, tracked, the same job they picked');
+  const hold = p.cargo[deliver.good];
+  const a2 = portDo(g1, 'acceptMission', g1.world.missionId(deliver));
+  run(0.5);
+  check(!!a2.r && a2.r.ok && p.cargo[deliver.good] === hold + deliver.qty && me().cargo[deliver.good] === p.cargo[deliver.good], `a delivery comes with its cargo (${deliver.qty} ${deliver.title.split(' ').slice(2, 3)})`);
+  const gone = portDo(g1, 'acceptMission', g1.world.missionId(deliver));
+  run(0.5);
+  check(!!gone.r && !gone.r.ok && p.contracts.length === 2, `a contract already taken cannot be taken twice: "${gone.r?.text}"`);
+
+  // A side job from the barkeep (one that does not need a boarding party, if there is one).
+  const offer = mst.jobs.find((m) => m.kind !== 'salvage') ?? mst.jobs[0];
+  const j = portDo(g1, 'takeJob', g1.world.missionId(offer));
+  run(0.6);
+  check(!!j.r && j.r.text.startsWith('JOB TAKEN') && p.sideJobs.length === 1 && p.sideJobs[0].kind === offer.kind, `the guest takes a side job: "${j.r?.text}"`);
+  check(me().sideJobs.length === 1 && me().sideJobs[0] === offer && me().tracked === offer, 'and has it in the journal, tracked');
+  const hostJob = p.sideJobs[0];
+  const hp = jobPos(hostWorld, p, hostJob), mp = jobPos(g1.world, me(), offer);
+  check(!!hp && !!mp && hp.label === mp.label && Math.hypot(hp.x - mp.x, hp.y - mp.y) < 60, `its waypoint is where the host has it (${mp?.label})`);
+  if (offer.kind === 'recover') check(g1.world.pickups.filter((c) => c.job === offer).length === offer.count, `its ${offer.count} cargo pods are on the mirror`);
+  if (offer.kind === 'hunt') check(g1.world.ships.some((s) => s.job === offer && s.lead && s.label.startsWith(offer.name ?? '?')), `the quarry is on the mirror (${offer.name})`);
+  const entries = journalEntries(g1.world, me());
+  check(entries.filter((e) => e.group === 'CONTRACTS').length === 2 && entries.filter((e) => e.group === 'SIDE JOBS').length === 1, 'the journal lists two contracts and a side job');
+
+  // Launch.
+  g1.world.undock(me());
+  check(me().docked === null && me().dockSeq.phase === -1, 'launching: the mirror lifts off at once');
+  run(4);
+  check(p.docked === null && p.dockSeq.phase === 0 && me().dockSeq.phase === 0, 'and the host has launched them');
+  check(dist(me().ship, p.ship) < 3 && me().ship.z === 0, `clear of the station, the two agree (${dist(me().ship, p.ship).toFixed(2)} apart)`);
+
+  // Giving one up, from the journal.
+  const drop = portDo(g1, 'abandon', g1.world.missionId(deliver));
+  run(0.5);
+  check(!!drop.r && drop.r.text.startsWith('GAVE UP') && p.contracts.length === 1 && me().contracts.length === 1 && me().cargo[deliver.good] === hold, `a contract given up is gone from both, and its cargo with it: "${drop.r?.text}"`);
+  g1.world.port.do('track', [g1.world.missionId(bounty)]);
+  check(me().tracked === bounty, 'tracking another job moves the waypoint at once');
+  run(0.5);
+  check(p.tracked?.kind === 'bounty' && me().tracked === bounty, 'and on the host');
+
+  // The bounty: progress, then completion.
+  const [x, y] = [p.ship.x, p.ship.y + 1500];
+  const prey = hid(hostWorld).spawnPirates(bounty.count, x, y, null, Array.from({ length: bounty.count }, () => 0));
+  const paidBefore = p.credits;
+  hid(hostWorld).kill(prey[0], p.ship);
+  run(0.5);
+  check(p.contracts[0].progress === 1 && bounty.progress === 1, 'a kill counts toward the bounty, on the guest\'s journal too');
+  let told = false;
+  each = () => { if (me().messages.some((m) => m.text.startsWith('CONTRACT COMPLETE'))) told = true; };
+  for (const r of prey.slice(1)) { hid(hostWorld).kill(r, p.ship); run(0.2); }
+  run(0.8);
+  each = null;
+  check(p.contracts.length === 0 && p.credits >= paidBefore + bounty.reward, `the contract completes and pays on the host (+${p.credits - paidBefore} cr with the kills)`);
+  check(me().contracts.length === 0 && me().credits === p.credits && told, 'the guest is told, paid, and the journal is clear of it');
+
+  // The side job moves on as the guest works it.
+  if (hostJob.kind === 'survey') {
+    const pt = hostJob.points!.find((q) => !q.done)!;
+    place(p.ship, pt.x + 20, pt.y);
+    let scanning = false;
+    each = () => { if (me().scanning > 0.2) scanning = true; };
+    run(5);
+    each = null;
+    check(hostJob.progress === 1 && offer.progress === 1 && scanning, 'a survey point scanned shows on the guest (the scan itself, and the count)');
+  } else if (hostJob.kind === 'recover') {
+    const pod = hostWorld.pickups.find((c) => c.job === hostJob)!;
+    for (const s of hostWorld.ships) if (s.job === hostJob) s.alive = false;
+    place(p.ship, pod.x, pod.y - 30);
+    run(3);
+    check(hostJob.progress >= 1 && offer.progress === hostJob.progress, `a pod taken aboard counts on the guest (${offer.progress}/${offer.count})`);
+  } else if (hostJob.kind === 'hunt') {
+    const quarry = hostWorld.ships.find((s) => s.job === hostJob && s.lead)!;
+    const before = p.credits;
+    hid(hostWorld).kill(quarry, p.ship);
+    run(1);
+    check(p.sideJobs.length === 0 && me().sideJobs.length === 0 && me().credits === p.credits && p.credits >= before + hostJob.reward, 'the quarry destroyed, the hunt is done and paid on both');
+  } else {
+    check(g1.world.wrecks.some((w) => w.job === offer), 'the wreck with the black box is marked on the mirror');
+  }
+  // A line of chat, and a ship that changes under the guests' eyes.
+  g1.world.chat(me(), 'form up on me!');
+  let heard = 0;
+  each = () => {
+    if (hostWorld.host.messages.some((m) => m.text === 'ADA: FORM UP ON ME!')) heard |= 1;
+    if (g2.world.local.messages.some((m) => m.text === 'ADA: FORM UP ON ME!')) heard |= 2;
+    if (me().messages.some((m) => m.text === 'ADA: FORM UP ON ME!')) heard |= 4;
+  };
+  run(0.6);
+  each = null;
+  check(heard === 7, 'a line of chat from a guest reaches the host, the other guest and their own feed');
+  const [prize] = hid(hostWorld).spawnPirates(1, p.ship.x + 900, p.ship.y, null, [4]);
+  run(0.5);
+  prize.down.push('weapons');
+  prize.label = 'PRIZE: THE TEST';
+  run(0.5);
+  const seen = g1.world.mirrorShipOf(prize.inst.id);
+  check(!!seen && seen.label === 'PRIZE: THE TEST' && seen.down.join() === 'weapons', 'a ship\'s new label and her knocked-out systems reach the mirror');
+  prize.alive = false;
+  adaBefore.credits = p.credits;
+  adaBefore.cargo = [...p.cargo];
+}
+
+// ---- 10. the party's jump ---------------------------------------------------------------------------
+
+console.log('The party\'s jump');
+let savedSession: SessionSave | null = null;
+const adaSaved = { credits: 0, race: 0, cls: 0, cargo: '', fits: '', armory: '', missions: 0, x: 0, y: 0 };
+{
+  quiet();
+  const p1 = pilotOf(g1), p2 = pilotOf(g2), w = hostWorld, gate = w.gate;
+  // One guest in port, the other in the gate's ring beside the host.
+  // (Down on a planet, where the sector has a surface port: the longest way back up.)
+  const surface = w.stations.findIndex((s) => s.lawful && s.planet !== null);
+  const haven = surface >= 0 ? surface : w.stations.findIndex((s) => s.lawful);
+  let dive = 0;
+  dockGuest(g2, haven, () => { dive = Math.min(dive, g2.world.local.ship.z); });
+  check(p2.docked === w.stations[haven] && g2.world.local.docked !== null, `the second guest is in port (${w.stations[haven].def.name})`);
+  if (surface >= 0) check(g2.world.local.landed && g2.world.local.landFade === 1 && dive < -100 && g1.world.pilots.find((q) => q.name === 'BO')!.landed, `landed: the dive played on their mirror (down to z ${dive.toFixed(0)}), and the others know they are down`);
+  g2.world.local.dockedEvent = null;
+  place(w.host.ship, gate.x, gate.y);
+  place(p1.ship, gate.x + gate.ny * 60, gate.y - gate.nx * 60);
+  run(1.5);
+  check(g1.world.local.gatePrompt && w.host.gatePrompt, 'the host and a guest sit in the ring');
+  g1.world.requestJump(g1.world.local);
+  run(0.5);
+  check(w.jump.phase === 0 && g1.world.local.messages.some((m) => m.text === 'HOSTESS TAKES THE PARTY THROUGH'), 'a guest at the gate is told the host takes the party through, and nothing happens');
+  const dest = gate.links[0], from = w.sectorIndex;
+  const keep = { credits: p1.credits, cls: p1.ship.cls, cargo: p1.cargo.join(), jobs: p1.missions.length, credits2: p2.credits };
+  let warned = false, lifted = false;
+  each = () => {
+    if (g2.world.local.messages.some((m) => /LAUNCHING/.test(m.text))) warned = true;
+    if (g2.world.local.dockSeq.phase < 0 && g2.world.local.docked === null) lifted = true;
+  };
+  w.startJump(w.host, dest);
+  run(1);
+  check(warned && lifted && p2.docked === null, 'the host jumps: the guest in port is warned and launched');
+  check(g1.world.jump.phase === 1, 'the gate charges on the mirrors');
+  run(4.5);
+  each = null;
+  check(w.sectorIndex === dest && dest !== from && w.jump.phase === 0, `the party is through (sector ${from} to ${dest})`);
+  check(g1.world.sectorIndex === dest && g2.world.sectorIndex === dest, 'both mirrors are in the new sector');
+  const live = w.ships.filter((s) => s.alive || s.pilot).length;
+  check(g1.world.rocks.length === w.rocks.length && Math.abs(g2.world.ships.length - live) <= 1, `rebuilt: ${g1.world.rocks.length} rocks, ${g2.world.ships.length} ships (the host has ${live})`);
+  const spread = Math.max(dist(p1.ship, w.host.ship), dist(p2.ship, w.host.ship));
+  check(spread < 600 && Math.hypot(w.host.ship.x - w.gate.x, w.host.ship.y - w.gate.y) < 1500, `everyone came out of the far gate together (${spread.toFixed(0)} units apart at most)`);
+  check(dist(g1.world.local.ship, p1.ship) < 3 && dist(g2.world.local.ship, p2.ship) < 3, 'each mirror has its own ship where the host brought it out');
+  const m2 = g2.world.local;
+  check(!p2.berthed && m2.docked === null && m2.dockSeq.phase === 0 && m2.ship.z === 0 && m2.ship.inst.scale === m2.ship.scale, 'the guest who was in port is flying, on the plane, full size');
+  check(p1.credits === keep.credits && p1.ship.cls === keep.cls && p1.cargo.join() === keep.cargo && p1.missions.length === keep.jobs && p2.credits === keep.credits2, 'the guests kept their purses, ships, cargo and jobs');
+  check(g1.world.local.credits === p1.credits && g1.world.local.cargo.join() === p1.cargo.join() && g1.world.local.missions.length === p1.missions.length && g1.world.local.ship.cls === p1.ship.cls, 'and their mirrors show it');
+
+  // ---- 11. the host saves the session --------------------------------------------------------------
+  console.log('Saving the session');
+  const store = new Map<string, string>();
+  (globalThis as unknown as { localStorage: unknown }).localStorage = { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => { store.set(k, v); } };
+  p1.cargo[3] += 2;
+  run(1);
+  check(writeSession('2', w.sessionState()), 'the host saves the game: the whole session goes into a session slot');
+  savedSession = readSession('2');
+  check(savedSession !== null && savedSession.sector === dest && savedSession.hostName === 'HOSTESS' && savedSession.pilots.map((q) => q.name).join() === 'ADA,BO', `it holds the world and every pilot by name (${savedSession?.pilots.map((q) => q.name).join(', ')})`);
+  check(readSave('2') === null && store.size === 1 && [...store.keys()][0] === 'razz.session.2', 'single-player slots are untouched');
+  const d = savedSession ? describeSession(savedSession) : null;
+  check(!!d && d.detail === 'HOSTESS, ADA, BO' && d.title.length > 0, `the slot reads "${d?.title} - ${d?.detail} - ${d?.when}"`);
+  Object.assign(adaSaved, { credits: p1.credits, race: p1.ship.race, cls: p1.ship.cls, cargo: p1.cargo.join(), fits: JSON.stringify(p1.fitsState()), armory: JSON.stringify(p1.armory), missions: p1.missions.filter((m) => m.kind !== 'escort' && m.kind !== 'distress').length, x: p1.ship.x, y: p1.ship.y });
+}
+
+// ---- 12. a full session, leaving and coming back, the end -------------------------------------------
 
 console.log('A full session');
 {
@@ -461,16 +755,19 @@ console.log('A full session');
   guests.splice(guests.indexOf(g4), 1);
 
   const gone = pilotOf(g2).ship.inst.id;
+  pilotOf(g2).credits = 4321;
   g2.session.leave();
   run(1);
+  check(hostWorld.benched.has('BO') && hostWorld.sessionState().pilots.some((q) => q.name === 'BO' && q.credits === 4321), 'a guest who leaves is kept on the bench, and in the session\'s save');
   check(hostWorld.pilots.length === 3 && !hostWorld.pilots.some((p) => p.name === 'BO'), 'a guest who leaves is out of the host\'s world');
   check(g1.world.pilots.length === 3 && g1.world.mirrorShipOf(gone) === null, 'and out of the other mirrors, ship and all');
   check(g1.world.local.messages.some((m) => m.text === 'BO HAS LEFT'), 'who are told');
 
   // The host takes the party through the gate: the mirrors go too.
-  hostWorld.loadSector(1, true);
+  const next = hostWorld.sectorIndex === 1 ? 0 : 1;
+  hostWorld.loadSector(next, true);
   run(2);
-  check(g1.world.sectorIndex === 1 && g3.world.sectorIndex === 1, 'when the host jumps, the mirrors change sector');
+  check(g1.world.sectorIndex === next && g3.world.sectorIndex === next, 'when the host jumps, the mirrors change sector');
   check(g1.world.rocks.length === hostWorld.rocks.length && g1.world.ships.length === hostWorld.ships.length, `with the new sector's rocks and ships (${g1.world.rocks.length} rocks, ${g1.world.ships.length} ships)`);
   check(dist(g1.world.local.ship, pilotOf(g1).ship) < 3, 'and their own ship where the host brought it out');
 
@@ -486,9 +783,55 @@ console.log('A full session');
   guests.push(g3);
   void s3;
 
+  // The guest who left comes back under their name, a sector on: the same pilot, beside the host.
+  const back = addGuest('BO', 31337, 2);
+  run(1.5);
+  const pb = pilotOf(back);
+  check(hostWorld.pilots.length === 4 && pb.credits === 4321 && !hostWorld.benched.has('BO'), 'a guest who rejoins under their name has their pilot back (their credits, not a new pilot\'s)');
+  check(pb.ship.race === HULLS[0].race && pb.ship.cls === HULLS[0].cls && back.world.local.credits === 4321, 'in the ship they left in, not the one picked on the way in; their mirror agrees');
+  check(dist(pb.ship, hostWorld.host.ship) < 700, `beside the host in the sector the party is in now (${dist(pb.ship, hostWorld.host.ship).toFixed(0)} away)`);
+
   host.close();
   run(0.5);
   check(g1.ended === 'THE HOST CLOSED THE SESSION' && g3.ended === 'THE HOST CLOSED THE SESSION', 'the host closing ends the session for every guest, with the reason');
+}
+
+// ---- 13. the saved session, hosted again -----------------------------------------------------------
+
+console.log('Loading the session');
+{
+  // A new host: a fresh world, the save out of its slot, a new code, a new network.
+  guests.length = 0;
+  net = new MemoryNet({ latency: 40, jitter: 15, loss: 0.05 });
+  const saved = readSession('2');
+  check(saved !== null && JSON.stringify(saved) === JSON.stringify(savedSession), 'the slot still holds the session');
+  hostWorld = new World(models, stacks, { multiplayer: true });
+  hostWorld.loadSession(saved!);
+  hostWorld.host.name = saved!.hostName;
+  hostWorld.beatClock = () => (hostNow() - HOST_EPOCH) / BEAT_MS;
+  host = new HostSession(hostWorld, net.host('RELOAD'), { now: hostNow, epoch: () => HOST_EPOCH, hulls: HULLS });
+  check(hostWorld.sectorIndex === saved!.sector && hostWorld.host.credits === saved!.credits && hostWorld.pilots.length === 1, `the host is back in the saved sector with their own pilot (sector ${hostWorld.sectorIndex}, ${hostWorld.host.credits} cr)`);
+  check(hostWorld.benched.size === 2, 'the friends\' pilots wait for them');
+  host.launch();
+  quiet();
+  // The same name, picking another hull on the way in; and somebody new.
+  const ada = addGuest('ADA', 5150.5, 0), zed = addGuest('ZED', -40, 1);
+  run(2);
+  const pa = pilotOf(ada), pz = pilotOf(zed);
+  check(hostWorld.pilots.length === 3 && ada.launched && zed.launched, 'two guests join the loaded session');
+  check(pa.credits === adaSaved.credits && pa.ship.race === adaSaved.race && pa.ship.cls === adaSaved.cls, `the same name gets their pilot back: ${pa.credits} cr, the hull they bought`);
+  check(pa.cargo.join() === adaSaved.cargo && JSON.stringify(pa.fitsState()) === adaSaved.fits && JSON.stringify(pa.armory) === adaSaved.armory, `with the same cargo (${pa.cargo.join(' ')}), guns and armory`);
+  check(pa.missions.length === adaSaved.missions && Math.hypot(pa.ship.x - adaSaved.x, pa.ship.y - adaSaved.y) < 5, `their jobs (${pa.missions.length}), where they left it`);
+  const ma = ada.world.local;
+  check(ma.credits === pa.credits && ma.ship.cls === pa.ship.cls && ma.ship.race === pa.ship.race && ma.cargo.join() === pa.cargo.join() && ma.missions.length === pa.missions.length && ma.armory.length === pa.armory.length, 'and their mirror shows all of it');
+  check(pz.credits === 1500 && pz.ship.race === HULLS[1].race && pz.ship.cls === HULLS[1].cls && pz.cargoUsed() === 0 && pz.missions.length === 0, 'a new name starts fresh, in the hull they picked');
+  check(hostWorld.benched.has('BO') && hostWorld.sessionState().pilots.map((q) => q.name).sort().join() === 'ADA,BO,ZED', 'a friend who has not come back stays in the save, with the two who are here');
+  // And the loaded session plays: the returning guest docks.
+  const stI = hostWorld.stations.findIndex((s) => s.lawful && !s.planet);
+  dockGuest(ada, stI);
+  check(pa.docked === hostWorld.stations[stI] && ada.world.local.docked !== null, 'in the loaded session the returning guest docks as before');
+  host.close();
+  run(0.5);
 }
 
 if (failures) { console.error(`\n${failures} FAILED`); process.exit(1); }

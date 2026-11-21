@@ -1,8 +1,9 @@
 # Multiplayer plan
 
-Status: **phases 1 (the multi-pilot world) and 2 (lobby and connection) are built**; see "As built"
-under each for where they differ from this plan. Phase 2 has been tested headless (`npm run
-test:net`) and still needs playing in two browsers and on two machines.
+Status: **phases 1 (the multi-pilot world), 2 (lobby and connection) and 3 (ports, travel and
+saves) are built**; see "As built" under each for where they differ from this plan. Phase 2 has been
+played in two tabs over both transports; phase 3 has been tested headless (`npm run test:net`) and
+still needs playing in two browsers. Nothing has been tried on two machines yet.
 
 ## Goal
 
@@ -131,8 +132,8 @@ from the list above, and what the later phases should know:
   THROUGH", and `loadSector` brings every pilot out of the far gate, fanned out. `world.jumping(pilot)`
   says whether the gate has a pilot's controls: the host from the moment it charges, the rest only
   for the transit, so guests fly on while the host's drive spins up. A guest who is docked, landing
-  or aboard a ship when the host jumps is simply pulled out and brought along (phase 3 should ask
-  them first, or wait).
+  or aboard a ship when the host jumps is simply pulled out and brought along (phase 3 warns and
+  launches a docked pilot while the gate charges).
 - **Ships:** `Ship.pilot` (who flies it), `Ship.provokedBy` (a lawful ship is angry at the pilot who
   shot it, not at the party), `Ship.saboteur` (whose boarders breached the reactor: the kill is
   theirs), and `Ship.escortOf` is now the contract itself, not an index into one player's list.
@@ -281,6 +282,102 @@ Not done in phase 2, for the phases after:
   again within a snapshot of coming back.
 - Not yet tried: two real browsers, two machines, a relay (TURN) for the NAT pairs that need one, a
   soak with four pilots for the host's frame time.
+
+## Ports, travel and saves (phase 3): as built
+
+Files: `src/game/port.ts` (port actions), `World.portDo`, `missionId`, `sessionState` /
+`loadSession` / `rejoin` / `benched` and the new wires and `mirror*` methods in
+`src/game/world.ts`, the requests and events in `src/net/protocol.ts` (protocol 2) and
+`src/net/session.ts`, `SessionSave` in `src/game/save.ts`, the menus in `src/ui/menus.ts`,
+`src/ui/journal.ts` and `src/ui/gameMenu.ts`, and the wiring in `src/main.ts`.
+
+- **Docking is asked for, and shown everywhere.** `beginDock` on a mirror sends `['r', 'dock',
+  station]`; the host checks the pilot is really there and starts the sequence. Whenever any
+  pilot's docking state changes (the phase, the station, docked or not) the host sends every guest
+  a `'d'` event: the phase with its clock and length, the pad, where the glide began and the
+  speed carried in, the mode (pad, berth, planet) and how the station is turned. A mirror runs
+  `updateDock` / `updateLanding` (the same code) for every pilot from that, but never moves on
+  to the next phase by itself: it waits at the end of one for the host's next word (about a tenth
+  of a second). So the guest sees their own approach, touchdown, clamps and lift-off, friends see
+  it too (in phase 2 a docked host hung at flight height on a guest's screen), a planet landing
+  dives and fades as in single player, and `dockedEvent` opens the guest's base. Launching is
+  `undock` on the mirror: it asks the host and starts the lift-off at once.
+- **Port actions.** The port menus and the journal no longer call `world.buy(world.local, ...)`
+  and its like; they call `world.port.do(verb, args, then)` (eighteen verbs: buy, sell, buyShip,
+  fitGun, buySpare, fitSpare, storeGun, upgradeGun, stripGun, sellSpare, acceptMission, takeJob,
+  abandon, track, repair, refuel, buyRound, undock). In single player and on the host, `port`
+  calls `World.portDo(pilot, verb, args)`, which checks the arguments (a good that exists, a gun
+  this port sells, a hull this yard builds) and calls the same per-pilot method as before, so the
+  result is there at once. A guest's session swaps in a `port` that sends `['r', 'port', n, verb,
+  ...args]`; the host runs `portDo` for that guest's pilot and answers in one message with
+  whatever it changed (a new hull's ship, a job's ships and pods, the pilot's own state, the port)
+  and then `['pr', n, text, ok]`, which calls the menu back: the line flashes and the
+  quartermaster reacts about a tenth of a second after the key. Nothing is predicted: a guest's
+  purchase waits for the host.
+- **The port a guest is in.** While docked, a guest is sent `'pt'` when it changes: the stock of
+  every station in the sector (prices are fixed by the definitions; stock is what moves), and the
+  docked station's contract board and barkeep's jobs. Trades by anyone show within a quarter of a
+  second.
+- **Contracts and side jobs.** A mission has a number on the host (`World.missionId`, kept in a
+  WeakMap so saves and the single-player trace are untouched); boards and requests use it, since
+  a list index may be stale by the time a request lands. Each guest is sent their own books
+  (`'mi'`) whenever they change, checked every snapshot: every job with its progress (a scan in
+  twentieths of a second, a distress clock in whole seconds), the tracked one, and for each the
+  ids of what it hangs on: the escorted freighter (and whether she is holding or lagging), the
+  quarry or the ship calling for help, the cargo pods; a salvage job marks its wreck. The mirror
+  keeps one object per number, so the journal, `jobPos`, `jobStatus` and the HUD's waypoint
+  read it as they read the host's world. Completion, failure, payment and their lines and sounds
+  come from the host as before (the tap).
+- **The gate.** As phase 1 left it (the host leads, `requestJump` tells a guest so), plus: while
+  the gate charges, any pilot who is docked or landed is warned and launched (`undock`), and a
+  pilot still on a docking autopilot is told they are going along; `loadSector` then brings
+  everyone out together and each guest is sent the new sector, their own state, their books and
+  the port state afresh. A mirror's `loadSector` no longer touches missions.
+- **Saves.** `World.sessionState()` is `saveState()` (the world and the host's pilot, exactly a
+  single-player save) plus `session: true`, `hostName` and `pilots`: a `PilotSave` with
+  `name` and `sector` for every guest flying and for everyone on the bench. `loadSession` is
+  `loadState` plus filling `world.benched` (name to saved pilot). A guest's hello looks the
+  name up there (`rejoin`): found, `loadPilot` brings them in where they were (beside the host
+  if the party has changed sector since), with their side jobs' ships and pods spawned again;
+  not found, a fresh pilot. A guest who leaves goes onto the bench as they were, so dropping out
+  and back in mid-session returns the same pilot, and absent friends stay in every later save.
+  Slots are `razz.session.auto|1|2|3` in local storage (`writeSession` / `readSession` /
+  `describeSession`); the single player's `razz.save.*` are not read or written by a session.
+  The host's pause menu has SAVE GAME (slots 1 to 3); the autosave slot is written when anyone
+  docks, when the party arrives in a sector, and when the session closes or the host's tab goes.
+  HOST GAME has LOAD SESSION, listing sector, pilots and date. Escort and distress contracts are
+  not kept, as in single player.
+- **From phase 2's list.** Shots pass through a friend mid-roll on a mirror too (by the roll the
+  host says the maneuver adds); a ship's label and knocked-out systems are sent when they change
+  (`'s~'`); Esc (or BACK) while connecting calls the join off; T opens a line of chat (48
+  characters of the game's font, sent as a request and put on everyone's feed in the pilot's
+  colour by `World.chat`).
+- **Guests and boarding.** Still the host's: a guest alongside a ship to board or a prize reads
+  BOARDING IS HOST-ONLY FOR NOW. A guest's black-box job therefore needs the host to board the
+  wreck (the job moves on for its owner, who hands the box in).
+
+Checked by `npm run test:net` (now 148 checks): a guest docks at a station (the phases and the
+drop to the pad seen on both mirrors) and lands on a planet; buys and sells (credits, cargo and
+stock on the host and on the guest), is refused what is not sold, buys a hull, fits a gun, buys a
+spare, repairs, refuels, stands a round; accepts contracts, takes a side job (its pods on the
+mirror, its waypoint where the host has it), gives one up, tracks another, completes a bounty and
+is paid, works the side job; chat; a ship's label and systems; the host jumps with one guest
+landed and one in the ring (warned, launched, everyone out of the far gate within 130 units,
+state kept); the session saved through `writeSession` and read back, single-player slots
+untouched; a guest who leaves and rejoins a sector later; a new host loading the save, the same
+name getting their credits, hull, cargo, guns, armory and jobs back in place, a new name starting
+fresh, an absent friend staying in the save. Single player: `npm run trace:sp` is identical
+(sha1 `9b663ff3547d2c1ff301ac063cf0bd88e35557e1`), `test:mp` and `test:story` pass.
+
+Not done in phase 3, for later:
+- Not played in a browser yet: the guest's port screens, the pause menu's SAVE GAME, LOAD SESSION
+  and chat were only type-checked and exercised through the headless session.
+- Port actions are not predicted: over a slow line a guest waits for each answer.
+- A friend's fitted guns (the turrets on a hull they refitted) are not sent to the other mirrors.
+- A pilot who rejoins has their hunt's quarry spawned again; the old one may still be flying.
+- The feed keeps a line four seconds, chat included; there is no chat history.
+- A guest's standing with a race going hostile while docked is not specially handled.
+- Boarding, prizes and crewing for guests (phases 4 and 5).
 
 ## What changes in multiplayer
 
