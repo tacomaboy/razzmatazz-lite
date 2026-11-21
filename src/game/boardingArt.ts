@@ -896,3 +896,22 @@ export function buildPilotRing(tint?: number): StackModel {
   });
   return new StackModel(tint ? `pilot-ring-${tint.toString(16)}` : 'pilot-ring', c, { colors: tint ? [tint, mixRGB(tint, 0xffffff, 0.6)] : [0x8ff0ff, 0xd8fcff], emissive: [0, 1], pivot: [14, 14, 0] });
 }
+
+/**
+ * The ground mark under a living crewman, so the ship's people never read as boarders (whose rings
+ * are dotted, in their own colours): a solid red ring, notched fore and aft. A heavy's ring is wide
+ * and doubled; an officer's is red with a gold crown of ticks, so the one worth shooting first shows.
+ */
+export function buildCrewRing(type: number): StackModel {
+  const c = new StackCanvas(30, 30, 1);
+  const r0 = type === 1 ? 10.6 : 9.6, r1 = type === 1 ? 13.4 : 11.6;
+  c.layer(0, (x, y) => {
+    const dx = x - 14.5, dy = (y - 14.5) * 1.1, d = Math.hypot(dx, dy);
+    if (d < r0 || d > r1) return -1;
+    // Heavies: two bands with a gap between.
+    if (type === 1 && d > 11.7 && d < 12.4) return -1;
+    if (type === 2 && dy > 3 && Math.abs(dx) < 7 && (x & 1) === 0) return 1;
+    return Math.abs(dx) < 1.2 ? 1 : 0;
+  });
+  return new StackModel(`crew-ring-${type}`, c, { colors: type === 2 ? [0xe02828, 0xffd23a] : [0xe02828, 0xff9a8a], emissive: [0, 1], pivot: [15, 15, 0] });
+}
