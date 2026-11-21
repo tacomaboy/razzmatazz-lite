@@ -112,6 +112,7 @@ async function boot(): Promise<void> {
   for (const r of RACES) for (const c of CLASSES) ids.add(`${r.key}_${c.key}`);
   for (const id of STATION_MODEL) if (id) ids.add(id);
   ids.add('jump_gate');
+  ids.add('jump_gate_ring');
   await loadVoxelModels([...ids], (done, total) => {
     if (bootEl) bootEl.textContent = `RAZZMATAZZ LITE\nLOADING FLEET ${done}/${total}`;
   });
@@ -786,6 +787,7 @@ async function boot(): Promise<void> {
     instances.length = 0;
     for (const st of world.stations) if (!st.hidden) instances.push(st.inst);
     instances.push(world.gate.inst);
+    if (world.gate.ring) instances.push(world.gate.ring);
     for (const r of world.rocks) instances.push(r.inst);
     for (const s of world.ships) {
       // (A pilot down on a planet is out of sight, whoever they are.)

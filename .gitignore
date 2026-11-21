@@ -6,3 +6,7 @@ dist/
 
 /tools/audio/raw/
 /tools/audio/takes/
+
+# Blender build leftovers: previews and Codex run logs (tools/models/)
+/tools/models/out/*.png
+/tools/models/out/codex/

@@ -54,8 +54,12 @@ JOBS.push({ id: 'station_shipyard', file: 'Resources/Stations/Station_Shipyard.g
 // The sensor array's thin spires break up at the stations' usual resolution: voxelized at twice it
 // (and drawn at half the scale: STATION_DETAIL in world.ts).
 JOBS.push({ id: 'station_sensor', file: 'Resources/Stations/Station_SensorArray.glb', length: 424, kind: 'station' });
-// The jump gate stands upright: its ring spans glTF X (diameter) and Y (height).
-JOBS.push({ id: 'jump_gate', file: 'Razzmatazz/Art/Generated/JumpGateRing.glb', length: 280, kind: 'gate' });
+// The jump gate is this project's own, built in Blender by tools/models/jump_gate.py: a fixed frame
+// and an emitter ring the game turns inside it. It stands upright (its ring spans glTF X and Y; ships
+// pass along glTF Z). Both are voxelized at one texel per Blender unit (`texel`), so they line up.
+const GATE_OUT = join(here, 'models/out');
+JOBS.push({ id: 'jump_gate', src: join(GATE_OUT, 'jump_gate_frame.glb'), texel: 1, kind: 'gate' });
+JOBS.push({ id: 'jump_gate_ring', src: join(GATE_OUT, 'jump_gate_ring.glb'), texel: 1, kind: 'gate' });
 
 // ------------------------------------------------------------------------------------------
 // glTF / GLB parsing
@@ -178,8 +182,9 @@ function sampleTex(t, u, v, o) {
 // ------------------------------------------------------------------------------------------
 
 function voxelize(job) {
-  const path = join(ASSETS, job.file);
-  if (!existsSync(path)) return { skipped: `missing ${job.file}` };
+  // (`src`: a model of this project's own; `file`: one of the original game's, under its Assets.)
+  const path = job.src ?? join(ASSETS, job.file);
+  if (!existsSync(path)) return { skipped: `missing ${job.src ?? job.file}` };
   const { g, bin } = parseGlb(readFileSync(path));
   const images = new Map();
 
@@ -225,7 +230,8 @@ function voxelize(job) {
   const ex = maxX - minX, ez = maxZ - minZ, ey = maxY - minY;
   const alongX = ex >= ez;
   const len = alongX ? ex : ez;
-  const scale = job.length / Math.max(len, 1e-6);
+  // Texels per source unit: fixed for a model made to measure (`texel`), else from the class length.
+  const scale = job.texel ?? job.length / Math.max(len, 1e-6);
   const cx = (minX + maxX) / 2, cy = (minY + maxY) / 2, cz = (minZ + maxZ) / 2;
   // Provisional mapping with nose toward -X (or -Z); flipped later if the heuristic disagrees.
   let fx = alongX ? -1 : 0, fz = alongX ? 0 : -1; // forward
@@ -365,31 +371,6 @@ function voxelize(job) {
       const warm = r > b * 1.6 && gg > b * 1.1;
       if (!cool && !warm) continue;
       emis.push(surf[i]);
-      surf.splice(i, 1);
-    }
-  }
-  // The jump gate's source materials are near-black metal with no emissive parts: lift
-  // the hull to a cool gunmetal and run light strips around the inner rim (the ring
-  // stands in the model's y-z plane; ships pass along x).
-  if (job.kind === 'gate') {
-    const cy = sy / 2, cz = sz / 2;
-    const polar = (vi) => {
-      const x = vi % sx, t2 = (vi - x) / sx, y = t2 % sy, z = (t2 - y) / sy;
-      return [Math.hypot(y + 0.5 - cy, z + 0.5 - cz), Math.atan2(z + 0.5 - cz, y + 0.5 - cy)];
-    };
-    let rIn = Infinity;
-    for (const s of surf) rIn = Math.min(rIn, polar(s[0])[0]);
-    for (const s of surf) {
-      s[1] = Math.min(255, s[1] * 1.6 + 14);
-      s[2] = Math.min(255, s[2] * 1.6 + 16);
-      s[3] = Math.min(255, s[3] * 1.75 + 24);
-    }
-    for (let i = surf.length - 1; i >= 0; i--) {
-      const [r, a] = polar(surf[i][0]);
-      if (r > rIn + 2.2) continue;
-      const seg = ((((a / (Math.PI * 2)) * 18) % 1) + 1) % 1; // 18 lights around the rim
-      if (seg > 0.4) continue;
-      emis.push([surf[i][0], 196, 150, 255]);
       surf.splice(i, 1);
     }
   }

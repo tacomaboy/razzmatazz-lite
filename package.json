@@ -24,7 +24,8 @@
     "trace:sp": "rolldown tools/mp/trace.ts --file .gallery/trace.mjs --platform node && node .gallery/trace.mjs",
     "trace:board": "rolldown tools/mp/boardtrace.ts --file .gallery/boardtrace.mjs --platform node && node .gallery/boardtrace.mjs",
     "judge": "node tools/judge.mjs",
-    "test:signal": "rolldown tools/signal/test.ts --file .gallery/signaltest.mjs --platform node && node .gallery/signaltest.mjs"
+    "test:signal": "rolldown tools/signal/test.ts --file .gallery/signaltest.mjs --platform node && node .gallery/signaltest.mjs",
+    "gallery:gate": "rolldown tools/gallery/gate.ts --file .gallery/gate.mjs --platform node && node .gallery/gate.mjs"
   },
   "devDependencies": {
     "jpeg-js": "^0.4.4",

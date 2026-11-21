@@ -301,7 +301,12 @@ export class Station {
 
 /** A jump gate: an upright ring you fly through, linking sectors. */
 export interface Gate {
+  /** The frame (fixed). */
   inst: StackInstance;
+  /** The inner emitter ring, turning inside the frame (null if its model is missing). */
+  ring: StackInstance | null;
+  /** How far the ring has turned (radians). */
+  spin: number;
   x: number;
   y: number;
   /** Unit vector of the ring's through-axis (ships pass along it). */
@@ -1102,12 +1107,16 @@ export class World implements StoryHost {
     this.bolts.length = 0;
     this.pickups.length = 0;
     this.particles.clear();
-    // The gate: the original JumpGateRing, standing upright across the flight plane.
+    // The gate, standing upright across the flight plane: a fixed frame (tools/models/jump_gate.py),
+    // and inside it an emitter ring that turns about the through-axis (pitch, in the model's frame).
     const g = def.gate;
     const inst = makeInstance(voxelModel('jump_gate') ?? this.models.station, this.id());
     inst.x = g.x; inst.y = g.y; inst.z = 0; inst.yaw = g.yaw;
     inst.scale = GATE_SCALE;
-    this.gate = { inst, x: g.x, y: g.y, nx: Math.cos(g.yaw), ny: -Math.sin(g.yaw), links: g.links };
+    const ringModel = voxelModel('jump_gate_ring');
+    const ring = ringModel ? makeInstance(ringModel, this.id()) : null;
+    if (ring) { ring.x = g.x; ring.y = g.y; ring.z = 0; ring.yaw = g.yaw; ring.scale = GATE_SCALE; }
+    this.gate = { inst, ring, spin: 0, x: g.x, y: g.y, nx: Math.cos(g.yaw), ny: -Math.sin(g.yaw), links: g.links };
     this.stacks.setSun(def.sun.travel[0], def.sun.travel[1], def.sun.travel[2]);
     this.stacks.light = def.sun.light;
     // Dead hulls adrift: the same ones, in the same places, every visit.
@@ -1211,6 +1220,25 @@ export class World implements StoryHost {
     sfx('gateJump');
     this.say(`JUMP DRIVE CHARGING - ${SECTORS[dest].name}`, C.cyan);
     for (const q of this.pilots) if (q !== pilot && q.berthed && !q.docked) this.tell(q, `${pilot.name} IS TAKING THE PARTY THROUGH THE GATE - YOU GO WITH THEM`, C.orange);
+  }
+
+  /**
+   * The gate's frame faces the way the sector has it; its inner ring turns about the through-axis,
+   * slowly at rest and winding up while a jump spools, and its lights swell a little on each beat.
+   */
+  private spinGate(dt: number): void {
+    const g = this.gate;
+    g.inst.yaw = SECTORS[this.sectorIndex].gate.yaw;
+    const r = g.ring;
+    if (!r) return;
+    r.yaw = g.inst.yaw;
+    const j = this.jump;
+    const spool = j.phase === 1 ? Math.min(1, j.t / 2.2) : 0;
+    g.spin = (g.spin + dt * (0.18 + 2.8 * spool * spool)) % TAU;
+    r.pitch = g.spin;
+    const b = this.beatClock?.() ?? null;
+    const pulse = b === null ? 0 : Math.exp(-(b - Math.floor(b)) * 5);
+    r.bright = g.inst.bright * (1 + 0.16 * pulse);
   }
 
   private updateJump(dt: number): void {
@@ -3902,7 +3930,7 @@ export class World implements StoryHost {
       this.updateLock(pilot, dt);
       if (pilot.selected && !pilot.selected.alive) pilot.selected = null;
     }
-    this.gate.inst.yaw = SECTORS[this.sectorIndex].gate.yaw;
+    this.spinGate(dt);
 
     for (const s of this.ships) {
       const pilot = s.pilot;
@@ -5669,7 +5697,7 @@ export class World implements StoryHost {
     if (me.warp.phase > 0) me.warp.t += dt;
     this.updateLock(me, dt);
     if (me.selected && !me.selected.alive) me.selected = null;
-    this.gate.inst.yaw = SECTORS[this.sectorIndex].gate.yaw;
+    this.spinGate(dt);
     // What is left of the host's last correction eases in.
     const c = this.corr, k = 1 - Math.exp(-dt / 0.05);
     own.x += c.x * k; own.y += c.y * k; own.heading = wrapAngle(own.heading + c.h * k);
