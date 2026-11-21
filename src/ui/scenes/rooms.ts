@@ -175,6 +175,114 @@ function passerby(st: Stage, y: number, k: number): void {
   }, y);
 }
 
+/** A helmet's three flat tones: shadow, base, highlight. */
+const HELMET: Record<'gold' | 'chrome', [number, number, number]> = {
+  gold: [0x8a5e1a, 0xd9a637, 0xffe58c],
+  chrome: [0x5e6474, 0xb9bfcc, 0xffffff],
+};
+
+/**
+ * One robot DJ behind the decks, seen from the front: a smooth helmet (gold with a black visor, or
+ * chrome with an LED visor showing a little equalizer), a black jacket, gloved hands on the gear,
+ * and the head dropping on every beat. `beat` counts beats of the bar's music.
+ */
+function robotDJ(o: Surf, x: number, by: number, K: number, gold: boolean, beat: number): void {
+  const f = beat - Math.floor(beat);
+  const nod = Math.round((f < 0.3 ? 1 - f / 0.3 : 0) * K * 0.6);
+  const sway = gold ? 0 : Math.round(Math.sin(beat * Math.PI) * K * 0.45);
+  const rx = Math.round(2.1 * K), ry = Math.round(2.4 * K);
+  const hx = x + sway, hy = Math.round(by - 10.6 * K) + nod;
+  const [sh, base, hi] = HELMET[gold ? 'gold' : 'chrome'].map(hex);
+  const JK = hex(0x16161e), SHEEN = hex(0x3a3a48), GLOVE = hex(0x0b0b10);
+  // Jacket from the shoulders down behind the desk, with a sheen down each side and the zip.
+  const shY = hy + ry + Math.round(0.7 * K), sw = Math.round(2.7 * K);
+  for (let y = shY; y < by; y++) {
+    const w = y === shY ? sw - 1 : sw;
+    rect(o, x - w, y, 2 * w + 1, 1, JK);
+  }
+  rect(o, x - sw, shY + 1, 1, by - shY - 1, SHEEN);
+  rect(o, x + sw, shY + 1, 1, by - shY - 1, SHEEN);
+  line(o, x, shY + 1, x, by - 1, SHEEN);
+  rect(o, hx - Math.round(0.6 * K), hy + ry - 1, Math.round(1.2 * K) + 1, shY - hy - ry + 2, JK);
+  // Arms down to the decks: the left hand rides a fader, the right works the platter.
+  const handY = by - Math.round(4.7 * K), reach = Math.round(1.2 * K);
+  const fader = Math.round(Math.sin(beat * Math.PI * 0.5) * K * 0.7);
+  const lh = x - sw - reach + fader, rh = x + sw + reach - Math.round(Math.abs(Math.sin(beat * Math.PI)) * K * 0.5);
+  for (const [sx, hxx] of [[x - sw, lh], [x + sw, rh]]) {
+    line(o, sx, shY + 2, hxx, handY - 1, JK);
+    line(o, sx + (hxx < sx ? -1 : 1), shY + 2, hxx + (hxx < sx ? -1 : 1), handY - 1, JK);
+    disc(o, hxx, handY, Math.max(1, Math.round(0.45 * K)), GLOVE);
+  }
+  // The helmet: an outline, flat tones for shade and shine (no dithering).
+  ell(o, hx, hy, rx + 1, ry + 1, INK);
+  for (let yy = -ry; yy <= ry; yy++)
+    for (let xx = -rx; xx <= rx; xx++) {
+      const nx = xx / rx, ny = yy / ry;
+      if (nx * nx + ny * ny > 1) continue;
+      let c = base;
+      if (nx * 0.55 + ny * 0.75 > 0.52) c = sh;
+      else if ((nx + 0.42) * (nx + 0.42) + (ny + 0.5) * (ny + 0.5) < 0.06) c = hi;
+      put(o, hx + xx, hy + yy, c);
+    }
+  // Small dark panels at the sides of the head.
+  rect(o, hx - rx - 1, hy - Math.round(0.4 * K), 2, Math.round(1.2 * K), INK);
+  rect(o, hx + rx, hy - Math.round(0.4 * K), 2, Math.round(1.2 * K), INK);
+  // The visor.
+  const VIS = hex(0x0a0a12);
+  const vTop = hy - Math.round(ry * (gold ? 0.3 : 0.2)), vBot = hy + Math.round(ry * (gold ? 0.55 : 0.45));
+  for (let yy = vTop; yy <= vBot; yy++) {
+    const ny = (yy - hy) / ry, half = Math.floor(rx * Math.sqrt(Math.max(0, 1 - ny * ny)) * (gold ? 0.92 : 0.8));
+    rect(o, hx - half, yy, 2 * half + 1, 1, VIS);
+  }
+  if (gold) {
+    // A long glint across the black glass.
+    line(o, hx - Math.round(rx * 0.6), vTop + 1, hx - Math.round(rx * 0.1), vTop + 1, hex(0x5a6a9a));
+    put(o, hx + Math.round(rx * 0.45), vBot - 1, hex(0x3a4a6a));
+  } else {
+    // An equalizer running across the LED visor, red at the foot to yellow at the top.
+    const mid = Math.round((vTop + vBot) / 2) + 1, step = Math.floor(beat * 4);
+    for (let cx = hx - Math.round(rx * 0.6); cx <= hx + Math.round(rx * 0.6); cx += 2) {
+      const h = 1 + Math.floor(hash2(cx - hx, step, 31) * Math.max(2, Math.round(0.9 * K)));
+      for (let k = 0; k < h; k++) put(o, cx, mid - k, hex(k === 0 ? 0xff3a2a : k === 1 ? 0xff8a2a : 0xffe04a));
+    }
+  }
+}
+
+/**
+ * An easter egg: a duo of helmeted robot musicians playing a set behind their decks, one gold, one
+ * chrome, nodding on every beat; the lights on the booth's front chase in time and change colour every
+ * bar. They never say a word.
+ */
+function robotDuo(st: Stage, cx: number, by: number, K: number): void {
+  const ph = (st.ctx.seed % 97) / 97;
+  const dw = Math.round(7.4 * K), dTop = by - Math.round(4.4 * K), dH = by - dTop;
+  const LIGHTS = [0xff3a6a, 0x3ad0ff, 0xffd23a, 0x9a6aff].map(hex), OFF = hex(0x24242e);
+  st.anim(1, (o, t) => {
+    // The bar plays on the game's one tempo (116 beats a minute).
+    const beat = t * (116 / 60) + ph;
+    robotDJ(o, cx - Math.round(3.5 * K), by - 1, K, true, beat);
+    robotDJ(o, cx + Math.round(3.5 * K), by - 1, K, false, beat);
+    // The booth: a dark desk, two platters and a mixer on top, a grid of lights on the front.
+    rect(o, cx - dw - 1, dTop - 1, 2 * dw + 3, dH + 1, INK);
+    rect(o, cx - dw, dTop, 2 * dw + 1, dH, hex(0x15151d));
+    rect(o, cx - dw, dTop, 2 * dw + 1, 2, hex(0x30303c));
+    for (const side of [-1, 1]) {
+      const px = cx + side * Math.round(dw * 0.58), a = beat * Math.PI * 0.6 * side;
+      ell(o, px, dTop, Math.round(1.7 * K), Math.max(1, Math.round(0.45 * K)), hex(0x2a2a34));
+      put(o, px + Math.round(Math.cos(a) * 1.3 * K), dTop + Math.round(Math.sin(a) * 0.35 * K), hex(0xe8e8f0));
+    }
+    rect(o, cx - Math.round(1.2 * K), dTop - 1, Math.round(2.4 * K) + 1, 2, hex(0x3a3a48));
+    for (let i = 0; i < 4; i++) put(o, cx - Math.round(0.9 * K) + i * Math.round(0.6 * K), dTop - 1, LIGHTS[(i + Math.floor(beat)) % 4]);
+    const col = LIGHTS[Math.floor(beat / 4) % 4], col2 = LIGHTS[(Math.floor(beat / 4) + 2) % 4];
+    const cols = Math.floor((2 * dw - 4) / 4), rows = Math.max(1, Math.floor((dH - 5) / 4)), b2 = Math.floor(beat * 2);
+    for (let r = 0; r < rows; r++)
+      for (let c = 0; c < cols; c++) {
+        const on = (c + r + b2) % 4 === 0 || hash2(c * 7 + r, Math.floor(beat), 9) < 0.12;
+        rect(o, cx - dw + 3 + c * 4, dTop + 4 + r * 4, 2, 2, on ? ((c + r) & 1 ? col : col2) : OFF);
+      }
+  }, by);
+}
+
 /** Clamp a hotspot into the playable band and to at least 30 x 24. */
 function band(st: Stage, r: Rect): Rect {
   let { x, y, w, h } = r;
@@ -225,10 +333,13 @@ export function buildRoom(st: Stage, room: RoomId): RoomLayout {
       keeper(st, kx, cy + 4, 'barkeep', K, g.exitSide, 'polish');
       counter(f, Math.min(b0, far) - 4, cy, Math.max(b1, farEnd) - Math.min(b0, far) + 8, 14, hex(0x9a6a3a), hex(0x4a2a18));
       for (let x = Math.min(b0, far); x < Math.max(b1, farEnd); x += 30) { rect(f, x, cy - 3, 2, 3, hex(0xc8f0ff)); put(f, x, cy - 4, hex(0xffd060)); }
+      // An easter egg in about one bar in three: a robot duo playing a set on the side away from the door
+      // (the stool in front of their booth is left empty).
+      const duo = hash2(st.ctx.seed, 41, 7) < 0.34, duoX = g.exitSide < 0 ? Math.round(W * 0.8) : Math.round(W * 0.2);
       // patrons on stools, backs to us; a table to one side
       for (let i = 0; i < 3; i++) {
         const px = Math.round(b0 + (b1 - b0) * (0.15 + i * 0.35));
-        if (Math.abs(px - kx) < 10) continue;
+        if (Math.abs(px - kx) < 10 || (duo && Math.abs(px - duoX) < 10 * K)) continue;
         rect(f, px - 1, cy + 28, 3, 14, INK); rect(f, px - 4, cy + 26, 9, 3, hex(0xc08040));
         person(f, px, cy + 26, (st.race + i * 3 + 1) % 9, i + 2, i === 1 ? 'spacer' : i ? 'merc' : 'civilian', K, 1, 'back', 'idle', true);
       }
@@ -237,6 +348,7 @@ export function buildRoom(st: Stage, room: RoomId): RoomLayout {
       { const sx = tx - 26, sy = ty + 6; rect(f, sx - K - 2, sy - 3 * K + 2, 2 * K + 4, 3, INK); rect(f, sx - K - 1, sy - 3 * K + 3, 2 * K + 2, 1, hex(0xc08040)); rect(f, sx - 1, sy - 3 * K + 5, 3, 3 * K - 5, INK); person(f, tx - 26, ty + 6, (st.race + 5) % 9, 4, 'civilian', K, 1, 'side', 'idle', true); }
       steam(st, tx + 4, ty - 10, 10, hex(0xc8c8d0), 0.5, 2);
       for (const fx2 of [0.45, 0.72]) { const x = Math.round(W * fx2), y = B - 4; ell(f, x, y, 22, 5, INK); ell(f, x, y, 21, 4, hex(0x6a3a20)); rect(f, x - 1, y - 7, 3, 4, hex(0xffd080)); glow(f, x, y - 5, 12, 6, hex(0xffb060), 0.6); }
+      if (duo) robotDuo(st, duoX, Math.round(g.fy + (B - g.fy) * 0.64), K);
       // a slow ceiling fan
       const fx = Math.round(W / 2), fyy = g.ceilY + 4;
       st.anim(2, (o, t) => { const a = t * 1.3; for (let i = 0; i < 2; i++) { const c = Math.cos(a + i * Math.PI / 2) * 14; line(o, fx - c, fyy, fx + c, fyy, hex(0x3a2a20)); } disc(o, fx, fyy, 1, INK); });

@@ -165,7 +165,7 @@ The people in the rooms are drawn at their own size, about fifty pixels tall, ea
 
 - MARKET, SHIPYARD, OUTFIT and CONTRACTS open the quartermaster's panels.
 - REPAIR is the repair bay. Repairs are no longer free: 1.5 credits per hull point (1 at a military outpost), and with too few credits the yard patches what you can afford. Shields recharge free while docked.
-- BAR is a conversation with the barkeep of that race: ask what is worth hauling (a tip worked out from the sector's live prices), whether there is trouble (the threat level, raiders on the scopes right now, and where the pirate den lies), what they have heard (their people's gossip, and spacers' advice that is true of the game), or stand the house a round (25 credits, +2 standing, once a visit).
+- BAR is a conversation with the barkeep of that race: ask what is worth hauling (a tip worked out from the sector's live prices), whether there is trouble (the threat level, raiders on the scopes right now, and where the pirate den lies), what they have heard (their people's gossip, and spacers' advice that is true of the game), or stand the house a round (25 credits, +2 standing, once a visit). In some bars (about one in three, always the same ones) a duo of helmeted robot musicians, one gold, one chrome, plays a set from a DJ booth in the corner, nodding on every beat. They never say a word.
 - LAUNCH takes you back out.
 
 If a story contact calls while you are in port, the conversation plays out over the scene.
