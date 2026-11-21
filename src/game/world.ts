@@ -2739,6 +2739,11 @@ export class World implements StoryHost {
     return s.alive && !s.pilot && s.cls >= C_FRIGATE && !s.captured && s.shield <= 0 && s.overloadT < 0 && this.hostile(pilot.ship, s);
   }
 
+  /** Another pilot of the session is aboard this ship now (their boarding tube is latched to her). */
+  friendAboard(pilot: Pilot, s: Ship): boolean {
+    return this.multiplayer && s.alive && this.pilots.some((o) => o !== pilot && o.boardSeq.ship === s && o.boardSeq.phase === 3);
+  }
+
   /**
    * Start an evasive maneuver (see maneuvers.ts) if the hull, the boost meter and the moment allow:
    * light hulls only, not while docking, jumping, warping or boarding. Returns whether it started.
@@ -2790,11 +2795,6 @@ export class World implements StoryHost {
   /** A prize a pilot can take the helm of: captured, still whole, her reactor not counting down. */
   commandable(s: Ship): boolean {
     return s.alive && !s.pilot && s.captured && !s.derelict && s.overloadT < 0 && !s.raid;
-  }
-
-  /** Another pilot of the session is aboard this ship now (their boarding tube is latched to her). */
-  friendAboard(pilot: Pilot, s: Ship): boolean {
-    return this.multiplayer && s.alive && this.pilots.some((o) => o !== pilot && o.boardSeq.ship === s && o.boardSeq.phase === 3);
   }
 
   /**
