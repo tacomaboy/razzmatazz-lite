@@ -1057,6 +1057,31 @@ export class World implements StoryHost {
     pilot.fuel = Math.min(pilot.fuelMax, d.fuel);
     if (d.dockedAt < 0) {
       p.x = d.x; p.y = d.y; p.heading = d.heading;
+      this.clearOfBodies(p);
+    }
+  }
+
+  /**
+   * A save remembers where the ship was, but stations and planets have moved since some saves
+   * were written: one that would now come back inside a base or over a planet's disk is set
+   * down just outside it instead, on the side it was already on. A station's dock range is
+   * the line (launches put you just beyond it), and over a port is where you land, so it stays.
+   */
+  private clearOfBodies(p: Ship): void {
+    const out = (x: number, y: number, r: number): boolean => {
+      const dx = p.x - x, dy = p.y - y, d = Math.hypot(dx, dy);
+      if (d >= r) return false;
+      const ux = d > 1 ? dx / d : 0, uy = d > 1 ? dy / d : -1;
+      p.x = Math.max(300, Math.min(SECTOR - 300, x + ux * r));
+      p.y = Math.max(300, Math.min(SECTOR - 300, y + uy * r));
+      return true;
+    };
+    // Twice round, in case stepping out of one put the ship inside its neighbour.
+    for (let pass = 0; pass < 2; pass++) {
+      let moved = false;
+      for (const pl of this.sector.planets) if (!pl.port) moved = out(pl.x, pl.y, pl.r + 300) || moved;
+      for (const st of this.stations) if (!st.planet) moved = out(st.x, st.y, st.dockRange) || moved;
+      if (!moved) break;
     }
   }
 
