@@ -64,6 +64,21 @@ line tool, runs through `npx` (it is downloaded the first time).
    - Host a session on one device and join it from another on a different network (for example a
      phone on mobile data).
 
+## The game's own domain
+
+The game is at **https://razzmatazzgame.com**. The domain was registered on Cloudflare Registrar on
+21 November 2026 (auto-renew on; the registrar asks for the contact email to be verified within 15
+days of registering, or it suspends the domain). A domain has to be on Cloudflare to be attached.
+
+- `wrangler.toml` attaches `razzmatazzgame.com` and `www.razzmatazzgame.com` to the Worker as custom
+  domains (`routes`), so `npx wrangler deploy` creates their DNS records and certificates (they
+  answered within a minute). A router that looked the name up before it was registered remembers
+  that it does not exist for up to 15 minutes (the .com registry's limit).
+- A redirect rule sends `www.` to the plain address (dashboard: razzmatazzgame.com > Rules >
+  Redirect Rules > the template "Redirect from WWW to root"). Saved games live in the browser under
+  the address they were made on, so one address keeps every player's saves in one place.
+- The workers.dev address is still on (`workers_dev = true` in `wrangler.toml`).
+
 To update the game later: `npm run build`, then `npx wrangler deploy` again. Sessions open at that
 moment are dropped (the rooms live in memory); players host again.
 
