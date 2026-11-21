@@ -5,10 +5,11 @@
  * orthographic and perspective blend alike) is intersected with it, the hit
  * normal is rotated into the planet's spinning, tilted frame and looked up in a
  * cube-mapped noise field, then colored through a precomputed palette table:
- * latitude x surface value x light level. The day/night terminator is quantized
- * with ordered dithering, the limb gets an atmosphere rim plus a halo just off
- * the disc, ocean worlds show city lights on the night side, lava worlds glow,
- * and ringed planets get a dithered ring disc that the planet shadows.
+ * latitude x surface value x light level. The light levels are flat bands with a
+ * short smooth blend between them (no dithering), the limb gets an atmosphere rim
+ * blended in by how grazing the view is, plus a solid halo just off the disc,
+ * ocean worlds show city lights on the night side, lava worlds glow, and ringed
+ * planets get a banded ring disc (brightness by band density) that the planet shadows.
  * Results are depth-tested against the sprite stacks, so ships pass in front.
  * A planet of kind 'blackhole' is not drawn: The Maw's black hole is the sector's
  * star, drawn in the sky by sun.ts.
@@ -17,7 +18,6 @@ import type { Camera } from './camera';
 import type { FrameBuffer } from './framebuffer';
 import { CubeMap } from './cubemap';
 import { Noise3D, hash3i, mulberry32 } from '../core/noise';
-import { BAYER4 } from '../core/math';
 import { hex, mix, shade } from './color';
 import { backgroundK } from './backdrop';
 import type { PlanetDef } from '../world/sector';
@@ -195,7 +195,8 @@ export class PlanetRenderer {
             else if (v < sea + 0.1) c = hex(0x5aa840);
             else if (v < sea + 0.2) c = hex(0x8a9a5a);
             else c = hex(0xb0a890);
-            if (!polar && v >= sea && (va * 5 + la * 7) % 3 === 0) e = 2; // city lights on the night side
+            // City lights on the night side, along the coasts (sparse, so they read as towns rather than noise).
+            if (!polar && v >= sea && v < sea + 0.14 && (va * 5 + la * 7) % 4 === 0) e = 2;
             break;
           }
           default:
@@ -327,7 +328,6 @@ export class PlanetRenderer {
     for (let py = py0; py <= py1; py++) {
       const b = -(py + 0.5 - cam.cy) / zoom;
       const drx = cam.fx + kb * b * cam.ux, dry = cam.fy + kb * b * cam.uy, drz = cam.fz + kb * b * cam.uz;
-      const brow = (py & 3) << 2;
       let xa = px0, xb = px1;
       if (clip) {
         const B0 = drx * ox + dry * oy + drz * oz;
@@ -347,7 +347,6 @@ export class PlanetRenderer {
         const B = Dx * ox + Dy * oy + Dz * oz;
         const disc = B * B - A * C;
         const idx = py * W + px;
-        const th = BAYER4[brow | (px & 3)];
         let tHit = Infinity;
 
         if (disc >= 0) {
@@ -364,15 +363,24 @@ export class PlanetRenderer {
             let va = (val * (VAL / 256)) | 0;
             if (va >= VAL) va = VAL - 1;
             const ndl = nx * lx + ny * ly + nz * lz;
-            let lv = ((ndl * 0.62 + 0.42) * LEVELS + (th - 0.5) * 0.9) | 0;
-            if (lv < 0) lv = 0; else if (lv >= LEVELS) lv = LEVELS - 1;
-            let c = lut[(lv * LAT + la) * VAL + va];
+            // Each light level is a flat band; across the last fifth of a band it blends into the next.
+            const lf = (ndl * 0.62 + 0.42) * LEVELS - 0.5;
+            let lv = Math.floor(lf);
+            let c: number;
+            if (lv < 0) c = lut[la * VAL + va];
+            else if (lv >= LEVELS - 1) c = lut[((LEVELS - 1) * LAT + la) * VAL + va];
+            else {
+              const f = lf - lv, k = f < 0.4 ? 0 : f > 0.6 ? 1 : (f - 0.4) * 5;
+              const c0 = lut[(lv * LAT + la) * VAL + va];
+              c = k <= 0 ? c0 : mix(c0, lut[((lv + 1) * LAT + la) * VAL + va], k);
+              if (k > 0.5) lv++;
+            }
             if (atmo !== -1) {
               // Limb: how grazing the view ray is.
               const vdn = -(Dx * nx + Dy * ny + Dz * nz) / Math.sqrt(A);
               if (vdn < 0.32 && ndl > -0.35) {
                 const s = (1 - vdn / 0.32) * (ndl > 0.1 ? 0.75 : 0.45);
-                if (s > th) c = mix(c, atmo, 0.55);
+                c = mix(c, atmo, Math.min(1, s * 1.4) * 0.55);
               }
             }
             color[idx] = c;
@@ -387,7 +395,7 @@ export class PlanetRenderer {
           if (tc > 0 && d2 < halo2 && BG + tc < depth[idx]) {
             const ndl = (cxp * lx + cyp * ly + czp * lz) / R;
             const s = (1 - (Math.sqrt(d2) - R) / (halo - R)) * (ndl + 0.35);
-            if (s > th + 0.15) {
+            if (s > 0.55) {
               color[idx] = haloC;
               depth[idx] = BG + tc;
             }
@@ -404,8 +412,9 @@ export class PlanetRenderer {
               if (r2 >= rIn2 && r2 <= rOut2) {
                 const q = ((Math.sqrt(r2) - rIn) / (rOut - rIn)) * 95;
                 const qi = q | 0;
-                if (ringAlpha![qi] > th) {
-                  let c = ringLut![qi];
+                const ra = ringAlpha![qi];
+                if (ra > 0.3) {
+                  let c = shade(ringLut![qi], 0.5 + 0.5 * ra);
                   // Planet shadow on the ring.
                   const bb = qx * lx + qy * ly + qz * lz;
                   const cc = r2 - R2;
