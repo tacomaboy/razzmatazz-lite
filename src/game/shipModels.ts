@@ -5,6 +5,7 @@
  * appears, so boot stays quick even with ~100 models.
  */
 import { StackCanvas, StackModel } from '../render/stack';
+import { addParts, type PartsFile } from './stationParts';
 
 interface VoxelFile {
   id: string;
@@ -119,8 +120,10 @@ export function voxelSize(id: string): [number, number, number] | null {
 
 /** Register a model file that was read some other way (the headless gallery tools read public/models from disk). */
 export function addVoxelFile(json: string): void {
-  const f = JSON.parse(json) as VoxelFile;
-  files.set(f.id, f);
+  const f = JSON.parse(json) as VoxelFile | PartsFile;
+  // A station model's parts sidecar (<model>.parts.json) sits among the models: file it there.
+  if (f.kind === 'parts') { addParts(f as PartsFile); return; }
+  files.set(f.id, f as VoxelFile);
 }
 
 const footprints = new Map<string, { sx: number; sy: number; cols: Uint8Array }>();

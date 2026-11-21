@@ -24,6 +24,108 @@ class Kit:
         self.name, self.paints, self.glows = name, dict(paints), dict(glows)
         self.verts, self.faces, self.roles = [], [], []
         self.tf = Matrix.Identity(4)
+        # Moving parts (see part()): each its own mesh, plus particle emitters (fx()).
+        self.parts, self.emitters = [], []
+
+    # ---------------------------------------------------------------- moving parts
+    @contextmanager
+    def part(self, name, x=0, y=0, z=0, yaw=0, **motion):
+        """Build a moving part: what is built inside is its own model, in a local frame whose origin
+        is the part's pivot, placed at (x, y, z) in the station's frame and turned `yaw` about Z.
+        Spins about local X (axis='x', e.g. a drill built along X) or Z, sweeps, slides or blinks:
+        motion keys (see src/game/stationParts.ts): spin (rad/s), axis ('z' | 'x'), sweep (rad, half
+        the arc), period (s), phase (0..1), tilt (rad about local X, fixed), slide ((dx, dy, dz) in
+        the station's frame, texels), bob (texels), blink (s), duty (0..1), beat (bool)."""
+        saved = (self.verts, self.faces, self.roles, self.tf)
+        pivot = self.tf @ Vector((x, y, z))
+        base_yaw = atan2(self.tf[1][0], self.tf[0][0]) + yaw
+        if 'slide' in motion:
+            motion['slide'] = tuple(self.tf.to_3x3() @ Vector(motion['slide']))
+        self.verts, self.faces, self.roles = [], [], []
+        # The part keeps the station's scale (the den is built small), not its turn or place.
+        sc = saved[3].to_scale()
+        self.tf = Matrix.Diagonal((sc.x, sc.y, sc.z, 1))
+        try:
+            yield
+        finally:
+            self.parts.append(dict(name=name, at=tuple(pivot), yaw=base_yaw, motion=motion,
+                                   verts=self.verts, faces=self.faces, roles=self.roles))
+            self.verts, self.faces, self.roles, self.tf = saved
+
+    def fx(self, kind, x, y, z, dx=0, dy=0, dz=1, rate=6.0):
+        """A particle emitter (flame, sparks, dust) at a point of the station, spraying along (dx, dy, dz)."""
+        p = self.tf @ Vector((x, y, z))
+        d = self.tf.to_3x3() @ Vector((dx, dy, dz))
+        self.emitters.append(dict(fx=kind, at=tuple(p), dir=tuple(d), rate=rate))
+
+    # ---------------------------------------------------------------- space-station vocabulary
+    def axial(self, p0, p1, profile, role, n=12, phase=0.0, roles=None):
+        """A solid of revolution about the line p0 -> p1: profile [(t, r)], t 0..1 along the line.
+        roles: one per band between profile points (else `role`). Ends taper to the radii given."""
+        a, b = Vector(p0), Vector(p1)
+        d = b - a
+        L = d.length
+        d.normalize()
+        ref = Vector((0, 0, 1)) if abs(d.z) < .9 else Vector((1, 0, 0))
+        u = d.cross(ref).normalized()
+        v = d.cross(u)
+        rings = []
+        for t, r in profile:
+            c = a + d*(t*L)
+            rings.append([self._v(tuple(c + (u*cos(q) + v*sin(q))*max(r, .05)))
+                          for q in (phase + TAU*i/n for i in range(n))])
+        self._f(list(reversed(rings[0])), (roles or [role])[0])
+        for j, (A, B) in enumerate(zip(rings, rings[1:])):
+            rl = roles[j] if roles else role
+            for i in range(n):
+                self._f((A[i], A[(i+1) % n], B[(i+1) % n], B[i]), rl)
+        self._f(rings[-1], (roles or [role])[-1])
+
+    def tube(self, p0, p1, r, role, n=10, r1=None, phase=0.0):
+        self.axial(p0, p1, [(0, r), (1, r if r1 is None else r1)], role, n, phase)
+
+    def capsule(self, p0, p1, r, role, n=12, end=None, band=None):
+        """A pressurised module: a drum with rounded (stepped) ends; band: a role for a mid stripe."""
+        a, b = Vector(p0), Vector(p1)
+        L = (b - a).length
+        e = min(r*.55, L*.3)/L
+        prof = [(0, r*.45), (e*.45, r*.82), (e, r), (.5 - .06, r), (.5 + .06, r), (1 - e, r), (1 - e*.45, r*.82), (1, r*.45)]
+        er = end or role
+        self.axial(p0, p1, prof, role, n, roles=[er, er, role, band or role, role, er, er])
+
+    def truss(self, p0, p1, w, role, rungs=0, rung_role=None):
+        """A square girder (w across), with `rungs` collars along it in rung_role."""
+        self.beam(p0, p1, w, w, role)
+        a, b = Vector(p0), Vector(p1)
+        for i in range(rungs):
+            t = (i + 1)/(rungs + 1)
+            c0, c1 = a.lerp(b, t - .02), a.lerp(b, t + .02)
+            self.beam(tuple(c0), tuple(c1), w + 1.2, w + 1.2, rung_role or role)
+
+    def solar(self, p0, p1, width, role='solar', frame='hull2', cells=4, thick=2.0):
+        """A solar wing from p0 to p1, flat (horizontal across), dark seams between cell blocks."""
+        a, b = Vector(p0), Vector(p1)
+        self.beam(p0, p1, 3, 3, frame)
+        for i in range(cells):
+            t0, t1 = i/cells + .02, (i + 1)/cells - .02
+            self.beam(tuple(a.lerp(b, t0)), tuple(a.lerp(b, t1)), width, thick, role)
+
+    def fins(self, x, y, z0, z1, a, count, length, role, gap=5, thick=2.0):
+        """Radiator fins: `count` thin vertical plates sticking out along bearing a."""
+        c, s = cos(a), sin(a)
+        for i in range(count):
+            off = (i - (count - 1)/2)*gap
+            px, py = x - s*off, y + c*off
+            self.solid([[(px - s*thick/2, py + c*thick/2, z0), (px + s*thick/2, py - c*thick/2, z0),
+                         (px + c*length + s*thick/2, py + s*length - c*thick/2, z0 + 3), (px + c*length - s*thick/2, py + s*length + c*thick/2, z0 + 3)],
+                        [(px - s*thick/2, py + c*thick/2, z1), (px + s*thick/2, py - c*thick/2, z1),
+                         (px + c*length + s*thick/2, py + s*length - c*thick/2, z1 - 3), (px + c*length - s*thick/2, py + s*length + c*thick/2, z1 - 3)]], role)
+
+    def spire(self, z_top, z_bot, r, role, n=8, x=0, y=0, tip=None, tip_role=None):
+        """The underside's end: a cone hanging down from r at z_top to a point, with a light at its tip."""
+        self.cyl(1.6, z_bot, z_top, role, r1=r, n=n, x=x, y=y)
+        if tip:
+            self.light(x, y, z_bot - tip*.6, tip_role or lights_role(self), tip)
 
     # ---------------------------------------------------------------- placement
     @contextmanager
@@ -145,7 +247,7 @@ class Kit:
                 a = TAU*(i+.5)/lights
                 self.light(x + (r-1.2)*cos(a), y + (r-1.2)*sin(a), z_top - 2.0, lights_role(self), 2.4)
 
-    def deck_rect(self, w, d, z_top, thick=3, x=0, y=0, deck='deck', mark='mark', edge='dark', band=3.5):
+    def deck_rect(self, w, d, z_top, thick=3, x=0, y=0, deck='deck', mark='mark', edge='dark', band=3.5, stripe=4.5):
         """Rectangular landing deck: hazard-striped border, a square aim frame in the middle."""
         z0 = z_top - thick
         x0, x1, y0, y1 = x - w/2, x + w/2, y - d/2, y + d/2
@@ -153,7 +255,7 @@ class Kit:
         for (ax0, ax1, ay0, ay1, along) in ((x0, x1, y0, y0+band, 'x'), (x0, x1, y1-band, y1, 'x'),
                                             (x0, x0+band, y0+band, y1-band, 'y'), (x1-band, x1, y0+band, y1-band, 'y')):
             length = (ax1-ax0) if along == 'x' else (ay1-ay0)
-            cnt = max(1, round(length/4.5))
+            cnt = max(1, round(length/stripe))
             step = length/cnt
             for i in range(cnt):
                 role = mark if i % 2 == 0 else edge
@@ -176,17 +278,22 @@ class Kit:
         self.box(x-f0, x+f0, y-f0, y+f0, z0, z_top, deck)
 
     # ---------------------------------------------------------------- output
-    def object(self):
-        mesh = bpy.data.meshes.new(self.name)
-        mesh.from_pydata(self.verts, [], self.faces)
-        slots = list(dict.fromkeys(self.roles))
+    def object(self, verts=None, faces=None, roles=None, name=None):
+        verts, faces, roles = (verts, faces, roles) if verts is not None else (self.verts, self.faces, self.roles)
+        name = name or self.name
+        mesh = bpy.data.meshes.new(name)
+        mesh.from_pydata(verts, [], faces)
+        slots = list(dict.fromkeys(roles))
         for role in slots:
             mesh.materials.append(self._material(role))
-        mesh.polygons.foreach_set('material_index', [slots.index(r) for r in self.roles])
+        mesh.polygons.foreach_set('material_index', [slots.index(r) for r in roles])
         mesh.update()
-        obj = bpy.data.objects.new(self.name, mesh)
+        obj = bpy.data.objects.new(name, mesh)
         bpy.context.scene.collection.objects.link(obj)
         return obj
+
+    def part_object(self, part):
+        return self.object(part['verts'], part['faces'], part['roles'], f"{self.name}_{part['name']}")
 
     def _material(self, role):
         glow = role in self.glows
@@ -237,12 +344,12 @@ def lumpy(seed, i, j, n):
     return (2*a + b + c) / 4
 
 
-def rock(k, x, y, z, rx, ry, rz, role, seed=1, n=12, rings=7, rough=.28, seam=None):
+def rock(k, x, y, z, rx, ry, rz, role, seed=1, n=12, rings=7, rough=.28, seam=None, patches=None):
     """A faceted asteroid lump: a sphere grid pushed in and out by noise. seam: (role, every)."""
     grid = []
     for i in range(rings + 1):
         t = -pi/2 + pi*i/rings
-        t = max(-pi/2 + .25, min(pi/2 - .25, t))
+        t = max(-pi/2 + .08, min(pi/2 - .08, t))   # near-points at the poles: no flat caps
         ring = []
         for j in range(n):
             a = TAU*j/n
@@ -257,3 +364,10 @@ def rock(k, x, y, z, rx, ry, rz, role, seed=1, n=12, rings=7, rough=.28, seam=No
         for f in range(start, len(k.roles) - 1):
             if _hash(seed, f) < 1/every:
                 k.roles[f] = srole
+    if patches:
+        # Darker / lighter facets (patches: (role, every)), so a big rock is not one flat colour.
+        prole, every = patches
+        start = len(k.roles) - (len(grid) - 1)*n - 1
+        for f in range(start, len(k.roles) - 1):
+            if k.roles[f] == role and _hash(seed + 77, f) < 1/every:
+                k.roles[f] = prole

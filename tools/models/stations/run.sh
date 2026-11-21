@@ -8,6 +8,8 @@ B="${BLENDER:-/c/Program Files/Blender Foundation/Blender 5.2/blender.exe}"
 VOX=tools/models/out/stations/vox
 if [ "$1" = "--publish" ]; then
   node tools/models/stations/check.mjs --models $VOX
+  # Parts and sidecars no longer built (a renamed part) go from public/models too.
+  for f in public/models/station_*_*.json public/models/station_*.parts.json; do [ -e "$VOX/$(basename "$f")" ] || rm -f "$f"; done
   for f in $VOX/station_*.json; do cp "$f" public/models/; done
   echo "published $(ls $VOX/station_*.json | wc -l) stations"
   exit 0
