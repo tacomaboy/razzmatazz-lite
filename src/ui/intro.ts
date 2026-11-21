@@ -79,18 +79,20 @@ export class Intro {
         px[row + x] = q < 0.5 ? mix(top, mid, q * 2) : mix(mid, low, (q - 0.5) * 2);
       }
     }
-    // Stars: drifting, streaking toward the viewer through the build.
+    // Stars: streaming out from behind the sun (drawn first, so the disc hides where they start and
+    // they show through its stripes), up and outward across the sky, streaking through the build.
     const streak = this.stage === 'wait' ? 0 : bars < LAND ? Math.max(0, bars - 0.5) * 6 : Math.max(0, 3 - (bars - LAND) * 6);
-    const cx = W / 2, cy = horizon * 0.55;
+    const cx = W / 2, cy = horizon, r0 = H * 0.24 * 0.45;
     for (let i = 0; i < this.stars.length / 3; i++) {
-      const a = this.stars[i * 3] * Math.PI * 2, d0 = this.stars[i * 3 + 1], b = this.stars[i * 3 + 2];
+      // Only the upper half: the floor is below the horizon.
+      const a = Math.PI * (1.04 + this.stars[i * 3] * 0.92), d0 = this.stars[i * 3 + 1], b = this.stars[i * 3 + 2];
       const d = (d0 + time * 0.03 * (1 + streak)) % 1;
-      const r = d * d * W * 0.7;
-      const x = cx + Math.cos(a) * r, y = cy + Math.sin(a) * r * 0.6;
+      const r = r0 + d * d * W * 0.75;
+      const x = cx + Math.cos(a) * r, y = cy + Math.sin(a) * r * 0.7;
       const len = 1 + Math.floor(streak * d * 6);
       const c = mix(hex(0x8a7ac8), hex(0xffffff), b * d);
       for (let k = 0; k < len; k++) {
-        const xx = Math.round(x - Math.cos(a) * k), yy = Math.round(y - Math.sin(a) * k * 0.6);
+        const xx = Math.round(x - Math.cos(a) * k), yy = Math.round(y - Math.sin(a) * k * 0.7);
         if (xx >= 0 && yy >= 0 && xx < W && yy < horizon - 2) px[yy * W + xx] = c;
       }
     }
