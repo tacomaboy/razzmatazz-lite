@@ -47,17 +47,27 @@ function talk(w: World): void {
     if (s.choosing) w.chooseReply(0);
   }
 }
+/**
+ * A patch of open space for the scenes: away from nebulae, the gate, stations, rocks and
+ * wrecks; of those, the one farthest in from the sector's edge (a ship fleeing the pilot needs room
+ * to run: near the edge she has to turn back).
+ */
 function openSpace(w: World): [number, number] {
-  for (let y = 1500; y < 15000; y += 500)
-    for (let x = 1500; x < 15000; x += 500) {
+  let best: [number, number] | null = null, bestIn = -1;
+  for (let y = 1500; y < 15000; y += 250)
+    for (let x = 1500; x < 15000; x += 250) {
+      const inward = Math.min(x, y, 16384 - x, 16384 - y);
+      if (inward <= bestIn) continue;
       if (w.sector.nebulaAt(x, y) > 20) continue;
       if (Math.hypot(x - w.gate.x, y - w.gate.y) < 3000) continue;
       if (w.stations.some((s) => Math.hypot(x - s.x, y - s.y) < 3500)) continue;
       if (w.rocks.some((r) => Math.hypot(x - r.x, y - r.y) < 900)) continue;
       if (w.wrecks.some((r) => Math.hypot(x - r.x, y - r.y) < 2500)) continue;
-      return [x, y];
+      best = [x, y];
+      bestIn = inward;
     }
-  throw new Error('no open space in this sector');
+  if (!best) throw new Error('no open space in this sector');
+  return best;
 }
 function put(s: Ship, x: number, y: number, heading = 0): void {
   s.x = x; s.y = y; s.heading = heading; s.vx = s.vy = 0; s.angVel = 0;
