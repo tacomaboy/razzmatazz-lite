@@ -29,6 +29,7 @@ import { CONTACTS } from '../game/story';
 import { CLASSES, RACES, modelId, topSpeed } from '../game/races';
 import { voxelModel } from '../game/shipModels';
 import { INK, bayer, disc, glow, line, poly, put, rect, type Surf } from './scenes/kit';
+import { RAZZ, RazzPen, drawCase, type RazzArm } from './scenes/razz';
 
 const H_ = hex;
 const WHITE = H_(0xeef2f6), GOLD = H_(0xf2d36b), DIM = H_(0x6b7288), SEL = H_(0x2a3150), HOVER = H_(0x222842), CYAN = H_(0x6ff3ff), RED = H_(0xff5d5d);
@@ -84,9 +85,8 @@ const C = {
   recess: H_(0x46423e), mattress: H_(0xcfc6b0), sheet: H_(0xe2ddcf), blanket: H_(0x4a6a9a), patch: H_(0xa0623a), pillow: H_(0xeae6da),
   crateO: H_(0xc8782c), crateB: H_(0x3a6a9a), crateT: H_(0xa08a5a), label: H_(0xe8e2d0),
   frame: H_(0x3a3c46), glass: H_(0x142028), hatch: H_(0x9a948a), haz: H_(0xe8b020), locker: H_(0x667686),
-  // Razz
-  skin: H_(0xb07a52), hair: H_(0x2a1e2a), streak: H_(0x3ad8c8), tee: H_(0x8a909c), jacket: H_(0xd8742c), pants: H_(0x3a4050), boots: H_(0x24242c),
-  case: H_(0x3a3e4a), caseTrim: H_(0xb08a3a),
+  // Razz's own (the jacket on its hook, the boots by the bunk)
+  jacket: RAZZ.jacket, boots: RAZZ.boots,
 };
 
 const darkMemo = new Map<number, number>();
@@ -131,7 +131,8 @@ export class Opening {
   private bg = new Uint32Array(0);
   /** 1 where the backdrop gives its own light (it stays bright at night). */
   private emis = new Uint8Array(0);
-  private fig: Surf = { width: 0, height: 0, color: new Uint32Array(0) };
+  /** Razz (the shared figure, at full size). */
+  private pen = new RazzPen();
   private telk = new Portrait(CONTACT_LOOKS.telk);
   private razz = new Portrait(CONTACT_LOOKS.razz);
   private off: Surf = { width: PW + 2, height: PH + 2, color: new Uint32Array((PW + 2) * (PH + 2)) };
@@ -372,7 +373,6 @@ export class Opening {
     this.H = H;
     this.bg = new Uint32Array(W * H);
     this.emis = new Uint8Array(W * H);
-    this.fig = { width: W, height: H, color: new Uint32Array(W * H) };
     const s: Surf = { width: W, height: H, color: this.bg };
     const cx = (this.cx = W >> 1);
     const fl = (this.fl = H - 72);
@@ -599,7 +599,7 @@ export class Opening {
       rect(s, jx - 3, jy, 6, 2, JL); put(s, jx, jy - 2, H_(0x9a9aa4));
     }
     // The sealed case by the hatch, its seal light blinking, until Razz picks it up.
-    if (!this.caseTaken()) this.drawCase(s, bx0 + 229, fl + 10, Math.floor(t * 2) % 2 === 0);
+    if (!this.caseTaken()) drawCase(s, bx0 + 229, fl + 10, Math.floor(t * 2) % 2 === 0);
     // The hatch (in front of Razz once Razz is through it).
     if (!this.through()) this.hatchDoor(s, this.hatchOpen());
     // The duvet thrown back once Razz is up, and the pillow.
@@ -619,16 +619,6 @@ export class Opening {
         for (let j = 0; j < 5; j++) for (let i = 0; i < 5; i++) if (ZED[j][i] === '1') put(s, zx + i, zy + j, a < 0.6 ? H_(0xc8d4f0) : H_(0x7a88b0));
       }
     }
-  }
-
-  private drawCase(s: Surf, x: number, by: number, lamp: boolean): void {
-    rect(s, x - 1, by - 12, 20, 13, INK);
-    rect(s, x, by - 11, 18, 11, C.case);
-    rect(s, x, by - 11, 18, 1, shade(C.case, 1.4));
-    rect(s, x, by - 6, 18, 1, C.caseTrim);
-    rect(s, x + 7, by - 14, 4, 3, INK); rect(s, x + 8, by - 13, 2, 2, shade(C.case, 1.3));
-    rect(s, x + 13, by - 9, 3, 2, lamp ? H_(0x5af05a) : H_(0x2a5a2a));
-    rect(s, x + 2, by - 9, 6, 2, H_(0xd84a3a));
   }
 
   /** How far the hatch is open: it opens as Razz reaches it and shuts behind. */
@@ -738,8 +728,7 @@ export class Opening {
     const bx0 = this.bx0, fl = this.fl, p = this.phase, pt = this.pt, t = this.t;
     const speaking = this.cur?.who === 'razz' && this.chars < this.cur.text.length;
     const mouth = speaking && Math.floor(t * 12) % 3 !== 0 ? 1 : 0;
-    const hipX = bx0 + 46, hipY = fl - 23;
-    this.figBegin();
+    const hipX = bx0 + 46, hipY = fl - 23, pen = this.pen;
     if (p === 'sleep' || p === 'ring' || p === 'grumble' || p === 'wake' || p === 'answer' || p === 'connect' || p === 'call' || p === 'hangup' || p === 'think') {
       // In bed. The torso turns up from lying flat in a few frames.
       let ang = -Math.PI / 2;
@@ -765,8 +754,9 @@ export class Opening {
       rect(s, bx0 + 9, fl - 27, 22, 6, C.pillow);
       rect(s, bx0 + 9, fl - 27, 22, 1, shade(C.pillow, 1.1));
       rect(s, bx0 + 9, fl - 22, 22, 1, shade(C.pillow, 0.8));
-      this.upper(hipX, hipY, ang, { eyes, mouth, arm, jacket: false, breath, look: p === 'call' || p === 'connect' || p === 'hangup' ? 1 : 0 });
-      this.figEnd(fb);
+      pen.begin(hipX, hipY);
+      pen.upper(hipX, hipY, ang, { eyes, mouth, arm, jacket: false, breath, look: p === 'call' || p === 'connect' || p === 'hangup' ? 1 : 0 });
+      pen.end(fb);
       const topY = fl - 31 + (lying ? -breath : 0);
       const x0 = lying ? hipX - 12 : hipX - 4;
       poly(s, [x0, topY + 2, x0 + 8, topY, bx0 + 96, topY + 1, bx0 + 110, topY - 2, bx0 + 118, topY + 2, bx0 + 124, fl - 18, bx0 + 126, fl - 9, x0 - 4, fl - 9], C.blanket);
@@ -784,8 +774,9 @@ export class Opening {
     const standY = fl + 9;
     if (T < 0.35) {
       // Sitting on the edge of the bunk.
-      this.seated(bx0 + 112, fl - 17, false);
-      this.figEnd(fb);
+      pen.begin(bx0 + 112, fl - 17);
+      pen.seat(bx0 + 112, fl - 17, fl + 6, { eyes: 2, mouth: 0, arm: 'rest', jacket: false, breath: 0, look: 1 });
+      pen.end(fb);
       return;
     }
     // Where Razz is along the walk: to the hook, to the case, to the hatch.
@@ -802,190 +793,20 @@ export class Opening {
     const into = T >= 5.3;
     const by = into ? standY - Math.round(Math.min(1, (T - 5.3) / 0.6) * 9) : standY;
     const ph = T * 7.5;
-    this.legs(x, by, walking ? ph : -1, crouch ? Math.min(1, (T - 3.0) / 0.25) * (T < 3.65 ? 1 : Math.max(0, (3.9 - T) / 0.25)) : 0);
+    pen.begin(x, by);
+    pen.legs(x, by, walking ? ph : -1, crouch ? Math.min(1, (T - 3.0) / 0.25) * (T < 3.65 ? 1 : Math.max(0, (3.9 - T) / 0.25)) : 0);
     const dip = crouch ? Math.round(6 * Math.min(1, (T - 3.0) / 0.25) * (T < 3.65 ? 1 : Math.max(0, (3.9 - T) / 0.25))) : 0;
     const hy = by - 22 + dip + (walking && Math.abs(Math.cos(ph)) > 0.7 ? -1 : 0);
     const arm: Arm = reach ? 'up' : crouch ? 'down' : carry ? 'carry' : walking ? 'swing' : 'rest';
-    this.upper(x, hy, crouch ? 0.4 * (dip / 6) : 0, { eyes: 2, mouth: 0, arm, jacket, breath: 0, look: crouch ? 2 : 0, swing: Math.sin(ph) });
-    if (carry) { const cx0 = Math.round(x) + 1, cy0 = hy + 15; this.drawCase(this.fig, cx0, cy0, false); this.figGrow(cx0 - 1, cy0 - 14, cx0 + 19, cy0 + 1); }
+    pen.upper(x, hy, crouch ? 0.4 * (dip / 6) : 0, { eyes: 2, mouth: 0, arm, jacket, breath: 0, look: crouch ? 2 : 0, swing: Math.sin(ph) });
+    if (carry) pen.carryCase(Math.round(x) + 1, hy + 15);
     // Going through the hatch: clipped to the doorway.
     if (into) {
       const clip = { x: this.hatch.x, y: fl - this.hatch.h, w: this.hatch.w, h: this.hatch.h };
-      this.figEnd(fb, clip);
+      pen.end(fb, { clip });
       return;
     }
-    this.figEnd(fb);
-  }
-
-  // A tiny articulated figure, drawn into a scratch surface and copied out with an ink outline.
-  private fx0 = 0; private fy0 = 0; private fx1 = 0; private fy1 = 0;
-  /** Things drawn straight into the scratch figure (the case in hand) widen what is copied out. */
-  private figGrow(x0: number, y0: number, x1: number, y1: number): void {
-    this.fx0 = Math.min(this.fx0, x0); this.fy0 = Math.min(this.fy0, y0); this.fx1 = Math.max(this.fx1, x1); this.fy1 = Math.max(this.fy1, y1);
-  }
-  private figBegin(): void {
-    this.fx0 = 1e9; this.fy0 = 1e9; this.fx1 = -1e9; this.fy1 = -1e9;
-  }
-  private fput(x: number, y: number, c: number): void {
-    x = Math.round(x); y = Math.round(y);
-    const f = this.fig;
-    if (x < 1 || y < 1 || x >= f.width - 1 || y >= f.height - 1) return;
-    f.color[y * f.width + x] = c;
-    if (x < this.fx0) this.fx0 = x; if (y < this.fy0) this.fy0 = y; if (x > this.fx1) this.fx1 = x; if (y > this.fy1) this.fy1 = y;
-  }
-  private frect(x: number, y: number, w: number, h: number, c: number): void {
-    for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) this.fput(x + i, y + j, c);
-  }
-  /** A limb: a thick stroke, darker down one side. */
-  private flimb(x0: number, y0: number, x1: number, y1: number, w: number, c: number, sh: number): void {
-    const n = Math.max(1, Math.round(Math.max(Math.abs(x1 - x0), Math.abs(y1 - y0))));
-    const a = -(w >> 1);
-    for (let i = 0; i <= n; i++) {
-      const x = Math.round(x0 + ((x1 - x0) * i) / n), y = Math.round(y0 + ((y1 - y0) * i) / n);
-      this.frect(x + a, y + a, w, w, c);
-      this.fput(x + a + w - 1, y + a + w - 1, sh);
-    }
-  }
-  private figEnd(fb: FrameBuffer, clip?: { x: number; y: number; w: number; h: number }): void {
-    if (this.fx1 < this.fx0) return;
-    const f = this.fig, W = f.width, src = f.color, out = fb.color;
-    const x0 = Math.max(1, this.fx0 - 1), x1 = Math.min(W - 2, this.fx1 + 1), y0 = Math.max(1, this.fy0 - 1), y1 = Math.min(f.height - 2, this.fy1 + 1);
-    const inClip = (x: number, y: number) => !clip || (x >= clip.x && x < clip.x + clip.w && y >= clip.y && y < clip.y + clip.h);
-    for (let pass = 0; pass < 2; pass++)
-      for (let y = y0; y <= y1; y++)
-        for (let x = x0; x <= x1; x++) {
-          const i = y * W + x, v = src[i];
-          if (!inClip(x, y)) continue;
-          if (pass === 0) { if (!v && (src[i - 1] || src[i + 1] || src[i - W] || src[i + W])) out[i] = INK; }
-          else if (v) out[i] = v;
-        }
-    for (let y = y0; y <= y1; y++) src.fill(0, y * W + x0, y * W + x1 + 1);
-  }
-
-  /**
-   * The upper body, hip at (hx, hy), drawn upright facing right and turned by `ang` about the hip
-   * (-90 degrees: lying on the back, head to the left, face up).
-   */
-  private upper(hx: number, hy: number, ang: number, o: { eyes: number; mouth: number; arm: Arm; jacket: boolean; breath: number; look: number; swing?: number }): void {
-    const ca = Math.cos(ang), sa = Math.sin(ang);
-    // Local (x right/forward, y down) to the screen, rotated about the hip.
-    const P = (lx: number, ly: number): [number, number] => [hx + lx * ca - ly * sa, hy + lx * sa + ly * ca];
-    const pts: [number, number, number][] = [];
-    const put2 = (lx: number, ly: number, c: number) => pts.push([lx, ly, c]);
-    const rectL = (x: number, y: number, w: number, h: number, c: number) => { for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) put2(x + i, y + j, c); };
-    const limbL = (x0: number, y0: number, x1: number, y1: number, w: number, c: number, sh: number) => {
-      const n = Math.max(1, Math.round(Math.max(Math.abs(x1 - x0), Math.abs(y1 - y0))));
-      const a = -(w >> 1);
-      for (let i = 0; i <= n; i++) {
-        const x = Math.round(x0 + ((x1 - x0) * i) / n), y = Math.round(y0 + ((y1 - y0) * i) / n);
-        rectL(x + a, y + a, w, w, c);
-        put2(x + a + w - 1, y + a, sh);
-      }
-    };
-    const top = o.jacket ? C.jacket : C.tee, topD = shade(top, 0.7);
-    const skinD = shade(C.skin, 0.74);
-    const sw = o.swing ?? 0;
-    // Far arm, behind the body.
-    const far = o.arm === 'swing' ? [Math.round(-sw * 3), -6, Math.round(-sw * 5), 1] : [-1, -6, 0, 1];
-    limbL(-1, -14, far[0], far[1], 3, shade(top, 0.6), shade(top, 0.5));
-    limbL(far[0], far[1], far[2], far[3], 3, shade(top, 0.6), shade(top, 0.5));
-    rectL(far[2] - 1, far[3], 2, 2, skinD);
-    // Torso: back to chest, hips to shoulders; the chest rises as Razz breathes.
-    for (let y = -16; y <= 0; y++) {
-      const w0 = y < -12 ? -4 : -3, w1 = (y < -6 ? 4 : 3) + (y < -8 && y > -14 ? o.breath : 0);
-      for (let x = w0; x <= w1; x++) put2(x, y, x <= w0 + 1 ? topD : top);
-    }
-    if (o.jacket) { rectL(-4, -16, 9, 2, shade(top, 1.15)); rectL(3, -15, 1, 13, H_(0x2a2a30)); rectL(-2, -10, 2, 2, H_(0x3a6a9a)); }
-    else { rectL(1, -16, 3, 1, C.skin); }
-    rectL(-3, -1, 7, 2, C.pants);
-    // Neck and head (centre at (1, -23)), facing right.
-    rectL(0, -18, 2, 3, skinD);
-    const hc = [1, -23];
-    for (let y = -6; y <= 6; y++) for (let x = -5; x <= 5; x++) {
-      if ((x / 5.3) ** 2 + (y / 6.3) ** 2 > 1) continue;
-      put2(hc[0] + x, hc[1] + y, x < -2 ? skinD : C.skin);
-    }
-    // Hair: a messy crop over the top and the back of the head, a dyed streak through it.
-    for (let y = -7; y <= 1; y++) for (let x = -6; x <= 5; x++) {
-      const inHead = (x / 5.8) ** 2 + ((y + 1) / 6.5) ** 2 <= 1;
-      if (!inHead) continue;
-      const back = x <= -2 && y <= 1;
-      const crown = y <= -3 && x <= 4 - (y + 3 < 0 ? 0 : 1);
-      if (back || crown) put2(hc[0] + x, hc[1] + y, C.hair);
-    }
-    for (const [x, y] of [[-4, -8], [-1, -8], [2, -8], [-6, -5], [4, -7]]) put2(hc[0] + x, hc[1] + y, C.hair);
-    for (const [x, y] of [[1, -7], [2, -6], [3, -5], [3, -4]]) put2(hc[0] + x, hc[1] + y, C.streak);
-    put2(hc[0] - 1, hc[1], skinD); put2(hc[0] - 1, hc[1] + 1, skinD);
-    // Face: eye (shut, half, open), brow, nose, mouth.
-    const ex = hc[0] + 3 + (o.look === 2 ? 0 : 0), ey = hc[1] - 1 + (o.look === 2 ? 1 : 0);
-    if (o.eyes === 0) put2(ex, ey + 1, H_(0x5a3a2a)), put2(ex + 1, ey + 1, H_(0x5a3a2a));
-    else if (o.eyes === 1) put2(ex, ey + 1, H_(0x1a1418)), put2(ex + 1, ey + 1, skinD);
-    else { put2(ex, ey, H_(0x1a1418)); put2(ex, ey + 1, H_(0x1a1418)); put2(ex + 1, ey, H_(0xf0ece0)); }
-    put2(ex - 1, ey - 2, C.hair); put2(ex, ey - 2, C.hair); put2(ex + 1, ey - 2, C.hair);
-    put2(hc[0] + 6, hc[1], C.skin); put2(hc[0] + 6, hc[1] + 1, skinD);
-    put2(hc[0] + 4, hc[1] + 4, H_(0x6a3a2a));
-    if (o.mouth) put2(hc[0] + 4, hc[1] + 5, H_(0x3a1018));
-    // The near arm, by what it is doing.
-    const sh: [number, number] = [1, -14];
-    let el: [number, number], hd: [number, number];
-    switch (o.arm) {
-      case 'face': el = [6, -12]; hd = [4, -22]; break;
-      case 'prop': el = [-3, -8]; hd = [-7, -1]; break;
-      case 'stretch': el = [3, -26]; hd = [5, -33]; break;
-      case 'up': el = [6, -22]; hd = [8, -30]; break;
-      case 'down': el = [5, -8]; hd = [8, 0]; break;
-      case 'carry': el = [2, -7]; hd = [2, 0]; break;
-      case 'swing': el = [Math.round(sw * 3), -7]; hd = [Math.round(sw * 5), 0]; break;
-      default: el = [2, -7]; hd = [3, 0];
-    }
-    limbL(sh[0], sh[1], el[0], el[1], 3, top, topD);
-    limbL(el[0], el[1], hd[0], hd[1], 3, o.jacket ? top : C.skin, o.jacket ? topD : skinD);
-    rectL(hd[0] - 1, hd[1] - 1, 3, 3, C.skin);
-    // Onto the screen, rotated.
-    if (Math.abs(ang) < 1e-3) { for (const [x, y, c] of pts) this.fput(hx + x, hy + y, c); return; }
-    // Turned: fill by sampling backwards so the rotated figure has no holes.
-    const map = new Map<number, number>();
-    for (const [x, y, c] of pts) map.set((y + 64) * 256 + (x + 128), c);
-    let minX = 1e9, maxX = -1e9, minY = 1e9, maxY = -1e9;
-    for (const [x, y] of pts) { const q = P(x, y); minX = Math.min(minX, q[0]); maxX = Math.max(maxX, q[0]); minY = Math.min(minY, q[1]); maxY = Math.max(maxY, q[1]); }
-    for (let Y = Math.floor(minY) - 1; Y <= Math.ceil(maxY) + 1; Y++)
-      for (let X = Math.floor(minX) - 1; X <= Math.ceil(maxX) + 1; X++) {
-        const dx = X - hx, dy = Y - hy;
-        const lx = Math.round(dx * ca + dy * sa), ly = Math.round(-dx * sa + dy * ca);
-        const c = map.get((ly + 64) * 256 + (lx + 128));
-        if (c !== undefined) this.fput(X, Y, c);
-      }
-  }
-
-  /** Legs standing (feet at by), walking (phase), or bending to pick something up (crouch 0..1). */
-  private legs(x: number, by: number, ph: number, crouch: number): void {
-    const hip = by - 22 + Math.round(crouch * 6);
-    const pc = C.pants, pd = shade(C.pants, 0.7), boot = C.boots;
-    const walking = ph >= 0;
-    const sw = walking ? Math.sin(ph) : 0;
-    const leg = (s: number, c: number, d: number) => {
-      const fx = x + Math.round(s * sw * 6) + (crouch ? s * 2 : 0);
-      const lift = walking && s * Math.cos(ph) > 0.3 ? 2 : 0;
-      const kx = crouch ? x + 6 + s : Math.round((x + fx) / 2) + (walking ? 1 : 0);
-      const ky = crouch ? hip + 7 : Math.round((hip + by) / 2);
-      this.flimb(x, hip, kx, ky, 4, c, d);
-      this.flimb(kx, ky, fx, by - 2 - lift, 4, c, d);
-      this.frect(fx - 2, by - 3 - lift, 6, 3, boot);
-    };
-    leg(-1, shade(pc, 0.8), shade(pd, 0.8));
-    leg(1, pc, pd);
-  }
-
-  /** Sitting on the edge of the bunk, side on, feet on the deck. */
-  private seated(x: number, hy: number, jacket: boolean): void {
-    const pc = C.pants, pd = shade(C.pants, 0.7);
-    for (const s of [0, 1]) {
-      const c = s ? pc : shade(pc, 0.8);
-      this.flimb(x, hy, x + 9, hy + 1 - s, 4, c, pd);
-      this.flimb(x + 9, hy + 1 - s, x + 10, this.fl + 6 - s, 4, c, pd);
-      this.frect(x + 8, this.fl + 4 - s, 6, 3, C.boots);
-    }
-    this.upper(x, hy, 0, { eyes: 2, mouth: 0, arm: 'rest', jacket, breath: 0, look: 1 });
+    pen.end(fb);
   }
 
   // ---- words -----------------------------------------------------------------------------------
@@ -1144,4 +965,4 @@ export class Opening {
   }
 }
 
-type Arm = 'rest' | 'face' | 'prop' | 'stretch' | 'up' | 'down' | 'carry' | 'swing';
+type Arm = RazzArm;

@@ -9,9 +9,13 @@
  */
 import { hex, mix, shade } from '../../render/color';
 import {
-  GOODS, HAZ, INK, TAU, WHITE, arc, bayer, box3, dgrad, disc, ell, glow, hash2, line, put, rect, spike, textWidth, tint, txt, type Rect, type Surf,
+  GOODS, HAZ, INK, Sp, TAU, WHITE, arc, bayer, box3, dgrad, disc, ell, glow, hash2, line, put, rect, spike, textWidth, tint, txt, type Rect, type Surf,
 } from './kit';
-import { drawFigure, type Pose, type Role } from './figures';
+import { drawFigure, figureBox, type Pose, type Role } from './figures';
+import { Garb, walkerSprite } from './actors';
+import { FIRST_CAPITAL, hullExtent } from './hull';
+import { standRazz, type Floor } from './razz';
+import { CLASSES } from '../../game/races';
 import { bottles, counter, crates, pipeH, screen, spaceView, sparks, steam } from './props';
 import type { Stage } from './stage';
 
@@ -135,9 +139,10 @@ function shell(st: Stage): Shell {
   return { fy, ceilY, sw, K, light, planet, kind, exitSide: st.mirror ? 1 : -1 };
 }
 
-/** The way back out: a door in the back wall near one corner, with an EXIT sign. */
-function exitDoor(st: Stage, g: Shell): Rect {
-  const dw = Math.max(32, Math.round(st.W * 0.1)), dh = Math.max(38, Math.round((g.fy - g.ceilY) * 0.62));
+/** The way back out: a door in the back wall near one corner, with an EXIT sign; `m` (pixels a metre) sizes a hangar's door to its people. */
+function exitDoor(st: Stage, g: Shell, m = 0): Rect {
+  const dw = m ? Math.max(22, Math.round(m * 4.5)) : Math.max(32, Math.round(st.W * 0.1));
+  const dh = m ? Math.max(26, Math.round(m * 5.5)) : Math.max(38, Math.round((g.fy - g.ceilY) * 0.62));
   const x = g.exitSide < 0 ? g.sw + 6 : st.W - g.sw - 6 - dw, y = g.fy - 4 - dh;
   const r: Rect = { x, y, w: dw, h: dh };
   if (g.planet) { // ajar onto the landscape
@@ -157,19 +162,23 @@ function windowOut(st: Stage, g: Shell, r: Rect): void {
 /** Someone standing in the room, painted once: seen from behind unless `view` says otherwise. */
 function person(s: Surf, x: number, by: number, race: number, tone: number, role: Role, k: number, dir: number, view: 'front' | 'back' | 'side' = 'back', pose: Pose = 'idle', sit = false): void {
   drawFigure(s, x, by, { race, role, h: 13 * k, view, dir, tone, pose, sit, t: tone * 1.7 });
+  // (Seated figures are anchored at the seat: their box reaches lower.)
+  const b = figureBox(x, by, 13 * k);
+  keepers.push(sit ? { ...b, h: b.h + 3 * k } : b);
 }
 
 /** The keeper of the room, facing the pilot and at work: drawn every frame among the actors. */
 function keeper(st: Stage, x: number, by: number, role: Role, k: number, dir: number, pose: Pose): void {
   const ph = st.rnd() * 10, race = st.race;
   st.anim(1, (o, t) => drawFigure(o, x, by, { race, role, h: 13 * k, view: 'front', dir, pose, t: t + ph }), by);
+  keepers.push(figureBox(x, by, 13 * k));
 }
 
-/** Someone walking across the room near the front. */
+/** Someone walking across the room at its very front: over the foreground, and over Razz when nearer. */
 function passerby(st: Stage, y: number, k: number): void {
   const ph = st.rnd() * 400, race = st.ar() < 0.5 ? st.race : Math.floor(st.ar() * 9), W = st.W;
   const role: Role = st.ar() < 0.5 ? 'spacer' : 'civilian', tone = Math.floor(st.ar() * 7);
-  st.anim(1, (o, t) => {
+  st.anim(2, (o, t) => {
     const span = W + 80, q = (ph + t * 14) % (2 * span), dir = q < span ? 1 : -1, x = (q < span ? q : 2 * span - q) - 40;
     drawFigure(o, x, y, { race, role, h: 13 * k, view: 'side', dir, pose: 'walk', tone, t });
   }, y);
@@ -257,6 +266,7 @@ function robotDuo(st: Stage, cx: number, by: number, K: number): void {
   const ph = (st.ctx.seed % 97) / 97;
   const dw = Math.round(7.4 * K), dTop = by - Math.round(4.4 * K), dH = by - dTop;
   const LIGHTS = [0xff3a6a, 0x3ad0ff, 0xffd23a, 0x9a6aff].map(hex), OFF = hex(0x24242e);
+  keepers.push({ x: cx - dw - 1 - Math.round(3.5 * K), y: by - Math.round(13 * K), w: 2 * dw + 3 + Math.round(7 * K), h: Math.round(13 * K) });
   st.anim(1, (o, t) => {
     // The bar plays on the game's one tempo (116 beats a minute).
     const beat = t * (116 / 60) + ph;
@@ -295,13 +305,197 @@ function band(st: Stage, r: Rect): Rect {
   return { x, y, w, h };
 }
 
+/** The repair bay's scale: pixels a metre, and the crowd size (walker t) its people are drawn at. */
+interface Bay { m: number; t: number; capital: boolean; ext: { across: number; tall: number; mPerTex: number }; zoom: number }
+
+/** The row the lift stands on. */
+const liftFloor = (st: Stage, g: Shell): number => Math.round(g.fy + (st.bot - g.fy) * 0.45);
+
+/**
+ * How big the bay is drawn. A person is 1.8 m: at crowd size (nine pixels) that makes five pixels
+ * a metre, so a fighter on the lift is about eleven people long. A hull too big for the bay at that
+ * scale is drawn smaller, with the people at the smaller crowd size. Capital hulls never fit.
+ */
+function bayScale(st: Stage, g: Shell, hull: { race: number; cls: number }): Bay {
+  const ext = hullExtent(hull.race, hull.cls), capital = hull.cls >= FIRST_CAPITAL;
+  const acrossM = ext.across * ext.mPerTex, tallM = ext.tall * ext.mPerTex;
+  const wide = (st.W - 2 * g.sw - 12) * 0.74, high = liftFloor(st, g) - g.ceilY - 22;
+  const fits = (m: number): boolean => acrossM * m <= wide && (tallM + 1.6) * m <= high;
+  let m = 9 / 1.8, t = 1;
+  if (!fits(m)) { m = 7 / 1.8; t = 0; }
+  if (!fits(m)) m = Math.min(wide / acrossM, high / (tallM + 1.6));
+  return { m, t, capital, ext, zoom: m * ext.mPerTex };
+}
+
+/**
+ * A light hull up on the lift at the bay's true scale: a hangar, with the mechanic at a cart by
+ * the hull, a welder up a work tower, a crane overhead. Returns the mechanic's spot and where Razz
+ * may stand (at the same crowd size).
+ */
+function liftBay(st: Stage, g: Shell, bay: Bay, X: (fr: number) => number, door: Rect): { use: Rect; razz: Floor; want: { x: number; y: number } } {
+  const { W, kit: k, p } = st, s = st.bg, f = st.fore, B = st.bot, m = bay.m;
+  const M = (v: number): number => Math.max(1, Math.round(v * m));
+  const yF = liftFloor(st, g), deck = yF - M(1.6), th = M(0.6);
+  const sw = Math.round(bay.ext.across * bay.zoom), sh = Math.round(bay.ext.tall * bay.zoom);
+  // The ship off-centre, away from the door.
+  let cx = Math.round(W / 2 - g.exitSide * W * 0.05);
+  cx = Math.max(g.sw + 8 + (sw >> 1), Math.min(W - g.sw - 8 - (sw >> 1), cx));
+  const ship: Rect = { x: cx - (sw >> 1), y: deck + 1 - sh, w: sw, h: sh };
+  st.ship = ship;
+  st.shipView = { spot: ship, zoom: bay.zoom, clip: null };
+  // Hazard paint along the foot of the wall (a metre high, not across the door) and the bay's floor markings.
+  for (let x = g.sw; x < W - g.sw; x++) {
+    if (x >= door.x - 2 && x < door.x + door.w + 2) continue;
+    rect(s, x, g.fy - 4 - M(0.8), 1, M(0.8), ((x + g.fy) >> 2) & 1 ? HAZ : INK);
+  }
+  for (let x = Math.max(0, ship.x - M(2)); x < Math.min(W, ship.x + sw + M(2)); x++) {
+    if ((x >> 2) % 3 === 0) continue;
+    const y1 = yF + M(1.2), y2 = deck - M(3.5);
+    put(s, x, y1, mix(HAZ, s.color[y1 * W + x], 0.55));
+    if (y2 > g.fy + 1) put(s, x, y2, mix(HAZ, s.color[y2 * W + x], 0.65));
+  }
+  // The lift: its shadow, scissor legs, a deck with hazard edging.
+  glow(s, cx, yF, sw * 0.42, M(1.2), INK, 0.55);
+  const lw = Math.max(M(5), Math.round(sw * 0.42)), lx0 = cx - (lw >> 1), leg = Math.max(4, M(2.2));
+  rect(s, lx0 + 2, yF - 1, lw - 4, 2, shade(p.metal, 0.45));
+  for (const sx of [lx0 + M(0.5), lx0 + lw - M(0.5) - leg]) {
+    line(s, sx, deck + th, sx + leg, yF - 1, INK); line(s, sx + leg, deck + th, sx, yF - 1, INK);
+    line(s, sx + 1, deck + th, sx + leg + 1, yF - 1, shade(p.metal, 0.8));
+  }
+  rect(s, lx0 - 1, deck - 1, lw + 2, th + 2, INK); rect(s, lx0, deck, lw, th, shade(p.metal, 0.9));
+  for (let x = lx0; x < lx0 + lw; x++) if ((x >> 1) & 1) put(s, x, deck + th - 1, HAZ);
+  // The crane overhead, its hook paid out to just above the hull.
+  k.beam(s, 0, W, g.ceilY + 8, 4);
+  const hookY = Math.max(g.ceilY + 20, ship.y - M(2));
+  st.anim(1, (o, t) => {
+    const x = Math.round(ship.x + sw * (0.3 + 0.4 * (Math.sin(t * 0.2) + 1) / 2)), tw = M(2.4), y0 = g.ceilY + 12;
+    rect(o, x - (tw >> 1) - 1, y0, tw + 2, M(0.8) + 1, INK); rect(o, x - (tw >> 1), y0, tw, M(0.8), HAZ);
+    rect(o, x, y0 + M(0.8), 1, hookY - y0 - M(0.8), INK);
+    rect(o, x - M(0.5), hookY, M(1) + 1, M(0.6) + 1, INK); put(o, x, hookY + M(0.6) + 1, shade(p.metal, 1.2));
+  }, g.ceilY);
+  // Tool chests along the back wall, an engine on a stand, oil on the floor.
+  for (let i = 0; i < 4; i++) {
+    const tx = X(0.03) + i * (M(1) + 2);
+    if (tx + M(1) > W - g.sw - 4 || (tx + M(1) > door.x - 2 && tx < door.x + door.w + 2)) break;
+    box3(s, tx, g.fy - 4 - M(1.1), M(1), M(1.1), hex(0xc03a30));
+  }
+  const side = -g.exitSide, ex = side > 0 ? W - g.sw - M(4) : g.sw + M(4), ey = Math.min(B - 3, yF + M(3));
+  rect(s, ex - 1, ey - M(0.9), 2, M(0.9), INK); rect(s, ex - M(1.2), ey, M(2.4), 1, INK);
+  ell(s, ex, ey - M(1.5), M(1.6) + 1, M(0.7) + 1, INK); ell(s, ex, ey - M(1.5), M(1.6), M(0.7), shade(p.metal, 0.8));
+  ell(s, ex + side * M(1.6), ey - M(1.5), 1, M(0.6), hex(0x3a3a48));
+  for (let i = 0; i < 3; i++) { const ox = Math.round(W * (0.2 + i * 0.27)), oy = Math.min(B - 2, yF + M(1.5) + i * M(1.2)); ell(s, ox, oy, M(1.4) + i, 1, mix(s.color[oy * W + ox], INK, 0.55)); }
+  // A work tower at the far end of the hull, a welder on top at the plating.
+  const tx = cx + side * Math.round(sw * 0.3), tTop = Math.min(deck - M(1), ship.y + Math.round(sh * 0.5)), tBot = yF + M(1.2), tw = M(1.8);
+  rect(f, tx - 1, tTop - 1, tw + 2, 2, INK); rect(f, tx, tTop - 1, tw, 1, shade(p.metal, 1.1));
+  for (const ux of [tx, tx + tw - 1]) { rect(f, ux - 1, tTop, 3, tBot - tTop, INK); rect(f, ux, tTop, 1, tBot - tTop, HAZ); }
+  for (let y = tTop + M(1.5); y < tBot - 1; y += M(1.5)) line(f, tx, y - M(1.5) + 1, tx + tw - 1, y, shade(p.metal, 0.7));
+  const wsp = new Sp(), wdir = -side, wph = st.rnd() * 9, wx = tx + (tw >> 1);
+  st.anim(2, (o, t) => { wsp.clear(); walkerSprite(wsp, (st.race + 4) % 9, 0, bay.t, 3, Garb.HardHat); wsp.flush(o, wx, tTop - 1, ((t * 0.2 + wph) % 1) < 0.85 ? wdir : -wdir, true); }, tTop);
+  sparks(st, wx + wdir * (M(0.8) + 1), tTop - M(1.2), M(2.5), hex(0xffd070), 2);
+  // The mechanic at a diagnostic cart by the end of the ship nearer the door, a cable to the hull.
+  const my = Math.min(B - 2, yF + M(2.6)), mx = Math.max(g.sw + M(3), Math.min(W - g.sw - M(3), cx - side * Math.round(sw * 0.38)));
+  const cw = Math.max(5, M(1.1)), ch = Math.max(5, M(1.3)), cartX = side > 0 ? mx + M(0.9) : mx - M(0.9) - cw;
+  for (let q = 0; q <= 1; q += 0.02) put(f, Math.round(cartX + cw / 2 + (cx - cartX - cw / 2) * q), Math.round(my - ch + (deck - M(0.5) - my + ch) * q + Math.sin(q * Math.PI) * M(0.8)), q < 0.5 ? hex(0x1a1a22) : hex(0xd08030));
+  box3(f, cartX, my - ch, cw, ch, shade(p.metal, 0.7));
+  rect(f, cartX + 1, my - ch + 1, cw - 2, Math.max(2, ch >> 1) - 1, hex(0x0a1a10));
+  st.blink(cartX + 1, my - ch + 1, hex(0x6aff8a), 1.3, 0.1, 0.6, cw - 2, 1);
+  const msp = new Sp(), mph = st.rnd() * 9;
+  st.anim(2, (o, t) => {
+    // Turning between the hull and the cart's readout.
+    const dir = (t * 0.17 + mph) % 1 < 0.6 ? side : -side;
+    msp.clear(); walkerSprite(msp, st.race, 0, bay.t, 1, Garb.HardHat); msp.flush(o, mx, my, dir, true);
+  }, my);
+  keepers.push({ x: mx - 3, y: my - 11, w: 7, h: 12 });
+  k.sign(s, X(0.5), g.ceilY + 14, 'REPAIR BAY', hex(0xffa040), 'repair');
+  const hgt = bay.t ? 10 : 8, ux0 = Math.min(cartX, mx - 2) - 2, ux1 = Math.max(cartX + cw, mx + 3) + 2;
+  return {
+    use: { x: ux0, y: my - hgt - 2, w: ux1 - ux0, h: hgt + 4 },
+    razz: { y0: Math.min(B - 1, yF + M(1.8)), y1: B - 1, x0: g.sw + 4, x1: W - g.sw - 4, h: bay.t ? 9 : 7 },
+    want: { x: mx - side * M(2), y: my },
+  };
+}
+
+/**
+ * A capital hull is far too big for any bay: she lies moored outside, and the bay (at room scale,
+ * with its own people) looks out at her through a great window that only part of her hull fills,
+ * service gantries and work pods against her plating.
+ */
+function mooringBay(st: Stage, g: Shell, bay: Bay, hull: { race: number; cls: number }, X: (fr: number) => number): { use: Rect; razz: Floor | null; want: null } {
+  const { W, H, kit: k, p } = st, s = st.bg, B = st.bot, K = g.K;
+  const r: Rect = { x: X(0.02), y: g.ceilY + 18, w: X(0.98) - X(0.02), h: g.fy - 12 - (g.ceilY + 18) };
+  windowOut(st, g, r);
+  const before = s.color.slice();
+  const t = 3, inner: Rect = { x: r.x + t, y: r.y + t, w: r.w - 2 * t, h: r.h - 2 * t };
+  // The bigger she is, the less of her the window holds.
+  const len = CLASSES[hull.cls]?.length ?? 90, fill = 0.95 + 0.45 * Math.log2(Math.max(1, len / 90));
+  const zoom = (inner.w * fill) / bay.ext.across;
+  const mask = new Uint8Array(W * H);
+  st.ship = inner;
+  st.shipView = { spot: inner, zoom, clip: inner, mask };
+  // Gantries reaching out to her from the window's foot, lamps at their ends; work pods along her side.
+  const gc = shade(p.metal, 0.45), gl = shade(p.metal, 0.7);
+  const truss = (x0: number, y0: number, x1: number, y1: number): void => {
+    const n = Math.max(1, Math.abs(x1 - x0), Math.abs(y1 - y0));
+    for (let i = 0; i <= n; i++) {
+      const x = Math.round(x0 + ((x1 - x0) * i) / n), y = Math.round(y0 + ((y1 - y0) * i) / n);
+      for (let dy = 0; dy < 4; dy++) {
+        const c = dy === 0 || dy === 3 ? gc : (i % 4 < 2) === (dy === 1) ? gl : 0;
+        if (c && k.inside(x - inner.x, y + dy - inner.y, inner.w, inner.h)) put(st.glass, x, y + dy, c);
+      }
+    }
+  };
+  const footY = inner.y + inner.h - 4, a = inner.x + Math.round(inner.w * 0.12), b = inner.x + Math.round(inner.w * 0.84);
+  const ta = [a + Math.round(inner.w * 0.14), inner.y + Math.round(inner.h * 0.58)], tb = [b - Math.round(inner.w * 0.1), inner.y + Math.round(inner.h * 0.66)];
+  truss(a, footY, ta[0], ta[1]);
+  truss(b, footY, tb[0], tb[1]);
+  st.blink(ta[0], ta[1] - 1, hex(0xff4a3a), 0.8, 0, 0.5);
+  st.blink(tb[0], tb[1] - 1, hex(0x6aff8a), 0.6, 0.4, 0.5);
+  const pods = [0, 1].map(() => ({ y: inner.y + Math.round(inner.h * (0.25 + st.rnd() * 0.3)), ph: st.rnd() * 100, v: 3 + st.rnd() * 3 }));
+  st.anim(1, (o, tt) => {
+    for (const q of pods) {
+      const x = inner.x + Math.round(((tt * q.v + q.ph) % (inner.w + 20)) - 10), y = q.y + Math.round(Math.sin(tt * 0.5 + q.ph) * 2);
+      if (!k.inside(x - 1 - inner.x, y - 1 - inner.y, inner.w, inner.h) || !k.inside(x + 2 - inner.x, y + 2 - inner.y, inner.w, inner.h)) continue;
+      rect(o, x - 1, y, 3, 2, shade(p.metal, 1.2));
+      if (((tt * 2 + q.ph) | 0) & 1) put(o, x, y - 1, hex(0xffe9a0));
+    }
+  }, inner.y);
+  // The bay floor at room scale: the mechanic at the diagnostic rig, a cable out to her, tool chests.
+  for (let i = 0; i < 3; i++) { const tx = X(0.05) + i * 20; box3(s, tx, g.fy - 30, 16, 26, hex(0xc03a30)); for (let y = g.fy - 26; y < g.fy - 6; y += 5) rect(s, tx + 2, y, 12, 1, shade(hex(0xc03a30), 0.6)); }
+  const ex = g.exitSide < 0 ? W - g.sw - 30 : g.sw + 30, ey = g.fy + 20;
+  rect(s, ex - 1, ey, 3, 14, INK); rect(s, ex - 10, ey + 13, 21, 2, INK);
+  ell(s, ex, ey - 6, 11, 7, INK); ell(s, ex, ey - 6, 10, 6, shade(p.metal, 0.8)); for (let i = -8; i <= 8; i += 3) rect(s, ex + i, ey - 11, 1, 10, shade(p.metal, 0.55)); ell(s, ex + 10, ey - 6, 3, 5, hex(0x3a3a48));
+  for (let i = 0; i < 4; i++) { const ox = Math.round(W * (0.15 + i * 0.22)), oy = Math.round(g.fy + (B - g.fy) * (0.5 + (i & 1) * 0.3)); ell(s, ox, oy, 8 + i * 2, 2, mix(s.color[oy * W + ox], INK, 0.6)); }
+  const mx = X(g.exitSide < 0 ? 0.62 : 0.38), my = Math.round(g.fy + (B - g.fy) * 0.6);
+  const rigx = mx + (g.exitSide < 0 ? -2 : -14);
+  box3(s, rigx, my - 22, 16, 20, shade(p.metal, 0.7)); screen(st, { x: rigx + 2, y: my - 20, w: 12, h: 8 }, 'trace', hex(0x6aff8a));
+  const hx = inner.x + Math.round(inner.w * 0.5);
+  for (let c = 0; c < 2; c++) for (let q = 0; q <= 1; q += 0.02) put(s, Math.round(rigx + 8 + (hx - rigx - 8) * q), Math.round(my - 10 + (inner.y + inner.h - my + 10) * q + Math.sin(q * Math.PI) * (8 + c * 4)), c ? hex(0xd08030) : hex(0x1a1a22));
+  keeper(st, mx + (g.exitSide < 0 ? 10 : -10), my, 'mechanic', K, -g.exitSide, 'wrench');
+  k.sign(s, X(0.5), g.ceilY + 5, 'REPAIR BAY', hex(0xffa040), 'repair');
+  // She shows only through the glass: not where the bay's furniture stands in front of it.
+  for (let y = inner.y; y < inner.y + inner.h; y++)
+    for (let x = inner.x; x < inner.x + inner.w; x++) {
+      const i = y * W + x;
+      if (s.color[i] === before[i] && k.inside(x - inner.x, y - inner.y, inner.w, inner.h)) mask[i] = 1;
+    }
+  return { use: { x: Math.min(rigx, mx - 16) - 2, y: my - 13 * K, w: 34, h: 13 * K + 2 }, razz: null, want: null };
+}
+
+/** People Razz should not stand over (the keepers), gathered while a room is built. */
+let keepers: Rect[] = [];
+
 export function buildRoom(st: Stage, room: RoomId): RoomLayout {
+  keepers = [];
   const g = shell(st);
   const { W, H, kit: k, p, rnd } = st;
   const s = st.bg, f = st.fore, T = st.top, B = st.bot, U = B - T, K = g.K;
   const type = st.ctx.kind === 'planet' ? ([0, 1, 2, 4, 6].includes(st.ctx.type) ? st.ctx.type : 0) : Math.max(0, Math.min(7, st.ctx.type | 0));
   const words = WORDS[type];
-  const exit = exitDoor(st, g);
+  // The repair bay is drawn at its ship's scale (a hangar for a light hull).
+  const hull = st.ctx.hull ?? { race: st.race, cls: 0 };
+  const bay = room === 'repair' ? bayScale(st, g, hull) : null;
+  const exit = exitDoor(st, g, bay && !bay.capital ? bay.m : 0);
+  let razzFloor: Floor | null = null, razzWant: { x: number; y: number } | null = null;
   const far = g.exitSide < 0 ? exit.x + exit.w + 8 : g.sw + 6; // free back wall starts here
   const farEnd = g.exitSide < 0 ? W - g.sw - 6 : exit.x - 8;
   const X = (fr: number): number => Math.round(far + (farEnd - far) * fr);
@@ -438,40 +632,11 @@ export function buildRoom(st: Stage, room: RoomId): RoomLayout {
       break;
     }
     case 'repair': {
-      // the ship up on a lift, filling the bay
-      const sw = Math.max(110, Math.round(Math.min(W * 0.6, U * 1.05))), shh = Math.round(sw / 2);
-      const keel = Math.round(g.fy + (B - g.fy) * 0.45);
-      const ship: Rect = { x: Math.round((W - sw) / 2 + g.exitSide * -W * 0.06), y: keel - Math.round(shh * 0.6), w: sw, h: shh };
-      ship.x = Math.max(4, Math.min(W - sw - 4, ship.x));
-      st.ship = ship;
-      const lx0 = ship.x + Math.round(sw * 0.28), lx1 = ship.x + Math.round(sw * 0.72);
-      rect(s, lx0 - 1, keel - 1, lx1 - lx0 + 2, 7, INK); rect(s, lx0, keel, lx1 - lx0, 5, shade(p.metal, 0.9)); for (let x = lx0; x < lx1; x++) if (((x >> 2) & 1)) put(s, x, keel + 4, HAZ);
-      for (const sx of [lx0 + 10, lx1 - 30]) { line(s, sx, keel + 6, sx + 20, B, INK); line(s, sx + 20, keel + 6, sx, B, INK); line(s, sx + 1, keel + 6, sx + 21, B, shade(p.metal, 0.8)); }
-      glow(s, ship.x + sw / 2, keel + 3, sw * 0.5, 6, INK, 0.6);
-      k.beam(s, 0, W, g.ceilY + 8, 4);
-      st.anim(1, (o, t) => { const x = Math.round(ship.x + sw * (0.3 + 0.4 * (Math.sin(t * 0.2) + 1) / 2)); rect(o, x - 4, g.ceilY + 12, 9, 4, INK); rect(o, x - 3, g.ceilY + 12, 7, 3, HAZ); rect(o, x, g.ceilY + 16, 1, 10, INK); rect(o, x - 2, g.ceilY + 26, 5, 2, shade(p.metal, 1.2)); }, g.ceilY);
-      sparks(st, ship.x + Math.round(sw * 0.3), keel - 6, 12, hex(0xffd070), 2);
-      sparks(st, ship.x + Math.round(sw * 0.75), keel - 10, 16, hex(0x9ad8ff), 2);
-      const pb0 = X(0.02), pb1 = X(0.98), py0 = g.ceilY + 20, py1 = Math.min(g.fy - 36, py0 + Math.round((g.fy - g.ceilY) * 0.3));
-      rect(s, pb0 - 1, py0 - 1, pb1 - pb0 + 2, py1 - py0 + 2, INK); rect(s, pb0, py0, pb1 - pb0, py1 - py0, hex(0x5a6a5a));
-      for (let y = py0 + 2; y < py1; y += 3) for (let x = pb0 + 2; x < pb1; x += 3) put(s, x, y, hex(0x3a4a3a));
-      for (let x = pb0 + 4; x < pb1 - 8; x += 9) { const kind = (x >> 3) % 3, ty = py0 + 3; if (kind === 0) { rect(s, x + 2, ty, 2, py1 - py0 - 8, hex(0xb0b8c0)); rect(s, x, ty, 6, 3, hex(0xb0b8c0)); } else if (kind === 1) { rect(s, x + 2, ty + 3, 2, py1 - py0 - 10, hex(0xd04a3a)); rect(s, x, ty, 6, 4, hex(0x9098a8)); } else { line(s, x, ty, x + 5, py1 - 4, hex(0x9098a8)); put(s, x, ty, hex(0x9098a8)); } }
-      for (let i = 0; i < 4; i++) { const ox = Math.round(W * (0.15 + i * 0.22)), oy = Math.round(g.fy + (B - g.fy) * (0.5 + (i & 1) * 0.3)); ell(s, ox, oy, 8 + i * 2, 2, mix(s.color[oy * W + ox], INK, 0.6)); }
-      for (let q = 0; q <= 1; q += 0.01) put(f, Math.round(W * 0.1 + q * W * 0.3), Math.round(B - 6 - Math.sin(q * 9) * 3), hex(0x1a1a22));
-      // tool chests on the far wall, an engine on a stand
-      for (let i = 0; i < 3; i++) { const tx = X(0.05) + i * 20; if (tx + 16 > farEnd) break; box3(s, tx, g.fy - 30, 16, 26, hex(0xc03a30)); for (let y = g.fy - 26; y < g.fy - 6; y += 5) rect(s, tx + 2, y, 12, 1, shade(hex(0xc03a30), 0.6)); }
-      const ex = g.exitSide < 0 ? W - g.sw - 30 : g.sw + 30, ey = g.fy + 20;
-      rect(s, ex - 1, ey, 3, 14, INK); rect(s, ex - 10, ey + 13, 21, 2, INK);
-      ell(s, ex, ey - 6, 11, 7, INK); ell(s, ex, ey - 6, 10, 6, shade(p.metal, 0.8)); for (let i = -8; i <= 8; i += 3) rect(s, ex + i, ey - 11, 1, 10, shade(p.metal, 0.55)); ell(s, ex + 10, ey - 6, 3, 5, hex(0x3a3a48));
-      // the mechanic at the diagnostic rig
-      const mx = g.exitSide < 0 ? Math.min(W - g.sw - 20, ship.x + sw + 18) : Math.max(g.sw + 20, ship.x - 18), my = Math.round(g.fy + (B - g.fy) * 0.6);
-      const rigx = mx + (g.exitSide < 0 ? -2 : -14);
-      box3(s, rigx, my - 22, 16, 20, shade(p.metal, 0.7)); screen(st, { x: rigx + 2, y: my - 20, w: 12, h: 8 }, 'trace', hex(0x6aff8a));
-      for (let c = 0; c < 2; c++) for (let q = 0; q <= 1; q += 0.03) put(s, Math.round(rigx + 8 + (ship.x + sw / 2 - rigx - 8) * q), Math.round(my - 10 + (keel - my + 10) * q + Math.sin(q * Math.PI) * (8 + c * 4)), c ? hex(0xd08030) : hex(0x1a1a22));
-      keeper(st, mx + (g.exitSide < 0 ? 10 : -10), my, 'mechanic', K, -g.exitSide, 'wrench');
-      k.sign(s, X(0.5), g.ceilY + 14, 'REPAIR BAY', hex(0xffa040), 'repair');
-      use = { x: Math.min(rigx, mx - 16) - 2, y: my - 13 * K, w: 34, h: 13 * K + 2 };
+      const r = bay && !bay.capital ? liftBay(st, g, bay, X, exit) : mooringBay(st, g, bay ?? bayScale(st, g, hull), hull, X);
+      use = r.use;
       useLabel = 'MECHANIC';
+      if (r.razz) razzFloor = r.razz;
+      if (r.want) razzWant = r.want;
       break;
     }
     default: { // shipyard sales office over the slips
@@ -507,7 +672,14 @@ export function buildRoom(st: Stage, room: RoomId): RoomLayout {
       break;
     }
   }
-  return { use: band(st, use), exit: band(st, exit), useLabel };
+  const useR = band(st, use), exitR = band(st, exit);
+  // Razz, come to see the keeper: on the floor near them, at the room's scale, clear of the
+  // hotspots, the keeper and the signs.
+  const fl = razzFloor ?? { y0: g.fy + 6, y1: B - 1, x0: g.sw + 4, x1: W - g.sw - 4, h: 13 * K };
+  const ux = useR.x + useR.w / 2;
+  const wy = Math.min(B - 1, useR.y + useR.h + fl.h * 0.3), off = useR.w / 2 + fl.h * 0.3;
+  standRazz(st, [fl], razzWant ?? [{ x: ux - off, y: wy }, { x: ux + off, y: wy }], ux, [useR, exitR, ...keepers, ...(st.ship && !st.shipView?.clip ? [st.ship] : [])], 2);
+  return { use: useR, exit: exitR, useLabel };
 }
 
 export { textWidth };

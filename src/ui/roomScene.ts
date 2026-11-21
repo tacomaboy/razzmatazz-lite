@@ -9,7 +9,7 @@ import type { FrameBuffer } from '../render/framebuffer';
 import type { SceneContext } from './baseScene';
 import type { Rect } from './scenes/kit';
 import { Replay, hoverBox } from './scenes/replay';
-import { Stage } from './scenes/stage';
+import { Stage, type ShipView } from './scenes/stage';
 import { buildRoom, type RoomId } from './scenes/rooms';
 
 export type { RoomId };
@@ -19,6 +19,7 @@ export class RoomScene {
   /** 'use' is where business is done (the keeper or terminal); 'exit' leads back out. Exactly one of each. */
   readonly hotspots: RoomSpot[] = [];
   private ship: Rect | null = null;
+  private view: ShipView | null = null;
   private W = 0;
   private H = 0;
   private rep!: Replay;
@@ -26,6 +27,16 @@ export class RoomScene {
   /** Repair bay: where the caller draws the pilot's ship (up on the lift); null in the other rooms. */
   get shipSpot(): Rect | null {
     return this.ship;
+  }
+
+  /** Where Razz stands (null if the room had no free floor for Razz). */
+  get razz(): Rect | null {
+    return this.rep.st.razz;
+  }
+
+  /** Repair bay: how the pilot's ship is drawn (at the bay's scale, or through its window); null elsewhere. */
+  get shipView(): ShipView | null {
+    return this.view;
   }
 
   constructor(private readonly ctx: SceneContext, private readonly room: RoomId, W: number, H: number) {
@@ -44,12 +55,19 @@ export class RoomScene {
     spots.sort((a, b) => a.x - b.x);
     for (const sp of spots) this.hotspots.push(sp);
     this.ship = st.ship ? { ...st.ship } : null;
+    this.view = st.shipView;
   }
 
-  /** Paint the whole frame; `busy` (a panel is open over the room) suppresses the hover highlight. */
-  draw(fb: FrameBuffer, time: number, _dt: number, hover: 'use' | 'exit' | null, busy: boolean): void {
+  /**
+   * Paint the whole frame; `busy` (a panel is open over the room) suppresses the hover highlight.
+   * `ship` draws the pilot's ship where shipView says, behind the people and the window glass.
+   */
+  draw(fb: FrameBuffer, time: number, _dt: number, hover: 'use' | 'exit' | null, busy: boolean, ship?: (fb: FrameBuffer) => void): void {
     if (fb.width !== this.W || fb.height !== this.H) this.build(fb.width, fb.height);
-    this.rep.frame(fb, time);
+    // Razz turns to whatever the pointer is on.
+    const on = hover && !busy ? this.hotspots.find((q) => q.id === hover) : undefined;
+    this.rep.st.focus = on ?? null;
+    this.rep.frame(fb, time, ship);
     if (hover && !busy) {
       const h = this.hotspots.find((q) => q.id === hover);
       if (h) hoverBox(fb, h, h.label, time);

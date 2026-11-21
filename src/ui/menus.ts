@@ -16,7 +16,6 @@ import type { FrameBuffer } from '../render/framebuffer';
 import { Camera } from '../render/camera';
 import { StackRenderer, makeInstance } from '../render/stack';
 import { projectPoint } from '../render/particles';
-import { outlinePass } from '../render/post';
 import { hex, PAL } from '../render/color';
 import { drawText, drawTextScaled, textWidth, fillRect, shadeRect } from './font';
 import type { Input } from '../core/input';
@@ -27,13 +26,14 @@ import { CLASSES, RACES, modelId, topSpeed } from '../game/races';
 import { ARMORY_MAX, MAX_TIER, SIZE_NAMES, W_RAIL, fits, gunLine, gunName, gunPrice, resale, stockAt, type Fit } from '../game/outfit';
 import { mountCount } from '../game/weapons';
 import { specialOf } from '../game/specials';
-import { voxelModel, voxelSize } from '../game/shipModels';
+import { voxelModel } from '../game/shipModels';
 import { CONTACTS, chapterOfStage, clockText } from '../game/story';
 import { SECTORS } from '../world/sector';
 import { CONTACT_LOOKS, Portrait, PH, PW, RACE_LOOKS } from './portraits';
 import { TRADER_VOICES, pickLine } from './traderLines';
 import { BaseScene, type SceneContext, type ServiceId } from './baseScene';
 import { RoomScene, type RoomId } from './roomScene';
+import { drawHull } from './scenes/hull';
 import { BAR_VOICES, ROUND_COST, barLook, rumour, tradeTip, troubleReport } from './barTalk';
 import type { PortVerb } from '../game/port';
 import { BAYER4, clamp } from '../core/math';
@@ -585,9 +585,16 @@ export class DockMenu {
         seed: 5 + st.index * 97 + world.sectorIndex * 1009,
         name: st.def.name,
         services: this.services(st),
+        hull: { race: world.local.ship.race, cls: world.local.ship.cls },
       };
       this.scene = new BaseScene(this.ctx, W, H);
       this.sceneOf = st;
+      this.rooms.clear();
+    }
+    // A ship bought at the yard: the repair bay is laid out again for the new hull.
+    const own = world.local.ship;
+    if (this.ctx.hull?.race !== own.race || this.ctx.hull?.cls !== own.cls) {
+      this.ctx = { ...this.ctx, hull: { race: own.race, cls: own.cls } };
       this.rooms.clear();
     }
     // Inside a door: that room, in this port's own style (built the first time the pilot walks in).
@@ -619,9 +626,9 @@ export class DockMenu {
     if (inside) {
       if (this.view === 'room' && !busy)
         for (const h of inside.hotspots) if (over(h.x, h.y, h.w, h.h)) roomLit = h.id;
-      inside.draw(fb, this.clock, dt, roomLit, busy || this.view !== 'room');
-      // The repair bay has the pilot's ship up on the lift.
-      if (inside.shipSpot) this.drawParked(fb, world, stacks, inside.shipSpot);
+      // The repair bay has the pilot's ship up on the lift (or a capital hull moored outside its window).
+      const sv = inside.shipView;
+      inside.draw(fb, this.clock, dt, roomLit, busy || this.view !== 'room', sv ? (f) => drawHull(f, stacks, this.previewCam, own.race, own.cls, sv) : undefined);
     } else {
       scene.draw(fb, this.clock, dt, lit);
       this.drawParked(fb, world, stacks, scene.shipSpot);
@@ -702,33 +709,11 @@ export class DockMenu {
     text(fb, hull, W - 5 - textWidth(hull), 12, p.hull >= p.hullMax ? GREEN : p.hull < p.hullMax * 0.4 ? ALERT : GOLD);
   }
 
-  /** The pilot's own ship, parked in the bay or on the pad. */
+  /** The pilot's own ship, parked on the pad. */
   private drawParked(fb: FrameBuffer, world: World, stacks: StackRenderer, spot: { x: number; y: number; w: number; h: number } | null): void {
     if (!spot) return;
     const p = world.local.ship;
-    const id = modelId(p.race, p.cls);
-    const model = voxelModel(id);
-    if (!model) return;
-    const [wd, len, ht] = voxelSize(id) ?? [model.radius, model.radius * 2, 8];
-    // A fixed three-quarter view from the concourse; big hulls are fitted to the bay.
-    const yaw = 1.12, pitch = 0.36;
-    const across = len * Math.sin(yaw) + wd * Math.cos(yaw);
-    const tall = ht * Math.cos(pitch) + (len * Math.cos(yaw) + wd * Math.sin(yaw)) * Math.sin(pitch);
-    const zoom = Math.min(3, (spot.w * 0.92) / across, (spot.h * 1.7) / tall);
-    const cam = this.previewCam;
-    cam.set({ tx: 0, ty: 0, tz: 0, yaw, pitch, fov: 0, zoom });
-    cam.update(fb.width, fb.height);
-    cam.cx = Math.round(spot.x + spot.w / 2);
-    // Keel on the pad.
-    cam.cy = Math.round(spot.y + spot.h * 0.6 - (tall * zoom) / 2);
-    const inst = makeInstance(model, 65001);
-    inst.z = 0;
-    const saved = stacks.camera;
-    stacks.camera = cam;
-    stacks.draw(inst);
-    stacks.camera = saved;
-    // Inked like everything else in the game, so the hull stands out from the bay.
-    outlinePass(fb, cam);
+    drawHull(fb, stacks, this.previewCam, p.race, p.cls, { spot, zoom: 0, clip: null });
   }
 
   /** Talking to the barkeep: their line, then what the pilot can say. */

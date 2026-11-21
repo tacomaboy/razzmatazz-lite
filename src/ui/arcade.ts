@@ -23,6 +23,7 @@ import { voxelModel } from '../game/shipModels';
 import { SIM_NAME } from '../game/tutorial';
 import { INK, bayer, disc, glow, hash2, line, poly, put, rect, type Surf } from './scenes/kit';
 import { drawFigure } from './scenes/figures';
+import { RAZZ_H, RazzPen, drawCase } from './scenes/razz';
 import { robotDJ } from './scenes/rooms';
 import type { OpeningInput, Starter } from './opening';
 
@@ -33,12 +34,12 @@ const NEON = [0xff4fa8, 0x5ff0ff, 0xffd84a, 0x7aff7a, 0xff8a3a, 0xb27aff].map(H_
 const C = {
   ceil: H_(0x07060e), wall: H_(0x110d20), wallLo: H_(0x0d0a19), seam: H_(0x1a1530), floor: H_(0x0c0d26), floorLo: H_(0x090a1c),
   cab: H_(0x1e1838), cabLo: H_(0x141026), cabHi: H_(0x2e2654), glass: H_(0x05060c), metal: H_(0x5a5e70),
-  // Razz (as in the cabin).
-  skin: H_(0xb07a52), hair: H_(0x2a1e2a), streak: H_(0x3ad8c8), tee: H_(0x8a909c), jacket: H_(0xd8742c), jacketLo: H_(0xa0541e), pants: H_(0x3a4050), boots: H_(0x24242c),
-  case: H_(0x3a3e4a), caseTrim: H_(0xb08a3a),
   // The sim cabinet: deep blue with a gold star.
   sim: H_(0x1c2a6a), simLo: H_(0x121c4a), simHi: H_(0x3a52b0), seat: H_(0x2a2a34), seatHi: H_(0x44444f),
 };
+
+/** Razz's height here against full size (about forty pixels, the arcade's people). */
+const RAZZ_U = 39 / RAZZ_H;
 
 /** Seconds: the room shot, and the screen shot. */
 const ROOM_T = 4.7, SCREEN_T = 3.4;
@@ -55,8 +56,8 @@ export class Arcade {
   private H = 0;
   private bg = new Uint32Array(0);
   private cam = new Camera();
-  /** Scratch for Razz, copied out with an ink outline. */
-  private fig: Surf = { width: 56, height: 72, color: new Uint32Array(56 * 72) };
+  /** Razz (the shared figure, at the arcade's scale). */
+  private pen = new RazzPen();
   // Layout (set by build).
   private cx = 0; private fl = 0; private lane = 0; private simX = 0; private simB = 0; private door = 0;
   private cabs: { x: number; k: number }[] = [];
@@ -338,17 +339,10 @@ export class Arcade {
 
   // ---- Razz ---------------------------------------------------------------------------------------
 
-  private limb(x0: number, y0: number, x1: number, y1: number, w: number, c: number): void {
-    const f = this.fig;
-    for (let k = 0; k < w; k++) line(f, x0 + k, y0, x1 + k, y1, c);
-  }
-
-  /** In profile, facing right: walking (phase ph), stepping up, or seated. `by` the feet (or the seat). */
+  /** In profile, facing right: walking in with the case, stepping up, or seated at the yoke. */
   private drawRazz(fb: FrameBuffer): void {
-    const t = this.t, f = this.fig;
+    const t = this.t, pen = this.pen, s = fb as unknown as Surf;
     if (t < 0.45) return;
-    f.color.fill(0);
-    const ox = 28, oy = 58;
     const startX = Math.max(-10, this.door + 15), stopX = this.simX + 20;
     const walkEnd = 3.3, sitAt = 3.75, seatY = this.simB - 25;
     let x: number, by: number, seated = false, ph = 0, carry = true;
@@ -370,81 +364,22 @@ export class Arcade {
       seated = true;
       carry = false;
     }
-    if (!carry) {
-      // Corwin's case, on the floor by the cabinet.
-      const s = fb as unknown as Surf, cx0 = stopX - 8, cy0 = this.lane;
-      rect(s, cx0 - 1, cy0 - 9, 14, 10, INK);
-      rect(s, cx0, cy0 - 8, 12, 8, C.case);
-      rect(s, cx0, cy0 - 8, 12, 1, C.caseTrim);
-      rect(s, cx0 + 4, cy0 - 10, 4, 1, C.caseTrim);
-    }
+    // Corwin's case, on the floor by the cabinet.
+    if (!carry) drawCase(s, stopX - 10, this.lane, false, RAZZ_U);
+    const q = (v: number): number => Math.round(v * RAZZ_U);
+    pen.begin(x, by, RAZZ_U);
     if (seated) {
-      // Thigh along the seat, shin down to the pedals, back straight, hands on the yoke.
-      this.limb(ox, oy - 2, ox + 11, oy - 2, 3, C.pants);
-      this.limb(ox + 10, oy - 1, ox + 13, oy + 10, 3, C.pants);
-      rect(f, ox + 12, oy + 10, 5, 2, C.boots);
-      this.razzTop(ox, oy - 1, 0.12, 'yoke');
+      // Thigh along the seat, shins down to the pedals, leaning in with both hands on the yoke.
+      pen.seat(x, by - 1, by + 12, { eyes: 2, mouth: 0, arm: 'yoke', jacket: true, breath: 0, look: 0 }, 0.12, 15);
     } else {
-      const sw = Math.sin(ph) * 5;
-      this.limb(ox - 1, oy - 15, ox - 1 - sw, oy - 2, 3, shade(C.pants, 0.75));
-      rect(f, ox - 1 - Math.round(sw), oy - 2, 5, 2, shade(C.boots, 0.8));
-      this.limb(ox - 1, oy - 15, ox - 1 + sw, oy - 2, 3, C.pants);
-      rect(f, ox - 1 + Math.round(sw), oy - 2, 5, 2, C.boots);
-      this.razzTop(ox, oy - 15 + (Math.abs(Math.cos(ph)) > 0.8 ? -1 : 0), 0, carry ? 'case' : 'swing', ph);
+      const walking = t < walkEnd;
+      pen.legs(x, by, walking ? ph : -1, 0);
+      const hy = by - q(22) + (walking && Math.abs(Math.cos(ph)) > 0.8 ? -1 : 0);
+      pen.upper(x, hy, 0, { eyes: 2, mouth: 0, arm: carry ? 'carry' : 'swing', jacket: true, breath: 0, look: 0, swing: Math.sin(ph) });
+      if (carry) pen.carryCase(Math.round(x) + 1, hy + q(15));
     }
     // Copied out with an ink outline, the neon catching the top and back edges.
-    const s = fb as unknown as Surf, W = s.width, Hh = s.height, src = f.color, FW = f.width;
-    const dx0 = Math.round(x) - ox, dy0 = Math.round(by) - oy;
-    for (let pass = 0; pass < 2; pass++)
-      for (let yy = 1; yy < f.height - 1; yy++)
-        for (let xx = 1; xx < FW - 1; xx++) {
-          const i = yy * FW + xx, v = src[i];
-          const X = dx0 + xx, Y = dy0 + yy;
-          if (X < 0 || Y < 0 || X >= W || Y >= Hh) continue;
-          if (pass === 0) { if (!v && (src[i - 1] || src[i + 1] || src[i - FW] || src[i + FW])) s.color[Y * W + X] = INK; }
-          else if (v) s.color[Y * W + X] = !src[i - FW] || !src[i - 1] ? mix(v, PINK, 0.3) : v;
-        }
-  }
-
-  /** Jacket, arms and head, from the hips (hx, hy) up; `lean` tips the torso forward. */
-  private razzTop(hx: number, hy: number, lean: number, arm: 'case' | 'swing' | 'yoke', ph = 0): void {
-    const f = this.fig, sx = Math.round(lean * 8);
-    // The far arm, behind the body.
-    if (arm === 'yoke') this.limb(hx + sx - 1, hy - 12, hx + 11, hy - 9, 2, C.jacketLo);
-    else this.limb(hx + sx - 1, hy - 12, hx - 2 - Math.sin(ph) * 4, hy - 2, 2, C.jacketLo);
-    // The jacket, open over the grey tee, collar up.
-    for (let y = 0; y < 14; y++) {
-      const o = Math.round(sx * (1 - y / 14));
-      rect(f, hx - 4 + o, hy - 14 + y, 8, 1, C.jacket);
-      put(f, hx - 4 + o, hy - 14 + y, C.jacketLo);
-      if (y > 1 && y < 11) put(f, hx + 3 + o, hy - 14 + y, C.tee);
-    }
-    rect(f, hx - 4, hy - 2, 8, 1, C.jacketLo);
-    rect(f, hx - 3 + sx, hy - 15, 5, 1, C.jacketLo);
-    // The head: skin, the hair over the top and back with its teal streak, an eye, the nose.
-    const top = hy - 23;
-    rect(f, hx - 3 + sx, top, 7, 8, C.skin);
-    put(f, hx + 4 + sx, top + 4, C.skin);
-    rect(f, hx - 3 + sx, top - 1, 7, 3, C.hair);
-    rect(f, hx - 4 + sx, top, 3, 7, C.hair);
-    rect(f, hx - 1 + sx, top - 1, 4, 1, C.streak);
-    put(f, hx + 2 + sx, top + 4, INK);
-    put(f, hx + 2 + sx, top + 6, shade(C.skin, 0.8));
-    // The near arm: on the yoke, swinging, or the case in hand.
-    if (arm === 'yoke') {
-      this.limb(hx + sx, hy - 12, hx + 12, hy - 8, 2, C.jacket);
-      rect(f, hx + 13, hy - 9, 2, 2, C.skin);
-    } else if (arm === 'case') {
-      this.limb(hx + sx, hy - 12, hx + 1, hy - 3, 2, C.jacket);
-      rect(f, hx + 1, hy - 3, 2, 2, C.skin);
-      rect(f, hx - 4, hy - 1, 12, 8, C.case);
-      rect(f, hx - 4, hy - 1, 12, 1, C.caseTrim);
-      rect(f, hx - 4, hy + 6, 12, 1, shade(C.case, 0.7));
-    } else {
-      const sw = Math.sin(ph + Math.PI) * 4;
-      this.limb(hx + sx, hy - 12, hx + sw, hy - 2, 2, C.jacket);
-      rect(f, hx + Math.round(sw), hy - 2, 2, 2, C.skin);
-    }
+    pen.end(s, { rim: PINK });
   }
 
   // ---- close on the screen ------------------------------------------------------------------------

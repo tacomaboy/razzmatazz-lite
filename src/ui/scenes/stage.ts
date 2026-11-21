@@ -22,6 +22,8 @@ export interface SceneContext {
   name: string;
   /** Services this base offers; only these get hotspots. 'launch' is always present. */
   services: ServiceId[];
+  /** The pilot's ship (who built it and its class), for the repair bay. */
+  hull?: { race: number; cls: number };
 }
 
 export interface Hotspot { id: ServiceId; x: number; y: number; w: number; h: number; label: string }
@@ -37,6 +39,13 @@ export const SIGN_C: Record<ServiceId, number> = {
   bar: hex(0xff6ad0),
   launch: hex(0x6aff8a),
 };
+
+/**
+ * How the pilot's ship is drawn into a scene: centred in `spot` with its keel on the spot's
+ * bottom at `zoom` (0: fitted to the spot, as on the concourse), clipped to `clip` when it is
+ * seen through a window.
+ */
+export interface ShipView { spot: Rect; zoom: number; clip: Rect | null; /** Inside the clip, 1 where the window's glass is (screen-sized). */ mask?: Uint8Array }
 
 export interface Blink { x: number; y: number; w: number; h: number; c: number; rate: number; ph: number; duty: number }
 
@@ -71,6 +80,12 @@ export class Stage {
   people: Person[] = [];
   hot: Hotspot[] = [];
   ship: Rect | null = null;
+  /** Repair bay: how the caller draws the pilot's ship there (scale, and the window it is seen through). */
+  shipView: ShipView | null = null;
+  /** The hotspot under the pointer while the player chooses (Razz turns to it). */
+  focus: Rect | null = null;
+  /** Where Razz stands, once placed. */
+  razz: Rect | null = null;
 
   constructor(readonly ctx: SceneContext, readonly W: number, readonly H: number) {
     this.bot = H - 13;

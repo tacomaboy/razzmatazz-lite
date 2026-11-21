@@ -35,6 +35,7 @@ export class Replay {
   private glassSpans: Int32Array;
   private foreSpans: Int32Array;
   private mid: Layer[] = [];
+  private front: Anim[] = [];
   private sp = new Sp();
 
   constructor(readonly st: Stage) {
@@ -43,20 +44,23 @@ export class Replay {
     for (const l of st.lanes) this.mid.push({ y: l.y, lane: l, anim: null });
     for (const a of st.anims) if (a.z === 1) this.mid.push({ y: a.y, lane: null, anim: a });
     this.mid.sort((a, b) => a.y - b.y);
+    // Over the foreground, nearer things last (a stable sort keeps the sets' own order).
+    this.front = st.anims.filter((a) => a.z === 2).sort((a, b) => a.y - b.y);
   }
 
-  /** Paint the whole frame at `time`. */
-  frame(fb: FrameBuffer, time: number): void {
+  /** Paint the whole frame at `time`; `under` paints what is seen behind the glass (the pilot's ship in the bay). */
+  frame(fb: FrameBuffer, time: number, under?: (fb: FrameBuffer) => void): void {
     const st = this.st, px = fb.color;
     px.set(st.bg.color);
     for (const a of st.anims) if (a.z === 0) a.draw(fb, time);
+    if (under) under(fb);
     this.blit(px, st.glass.color, this.glassSpans);
     for (const m of this.mid) {
       if (m.anim) m.anim.draw(fb, time);
       else if (m.lane) this.drawLane(fb, m.lane, time);
     }
     this.blit(px, st.fore.color, this.foreSpans);
-    for (const a of st.anims) if (a.z === 2) a.draw(fb, time);
+    for (const a of this.front) a.draw(fb, time);
     for (const bl of st.blinks) {
       const f = (((time * bl.rate + bl.ph) % 1) + 1) % 1;
       if (f < bl.duty) rect(fb, bl.x, bl.y, bl.w, bl.h, bl.c);
