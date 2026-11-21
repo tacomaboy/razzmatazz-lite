@@ -107,7 +107,7 @@ one back.
 - **Same site only.** The API refuses calls made from other websites' pages.
 - **Security headers** on every page (`public/_headers`): a content security policy that allows only
   the game's own files, no framing, no camera, microphone or location, no referrer.
-- **Nothing secret ships.** The build holds no keys; the ElevenLabs and Meshy keys are only used by
+- **Nothing secret ships.** The build holds no keys; the ElevenLabs key is only used by
   tools on the development machine. Source maps are not published.
 - Player names and chat are filtered to letters, digits and punctuation and drawn on the canvas, so
   they cannot inject anything into the page.
@@ -143,10 +143,9 @@ Not legal advice; the terms below are as published in November 2026.
 - **The ships and the jump gate** are this game's own builds in Blender (the gate since commit
   8c7f968, which replaced one generated with Tencent Hunyuan3D-2, whose licence excluded the EU, UK
   and South Korea; the fleet since commit 0039c2e, which replaced ships made with Meshy).
-- **Stations.** The military outpost, sensor array and shipyard were built in Blender; the others may
-  have been made with Meshy (the trading post's origin is not known). On a paid Meshy plan you own
-  what you made. On the free plan it is CC BY 4.0: commercial use is allowed with credit to Meshy,
-  which the game's credits (OPTIONS > CREDITS) give.
+- **Stations** are this game's own Blender builds too, all eight types (since commit c4d90a0,
+  which replaced the original game's models, some of which may have been made with Meshy). No
+  Meshy-made model is left in the game.
 - **Sound effects made with ElevenLabs.** Every shipped sound was generated on 21 November 2026 under
   a paid subscription (Creator), whose commercial licence covers sound effects used in a game and
   stays with content made while subscribed (ElevenLabs help centre: "Can I publish the content I

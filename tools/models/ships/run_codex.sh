@@ -12,7 +12,7 @@ for attempt in $(seq 1 ${MAX_RUNS:-24}); do
   if grep -q "ALL RACES DONE" "$here/PROGRESS.md" 2>/dev/null; then echo "done after $((attempt - 1)) runs"; exit 0; fi
   stamp="$(date +%Y%m%d-%H%M%S)"
   echo "run $attempt at $stamp"
-  "$CX" exec -C "$(cygpath -m "$root")" -s workspace-write -o "$logs/last-$stamp.md" - < "$here/BRIEF.md" > "$logs/run-$stamp.log" 2>&1
+  "$CX" exec -C "$(cygpath -m "$root")" -s workspace-write -c model_reasoning_effort='"medium"' -o "$logs/last-$stamp.md" - < "$here/BRIEF.md" > "$logs/run-$stamp.log" 2>&1
   code=$?
   echo "run $attempt exited $code"
   if grep -q "ALL RACES DONE" "$here/PROGRESS.md" 2>/dev/null; then echo "done"; exit 0; fi
