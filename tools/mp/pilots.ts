@@ -212,12 +212,13 @@ const merchant = w.ships.find((s) => s.alive && s.role === ROLE_MERCHANT && !s.e
 const sb = b.standing[merchant.race], sa = a.standing[merchant.race];
 put(a.ship, ox - 3000 < 200 ? ox + 3000 : ox - 3000, oy);
 merchant.hitT = 99;
-for (let i = 0; i < 300 && merchant.hitT > 1; i++) {
+// (One stray shot only draws a warning: pilot 2 keeps firing until she takes it personally.)
+for (let i = 0; i < 600 && merchant.provoked <= 0; i++) {
   put(merchant, ox, oy + 140);
   put(b.ship, ox, oy);
   run(w, 1, (p) => (p === b ? { fire: true, aimX: merchant.x, aimY: merchant.y, aimValid: true } : null));
 }
-check(merchant.hitT < 1 && merchant.provokedBy === b, 'a merchant pilot 2 shoots is hit, and knows who did it');
+check(merchant.hitT < 1 && merchant.provokedBy === b, 'a merchant pilot 2 keeps shooting is hit, and knows who did it');
 check(w.hostile(b.ship, merchant) && !w.hostile(a.ship, merchant), 'she turns on pilot 2, not on pilot 1');
 check(b.standing[merchant.race] < sb && a.standing[merchant.race] === sa, 'and it is pilot 2\'s standing that suffers');
 for (const s of w.ships) s.provoked = 0;
@@ -684,6 +685,8 @@ console.log('Crewing a friend\'s warship:');
   // Until the party wrecks her fire control: that counts at once, out in space.
   (raid as any).hitMachine(2, 999, avOf(cap));
   runB(0.1);
+  // (Bolts already in flight, some from the last frame before the wreck, are not new shots.)
+  for (const q of deep(bw).bolts) if (q.owner === f1) seenShots.add(q);
   hers = 0;
   runB(4, () => { for (const b of deep(bw).bolts) if (b.owner === f1 && !seenShots.has(b)) { seenShots.add(b); hers++; } });
   check(f1.down.includes('weapons') && hers === 0, 'the party wrecks her fire control from inside: her guns fall silent there and then');

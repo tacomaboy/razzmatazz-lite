@@ -171,6 +171,18 @@ export class Ship {
   /** Seconds this lawful ship stays angry after a pilot shot at it, and at which pilot. */
   provoked = 0;
   provokedBy: Pilot | null = null;
+  /** Grudge toward one pilot (aggro at 2.5), seconds since their last hit, world time of the last warning, seconds the provoker has been far off. */
+  grudge = 0;
+  grudgeBy: Pilot | null = null;
+  grudgeT = 99;
+  warnAt = -99;
+  farT = 0;
+  /** Running from this ship (a lawful ship that judged the fight lost, or a pirate that met something far stronger), seconds left, and whether she said so. */
+  fleeFrom: Ship | null = null;
+  fleeT = 0;
+  fleeSaid = false;
+  /** A pirate keeping her distance from a pilot too strong to charge. */
+  stalk: Ship | null = null;
   /** Story tag: 'tail' | 'enforcer' | 'boss' | 'hauler' | 'vip' (a ship Razz escorts) | ''. */
   tag = '';
   /** The escort contract this freighter flies under (null = none). */
@@ -1518,7 +1530,8 @@ export class World implements StoryHost {
     const pilot = s.pilot, isPlayer = pilot !== null;
     const busy = isPlayer && (pilot.berthed || this.jumping(pilot) || (pilot.warp.phase > 0 && pilot.warp.phase < 4));
     // Boarders took out fire control (or the whole ship): the turrets still ride the hull, silent.
-    const silent = s.captured || s.overloadT >= 0 || s.down.includes('weapons');
+    const silent = s.captured || s.overloadT >= 0 || s.down.includes('weapons')
+      || ((s.fleeFrom !== null || s.fleeing > 0) && s.target !== null && this.hullGap(s, s.target) > 150);
     // Friends aboard work their batteries; the rest is the helm's or on automatic, as ever.
     const seats = s.crew.length ? crewSeats(s) : null;
     for (const m of s.mounts) {
@@ -4150,7 +4163,6 @@ export class World implements StoryHost {
     const c = s.def;
     s.cd1 -= dt;
     s.cd2 -= dt;
-    if (s.provoked > 0) s.provoked -= dt;
     // An evasive maneuver steers for the pilot while it runs.
     const man = pilot ? pilot.maneuver : null;
     const me = man ? Math.min(1, (man.t + dt) / man.dur) : 0, ms = me * me * (3 - 2 * me);
@@ -4510,6 +4522,121 @@ export class World implements StoryHost {
   // AI
   // ------------------------------------------------------------------------------------------
 
+  /** Damage per second of the guns she can work (the AI's own guns: a class-based estimate). */
+  firepower(s: Ship): number {
+    if (s.captured || s.overloadT >= 0 || s.down.includes('weapons')) return 0;
+    let dps = 0;
+    if (s.mounts.length) {
+      for (const m of s.mounts) if (m.weapon >= 0) { const w = WEAPONS[m.weapon]; dps += (w.dmg * TIER_DMG[m.tier] * w.pellets) / w.cd; }
+    } else if (s.pilot) {
+      for (const f of s.fixed) if (f) { const w = WEAPONS[f.weapon]; dps += (w.dmg * TIER_DMG[f.tier] * w.pellets) / w.cd; }
+    } else {
+      if (s.def.guns > 0) dps += s.def.gunDmg / s.def.gunCd;
+      dps += s.def.missiles * 10;
+    }
+    return dps;
+  }
+
+  /** Roughly how much fight a ship has in her: what she can take times what she can give. */
+  power(s: Ship): number {
+    return (s.hull + s.shield) * (1 + this.firepower(s));
+  }
+
+  /** A pilot's weight in a fight: their ship, and the party's ships flying within 1,500 units of them. */
+  private pilotPower(by: Pilot): number {
+    let p = this.power(by.ship);
+    for (const o of this.pilots)
+      if (o !== by && o.ship.alive && !o.berthed && Math.hypot(o.ship.x - by.ship.x, o.ship.y - by.ship.y) < 1500) p += this.power(o.ship);
+    return p;
+  }
+
+  /** The raiders around a pirate (herself included), added up. */
+  private gangPower(s: Ship): number {
+    let p = this.power(s);
+    for (const o of this.ships)
+      if (o !== s && o.alive && !o.captured && o.role === ROLE_PIRATE && Math.hypot(o.x - s.x, o.y - s.y) < 1200) p += this.power(o);
+    return p;
+  }
+
+  /** A raider (not a boss or a story ship) judges this pilot too strong to charge. */
+  private tooStrong(s: Ship, o: Ship, gang: number): boolean {
+    return s.role === ROLE_PIRATE && !s.tag && !!o.pilot && this.pilotPower(o.pilot) > 2 * gang;
+  }
+
+  /** A lawful ship's anger runs down; it ends when the pilot has been gone a while, or is out of the sector's reach. */
+  private cool(s: Ship, dt: number): void {
+    s.grudgeT += dt;
+    if (s.grudge > 0 && s.grudgeT > 3) s.grudge = Math.max(0, s.grudge - 0.3 * dt);
+    if (s.fleeing > 0) s.fleeing -= dt;
+    if (s.fleeFrom) {
+      s.fleeT -= dt;
+      if (s.fleeT <= 0 || !s.fleeFrom.alive || Math.hypot(s.fleeFrom.x - s.x, s.fleeFrom.y - s.y) > 2500) {
+        // She got away: back to her business, and the quarrel is over.
+        s.fleeFrom = null;
+        s.fleeSaid = false;
+        if (s.role === ROLE_PIRATE) s.fleeing = 0;
+        else { s.provoked = 0; s.grudge = 0; }
+      }
+    }
+    if (s.provoked <= 0) return;
+    s.provoked -= dt;
+    const by = s.provokedBy;
+    let over = s.provoked <= 0;
+    if (by) {
+      const ps = by.ship;
+      s.farT = ps.alive && Math.hypot(ps.x - s.x, ps.y - s.y) > 2500 ? s.farT + dt : 0;
+      if (s.farT > 6 || !ps.alive || by.berthed || by.landed || this.jumping(by) || !this.pilots.includes(by)) over = true;
+    }
+    if (!over) return;
+    s.provoked = 0;
+    s.farT = 0;
+    if (by && this.pilots.includes(by)) this.tell(by, `${s.label} STANDS DOWN`, C.orange);
+  }
+
+  /** Every patrol of her race near her takes her side against this pilot. */
+  private callPatrols(s: Ship, by: Pilot): void {
+    for (const o of this.ships)
+      if (o.role === ROLE_PATROL && o.race === s.race && o !== s && o.alive && Math.hypot(o.x - s.x, o.y - s.y) < 800 && !(o.provoked > 0 && o.provokedBy === by)) {
+        o.provoked = 20;
+        o.provokedBy = by;
+        o.farT = 0;
+      }
+  }
+
+  /** A lawful ship that has a pilot in her sights: fight, or run if the odds are bad (unarmed ships always run). */
+  private lawStance(s: Ship): void {
+    if (s.fleeFrom || s.provoked <= 0 || !s.provokedBy || s.tag || s.escortOf || s.mother || s.captured) return;
+    const by = s.provokedBy, foe = by.ship;
+    if (!foe.alive) return;
+    let flee = this.firepower(s) <= 0;
+    if (!flee) {
+      let mine = this.power(s);
+      for (const o of this.ships)
+        if (o !== s && o.alive && !o.pilot && o.race === s.race && (o.role === ROLE_PATROL || o.role === ROLE_MERCHANT) && !o.fleeFrom
+          && o.provoked > 0 && o.provokedBy === by && Math.hypot(o.x - s.x, o.y - s.y) < 1200 && this.firepower(o) > 0) mine += this.power(o);
+      flee = mine < 0.5 * this.pilotPower(by);
+    }
+    if (!flee) return;
+    s.fleeFrom = foe;
+    s.fleeT = 15;
+    if (!s.fleeSaid) { s.fleeSaid = true; this.tell(by, `${s.label}: BREAKING OFF`, C.orange); }
+    this.callPatrols(s, by);
+  }
+
+  /** A raider picks her prey: pilots she cannot hope to beat are stalked from a distance instead. */
+  private pirateTarget(s: Ship, range: number): Ship | null {
+    const gang = s.tag || s.role === ROLE_BOSS ? 0 : this.gangPower(s);
+    let best: Ship | null = null, bd = range, stalk: Ship | null = null, sd = range;
+    for (const o of this.ships) {
+      if (!o.alive || o === s || !this.hostile(s, o) || this.sheltered(o)) continue;
+      const d = Math.hypot(o.x - s.x, o.y - s.y);
+      if (gang > 0 && this.tooStrong(s, o, gang)) { if (d < sd) { sd = d; stalk = o; } continue; }
+      if (d < bd) { bd = d; best = o; }
+    }
+    s.stalk = best ? null : stalk;
+    return best;
+  }
+
   private nearestHostile(s: Ship, range: number): Ship | null {
     let best: Ship | null = null, bd = range;
     for (const o of this.ships) {
@@ -4523,12 +4650,15 @@ export class World implements StoryHost {
 
   private think(s: Ship, dt: number): void {
     s.aiTimer -= dt;
+    this.cool(s, dt);
     if (s.aiTimer <= 0) {
       s.aiTimer = 0.5 + this.rnd() * 0.5;
       if (this.rnd() < 0.15) s.orbit = -s.orbit;
       if (s.role === ROLE_PIRATE || s.role === ROLE_BOSS) {
-        const keep = s.target && s.target.alive && Math.hypot(s.target.x - s.x, s.target.y - s.y) < 2000 + s.length && !this.sheltered(s.target);
-        if (!keep) s.target = this.nearestHostile(s, s.tag ? 9000 : 1500 + s.length);
+        const keep = s.target && s.target.alive && Math.hypot(s.target.x - s.x, s.target.y - s.y) < 2000 + s.length && !this.sheltered(s.target)
+          && !(s.target.pilot && this.tooStrong(s, s.target, this.gangPower(s)));
+        if (keep) s.stalk = null;
+        else s.target = this.pirateTarget(s, s.tag ? 9000 : 1500 + s.length);
       } else if (s.mother) {
         // Carrier wing: fight what threatens the carrier, otherwise fly escort.
         if (!s.mother.alive) s.mother = null;
@@ -4541,14 +4671,17 @@ export class World implements StoryHost {
         const foe = s.provoked > 0 ? (s.provokedBy ?? this.host).ship : null;
         s.target = foe && foe.alive ? foe : this.nearestHostile(s, 600);
       }
+      if (s.role === ROLE_PATROL || s.role === ROLE_MERCHANT) this.lawStance(s);
     }
+    // Running: her eyes stay on what she is running from.
+    if (s.fleeFrom && s.fleeFrom.alive) s.target = s.fleeFrom;
     if (s.target && !s.target.alive) s.target = null;
 
     let tx: number, ty: number, mode: 'go' | 'fight' | 'flee' = 'go';
     if (s.role === ROLE_MERCHANT) {
       const dest = s.dest ?? this.stations[0];
       tx = dest.x; ty = dest.y;
-      if (s.target && s.target.role >= ROLE_PIRATE) mode = 'flee';
+      if (s.fleeFrom || (s.target && s.target.role >= ROLE_PIRATE)) mode = 'flee';
       if (Math.hypot(dest.x - s.x, dest.y - s.y) < dest.dockRange) {
         s.alive = false; // docked at its destination
         if (s.escortOf) this.completeMission(s.escortOf);
@@ -4570,7 +4703,12 @@ export class World implements StoryHost {
         return;
       }
     } else if (s.target) {
-      tx = s.target.x; ty = s.target.y; mode = 'fight';
+      tx = s.target.x; ty = s.target.y; mode = s.fleeFrom && s.role !== ROLE_PIRATE ? 'flee' : 'fight';
+    } else if (s.stalk && s.stalk.alive && s.role === ROLE_PIRATE) {
+      // Prey too strong to charge: circle her at a respectful distance.
+      const a = this.time * 0.15 * s.orbit + s.inst.id;
+      tx = s.stalk.x + Math.sin(a) * 1300;
+      ty = s.stalk.y + Math.cos(a) * 1300;
     } else if (s.mother) {
       const a = this.time * 0.4 * s.orbit + s.inst.id;
       const r = s.mother.half + 160;
@@ -4601,12 +4739,12 @@ export class World implements StoryHost {
     let desired = toT;
     if (mode === 'flee') {
       const fx = s.target!.x - s.x, fy = s.target!.y - s.y;
-      desired = Math.atan2(-fx, -fy) * 0.6 + toT * 0.4;
+      // A merchant bends her run toward port; everyone else just gets away.
+      desired = s.role === ROLE_MERCHANT ? Math.atan2(-fx, -fy) * 0.6 + toT * 0.4 : Math.atan2(-fx, -fy);
       s.boosting = s.boost > 0.2;
     } else if (mode === 'fight') {
       if (s.hull < s.hullMax * 0.2 && s.role === ROLE_PIRATE && !s.tag && s.fleeing <= 0) s.fleeing = 3;
       if (s.fleeing > 0) {
-        s.fleeing -= dt;
         desired = toT + Math.PI;
       } else if (dist < standoff) {
         desired = toT + s.orbit * (big ? 1.35 : 1.05);
@@ -4636,6 +4774,8 @@ export class World implements StoryHost {
     const tdist = Math.hypot(t.x - s.x, t.y - s.y);
     const range = 340 + s.length;
     if (tdist > range) return;
+    // Running ships hold their fire unless the foe is on top of them.
+    if ((s.fleeFrom || s.fleeing > 0) && tdist - t.rad - s.rad > 150) return;
     const aimErr = Math.abs(wrapAngle(toT - s.heading));
     const turreted = s.def.guns >= 3;
     const colors = s.role >= ROLE_PIRATE ? LASER_PIRATE : LASER_LAWFUL;
@@ -4815,12 +4955,38 @@ export class World implements StoryHost {
     this.sparks(x, y, z, rest > 0 ? 8 : 4, SPARK);
     // Shooting lawful ships has consequences.
     if (by && (s.role === ROLE_MERCHANT || s.role === ROLE_PATROL)) {
-      if (s.provoked <= 0) this.tell(by, `${s.label} RETURNS FIRE`, C.orange);
-      s.provoked = 25;
-      s.provokedBy = by;
-      this.adjustStanding(by, s.race, -0.6, '');
-      for (const o of this.ships)
-        if (o.role === ROLE_PATROL && o.race === s.race && Math.hypot(o.x - s.x, o.y - s.y) < 800) { o.provoked = 25; o.provokedBy = by; }
+      if (s.provoked > 0 && s.provokedBy === by) {
+        // Already fighting: every hit keeps it going, and costs.
+        s.provoked = 20;
+        s.farT = 0;
+        s.grudgeT = 0;
+        this.adjustStanding(by, s.race, -0.6, '');
+      } else {
+        // One stray shot is not a quarrel: the grudge has to build (a big hit counts for more).
+        if (s.grudgeBy !== by) { s.grudgeBy = by; s.grudge = 0; s.grudgeT = 99; }
+        // (Hits landing together, a flak shell's pellets or a twin mount's pair, are one shot: their damage still adds up.)
+        s.grudge += (s.grudgeT < 0.15 ? 0 : 1) + (4 * dmg) / (s.hullMax + s.shieldMax);
+        s.grudgeT = 0;
+        if (s.grudge >= 2.5) {
+          s.grudge = 0;
+          this.tell(by, `${s.label} RETURNS FIRE`, C.orange);
+          s.provoked = 20;
+          s.provokedBy = by;
+          s.farT = 0;
+          this.adjustStanding(by, s.race, -0.6, '');
+          this.callPatrols(s, by);
+        } else {
+          if (this.time - s.warnAt > 10) { s.warnAt = this.time; this.tell(by, `${s.label}: WATCH YOUR FIRE`, C.orange); }
+          this.adjustStanding(by, s.race, -0.1, '');
+        }
+      }
+    }
+    // A raider meeting something far stronger than her gang breaks off, and keeps away from it for a while.
+    if (by && s.role === ROLE_PIRATE && !s.tag && !s.captured && s.fleeing <= 0 && this.pilotPower(by) > 3 * this.gangPower(s)) {
+      s.fleeing = 12;
+      s.fleeT = 12;
+      s.fleeFrom = by.ship;
+      s.target = by.ship;
     }
     if (s.target === null && attacker && attacker !== s && s.role !== ROLE_PLAYER && this.hostile(s, attacker)) s.target = attacker;
     if (s.hull <= 0 && s.alive) this.kill(s, attacker, gunner);
