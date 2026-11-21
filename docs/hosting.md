@@ -137,9 +137,12 @@ cannot connect without one.
 
 Not legal advice; the terms below are as published in November 2026.
 
-- **Ship models made with Meshy** (Helios, Nadir, Vex, Morvak, Dreyne and Ixara fleets). On a paid
-  Meshy plan you own them. On the free plan they are CC BY 4.0: commercial use is allowed with credit
-  to Meshy. The game's credits (OPTIONS > CREDITS) credit Meshy either way.
+- **The ships and the jump gate** are this game's own builds in Blender (the gate since commit
+  8c7f968, which replaced one generated with Tencent Hunyuan3D-2, whose licence excluded the EU, UK
+  and South Korea; the fleet since commit 0039c2e, which replaced ships made with Meshy).
+- **Some stations were made with Meshy.** On a paid Meshy plan you own them. On the free plan they
+  are CC BY 4.0: commercial use is allowed with credit to Meshy, which the game's credits (OPTIONS >
+  CREDITS) give.
 - **Sound effects made with ElevenLabs.** Every shipped sound was generated on 21 November 2026 under
   a paid subscription (Creator), whose commercial licence covers sound effects used in a game and
   stays with content made while subscribed (ElevenLabs help centre: "Can I publish the content I
@@ -148,10 +151,8 @@ Not legal advice; the terms below are as published in November 2026.
   --licensed`, see the README). The ElevenCreative Terms (Exhibit 4, Sound Effects) forbid
   distributing the sounds on their own, as a pack, sample or library: they ship inside the game only,
   so keep this repository private, or take `public/sfx/` out before publishing it.
-- **The jump gate** was generated with Tencent Hunyuan3D-2, whose community licence does not cover
-  the EU, UK or South Korea, and asks that machine-generated content be labelled as such.
-- The Thyren, Kaelos and Ossar fleets and the stations were built in Blender; the music is
-  synthesized by the game's own code.
+- The music is synthesized by the game's own code. The credits say that some 3D models and the sound
+  effects are AI-generated.
 
 The game is © 2026 Jason Diaz, all rights reserved (`LICENSE`); the notice is on the title screen and
 in the credits.
