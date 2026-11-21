@@ -309,6 +309,7 @@ async function boot(): Promise<void> {
         fb.beginFrame();
         sharpTextBegin(fb);
         intro.drawFb(fb, mp, now / 1000);
+        intro.drawShips(fb, stacks, mp);
         sharpTextResolve(fb);
         ctx.putImageData(fb.image, 0, 0);
         sharpTextDraw(textCtx, pixelScale);

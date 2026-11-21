@@ -15,6 +15,21 @@ import type { FrameBuffer } from '../render/framebuffer';
 import { hex, mix } from '../render/color';
 import { BAYER4 } from '../core/math';
 import type { MusicPos } from '../audio/music';
+import { Camera } from '../render/camera';
+import { makeInstance, type StackRenderer } from '../render/stack';
+import { voxelModel } from '../game/shipModels';
+import { modelId } from '../game/races';
+
+/** Title ships: one at a time, each flying LIFE beats (two bars) from the swoosh in to the sun. */
+const LIFE = 8;
+/** Classes the title ships are drawn from (mostly small craft, now and then a frigate or destroyer). */
+const TITLE_CLASSES = [0, 0, 1, 1, 2, 3, 4, 5];
+
+function hashN(n: number, k: number): number {
+  let h = Math.imul(n ^ 0x9e3779b9, 0x85ebca6b) ^ Math.imul(k + 0x632be5ab, 0xc2b2ae35);
+  h = Math.imul(h ^ (h >>> 15), 0x2c1b3c6d);
+  return ((h ^ (h >>> 13)) >>> 0) / 4294967296;
+}
 
 /** Bars (music time) of each moment. */
 const FLY = 1.75, LAND = 2, SUBTITLE = 3;
@@ -32,6 +47,7 @@ export class Intro {
   private shine: HTMLCanvasElement | null = null;
   private sizeKey = '';
   private stars: Float32Array;
+  private shipCam = new Camera();
 
   constructor() {
     const n = 260;
@@ -64,6 +80,80 @@ export class Intro {
   get leavingAt(): number { return this.leaveBar; }
 
   // ---- the backdrop (framebuffer, pixel art) --------------------------------------------------------
+
+  /**
+   * One ship at a time flying away from the viewer into the distance, toward the sun: a new one every
+   * two bars from the drop on. It swooshes in big from the side on the first beat, banking, then on
+   * every beat lunges deeper toward the sun (a step, then a glide), swelling and brightening for a
+   * moment with its engines flaring, and reaches the sun as the next one swooshes in. Real hull
+   * models through a fixed camera behind them; the distance is laid on by hand (1 / depth).
+   */
+  drawShips(fb: FrameBuffer, stacks: StackRenderer, pos: MusicPos): void {
+    if (this.stage === 'wait') return;
+    const W = fb.width, H = fb.height;
+    const beats = (pos.bars - this.origin) * 4, first = LAND * 4 - 1;
+    if (beats < first) return;
+    const n = Math.floor((beats - first) / LIFE), k = beats - first - n * LIFE;
+    const race = Math.floor(hashN(n, 1) * 9), cls = TITLE_CLASSES[Math.floor(hashN(n, 2) * TITLE_CLASSES.length)];
+    const model = voxelModel(modelId(race, cls));
+    if (!model) return;
+    const horizon = Math.round(H * 0.62), sr = H * 0.24;
+    const vx = W / 2, vy = horizon - sr * 0.3;
+    // Depth: the swoosh in over the first beat, then a step deeper on every beat (each about half as near again).
+    const f = beats - Math.floor(beats), pulse = Math.exp(-f * 6);
+    let z: number;
+    if (k < 1) z = 0.3 + (1 - (1 - k) * (1 - k) * (1 - k)) * 1.0;
+    else {
+      const kb = Math.floor(k), e = kb - 1 + (1 - (1 - f) * (1 - f) * (1 - f));
+      z = 1.3 * Math.pow(11, e / (LIFE - 1));
+    }
+    const side = n % 2 ? 1 : -1;
+    const x0 = side * (0.26 + hashN(n, 4) * 0.2) * W, y0 = (hashN(n, 5) * 0.5 - 0.3) * H;
+    const sx = vx + x0 / z, sy = vy + y0 / z;
+    const L = ((cls >= 4 ? 190 : cls >= 2 ? 160 : 140) / z) * (1 + 0.2 * pulse);
+    if (L < 1.5) return;
+    // A fixed orthographic camera looking along +y, a little from above (so screen x is world x).
+    const cam = this.shipCam, pitch = 0.32, sp = Math.sin(pitch), cp = Math.cos(pitch);
+    cam.set({ tx: 0, ty: 0, tz: 0, yaw: 0, pitch, fov: 0, zoom: 1 });
+    cam.update(W, H);
+    cam.cx = 0;
+    cam.cy = 0;
+    const saved = stacks.camera, lx = stacks.lx, ly = stacks.ly, lz = stacks.lz, light = stacks.light;
+    stacks.camera = cam;
+    // Lit from above and behind the viewer, so the stern reads against the dusk.
+    const ll = Math.hypot(-0.35, -0.55, 0.75);
+    stacks.lx = -0.35 / ll; stacks.ly = -0.55 / ll; stacks.lz = 0.75 / ll;
+    stacks.light = 1.15;
+    const inst = makeInstance(model, 64000 + (n % 1000));
+    inst.scale = L / Math.max(8, model.radius * 2);
+    inst.yaw = 0;
+    inst.bright = 1 + 0.6 * pulse;
+    // Banked hard through the swoosh, levelling off as it settles on the sun.
+    inst.roll = -side * (k < 1 ? 0.7 * (1 - k) + 0.15 : 0.15 * Math.max(0, 1 - (k - 1) / 3));
+    const Y = z * 200;
+    inst.x = sx;
+    inst.y = Y;
+    inst.z = (-sy - Y * sp) / cp;
+    stacks.draw(inst);
+    stacks.camera = saved;
+    stacks.lx = lx; stacks.ly = ly; stacks.lz = lz;
+    stacks.light = light;
+    // The engines flare on every beat (and burn hot through the swoosh).
+    const gx = sx, gy = sy + L * 0.08, r = Math.max(2, L * 0.12) * (1 + 1.1 * pulse);
+    const a = k < 1 ? 1.2 : 0.35 + 1.0 * pulse;
+    const px = fb.color, R = Math.ceil(r * 2.2);
+    for (let y = Math.floor(gy - R); y <= gy + R; y++) {
+      if (y < 0 || y >= H) continue;
+      for (let x = Math.floor(gx - R); x <= gx + R; x++) {
+        if (x < 0 || x >= W) continue;
+        const d = Math.hypot(x + 0.5 - gx, y + 0.5 - gy) / (r * 2.2);
+        if (d >= 1) continue;
+        const w = a * (1 - d) * (1 - d), c = px[y * W + x];
+        const cr = Math.min(255, (c & 255) + 150 * w), cg = Math.min(255, ((c >>> 8) & 255) + 230 * w), cb = Math.min(255, ((c >>> 16) & 255) + 255 * w);
+        px[y * W + x] = (0xff000000 | (cb << 16) | (cg << 8) | cr) >>> 0;
+      }
+    }
+  }
 
   drawFb(fb: FrameBuffer, pos: MusicPos, time: number): void {
     const W = fb.width, H = fb.height, px = fb.color;
