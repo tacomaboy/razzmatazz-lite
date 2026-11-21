@@ -34,8 +34,8 @@ import {
   CLASSES, RACES, R_HELIOS, factionName, modelId, topSpeed, type ClassDef,
 } from './races';
 import { voxelEngines, voxelModel, voxelModelTinted, voxelModelWreck, voxelSize } from './shipModels';
-import { emitParts, makeParts, poseParts, type StationPart } from './stationParts';
-import { GOODS, G_CONTRABAND, G_FUEL, G_MINERALS, G_TECH, G_WEAPONS, Market, ST_DEN, ST_MILITARY, ST_MINING, ST_REFINERY, generateMissions, type Mission } from './economy';
+import { dockPointsOf, emitParts, makeParts, poseParts, type DockPointDef, type StationPart } from './stationParts';
+import { GOODS, G_CONTRABAND, G_FUEL, G_MINERALS, G_TECH, G_WEAPONS, Market, ST_DEN, ST_MILITARY, ST_MINING, ST_REFINERY, ST_RESEARCH, ST_SENSOR, ST_SHIPYARD, ST_TRADING, generateMissions, type Mission } from './economy';
 import { Story, spawnTag, type Spawn, type StoryHost } from './story';
 import { Tutorial } from './tutorial';
 import { MANEUVER_COST, MANEUVER_DUR, MANEUVER_NAME, type ManeuverKind } from './maneuvers';
@@ -164,6 +164,10 @@ export class Ship {
   target: Ship | null = null;
   home: Station | null = null;
   dest: Station | null = null;
+  /** Putting in at a station, in port there, or lifting off (World.updateVisits): null the rest of the time. */
+  visit: DockSeq | null = null;
+  /** How long she stays in port (seconds). */
+  visitStay = 0;
   aiTimer = 0;
   orbit = 1;
   fleeing = 0;
@@ -333,6 +337,9 @@ export class Station {
   /** Its voxel model's id (null for the code-built fallbacks), and the model's moving parts (stationParts.ts). */
   modelId: string | null = null;
   parts: StationPart[] = [];
+  /** Where ships dock (World.dockPoints, built on first use), and who has each: one ship a point. */
+  dockPts: DockPointDef[] | null = null;
+  taken: (Pilot | Ship | null)[] = [];
 
   constructor(readonly def: StationDef, readonly index: number, model: StackModel, id: number, seed: number) {
     this.inst = makeInstance(model, id);
@@ -382,18 +389,20 @@ export interface JumpState {
 }
 
 /**
- * Docking / landing, flown on autopilot: approach, settle (onto a pad on the station's top,
- * into a berth alongside it for capital ships, or down through a planet's atmosphere),
- * clamp; and on leaving, lift off and depart.
+ * Docking / landing, flown on autopilot: approach, settle (onto a pad on the station's deck or
+ * into a berth alongside it for capital ships, at one of its docking points; or down through a
+ * planet's atmosphere), clamp; and on leaving, lift off and depart. Visiting NPCs fly the same.
  */
 export interface DockSeq {
-  /** 0 none; 1 approach, 2 settle, 3 clamp; -1 lift off, -2 depart. */
+  /** 0 none; 1 approach, 2 settle, 3 clamp; -1 lift off, -2 depart (4: a visitor in port). */
   phase: number;
   t: number;
   dur: number;
   st: Station | null;
-  /** Pad or berth in the station model's texel space (it turns with the station). */
+  /** Planet landings: the spot on the surface (world). */
   pad: [number, number, number];
+  /** The station's docking point (World.dockPoints) she is flying to, sitting at, or leaving (-1: none). */
+  pt: number;
   fromX: number;
   fromY: number;
   fromH: number;
@@ -542,6 +551,58 @@ const WARP_HOT = 12, WARP_KNOCK = 1.5;
 const FUEL_RANGE = 3200;
 /** Hulls at least this long are capital ships: solid to smaller craft, shove rocks aside. */
 const CAPITAL_LEN = 120;
+/** The stations each kind of ship now and then puts in at (World.startVisit). */
+const VISIT_PORTS: Record<number, number[]> = {
+  [ROLE_MERCHANT]: [ST_TRADING, ST_REFINERY, ST_MINING, ST_RESEARCH, ST_SHIPYARD],
+  [ROLE_PATROL]: [ST_MILITARY, ST_SENSOR],
+  [ROLE_PIRATE]: [ST_DEN],
+};
+const smooth = (k: number): number => k * k * (3 - 2 * k);
+const lerpAngle = (a: number, b: number, k: number): number => a + wrapAngle(b - a) * k;
+
+/** A ship at a docking point, in the world (World.pointPose). */
+export interface DockPose { x: number; y: number; z: number; h: number; cx: number; cy: number; cz: number; ax: number; ay: number; gx: number; gy: number; ex: number; ey: number; eh: number }
+
+/**
+ * A ship at a docking point (World.pointPose; the gallery too), in the world as the station stands
+ * now: where she rests and the way she faces (x, y, z, h), the collar or pad spot itself (cx, cy,
+ * cz), the line she flies in along (ax, ay) from its gate (gx, gy), and the gate she leaves by (ex,
+ * ey) and her heading out (eh). The gates are up at the flight plane. A pad's ship goes back out the way she came, nose first (she turned round
+ * as she settled); a berthed one pulls ahead along the rim.
+ */
+export function dockPose(stacks: StackRenderer, inst: StackInstance, q: DockPointDef, s: Ship, out: DockPose): void {
+  const w = poseTmp;
+  const [qx, qy, qz] = q.at;
+  stacks.localToWorld(inst, qx, qy, qz, w);
+  const px = w.x, py = w.y, pz = w.z;
+  stacks.localToWorld(inst, qx + Math.cos(q.yaw), qy - Math.sin(q.yaw), qz, w);
+  let fx = w.x - px, fy = w.y - py, l = Math.hypot(fx, fy) || 1;
+  fx /= l; fy /= l;
+  stacks.localToWorld(inst, qx + Math.cos(q.app), qy - Math.sin(q.app), qz, w);
+  let ax = w.x - px, ay = w.y - py;
+  l = Math.hypot(ax, ay) || 1;
+  ax /= l; ay /= l;
+  out.cx = px; out.cy = py; out.cz = pz;
+  out.h = Math.atan2(fx, fy);
+  out.ax = ax; out.ay = ay;
+  if (q.cap) {
+    // Alongside the collar, on the side away from the station: half her beam and a little more out.
+    let ox = -fy, oy = fx;
+    if (ox * (px - inst.x) + oy * (py - inst.y) < 0) { ox = -ox; oy = -oy; }
+    const off = s.rad / 0.72 + 6;
+    out.x = px + ox * off; out.y = py + oy * off; out.z = pz;
+  } else {
+    // On the pad: her keel on the deck plates (whose top face is half a station texel over the point).
+    const hh = (voxelSize(modelId(s.race, s.cls))?.[2] ?? 8) * s.scale * 0.5;
+    out.x = px; out.y = py; out.z = pz + inst.scale * 0.5 + hh + 1;
+  }
+  const run = q.cap ? s.half + 160 : s.half + 80;
+  out.gx = out.x - ax * run; out.gy = out.y - ay * run;
+  const ex = q.cap ? ax : -ax, ey = q.cap ? ay : -ay;
+  out.ex = out.x + ex * run; out.ey = out.y + ey * run;
+  out.eh = Math.atan2(ex, ey);
+}
+const poseTmp = { x: 0, y: 0, z: 0 };
 const GRID = 128;
 const GN = SECTOR / GRID;
 const C = { gold: hex(0xf2d36b), cyan: hex(0x6ff3ff), red: hex(0xff5d5d), orange: hex(0xff7a3a), white: hex(0xeef2f6), green: hex(0x8fe08a) };
@@ -586,8 +647,8 @@ export interface OwnWire { credits: number; kills: number; fuel: number; warpCoo
  * A pilot's docking or landing as it stands: pilot id, the station docked at (-1), the sequence's
  * phase, t x100 and length x100, its station (-1), the pad x100 (three numbers), where it began
  * (x, y, heading x1000), the speed carried in (vx, vy), the dive's course x1000, the mode (0 pad,
- * 1 berth, 2 planet), and how that station is turned (x1000). Sent when the phase changes; a mirror
- * flies the phase itself from there.
+ * 1 berth, 2 planet), how that station is turned (x1000), and its docking point (World.dockPoints,
+ * -1 for none). Sent when the phase changes; a mirror flies the phase itself from there.
  */
 export type DockWire = number[];
 /**
@@ -2522,15 +2583,16 @@ export class World implements StoryHost {
     d.st = st;
     // A hull bought here may need a berth where the old one had a pad (or the reverse).
     if (d.mode !== 'planet') {
-      const mode = p.length >= CAPITAL_LEN ? 'berth' : 'pad';
-      if (mode !== d.mode) {
-        d.mode = mode;
-        d.pad = mode === 'pad' ? this.findPad(st, p) : this.findBerth(st, p.x, p.y);
+      const cap = p.length >= CAPITAL_LEN;
+      if ((d.mode === 'berth') !== cap) {
+        d.mode = cap ? 'berth' : 'pad';
+        // (A mirror waits for the host's word on which: it holds the claims.)
+        const i = this.mirror ? -1 : this.pickPoint(st, p);
+        if (i >= 0) { d.pt = i; st.taken[i] = pilot; }
       }
     }
-    d.phase = -1;
-    d.t = 0;
-    d.dur = d.mode === 'planet' ? 2.6 : d.mode === 'berth' ? 1.4 : 1.2;
+    if (d.mode === 'planet') { d.phase = -1; d.t = 0; d.dur = 2.6; }
+    else this.liftOff(d);
     this.hear(pilot, 'launch');
     this.tell(pilot, d.mode === 'planet' ? `LIFTING OFF FROM ${st.def.name}` : `DEPARTING ${st.def.name}`, C.cyan);
     this.hush = hushed;
@@ -2544,6 +2606,20 @@ export class World implements StoryHost {
     if (this.tutorial) { this.tutorial.dockAsked(); return; }
     // A mirror asks: the host docks the pilot, and says how the approach goes.
     if (this.mirror) { this.ask?.('dock', st.index); return; }
+    // A station's points are one ship each: with every one that fits her taken, she holds off for the next.
+    let pt = -1;
+    if (!st.planet) {
+      pt = this.pickPoint(st, p);
+      if (pt < 0) {
+        if (pilot.dockHold !== st) { pilot.dockHold = st; pilot.holdSince = this.time; }
+        this.hear(pilot, 'lockTick');
+        this.tell(pilot, 'BERTHS FULL - HOLDING', C.orange);
+        return;
+      }
+      st.taken[pt] = pilot;
+    }
+    pilot.dockHold = null;
+    d.pt = pt;
     // Her gunners launch before she docks: each makes port (or not) in their own ship.
     this.clearCrew(p, 'launch', `${pilot.name} IS ${st.planet ? 'LANDING' : 'DOCKING'} - YOU ARE LAUNCHED`);
     d.st = st;
@@ -2554,9 +2630,7 @@ export class World implements StoryHost {
     d.fromH = p.heading;
     d.vx = p.vx;
     d.vy = p.vy;
-    d.mode = st.planet ? 'planet' : p.length >= CAPITAL_LEN ? 'berth' : 'pad';
-    if (d.mode === 'pad') d.pad = this.findPad(st, p);
-    else if (d.mode === 'berth') d.pad = this.findBerth(st, p.x, p.y);
+    d.mode = st.planet ? 'planet' : this.dockPoints(st)[pt].cap ? 'berth' : 'pad';
     if (st.planet) {
       // The dive ends ahead along her course, on the face of the planet (pulled in if it would miss).
       const pl = st.planet;
@@ -2569,17 +2643,94 @@ export class World implements StoryHost {
       d.course = Math.atan2(tx - p.x, ty - p.y);
       d.dur = 0.9;
     } else {
-      // The glide takes as long as the distance asks for.
-      this.dockTarget(p, st, d, this.dockT);
-      const dist = Math.hypot(this.dockT.x - p.x, this.dockT.y - p.y);
-      d.dur = d.mode === 'berth' ? clamp(dist / 110, 2.5, 5) : clamp(dist / 130, 1.2, 3.2);
+      // The run to the gate takes as long as the distance asks for.
+      d.dur = this.approachTime(p, d);
     }
     pilot.lock = pilot.lockOn = null;
     pilot.lockT = 0;
     this.hear(pilot, 'dockStart');
-    this.tell(pilot, st.planet ? `LANDING ON ${st.def.name}` : `DOCKING WITH ${st.def.name}`, C.cyan);
+    this.tell(pilot, st.planet ? `LANDING ON ${st.def.name}` : `DOCKING WITH ${st.def.name} - ${this.pointName(st, pt)}`, C.cyan);
   }
 
+
+  /**
+   * A station's docking points: drawn with its model (the sidecar's, see stationParts.ts), or for a
+   * model without any (the code-built fallbacks), found on it: the deck's best pad from four sides
+   * and a berth off each. Its claims (`taken`) start empty.
+   */
+  dockPoints(st: Station): DockPointDef[] {
+    if (st.dockPts) return st.dockPts;
+    let pts = dockPointsOf(st.inst.model.name.split('#')[0]);
+    if (!pts) {
+      pts = [];
+      const reach = Math.max(2, Math.round((56 * 0.42 * 0.7) / st.inst.scale));
+      for (let i = 0; i < 4; i++) {
+        // Bearing a (clockwise from above, as the points' yaws): out along (cos a, -sin a).
+        const a = (i / 4) * TAU, lx = Math.cos(a), ly = -Math.sin(a);
+        const p = this.findPad(st, reach, lx, ly);
+        if (!pts.some((q) => !q.cap && Math.hypot(q.at[0] - p[0], q.at[1] - p[1]) < reach * 3))
+          pts.push({ name: `pad${pts.length + 1}`, at: p, cap: false, yaw: a, app: a + Math.PI });
+        const r = this.findBerth(st, lx, ly);
+        pts.push({ name: `berth${i + 1}`, at: [lx * r, ly * r, st.inst.model.height - 2], cap: true, yaw: a - Math.PI / 2, app: a - Math.PI / 2 });
+      }
+    }
+    st.dockPts = pts;
+    st.taken = pts.map(() => null);
+    return pts;
+  }
+
+  /** Who holds point i of a station, if they still do: a pilot gone, a ship lost or one that has flown on frees it. */
+  pointHolder(st: Station, i: number): Pilot | Ship | null {
+    const c = st.taken[i] ?? null;
+    if (!c) return null;
+    let ok: boolean;
+    if (c instanceof Ship) ok = c.alive && c.visit !== null && c.visit.st === st && c.visit.pt === i;
+    else {
+      const d = c.dockSeq;
+      ok = this.pilots.includes(c) && d.st === st && d.pt === i && (c.docked === st || d.phase !== 0);
+    }
+    if (!ok) st.taken[i] = null;
+    return ok ? c : null;
+  }
+
+  /** The free point of a station that fits this hull, nearest where she comes in from (-1: every one taken). */
+  private pickPoint(st: Station, s: Ship): number {
+    const pts = this.dockPoints(st), cap = s.length >= CAPITAL_LEN, P = this.poseT;
+    let best = -1, bd = Infinity;
+    for (let i = 0; i < pts.length; i++) {
+      if (pts[i].cap !== cap || this.pointHolder(st, i)) continue;
+      this.pointPose(s, st, i, P);
+      const dd = Math.hypot(P.gx - s.x, P.gy - s.y);
+      if (dd < bd) { bd = dd; best = i; }
+    }
+    return best;
+  }
+
+  /** What the game calls a point: PAD 2, BERTH 1. */
+  pointName(st: Station, i: number): string {
+    const n = this.dockPoints(st)[i]?.name ?? '';
+    return n.replace(/^([a-z]+)(\d*)$/, (_, w: string, d: string) => (d ? `${w} ${d}` : w)).toUpperCase();
+  }
+
+  /** See dockPose. */
+  private pointPose(s: Ship, st: Station, i: number, out: DockPose): void {
+    dockPose(this.stacks, st.inst, this.dockPoints(st)[i], s, out);
+  }
+
+  /** Scratch for where a boarding ship sits (boardTarget). */
+  private dockT = { x: 0, y: 0, z: 0, h: 0 };
+  /** Visiting ships: seconds to the next patrol or raider putting in, and the visits' own dice. */
+  private visitClock = 8;
+  private visitSeed = 0x2545f491;
+  private readonly poseT: DockPose = { x: 0, y: 0, z: 0, h: 0, cx: 0, cy: 0, cz: 0, ax: 0, ay: 0, gx: 0, gy: 0, ex: 0, ey: 0, eh: 0 };
+
+  /** How long the run from where she is to the gate takes (phase 1). */
+  private approachTime(s: Ship, d: DockSeq): number {
+    const P = this.poseT;
+    this.pointPose(s, d.st!, d.pt, P);
+    const dist = Math.hypot(P.gx - s.x, P.gy - s.y);
+    return d.mode === 'berth' ? clamp(dist / 110, 1.5, 5) : clamp(dist / 150, 0.8, 3);
+  }
 
   /** Height map of a model's top surface (max z per x,y column, texels from the pivot). */
   private topMap(m: StackModel): { x0: number; y0: number; w: number; h: number; top: Float32Array } {
@@ -2602,23 +2753,16 @@ export class World implements StoryHost {
   }
 
   /**
-   * The landing pad: the highest flat deck on the station's top that the ship fits on,
-   * leaning toward the side the ship comes in from (model texels).
+   * A pad for a model with no points drawn: the highest flat deck on its top with room for `reach`
+   * texels either way, leaning toward the bearing (lx, ly) (model texels).
    */
-  private findPad(st: Station, ship: Ship): [number, number, number] {
-    const px = ship.x, py = ship.y;
+  private findPad(st: Station, reach: number, lx: number, ly: number): [number, number, number] {
     const T = this.topMap(st.inst.model);
     const at = (x: number, y: number) => {
       const ix = Math.round(x) - T.x0, iy = Math.round(y) - T.y0;
       return ix < 0 || iy < 0 || ix >= T.w || iy >= T.h ? -Infinity : T.top[iy * T.w + ix];
     };
-    // The pilot's bearing in model space (the model is only turned by yaw).
-    const yaw = st.inst.yaw, dx = px - st.x, dy = py - st.y;
-    const lx = dx * Math.cos(yaw) - dy * Math.sin(yaw), ly = dx * Math.sin(yaw) + dy * Math.cos(yaw);
-    const l = Math.hypot(lx, ly) || 1;
     const R = Math.max(T.w, T.h) / 2;
-    // The ship's footprint in station texels: the deck has to be level under all of it.
-    const reach = Math.max(2, Math.round((ship.half * 0.7) / st.inst.scale));
     let best: [number, number, number] | null = null, bestScore = -Infinity;
     for (let y = T.y0 + reach; y <= T.y0 + T.h - 1 - reach; y += 2)
       for (let x = T.x0 + reach; x <= T.x0 + T.w - 1 - reach; x += 2) {
@@ -2633,8 +2777,8 @@ export class World implements StoryHost {
           if (q < lo) lo = q;
         }
         if (gaps > 3) continue;
-        // Height first (a short drop from the flight plane), level decks over broken ones, then the pilot's side.
-        const score = hi - (hi - lo) * 1.4 - gaps * 4 + ((x * lx + y * ly) / (l * R)) * 5;
+        // Height first (a short drop from the flight plane), level decks over broken ones, then the bearing.
+        const score = hi - (hi - lo) * 1.4 - gaps * 4 + ((x * lx + y * ly) / R) * 5;
         if (score > bestScore) { bestScore = score; best = [x, y, hi]; }
       }
     if (best) return best;
@@ -2644,143 +2788,262 @@ export class World implements StoryHost {
     return [tx, ty, top === -Infinity ? 0 : top];
   }
 
-  /** A berth alongside the station's rim for a capital ship (model texels, at deck level). */
-  private findBerth(st: Station, px: number, py: number): [number, number, number] {
-    const yaw = st.inst.yaw, dx = px - st.x, dy = py - st.y;
-    const lx = dx * Math.cos(yaw) - dy * Math.sin(yaw), ly = dx * Math.sin(yaw) + dy * Math.cos(yaw);
-    const l = Math.hypot(lx, ly) || 1;
-    // Walk in from outside along the pilot's bearing until the hull's footprint is reached.
+  /** How far out along the bearing (lx, ly) a model's rim is (texels): where a fallback berth's collar goes. */
+  private findBerth(st: Station, lx: number, ly: number): number {
     const T = this.topMap(st.inst.model);
     let r = Math.max(T.w, T.h) / 2 + 2;
     for (; r > 4; r -= 1) {
-      const ix = Math.round((lx / l) * r) - T.x0, iy = Math.round((ly / l) * r) - T.y0;
+      const ix = Math.round(lx * r) - T.x0, iy = Math.round(ly * r) - T.y0;
       if (ix >= 0 && iy >= 0 && ix < T.w && iy < T.h && T.top[iy * T.w + ix] !== -Infinity) break;
     }
-    return [(lx / l) * r, (ly / l) * r, 0];
+    return r + 2;
   }
 
-  /** Where the ship sits for the current sequence (world space) and which way it faces. */
-  private dockTarget(p: Ship, st: Station, d: DockSeq, out: { x: number; y: number; z: number; h: number }): void {
-    if (st.planet) {
-      // Down on the surface, where the dive ended.
-      out.x = d.pad[0]; out.y = d.pad[1]; out.z = d.pad[2];
-      out.h = d.course;
-      return;
+  /**
+   * Fly one step of a docking (a pilot's or a visiting ship's) at point d.pt of d.st; true once the
+   * phase has run its course. The path is held in the station's frame, so it turns with the station:
+   * 1 in to the gate at flight height, lining up on the approach; 2 down the line to the point,
+   * slowing all the way and turning to the point's facing at the end; 3 clamps; -1 up and out along
+   * the way out to its gate; -2 away under her own power.
+   */
+  private flyDock(p: Ship, d: DockSeq, dt: number): boolean {
+    const st = d.st!, P = this.poseT;
+    this.pointPose(p, st, d.pt, P);
+    p.vx = p.vy = 0;
+    p.angVel = 0;
+    const t0 = d.t;
+    d.t = this.mirror ? Math.min(d.dur, d.t + dt) : d.t + dt;
+    const k = Math.min(1, d.t / d.dur), e = smooth(k), appH = Math.atan2(P.ax, P.ay);
+    if (d.phase === 1 || d.phase === 2) {
+      // Pad lights: four beacons blink around a pad while a ship comes in.
+      const q = this.dockPoints(st)[d.pt];
+      if (!q.cap && Math.floor(d.t * 7) !== Math.floor(t0 * 7)) {
+        const o = (p.half + 5) / st.inst.scale;
+        for (const [ox, oy] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
+          this.stacks.localToWorld(st.inst, q.at[0] + ox * o, q.at[1] + oy * o, q.at[2] + 0.6, this.tmp);
+          this.particles.spawn(this.tmp.x, this.tmp.y, this.tmp.z + 1, 0, 0, 0, 0.16, 2.2, SALVAGE, 0, 0);
+        }
+      }
     }
-    this.stacks.localToWorld(st.inst, d.pad[0], d.pad[1], d.pad[2], this.tmp);
-    if (d.mode === 'pad') {
-      // On the pad, nose aligned with the station so it turns with it.
-      const hh = (voxelSize(modelId(p.race, p.cls))?.[2] ?? 8) * p.scale * 0.5;
-      out.x = this.tmp.x; out.y = this.tmp.y; out.z = this.tmp.z + hh + 1;
-      out.h = st.inst.yaw;
-      return;
+    if (d.phase === 1) {
+      // To the gate, carrying the speed she came with as the autopilot takes over: nose toward the
+      // gate, then round onto the line in.
+      const carry = Math.min(d.t, 0.8) * (1 - e);
+      p.x = d.fromX + d.vx * carry + (P.gx - d.fromX) * e;
+      p.y = d.fromY + d.vy * carry + (P.gy - d.fromY) * e;
+      const far = Math.hypot(P.gx - d.fromX, P.gy - d.fromY) > 40;
+      const toward = far ? Math.atan2(P.gx - d.fromX, P.gy - d.fromY) : appH;
+      p.heading = lerpAngle(lerpAngle(d.fromH, toward, Math.min(1, e * 2.5)), appH, smooth(clamp((k - 0.5) / 0.5, 0, 1)));
+      p.z = 0;
+    } else if (d.phase === 2) {
+      // Down the line, slowing to a stop on the point; she swings to its facing over the last half.
+      const g = 1 - (1 - k) * (1 - k);
+      p.x = P.gx + (P.x - P.gx) * g;
+      p.y = P.gy + (P.y - P.gy) * g;
+      p.z = P.z * g;
+      p.heading = lerpAngle(appH, P.h, smooth(clamp((k - 0.45) / 0.55, 0, 1)));
+    } else if (d.phase === 3) {
+      // Clamps engage: lights blink along the hull.
+      p.x = P.x; p.y = P.y; p.z = P.z; p.heading = P.h;
+      if (Math.floor(d.t * 9) !== Math.floor(t0 * 9))
+        for (const s of [-1, 1]) {
+          this.stacks.localToWorld(p.inst, (s * p.rad) / p.scale, 0, 0, this.tmp);
+          this.particles.spawn(this.tmp.x, this.tmp.y, this.tmp.z, 0, 0, 5, 0.3, 2.4, SALVAGE, 0, 2);
+        }
+    } else if (d.phase === -1) {
+      // Lift off: up off the point first, then gathering way out along the line to the gate.
+      const g = k * k;
+      p.x = P.x + (P.ex - P.x) * g;
+      p.y = P.y + (P.ey - P.y) * g;
+      p.z = P.z * (1 - e);
+      p.heading = lerpAngle(P.h, P.eh, e);
+    } else if (d.phase === -2) {
+      // Away from the gate under her own power.
+      const run = Math.max(120, p.half + 100);
+      p.x = d.fromX + Math.sin(d.fromH) * run * e;
+      p.y = d.fromY + Math.cos(d.fromH) * run * e;
+      p.z = 0;
+      p.heading = d.fromH;
+      p.throttle = 0.8;
     }
-    // Berth: alongside the rim, hull parallel to it, clear of the station.
-    const ux = this.tmp.x - st.x, uy = this.tmp.y - st.y, ul = Math.hypot(ux, uy) || 1;
-    out.x = this.tmp.x + (ux / ul) * (p.rad + 46);
-    out.y = this.tmp.y + (uy / ul) * (p.rad + 46);
-    out.z = 0;
-    out.h = Math.atan2(ux, uy) + Math.PI / 2;
+    p.inst.x = p.x; p.inst.y = p.y; p.inst.z = p.z; p.inst.yaw = p.heading;
+    return k >= 1;
   }
 
-  private dockT = { x: 0, y: 0, z: 0, h: 0 };
+  /**
+   * The host moves a finished phase on (flyDock said it ran its course): 'in' once the clamps are on,
+   * 'clear' once she is away; null otherwise.
+   */
+  private nextDockPhase(p: Ship, d: DockSeq): 'in' | 'clear' | null {
+    const P = this.poseT;
+    if (d.phase === 1) {
+      // The run down the line takes as long as its length asks for.
+      this.pointPose(p, d.st!, d.pt, P);
+      const len = Math.hypot(P.x - P.gx, P.y - P.gy, P.z);
+      d.phase = 2; d.t = 0;
+      d.dur = d.mode === 'berth' ? clamp(len / 75, 2.5, 5.5) : clamp(len / 70, 1.6, 3.4);
+    } else if (d.phase === 2) {
+      d.phase = 3; d.t = 0; d.dur = 0.9;
+    } else if (d.phase === 3) {
+      return 'in';
+    } else if (d.phase === -1) {
+      d.phase = -2; d.t = 0; d.dur = 1.5;
+      d.fromX = p.x; d.fromY = p.y; d.fromH = p.heading;
+      p.z = 0;
+    } else if (d.phase === -2) {
+      p.vx = Math.sin(p.heading) * 40;
+      p.vy = Math.cos(p.heading) * 40;
+      return 'clear';
+    }
+    return null;
+  }
+
+  /** Start the lift-off from a docking point (pilot or visitor). */
+  private liftOff(d: DockSeq): void {
+    d.phase = -1;
+    d.t = 0;
+    d.dur = d.mode === 'berth' ? 2.6 : 1.8;
+  }
 
   /** Fly the docking / landing / lift-off sequence, and hold the ship in place while docked. */
   private updateDock(pilot: Pilot, dt: number): void {
     const d = pilot.dockSeq, p = pilot.ship, st = d.st;
     if (!st || (d.phase === 0 && !pilot.docked)) return;
     if (st.planet) { this.updateLanding(pilot, dt, st); return; }
-    const tg = this.dockT;
-    this.dockTarget(p, st, d, tg);
-    p.vx = p.vy = 0;
-    p.angVel = 0;
-    const sm = (k: number) => k * k * (3 - 2 * k);
-    const lerpA = (a: number, b: number, k: number) => a + wrapAngle(b - a) * k;
-    const pad = d.mode === 'pad';
+    if (d.pt < 0 || d.pt >= this.dockPoints(st).length) {
+      // (No point of her own, somehow: the free one that fits, else the first.)
+      const i = this.mirror ? -1 : this.pickPoint(st, p);
+      d.pt = Math.max(0, i);
+      if (i >= 0) st.taken[i] = pilot;
+    }
     if (pilot.docked) {
-      // Docked: on the pad or in the berth (turning with the station), or down on the surface.
-      p.x = tg.x; p.y = tg.y; p.heading = tg.h;
-      p.z = tg.z;
-    } else {
-      const t0 = d.t;
-      d.t = this.mirror ? Math.min(d.dur, d.t + dt) : d.t + dt;
-      const k = Math.min(1, d.t / d.dur), e = sm(k);
-      // Pad lights: four beacons blink around the landing spot while the ship comes in.
-      if (pad && (d.phase === 1 || d.phase === 2) && Math.floor(d.t * 7) !== Math.floor(t0 * 7)) {
-        const o = (p.half + 5) / st.inst.scale;
-        for (const [ox, oy] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
-          this.stacks.localToWorld(st.inst, d.pad[0] + ox * o, d.pad[1] + oy * o, d.pad[2] + 0.6, this.tmp);
-          this.particles.spawn(this.tmp.x, this.tmp.y, this.tmp.z + 1, 0, 0, 0, 0.16, 2.2, SALVAGE, 0, 0);
-        }
+      // Docked: on the pad or in the berth, turning with the station.
+      const P = this.poseT;
+      this.pointPose(p, st, d.pt, P);
+      p.x = P.x; p.y = P.y; p.z = P.z; p.heading = P.h;
+      p.vx = p.vy = 0;
+      p.angVel = 0;
+      p.inst.x = p.x; p.inst.y = p.y; p.inst.z = p.z; p.inst.yaw = p.heading;
+      return;
+    }
+    if (!this.flyDock(p, d, dt) || this.mirror) return;
+    const next = this.nextDockPhase(p, d);
+    if (next === 'in') {
+      d.phase = 0;
+      this.dock(pilot, st);
+      pilot.dockedEvent = st;
+    } else if (next === 'clear') {
+      d.phase = 0;
+      d.st = null;
+    }
+  }
+
+  // ------------------------------------------------------------------------------------------
+  // Holding and visiting ships
+
+  /**
+   * Pilots holding off a full station: the longest held gets the next point that fits. The hold lapses
+   * if she flies off, docks somewhere, is lost, or the sector changes.
+   */
+  private updateHolds(): void {
+    let list: Pilot[] | null = null;
+    for (const q of this.pilots) {
+      const st = q.dockHold;
+      if (!st) continue;
+      if (!q.ship.alive || q.docked || q.dockSeq.phase !== 0 || q.boarding || q.crewOf || !this.stations.includes(st)
+        || Math.hypot(st.x - q.ship.x, st.y - q.ship.y) > st.dockRange + 900) { q.dockHold = null; continue; }
+      (list ??= []).push(q);
+    }
+    if (!list) return;
+    list.sort((a, b) => a.holdSince - b.holdSince || a.id - b.id);
+    for (const q of list) if (this.pickPoint(q.dockHold!, q.ship) >= 0) this.beginDock(q, q.dockHold!);
+  }
+
+  /** The visits' own dice: seeded, and apart from the world's so they shift nothing else. */
+  private vrnd(): number {
+    this.visitSeed = (Math.imul(this.visitSeed, 1664525) + 1013904223) >>> 0;
+    return this.visitSeed / 4294967296;
+  }
+
+  /** Whether a station is the kind a ship of this role puts in at. */
+  private visits(role: number, st: Station): boolean {
+    return !st.planet && !st.hidden && (VISIT_PORTS[role]?.includes(st.def.type) ?? false);
+  }
+
+  /**
+   * A ship puts in at a station: she takes a free point that fits her (none, or two visitors there
+   * already: she does not) and flies in like a pilot, stays a while, and goes.
+   */
+  private startVisit(s: Ship, st: Station): boolean {
+    if (!this.visits(s.role, st) || s.visit) return false;
+    const pts = this.dockPoints(st);
+    let n = 0;
+    for (let i = 0; i < pts.length; i++) if (this.pointHolder(st, i) instanceof Ship) n++;
+    if (n >= 2) return false;
+    const i = this.pickPoint(st, s);
+    if (i < 0) return false;
+    const d: DockSeq = {
+      phase: 1, t: 0, dur: 1, st, pad: [0, 0, 0], pt: i, fromX: s.x, fromY: s.y, fromH: s.heading, vx: s.vx, vy: s.vy,
+      course: 0, mode: pts[i].cap ? 'berth' : 'pad',
+    };
+    s.visit = d;
+    d.dur = this.approachTime(s, d);
+    st.taken[i] = s;
+    s.visitStay = 16 + this.vrnd() * 24;
+    s.target = null;
+    s.boosting = false;
+    return true;
+  }
+
+  /** Now and then a patrol puts in at its outpost, or an idle raider at the den (merchants: as they make port, think()). */
+  private updateVisitClock(dt: number): void {
+    this.visitClock -= dt;
+    if (this.visitClock > 0) return;
+    this.visitClock = 10 + this.vrnd() * 14;
+    const den = this.sector.denIndex >= 0 ? this.stations[this.sector.denIndex] : null;
+    const pick: [Ship, Station][] = [];
+    for (const s of this.ships) {
+      if (!s.alive || s.pilot || s.visit || s.target || s.fleeFrom || s.captured || s.mother || s.job || s.tag || s.escortOf || s.provoked > 0) continue;
+      const st = s.role === ROLE_PATROL ? s.home : s.role === ROLE_PIRATE && !s.stalk ? den : null;
+      if (st && this.visits(s.role, st) && Math.hypot(st.x - s.x, st.y - s.y) < st.dockRange + 1500) pick.push([s, st]);
+    }
+    if (pick.length) {
+      const [s, st] = pick[Math.floor(this.vrnd() * pick.length)];
+      this.startVisit(s, st);
+    }
+  }
+
+  /** Visiting ships: in, a while in port, and out; then back to what they were doing. */
+  private updateVisits(dt: number): void {
+    for (const s of this.ships) {
+      const d = s.visit;
+      if (!d) continue;
+      const st = d.st;
+      if (!s.alive || !st || !this.stations.includes(st)) { s.visit = null; continue; }
+      if (d.phase === 4) {
+        // In port: she sits there turning with the station until her stay is up (or someone shoots at her).
+        d.t += dt;
+        this.pointPose(s, st, d.pt, this.poseT);
+        const P = this.poseT;
+        s.x = P.x; s.y = P.y; s.z = P.z; s.heading = P.h;
+        s.vx = s.vy = 0;
+        s.inst.x = s.x; s.inst.y = s.y; s.inst.z = s.z; s.inst.yaw = s.heading;
+        if (d.t >= s.visitStay || s.provoked > 0) this.liftOff(d);
+        continue;
       }
-      if (d.phase === 1) {
-        // Approach: glide in over the target at flight height. A small ship points its nose
-        // at the pad; a capital ship swings parallel to the rim as it comes alongside.
-        // (Carrying the speed it came in with, bled off as the glide takes over.)
-        const carry = Math.min(d.t, 0.8) * (1 - e);
-        p.x = d.fromX + d.vx * carry + (tg.x - d.fromX) * e;
-        p.y = d.fromY + d.vy * carry + (tg.y - d.fromY) * e;
-        const far = Math.hypot(tg.x - d.fromX, tg.y - d.fromY) > 12;
-        const want = d.mode === 'berth' ? tg.h : far ? Math.atan2(tg.x - d.fromX, tg.y - d.fromY) : d.fromH;
-        p.heading = lerpA(d.fromH, want, d.mode === 'berth' ? e : Math.min(1, e * 2.2));
-        p.z = 0;
-        if (k >= 1 && !this.mirror) {
-          // The drop to the pad takes as long as its depth asks for.
-          d.phase = 2; d.t = 0; d.dur = pad ? clamp(Math.abs(tg.z) / 45, 1.5, 3.2) : 1;
-          d.fromH = p.heading;
-        }
-      } else if (d.phase === 2) {
-        // Settle: down onto the pad (turning to line up with it), or in against the rim.
-        p.x = tg.x; p.y = tg.y;
-        p.heading = lerpA(d.fromH, tg.h, e);
-        if (pad) p.z = tg.z * e;
-        if (k >= 1 && !this.mirror) { d.phase = 3; d.t = 0; d.dur = 0.9; }
-      } else if (d.phase === 3) {
-        // Clamps engage: lights blink along the hull.
-        p.x = tg.x; p.y = tg.y; p.heading = tg.h;
-        p.z = tg.z;
-        if (Math.floor(d.t * 9) !== Math.floor(t0 * 9))
-          for (const s of [-1, 1]) {
-            this.stacks.localToWorld(p.inst, (s * p.rad) / p.scale, 0, 0, this.tmp);
-            this.particles.spawn(this.tmp.x, this.tmp.y, this.tmp.z, 0, 0, 5, 0.3, 2.4, SALVAGE, 0, 2);
-          }
-        if (k >= 1 && !this.mirror) {
-          d.phase = 0;
-          this.dock(pilot, st);
-          pilot.dockedEvent = st;
-        }
-      } else if (d.phase === -1) {
-        // Lift off the pad, or ease out of the berth.
-        p.x = tg.x; p.y = tg.y; p.heading = tg.h;
-        p.z = pad ? tg.z * (1 - e) : 0;
-        if (k >= 1 && !this.mirror) {
-          d.phase = -2; d.t = 0; d.dur = 1.5;
-          d.fromX = p.x; d.fromY = p.y; d.fromH = p.heading;
-          p.z = 0;
-        }
-      } else if (d.phase === -2) {
-        // Depart: a small ship flies straight out from the station, a capital ship pulls
-        // ahead along the rim.
-        let hx = Math.sin(d.fromH), hy = Math.cos(d.fromH);
-        if (pad) {
-          const ux = d.fromX - st.x, uy = d.fromY - st.y, ul = Math.hypot(ux, uy);
-          if (ul > 1) { hx = ux / ul; hy = uy / ul; }
-        }
-        const run = pad ? Math.max(120, st.dockRange * 0.5) : p.half + 220;
-        p.x = d.fromX + hx * run * e;
-        p.y = d.fromY + hy * run * e;
-        p.z = 0;
-        p.heading = lerpA(d.fromH, Math.atan2(hx, hy), Math.min(1, e * 2.5));
-        p.throttle = 0.8;
-        if (k >= 1 && !this.mirror) {
-          d.phase = 0;
-          d.st = null;
-          p.vx = Math.sin(p.heading) * 40;
-          p.vy = Math.cos(p.heading) * 40;
+      if (!this.flyDock(s, d, dt)) continue;
+      const next = this.nextDockPhase(s, d);
+      if (next === 'in') { d.phase = 4; d.t = 0; }
+      else if (next === 'clear') {
+        s.visit = null;
+        s.aiTimer = 0;
+        // A merchant goes on to another port.
+        if (s.role === ROLE_MERCHANT) {
+          const others = this.stations.filter((o) => o !== st && !o.hidden);
+          if (others.length) s.dest = others[Math.floor(this.vrnd() * others.length)];
         }
       }
     }
-    p.inst.x = p.x; p.inst.y = p.y; p.inst.z = p.z; p.inst.yaw = p.heading;
   }
 
   // ------------------------------------------------------------------------------------------
@@ -3347,17 +3610,19 @@ export class World implements StoryHost {
     if (!st || d.mode !== 'berth' || st.planet) return;
     const on = pilot.docked ? 1 : d.phase === 3 ? Math.min(1, d.t / d.dur) : d.phase === -1 ? 1 - Math.min(1, (d.t / d.dur) * 2) : 0;
     if (on <= 0) return;
-    const rim = this.tmp;
-    this.stacks.localToWorld(st.inst, d.pad[0], d.pad[1], d.pad[2], rim);
-    const rx = rim.x, ry = rim.y;
-    const ux = rx - st.x, uy = ry - st.y, ul = Math.hypot(ux, uy) || 1;
+    if (d.pt < 0 || d.pt >= this.dockPoints(st).length) return;
+    const P = this.poseT;
+    this.pointPose(p, st, d.pt, P);
+    const rx = P.cx, ry = P.cy, rz = P.cz;
+    // From the hull's middle in toward the collar.
+    const ux = rx - P.x, uy = ry - P.y, ul = Math.hypot(ux, uy) || 1;
     const fx = Math.sin(p.heading), fy = Math.cos(p.heading);
     const span = Math.min(p.half * 0.6, 160);
     for (const t of [-1, 0, 1]) {
-      // From the station's rim out to the near flank of the hull.
+      // From the collar out to the near flank of the hull.
       const ax = rx + fx * span * t * 0.4, ay = ry + fy * span * t * 0.4;
-      const sx = p.x + fx * span * t - (ux / ul) * p.rad * 0.8, sy = p.y + fy * span * t - (uy / ul) * p.rad * 0.8;
-      out.push(ax, ay, -6, ax + (sx - ax) * on, ay + (sy - ay) * on, -6 * (1 - on));
+      const sx = p.x + fx * span * t + (ux / ul) * p.rad * 0.8, sy = p.y + fy * span * t + (uy / ul) * p.rad * 0.8;
+      out.push(ax, ay, rz, ax + (sx - ax) * on, ay + (sy - ay) * on, rz + (p.z - rz) * on);
     }
   }
 
@@ -4165,6 +4430,8 @@ export class World implements StoryHost {
       if (s.stowed) continue;
       if (pilot) {
         if (s.alive) this.fly(s, pilot.steerCmd.steer, pilot.steerCmd.thrust, dt);
+      } else if (s.visit) {
+        // Putting in at a station or lifting off: flown in updateVisits, below.
       } else {
         // (The flight sim's drone just hangs there: no AI, no guns.)
         if (s !== this.tutorial?.drone) this.think(s, dt);
@@ -4181,6 +4448,9 @@ export class World implements StoryHost {
     this.capitalCollisions();
     this.updateBooms(dt);
     for (const pilot of this.pilots) this.updateDock(pilot, dt);
+    this.updateVisits(dt);
+    this.updateHolds();
+    this.updateVisitClock(dt);
     for (const pilot of this.pilots) this.updateBoard(pilot, dt);
     if (this.multiplayer) this.updateRaids(dt);
     this.updateWrecks(dt);
@@ -4907,6 +5177,9 @@ export class World implements StoryHost {
       tx = dest.x; ty = dest.y;
       if (s.fleeFrom || (s.target && s.target.role >= ROLE_PIRATE)) mode = 'flee';
       if (Math.hypot(dest.x - s.x, dest.y - s.y) < dest.dockRange) {
+        // Now and then a free trader puts in at a free point for a while, then goes on elsewhere.
+        if (!s.escortOf && !s.job && !s.tag && !s.mother && !s.captured && mode !== 'flee' && s.provoked <= 0
+          && this.visits(s.role, dest) && this.vrnd() < 0.5 && this.startVisit(s, dest)) return;
         s.alive = false; // docked at its destination
         if (s.escortOf) this.completeMission(s.escortOf);
         if (s.tag === 'vip') { this.tell(this.host, `${s.label} HAS MADE PORT`, C.cyan); this.story.onEvent('arrived'); }
@@ -5581,7 +5854,7 @@ export class World implements StoryHost {
       pilot.id, pilot.docked ? pilot.docked.index : -1, d.phase, Math.round(d.t * 100), Math.round(d.dur * 100), st ? st.index : -1,
       Math.round(d.pad[0] * 100), Math.round(d.pad[1] * 100), Math.round(d.pad[2] * 100),
       Math.round(d.fromX), Math.round(d.fromY), Math.round(d.fromH * 1000), Math.round(d.vx), Math.round(d.vy), Math.round(d.course * 1000),
-      d.mode === 'pad' ? 0 : d.mode === 'berth' ? 1 : 2, st ? Math.round(st.inst.yaw * 1000) : 0,
+      d.mode === 'pad' ? 0 : d.mode === 'berth' ? 1 : 2, st ? Math.round(st.inst.yaw * 1000) : 0, d.pt,
     ];
   }
 
@@ -5956,6 +6229,9 @@ export class World implements StoryHost {
     d.vx = w[12]; d.vy = w[13];
     d.course = w[14] / 1000;
     d.mode = w[15] === 0 ? 'pad' : w[15] === 1 ? 'berth' : 'planet';
+    d.pt = w[17] ?? -1;
+    // The host's claim, mirrored: everyone sees who has which point.
+    if (st && d.pt >= 0 && !st.planet && d.pt < this.dockPoints(st).length) st.taken[d.pt] = q;
     // The pad turns with the station: both ends must have it turned alike.
     if (st) st.inst.yaw = w[16] / 1000;
     q.docked = w[1] >= 0 ? this.stations[w[1]] ?? null : null;

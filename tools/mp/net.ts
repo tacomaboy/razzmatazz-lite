@@ -36,7 +36,8 @@ import { Camera } from '../../src/render/camera';
 import { StackRenderer } from '../../src/render/stack';
 import { addVoxelFile } from '../../src/game/shipModels';
 import { buildModels } from '../../src/game/models';
-import { B_HELM, B_PORT, B_STARBOARD, World, gunnerOf, mountBattery, seatOf, type Controls, type Pilot, type Ship } from '../../src/game/world';
+import { C_FIGHTER, R_HELIOS } from '../../src/game/races';
+import { B_HELM, B_PORT, B_STARBOARD, ROLE_MERCHANT, World, gunnerOf, mountBattery, seatOf, type Controls, type Pilot, type Ship } from '../../src/game/world';
 import type { PortResult, PortVerb } from '../../src/game/port';
 import { fits, stockAt } from '../../src/game/outfit';
 import { jobPos, journalEntries } from '../../src/game/quests';
@@ -93,6 +94,9 @@ type Hidden = {
   kill(s: Ship, by: Ship | null): void;
   spawnPirates(n: number, x: number, y: number, prey: Ship | null, classes?: number[]): Ship[];
   raidTimer: number; distressTimer: number; trafficTimer: number;
+  placeShip(s: Ship, x: number, y: number, heading: number): Ship;
+  startVisit(s: Ship, st: World['stations'][number]): boolean;
+  visitClock: number;
 };
 const hid = (w: World): Hidden => w as unknown as Hidden;
 const IDLE: Controls = { steer: 0, thrust: 0, boost: false, fire: false, missile: false, aimX: 0, aimY: 0, aimValid: false };
@@ -737,6 +741,84 @@ console.log('Contracts and side jobs');
   prize.alive = false;
   adaBefore.credits = p.credits;
   adaBefore.cargo = [...p.cargo];
+}
+
+// ---- 9b. docking points: one ship a point, holding, visitors --------------------------------------
+
+console.log('Docking points');
+quiet();
+{
+  // The guests come out of port first, and a station is picked with its pads all but one taken by visitors.
+  for (const g of [g1, g2]) if (pilotOf(g).docked) g.world.undock(g.world.local);
+  run(5);
+  const h = hid(hostWorld);
+  h.visitClock = 1e9;
+  const SI = hostWorld.stations.findIndex((s) => s.lawful && !s.planet && !s.hidden && hostWorld.dockPoints(s).filter((q) => !q.cap).length >= 2);
+  const st = hostWorld.stations[SI], pts = hostWorld.dockPoints(st);
+  const pads = pts.map((q, i) => (q.cap ? -1 : i)).filter((i) => i >= 0);
+  const visitors: Ship[] = [];
+  for (let i = 0; i < 4 && visitors.length < pads.length - 1; i++) {
+    const s = h.placeShip(hostWorld.makeShip(R_HELIOS, C_FIGHTER, ROLE_MERCHANT), st.x + 500 * (i % 2 ? 1 : -1), st.y + 500, 0);
+    if (h.startVisit(s, st)) { s.visitStay = 1e9; visitors.push(s); }
+    else s.alive = false;
+  }
+  // (Two visitors at most at one station: a pilot holds a pad for the rest, docked and staying put.)
+  const taken = (): number => pads.filter((i) => hostWorld.pointHolder(st, i)).length;
+  let blocker: Pilot | null = null;
+  if (taken() < pads.length - 1) {
+    blocker = hostWorld.host;
+    place(blocker.ship, st.x - 60, st.y - 60);
+    hostWorld.beginDock(blocker, st);
+  }
+  check(taken() === pads.length - 1, `${st.def.name}: ${pads.length} pads, all but one taken (${visitors.length} merchants putting in)`);
+  let shared = 0;
+  const watch = (): void => {
+    const seen = new Set<number>();
+    const mine = (pt: number) => { if (seen.has(pt)) shared++; seen.add(pt); };
+    for (const q of hostWorld.pilots) if (q.dockSeq.st === st && (q.docked === st || q.dockSeq.phase !== 0)) mine(q.dockSeq.pt);
+    for (const s of hostWorld.ships) if (s.alive && s.visit && s.visit.st === st) mine(s.visit.pt);
+  };
+  each = watch;
+  // Both guests ask at once: one gets the last pad, the other is told to hold.
+  const p1 = pilotOf(g1), p2 = pilotOf(g2);
+  place(p1.ship, st.x + 40, st.y + 30);
+  place(p2.ship, st.x - 40, st.y - 30);
+  run(1);
+  for (const g of [g1, g2]) if (g.world.local.dockPrompt) g.world.beginDock(g.world.local, g.world.local.dockPrompt);
+  run(1.5);
+  const [got, held] = p1.dockSeq.phase > 0 ? [g1, g2] : [g2, g1];
+  const pg = pilotOf(got), ph = pilotOf(held);
+  check(pg.dockSeq.phase > 0 && pts[pg.dockSeq.pt] && !pts[pg.dockSeq.pt].cap && ph.dockSeq.phase === 0 && ph.dockHold === st,
+    `both guests ask: ${got.name} gets ${hostWorld.pointName(st, pg.dockSeq.pt)}, ${held.name} holds`);
+  check(held.world.local.messages.some((m) => m.text === 'BERTHS FULL - HOLDING'), `${held.name} is told: BERTHS FULL - HOLDING`);
+  check(got.world.local.dockSeq.pt === pg.dockSeq.pt && held.world.pilots.find((q) => q.id === pg.id)?.dockSeq.pt === pg.dockSeq.pt,
+    'both guests have the same pad for them as the host');
+  // The visitors, as the guests see them: down on their pads.
+  run(10);
+  let agree = visitors.length > 0;
+  for (const s of visitors) for (const g of [g1, g2]) {
+    const m = g.world.mirrorShipOf(s.inst.id);
+    if (!m || s.z > -3 || Math.abs(m.z - s.z) > 1 || dist(m, s) > 6) agree = false;
+  }
+  check(agree, `the guests see the ${visitors.length} merchant(s) down on their pads where the host has them`);
+  check(pg.docked === st && got.world.local.docked !== null, `${got.name} docks`);
+  // A merchant's stay is up: she lifts off, flies on, and the held guest gets her pad.
+  if (visitors.length) {
+    const v = visitors[0], vp = v.visit!.pt;
+    v.visitStay = 0;
+    run(8);
+    check(!v.visit && v.alive && v.z === 0 && (g1.world.mirrorShipOf(v.inst.id)?.z ?? 1) === 0, 'a merchant lifts off and flies on (and the guests see her go)');
+    check(ph.dockHold === null && ph.dockSeq.pt === vp && (ph.dockSeq.phase > 0 || ph.docked === st), `${held.name} gets her pad (${hostWorld.pointName(st, vp)})`);
+    run(9);
+    check(ph.docked === st && held.world.local.docked !== null && dist(held.world.local.ship, ph.ship) < 2, `${held.name} docks there, on the host's pad on the mirror too`);
+  }
+  check(shared === 0, 'no pad ever had two ships on it');
+  each = null;
+  // Out again, for what comes next.
+  for (const s of visitors) s.alive = false;
+  for (const g of [g1, g2]) if (pilotOf(g).docked) g.world.undock(g.world.local);
+  if (blocker?.docked) hostWorld.undock(blocker);
+  run(6);
 }
 
 // ---- 10. the party's jump ---------------------------------------------------------------------------

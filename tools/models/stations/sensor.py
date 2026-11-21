@@ -93,3 +93,11 @@ def build(k, S):
         for i in range(3):
             a = TAU*i/3 + pi/3
             k.light(28*cos(a), 28*sin(a), 0, 'tip', 3.4)
+
+    # Docking: a pad between each pair of dish towers, flown in over the arm below it, and a
+    # collar on the deck's rim between each pair of arms (their dishes take the arms' ends).
+    for i in range(3):
+        a = TAU*i/3
+        k.pad(f'pad{i + 1}', 16*cos(a), 16*sin(a), DECK, a)
+        b = a + pi/3
+        k.berth(f'berth{i + 1}', 38*cos(b), 38*sin(b), DECK - 2, b + pi/2)

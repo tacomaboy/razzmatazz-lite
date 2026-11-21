@@ -63,6 +63,22 @@ export interface PartsFile {
   kind: 'parts';
   parts: PartDef[];
   fx: EmitterDef[];
+  /** Where ships dock (tools/models/stations kit.pad / kit.berth); none in older sidecars. */
+  points?: DockPointDef[];
+}
+
+/**
+ * A docking point, in the station model's texels about its pivot (it turns with the station). A pad
+ * (light hulls) is the deck spot under the ship's middle; a berth (capital hulls) is the docking
+ * collar the hull lies alongside, on its outboard side. `yaw` is the way her nose points once down,
+ * `app` the way she flies in, both clockwise from above like the parts' yaws: direction (cos, -sin).
+ */
+export interface DockPointDef {
+  name: string;
+  at: [number, number, number];
+  cap: boolean;
+  yaw: number;
+  app: number;
 }
 
 const files = new Map<string, PartsFile>();
@@ -94,6 +110,12 @@ export function addPartsFile(json: string): string[] {
   const f = JSON.parse(json) as PartsFile;
   files.set(f.id, f);
   return f.parts.map((p) => p.model);
+}
+
+/** A station model's docking points (null: its sidecar names none, or it has no sidecar). */
+export function dockPointsOf(id: string): DockPointDef[] | null {
+  const p = files.get(id)?.points;
+  return p && p.length ? p : null;
 }
 
 export function partsFile(id: string): PartsFile | null {

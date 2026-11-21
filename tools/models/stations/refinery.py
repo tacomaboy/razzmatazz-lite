@@ -94,3 +94,10 @@ def build(k, S):
     for i, a in enumerate(STACKS):
         x1, y1 = 74*cos(a)*1.02, 74*sin(a)*1.02
         k.fx('flame', x1, y1, DECK - 10 - 6*i + 3, cos(a)*.3, sin(a)*.3, 1, rate=18)
+
+    # Docking: two pads on the deck, flown in from either end; two berths against the pipe ring just
+    # under the deck (lower down, the tanks and flare stacks are in the way).
+    k.pad('pad1', 14, 0, DECK, 0)
+    k.pad('pad2', -14, 0, DECK, pi)
+    k.berth('berth1', 33.5, 1.25, DECK - 3.5, pi/2)
+    k.berth('berth2', -3.7, -33.5, DECK - 3.5, 0)

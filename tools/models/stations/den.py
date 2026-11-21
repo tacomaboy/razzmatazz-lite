@@ -104,3 +104,8 @@ def _build(k):
     with k.part('warning', 0, 0, 0, beat=True, blink=0.6, duty=0.4):
         for sx, sy in ((-1, 0), (1, 0), (0, -1), (0, 1)):
             k.light(sx*36, sy*36, DECK - 2, 'redlight', 3.4)
+
+    # Docking: a pad either side of the deck's middle, and a berth off the flank, over the turret.
+    k.pad('pad1', 0, 14, DECK, pi/2)
+    k.pad('pad2', 0, -14, DECK, -pi/2)
+    k.berth('berth1', 26, -21, 48, pi/3)

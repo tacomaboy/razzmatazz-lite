@@ -18,7 +18,9 @@ import { Camera } from '../../src/render/camera';
 import { StackRenderer } from '../../src/render/stack';
 import { addVoxelFile } from '../../src/game/shipModels';
 import { buildModels } from '../../src/game/models';
-import { B_PD, B_PORT, B_STARBOARD, B_HELM, ROLE_MERCHANT, World, crewSeats, gunBatteries, gunnerOf, mountBattery, seatOf, type Controls, type Pilot, type Ship } from '../../src/game/world';
+import { C_DESTROYER, C_FIGHTER, R_HELIOS } from '../../src/game/races';
+import { ST_DEN, ST_MILITARY, ST_SENSOR } from '../../src/game/economy';
+import { B_PD, B_PORT, B_STARBOARD, B_HELM, ROLE_MERCHANT, ROLE_PATROL, ROLE_PIRATE, World, crewSeats, gunBatteries, gunnerOf, mountBattery, seatOf, type Controls, type Pilot, type Ship } from '../../src/game/world';
 import { journalEntries } from '../../src/game/quests';
 import { FOOT_REST, type Avatar, type FootCommand, type FootControls } from '../../src/game/boarding';
 import { spots, standBy } from './boardbot';
@@ -43,6 +45,9 @@ type Hidden = {
   spawnPirates(n: number, x: number, y: number, prey: Ship | null, classes?: number[]): Ship[];
   raidTimer: number; distressTimer: number; beatNow: number;
   boardingSetup(s: Ship): BoardingSetup;
+  placeShip(s: Ship, x: number, y: number, heading: number): Ship;
+  startVisit(s: Ship, st: World['stations'][number]): boolean;
+  visitClock: number;
 };
 const hid = (w: World): Hidden => w as unknown as Hidden;
 
@@ -1007,6 +1012,112 @@ console.log('Single-player saves:');
   const d3 = JSON.parse(JSON.stringify(s3.saveState())) as SaveData;
   // What the old game itself wrote on saving this again: the last dock is forgotten, being in another sector.
   check(same({ ...d3, at: 0 }, { ...old, at: 0, lastDock: -1 }), 'and saves again exactly as the old game saved it');
+}
+
+// ---- docking points: one ship a point, holding for the next, NPCs putting in ------------------------
+console.log('Docking points:');
+{
+  const w = new World(models, stacks);
+  quiet(w);
+  const h = hid(w);
+  // Nobody else about: the test brings its own visitors.
+  for (const s of w.ships) if (!s.pilot) s.alive = false;
+  h.visitClock = 1e9;
+  const st = w.stations.filter((s) => !s.planet && !s.hidden).sort((p, q) => w.dockPoints(q).filter((x) => !x.cap).length - w.dockPoints(p).filter((x) => !x.cap).length)[0];
+  const pts = w.dockPoints(st);
+  const pads = pts.map((p, i) => (p.cap ? -1 : i)).filter((i) => i >= 0), berths = pts.map((p, i) => (p.cap ? i : -1)).filter((i) => i >= 0);
+  check(pads.length >= 2 && berths.length >= 1 && pts.every((p) => p.name && Number.isFinite(p.yaw) && Number.isFinite(p.app)),
+    `${st.def.name} brings its docking points with its model: ${pads.length} pads, ${berths.length} berths, each facing and approach`);
+  // Who holds what, every frame: never two on one point.
+  let shared = 0;
+  const claims = (): void => {
+    const seen = new Set<number>();
+    const mine = (pt: number) => { if (seen.has(pt)) shared++; seen.add(pt); };
+    for (const q of w.pilots) if (q.dockSeq.st === st && (q.docked === st || q.dockSeq.phase !== 0)) mine(q.dockSeq.pt);
+    for (const s of w.ships) if (s.alive && s.visit && s.visit.st === st) mine(s.visit.pt);
+  };
+  const a = w.host, b = w.addPilot({ name: 'BEE' }), c = w.addPilot({ name: 'CAY' });
+  const r = st.dockRange - 30;
+  put(a.ship, st.x + r, st.y, -Math.PI / 2);
+  put(b.ship, st.x - r, st.y, Math.PI / 2);
+  put(c.ship, st.x, st.y + r, Math.PI);
+  w.beginDock(a, st);
+  w.beginDock(b, st);
+  check(a.dockSeq.phase === 1 && b.dockSeq.phase === 1 && a.dockSeq.pt !== b.dockSeq.pt && !pts[a.dockSeq.pt].cap && !pts[b.dockSeq.pt].cap,
+    `two pilots asking at once get a pad each (${w.pointName(st, a.dockSeq.pt)}, ${w.pointName(st, b.dockSeq.pt)})`);
+  check(said(a, `DOCKING WITH ${st.def.name} - PAD`), 'and are told which');
+  // Merchants put in at the rest of the pads (two visitors at most).
+  const visitors: Ship[] = [];
+  for (let i = 0; i < 2; i++) {
+    const s = h.placeShip(w.makeShip(R_HELIOS, C_FIGHTER, ROLE_MERCHANT), st.x + (i ? -1 : 1) * 300, st.y - r, 0);
+    // (Staying till the test sends them on.)
+    if (h.startVisit(s, st)) { visitors.push(s); s.visitStay = 1e9; }
+  }
+  const free = pads.filter((i) => !w.pointHolder(st, i));
+  check(visitors.length === Math.min(2, pads.length - 2) && free.length === Math.max(0, pads.length - 4) && visitors.every((s) => s.visit && !pts[s.visit.pt].cap),
+    `${visitors.length} merchant(s) put in at the other pads`);
+  // With them all taken, the third pilot is told to hold.
+  if (!free.length) {
+    w.beginDock(c, st);
+    check(c.dockSeq.phase === 0 && c.dockHold === st && said(c, 'BERTHS FULL - HOLDING'), 'a third pilot finds every pad taken: BERTHS FULL - HOLDING');
+  }
+  // The flight in: smooth, and down along the approach, not dropped onto the top.
+  const pa = a.dockSeq.pt;
+  let jump = 0, turn = 0, lastX = a.ship.x, lastY = a.ship.y, lastH = a.ship.heading, downAt = -1;
+  for (let i = 0; i < 1500 && !(a.docked && b.docked); i++) {
+    run(w, 1, () => null, claims);
+    jump = Math.max(jump, Math.hypot(a.ship.x - lastX, a.ship.y - lastY));
+    turn = Math.max(turn, Math.abs(Math.atan2(Math.sin(a.ship.heading - lastH), Math.cos(a.ship.heading - lastH))));
+    lastX = a.ship.x; lastY = a.ship.y; lastH = a.ship.heading;
+    if (downAt < 0 && a.ship.z < -3) downAt = i;
+    if (downAt === i) {
+      // Where she starts down, she is still well out along the line from her pad.
+      const rest = { x: 0, y: 0, z: 0 };
+      stacks.localToWorld(st.inst, pts[pa].at[0], pts[pa].at[1], pts[pa].at[2], rest);
+      check(Math.hypot(a.ship.x - rest.x, a.ship.y - rest.y) > a.ship.half + 30, 'she starts down well out along the approach, not over the pad');
+    }
+  }
+  check(a.docked === st && b.docked === st && a.ship.z < -3 && b.ship.z < -3, 'both settle onto their pads, down on the deck');
+  check(jump < 12 && turn < 0.2, `the flight in is smooth (at most ${jump.toFixed(1)} a frame, ${turn.toFixed(2)} rad of turn)`);
+  check(Math.hypot(a.ship.x - b.ship.x, a.ship.y - b.ship.y) > (a.ship.half + b.ship.half) * 0.6, 'on pads apart from each other');
+  // The station turns with them on it.
+  const ax0 = a.ship.x, ay0 = a.ship.y;
+  run(w, 120, () => null, claims);
+  check(a.docked === st && Math.hypot(a.ship.x - ax0, a.ship.y - ay0) > 0.5, 'the station turns with them on it');
+  // A capital ship gets a berth.
+  const d = w.addPilot({ name: 'DEE', cls: C_DESTROYER });
+  put(d.ship, st.x, st.y - r - 200, 0);
+  w.beginDock(d, st);
+  check(d.dockSeq.phase === 1 && pts[d.dockSeq.pt]?.cap === true, `a destroyer gets a berth (${w.pointName(st, d.dockSeq.pt)})`);
+  // The holder gets the next pad that comes free: when a pilot has lifted off and is clear.
+  if (c.dockHold) {
+    w.undock(a);
+    let heldWhileLeaving = true;
+    for (let i = 0; i < 600 && a.dockSeq.phase !== 0; i++) { run(w, 1, () => null, claims); if (a.dockSeq.phase !== 0 && c.dockSeq.phase !== 0) heldWhileLeaving = false; }
+    run(w, 2, () => null, claims);
+    check(heldWhileLeaving && c.dockHold === null && c.dockSeq.phase === 1 && c.dockSeq.pt === pa, `the pilot holding gets ${w.pointName(st, pa)} once the one leaving it is clear`);
+  }
+  // Visitors stay a while, then lift off and go about their business.
+  for (const s of visitors) s.visitStay = 2;
+  for (let i = 0; i < 1500 && visitors.some((s) => s.visit); i++) run(w, 1, () => null, claims);
+  check(visitors.every((s) => s.alive && !s.visit && s.z === 0), 'the merchants stay a while, lift off and fly on');
+  check(visitors.every((s) => s.dest !== st), 'each bound for another port');
+  for (let i = 0; i < 1500 && !(c.docked && d.docked); i++) run(w, 1, () => null, claims);
+  check(c.docked === st && d.docked === st, 'the held pilot and the destroyer dock too');
+  check(shared === 0, 'and no point ever had two ships on it');
+  // Patrols put in at military outposts, raiders at the den, now and then (the host's clock, its own dice).
+  const role = (t: number) => (t === ST_DEN ? ROLE_PIRATE : t === ST_MILITARY || t === ST_SENSOR ? ROLE_PATROL : -1);
+  const port = w.stations.find((s) => !s.planet && !s.hidden && role(s.def.type) >= 0 && s !== st);
+  if (port) {
+    const s = h.placeShip(w.makeShip(R_HELIOS, C_FIGHTER, role(port.def.type)), port.x + port.dockRange + 300, port.y, 0);
+    s.home = port;
+    // (The only one about: the world's own patrols would be in the draw too.)
+    for (const o of w.ships) if (!o.pilot && o !== s) o.alive = false;
+    h.visitClock = 0;
+    run(w, 1);
+    check(s.visit !== null && s.visit.st === port, `a ${s.role === ROLE_PIRATE ? 'raider' : 'patrol'} puts in at ${port.def.name} when the clock comes round`);
+    check(h.visitClock > 5, 'and the next is a while off');
+  } else console.log('  --  no military outpost or den in this sector to visit');
 }
 
 if (failures) { console.error(`${failures} check(s) failed.`); process.exit(1); }

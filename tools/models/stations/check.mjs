@@ -7,6 +7,9 @@
 //            autopilot's pad (world.ts findPad, copied below) for a fighter, a freighter and a frigate,
 //            from eight bearings, always on it;
 //   berths   a capital ship's berth (findBerth) from sixteen bearings reaches the hull;
+//   points   the docking points in the parts sidecar (kit.pad / kit.berth): pads level on the deck with
+//            nothing standing by them, berth collars on the station with a cruiser clear alongside,
+//            every glide in from its gate clear, and no two hulls overlapping (checkPoints);
 //   specks   texels with at most one solid neighbour (detail that breaks up into dots);
 //   shapes   top-down and side silhouettes: no two types overlap more than 72% (IoU).
 import { existsSync, readFileSync } from 'node:fs';
@@ -92,6 +95,92 @@ function silhouettes(m, N = 40) {
 }
 const iou = (a, b) => { let i = 0, u = 0; for (let k = 0; k < a.length; k++) { i += a[k] & b[k]; u += a[k] | b[k]; } return i / Math.max(1, u); };
 
+/**
+ * Docking points (the sidecar's `points`, see world.ts dockPoints): every one must be reachable and
+ * clear for the biggest hull it takes. A pad (light hulls, up to a frigate) sits on the deck, level,
+ * with nothing standing up around it; a berth (capital hulls, a cruiser here) has the hull alongside
+ * the collar, clear of the station. Each one's glide in from its gate (back along the approach, up at
+ * the flight plane) must pass over or beside everything, and no two points' hulls may overlap.
+ * Yaws are clockwise from above, as world.ts turns models: the direction (cos yaw, -sin yaw).
+ */
+const PAD_LEN = 90, CAP_LEN = 250;
+/** The den is a small rock: its pads are tried with a transport-sized hull (a frigate overhangs it). */
+const PAD_LEN_OF = { den: 40 };
+/** And its berth with a destroyer's (a cruiser is twice the den across). */
+const CAP_LEN_OF = { den: 150 };
+function checkPoints(type, m, T, spec, scale, zTop, partVox, deckZ, onDeck) {
+  const pts = spec.points ?? [];
+  if (pts.filter((p) => !p.cap).length < 2) fail(type, 'fewer than two pads');
+  if (pts.filter((p) => p.cap).length < 1) fail(type, 'no capital berth');
+  const solid = (x, y, z) => {
+    const ix = Math.round(x) - T.x0, iy = Math.round(y) - T.y0, iz = Math.round(z - 0.5 + m.sz / 2);
+    return !!m.at(ix, iy, iz) || partVox.has(`${Math.round(x)},${Math.round(y)},${Math.round(z)}`);
+  };
+  // A hull as a box: centre, facing, half length, half beam, half height (texels).
+  let hitAt = null;
+  const boxHits = (cx, cy, cz, yaw, hl, hb, hh) => {
+    const fx = Math.cos(yaw), fy = -Math.sin(yaw), sx = -fy, sy = fx;
+    let n = 0;
+    for (let a = -hl; a <= hl; a += 1) for (let b = -hb; b <= hb; b += 1) for (let c = -hh; c <= hh; c += 1)
+      if (solid(cx + fx * a + sx * b, cy + fy * a + sy * b, cz + c)) { n++; hitAt = [cx + fx * a + sx * b, cy + fy * a + sy * b, cz + c].map(Math.round); }
+    return n;
+  };
+  const flight = zTop + 0.5 + 14 / scale; // the flight plane in model texels (world.ts Station: inst.z)
+  const hulls = [];
+  for (const p of pts) {
+    const len = (p.cap ? CAP_LEN_OF[type] ?? CAP_LEN : PAD_LEN_OF[type] ?? PAD_LEN) / scale, hl = len * 0.42, hb = len * (p.cap ? 0.16 : 0.2), hh = len * 0.07;
+    const [px, py, pz] = p.at;
+    p.app ??= Math.atan2(p.at[1], -p.at[0]);
+    const ax = Math.cos(p.app), ay = -Math.sin(p.app);
+    let cx = px, cy = py, cz = pz + hh + 0.5;
+    if (p.cap) {
+      // The hull lies alongside the collar, on the side away from the station.
+      const fx = Math.cos(p.yaw), fy = -Math.sin(p.yaw);
+      let ox = -fy, oy = fx;
+      if (ox * px + oy * py < 0) { ox = -ox; oy = -oy; }
+      cx = px + ox * (hb + 1); cy = py + oy * (hb + 1); cz = pz;
+      const hit = boxHits(cx, cy, cz, p.yaw, hl, hb, hh);
+      if (hit) fail(type, `berth ${p.name}: a cruiser alongside hits ${hit} texels (${hitAt})`);
+      // The collar is on the station: something solid within a few texels of it (else she floats free).
+      let near = Infinity;
+      for (let z = -5; z <= 5; z++) for (let y = -5; y <= 5; y++) for (let x = -5; x <= 5; x++)
+        if (solid(px + x, py + y, pz + z)) near = Math.min(near, Math.hypot(x, y, z));
+      if (near > 4) fail(type, `berth ${p.name}: the collar is ${near === Infinity ? 'over 5' : near.toFixed(1)} texels from the station`);
+    } else {
+      // On the deck, level under the frigate's middle, nothing standing up within its length.
+      if (Math.abs(pz - deckZ) > 1.2 || !onDeck(Math.round(px), Math.round(py))) fail(type, `pad ${p.name} at ${p.at} is not on the deck (${deckZ})`);
+      const r = Math.max(2, Math.round(hl * 0.7));
+      let lo = 0, n = 0, up = 0;
+      for (let y = -r; y <= r; y++) for (let x = -r; x <= r; x++) {
+        if (x * x + y * y > r * r) continue;
+        const t = T.top[(Math.round(py) + y - T.y0) * T.w + (Math.round(px) + x - T.x0)] ?? -Infinity;
+        n++;
+        if (t > pz + 1.5) up = Math.max(up, t - pz);
+        if (t >= pz - 1.5) lo++;
+      }
+      if (up) fail(type, `pad ${p.name}: something stands ${up.toFixed(0)} texels up beside it`);
+      if (lo < n * 0.7) fail(type, `pad ${p.name}: only ${Math.round((lo / n) * 100)}% of the deck under it is level`);
+      if (boxHits(cx, cy, cz + 0.5, p.yaw, hl, hb, hh - 0.5)) fail(type, `pad ${p.name}: a frigate on it hits the station`);
+    }
+    // The glide in: from the gate (back along the approach, up at the flight plane) to the point.
+    const run = len * 0.5 + 60 / scale + (p.cap ? len * 0.5 : 0);
+    for (let s = 0.08; s <= 1; s += 0.04) {
+      // (Straight down the line from the gate, as world.ts flyDock flies it.)
+      const gx = cx - ax * run * s, gy = cy - ay * run * s, gz = cz + (flight - cz) * s;
+      if (boxHits(gx, gy, gz, p.app, hl * 0.8, hb * 0.8, hh * 0.6)) { fail(type, `${p.name}: the glide in hits the station ${Math.round(run * s)} texels out (at ${hitAt})`); break; }
+    }
+    hulls.push({ p, cx, cy, r: p.cap ? hb : hl });
+  }
+  for (let i = 0; i < hulls.length; i++) for (let j = i + 1; j < hulls.length; j++) {
+    const a = hulls[i], b = hulls[j];
+    if (a.p.cap !== b.p.cap) continue;
+    // Pads: a frigate on each must not touch; berths: collars far enough apart for two cruisers.
+    const need = a.p.cap ? ((CAP_LEN_OF[type] ?? CAP_LEN) * 0.84) / scale : a.r + b.r;
+    if (Math.hypot(a.p.at[0] - b.p.at[0], a.p.at[1] - b.p.at[1]) < need) fail(type, `${a.p.name} and ${b.p.name} too close`);
+  }
+  console.log(`          points: ${pts.filter((p) => !p.cap).length} pads, ${pts.filter((p) => p.cap).length} berths`);
+}
+
 let failed = 0;
 const fail = (type, msg) => { failed++; console.log(`  FAIL ${type}: ${msg}`); };
 const sil = {};
@@ -111,6 +200,8 @@ for (const type of TYPES) {
   // Its moving parts (stationParts.ts), at rest, count toward its size.
   const pf = `${DIR}/station_${type}.parts.json`;
   const spec = existsSync(pf) ? JSON.parse(readFileSync(pf, 'utf8')) : { parts: [], fx: [] };
+  // Where the parts sit at rest (texel keys), so docking points keep clear of them too.
+  const partVox = new Set();
   for (const p of spec.parts) {
     if (!existsSync(`${DIR}/${p.model}.json`)) { fail(type, `part ${p.model} missing`); continue; }
     const q = loadModel(p.model);
@@ -121,6 +212,7 @@ for (const type of TYPES) {
       const lx = x + 0.5 - q.sx / 2 - p.pivot[0], ly0 = y + 0.5 - q.sy / 2 - p.pivot[1], lz0 = z + 0.5 - q.sz / 2 - p.pivot[2];
       const ly = ly0 * ca - lz0 * sa, lz = ly0 * sa + lz0 * ca;
       const vx = p.at[0] + lx * ch + ly * sh, vy = p.at[1] - lx * sh + ly * ch, vz = p.at[2] + lz;
+      partVox.add(`${Math.round(vx)},${Math.round(vy)},${Math.round(vz)}`);
       r2 = Math.max(r2, vx * vx + vy * vy + vz * vz); h2 = Math.max(h2, vx * vx + vy * vy);
     }
   }
@@ -204,6 +296,7 @@ for (const type of TYPES) {
   for (let b = 0; b < 16; b++) { const a = (b / 16) * Math.PI * 2; berths.push(findBerth(T, Math.cos(a), Math.sin(a))); }
   if (Math.min(...berths) <= 4) fail(type, 'a berth bearing misses the hull');
   console.log(`          deck ${deckN} texels at ${deckZ}, pads at ${[...pads].join('/')} (top ${zTop.toFixed(1)}); berths ${Math.min(...berths).toFixed(0)}..${Math.max(...berths).toFixed(0)} texels out`);
+  checkPoints(type, m, T, spec, scale, zTop, partVox, deckZ, onDeck);
   sil[type] = silhouettes(m);
 }
 let worst = [0, ''];

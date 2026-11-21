@@ -3,8 +3,8 @@
  * at STATION_SCALE, sunk so the top sits just under the flight plane, tinted for their usual owner,
  * where a sector of the game has one, against that sector's own sky (nebula, stars, sun), from the
  * isometric and third-person chase cameras. Each view at three moments (a, b, c), with the
- * station's moving parts posed and its particle emitters running, and a transport set down on the
- * pad the docking autopilot would pick (for scale).
+ * station's moving parts posed and its particle emitters running, a freighter docked on one of its
+ * pads and a cruiser at one of its berths (its docking points, placed as world.ts dockPose places them).
  * `npm run gallery:stations` writes gallery/stations/ (STATIONS_DIR=<dir> reads the models from a
  * staging folder instead of public/models; an argument picks the types whose name contains it).
  */
@@ -15,11 +15,12 @@ import { Camera } from '../../src/render/camera';
 import { Backdrop } from '../../src/render/backdrop';
 import { SunFx } from '../../src/render/sun';
 import { Particles } from '../../src/render/particles';
-import { StackRenderer, makeInstance, type StackInstance, type StackModel } from '../../src/render/stack';
+import { StackRenderer, makeInstance, type StackInstance } from '../../src/render/stack';
 import { addVoxelFile, voxelModel, voxelModelTinted, voxelSize } from '../../src/game/shipModels';
-import { addPartsFile, emitParts, makeParts, poseParts } from '../../src/game/stationParts';
+import { addPartsFile, dockPointsOf, emitParts, makeParts, poseParts } from '../../src/game/stationParts';
+import { Ship, dockPose, type DockPose } from '../../src/game/world';
 import { CameraRig, type Followed } from '../../src/game/cameraRig';
-import { RACES } from '../../src/game/races';
+import { C_CRUISER, C_FREIGHTER, RACES, R_OSSAR } from '../../src/game/races';
 import { SECTORS } from '../../src/world/sector';
 
 const DIR = process.env.STATIONS_DIR ?? 'public/models';
@@ -34,46 +35,14 @@ for (const t of TYPES) {
   const pf = `${DIR}/station_${t}.parts.json`;
   if (existsSync(pf)) for (const id of addPartsFile(readFileSync(pf, 'utf8'))) load(`${DIR}/${id}.json`);
 }
-const SHIP = 'ossar_transport', SHIP_LEN = 32;
-addVoxelFile(readFileSync(`public/models/${SHIP}.json`, 'utf8'));
+// The ships docked: a freighter (light: a pad) and a cruiser (capital: a berth).
+for (const m of ['ossar_freighter', 'ossar_cruiser']) addVoxelFile(readFileSync(`public/models/${m}.json`, 'utf8'));
 
 const W = 480, H = 270;
 const fb = new FrameBuffer();
 fb.resize(W, H);
 const cam = new Camera();
 const stacks = new StackRenderer(fb, cam);
-
-/** The docking autopilot's pad (world.ts findPad, the pilot coming in from +y): model texels. */
-function pad(m: StackModel, reach: number): [number, number, number] {
-  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
-  for (let i = 0; i < m.count; i++) {
-    x0 = Math.min(x0, Math.floor(m.vx[i])); x1 = Math.max(x1, Math.ceil(m.vx[i]));
-    y0 = Math.min(y0, Math.floor(m.vy[i])); y1 = Math.max(y1, Math.ceil(m.vy[i]));
-  }
-  const w = x1 - x0 + 1, h = y1 - y0 + 1, top = new Float32Array(w * h).fill(-Infinity);
-  for (let i = 0; i < m.count; i++) {
-    const k = (Math.round(m.vy[i]) - y0) * w + (Math.round(m.vx[i]) - x0);
-    if (m.vz[i] > top[k]) top[k] = m.vz[i];
-  }
-  const at = (x: number, y: number) => { const ix = x - x0, iy = y - y0; return ix < 0 || iy < 0 || ix >= w || iy >= h ? -Infinity : top[iy * w + ix]; };
-  const R = Math.max(w, h) / 2;
-  let best: [number, number, number] = [0, 0, 0], score = -Infinity;
-  for (let y = y0 + reach; y <= y0 + h - 1 - reach; y += 2)
-    for (let x = x0 + reach; x <= x0 + w - 1 - reach; x += 2) {
-      const zc = at(x, y);
-      if (zc === -Infinity) continue;
-      let hi = zc, lo = zc, gaps = 0;
-      for (const [ox, oy] of [[-1, 0], [1, 0], [0, -1], [0, 1], [-1, -1], [1, 1], [-1, 1], [1, -1]]) {
-        const q = at(x + ox * reach, y + oy * reach);
-        if (q === -Infinity) { gaps++; continue; }
-        hi = Math.max(hi, q); lo = Math.min(lo, q);
-      }
-      if (gaps > 3) continue;
-      const s = hi - (hi - lo) * 1.4 - gaps * 4 + (y / R) * 5;
-      if (s > score) { score = s; best = [x, y, hi]; }
-    }
-  return best;
-}
 
 const BG = 0xff140a06;
 /** Also drawn when framing: the station's parts, posed at the first moment (a barge near the camera must fit too). */
@@ -119,6 +88,16 @@ function aim(st: StackInstance, mode: number, back: number, zoom: number, fit: b
   aimAt(st, mode, pilot, zoom);
 }
 
+/** Point the rig at a pilot at (x, y, z), heading the way aim's do. */
+function aimOn(x: number, y: number, z: number, mode: number, zoom: number): void {
+  const pilot: Followed = { x, y, z, vx: 0, vy: 0, heading: Math.atan2(-0.35, -1), length: 32 };
+  const rig = new CameraRig(pilot);
+  rig.setMode(mode);
+  rig.zoomTarget = zoom;
+  for (let i = 0; i < 240; i++) cam.set(rig.update(1 / 60, pilot, H));
+  cam.update(W, H);
+}
+
 function aimAt(st: StackInstance, mode: number, pilot: Followed, zoom: number): void {
   const settle = () => {
     const rig = new CameraRig(pilot);
@@ -142,8 +121,8 @@ function aimAt(st: StackInstance, mode: number, pilot: Followed, zoom: number): 
 }
 
 const shots: Shot[] = [];
-/** On approach: isometric (fitted to the frame) and third-person chase (a fixed way past the rim). */
-const VIEWS: [number, string][] = [[1, 'iso'], [2, 'third']];
+/** On approach: isometric (fitted to the frame) and third-person chase (a fixed way past the rim); and close in on a pad. */
+const VIEWS: [number, string][] = [[1, 'iso'], [2, 'third'], [1, 'dock']];
 /** The three moments: world clock (s). */
 const MOMENTS: [number, string][] = [[3, 'a'], [7.5, 'b'], [8.3, 'c']];
 for (const [ti, type] of TYPES.entries()) {
@@ -169,22 +148,46 @@ for (const [ti, type] of TYPES.entries()) {
     st.yaw = vsy > vsx * 1.5 ? 1.75 : vsx > vsy * 1.5 ? 1.75 - Math.PI / 2 : 0.5;
     st.z = -(model.height * scale + 14);
     const parts = makeParts(id, st, tinted);
-    // A transport set down on its pad (the deck turns with the station).
-    const ship = makeInstance(voxelModel(SHIP)!, 2);
-    const [, sl, sh] = voxelSize(SHIP)!;
-    ship.scale = SHIP_LEN / sl;
-    const reach = Math.max(2, Math.round((SHIP_LEN * 0.42 * 0.7) / scale));
-    const [px, py, pz] = pad(model, reach);
-    const at = { x: 0, y: 0, z: 0 };
-    stacks.localToWorld(st, px, py, pz, at);
-    ship.x = at.x; ship.y = at.y;
-    ship.z = at.z + sh * ship.scale * 0.5 + 1;
-    ship.yaw = st.yaw;
+    // Docked: a freighter on a pad and a cruiser at a berth, the ones nearest the camera (lowest on
+    // screen: against the camera's up, once it is aimed; before that, toward the pilot's side).
+    const pts = dockPointsOf(id) ?? [];
+    const ships = ([[C_FREIGHTER, 'freighter'], [C_CRUISER, 'cruiser']] as const)
+      .map(([cls, m], i) => new Ship(R_OSSAR, cls, 1, voxelModel(`ossar_${m}`)!, 2 + i));
+    const docked: StackInstance[] = [];
+    const place = (near: (dx: number, dy: number) => number): void => {
+      docked.length = 0;
+      for (const ship of ships) {
+        let best: DockPose | null = null, bestNear = -Infinity;
+        for (const q of pts) {
+          if (q.cap !== ship.length >= 120) continue;
+          const pose = {} as DockPose;
+          dockPose(stacks, st, q, ship, pose);
+          const n = near(pose.x - st.x, pose.y - st.y);
+          if (n > bestNear) { bestNear = n; best = pose; }
+        }
+        if (!best) continue;
+        Object.assign(ship.inst, { x: best.x, y: best.y, z: best.z, yaw: best.h });
+        docked.push(ship.inst);
+      }
+    };
+    place((dx, dy) => dx * 0.35 + dy);
     poseParts(parts, st, MOMENTS[0][0], MOMENTS[0][0] * 2, stacks);
-    framing = parts.map((p) => p.inst);
-    const zoom = mode === 2 ? 1 : Math.min(1, Math.max(0.3, (H * 0.8) / (2 * model.radius * scale)));
-    const back = mode === 2 ? model.radius * scale * 0.5 + 30 : 0;
-    aim(st, mode, back, zoom, true);
+    const near = (dx: number, dy: number) => -(dx * cam.ux + dy * cam.uy);
+    if (view === 'dock') {
+      // Close in on the freighter on her pad.
+      aimOn(st.x, st.y, 0, mode, 0.7);
+      place(near);
+      aimOn(ships[0].inst.x, ships[0].inst.y, ships[0].inst.z, mode, 0.7);
+    } else {
+      framing = [...parts.map((p) => p.inst), ...docked];
+      const zoom = mode === 2 ? 1 : Math.min(1, Math.max(0.3, (H * 0.8) / (2 * model.radius * scale)));
+      const back = mode === 2 ? model.radius * scale * 0.5 + 30 : 0;
+      aim(st, mode, back, zoom, true);
+      // The camera known, the near ones; and aimed again so they are in the frame.
+      place(near);
+      framing = [...parts.map((p) => p.inst), ...docked];
+      aim(st, mode, back, zoom, true);
+    }
     const particles = new Particles(3000);
     let clock = 0;
     for (const [t, moment] of MOMENTS) {
@@ -199,14 +202,14 @@ for (const [ti, type] of TYPES.entries()) {
       sky.drawSky(fb, cam);
       sky.drawStars(fb, cam, 1.5);
       sun.drawBody(fb, cam, 1.5);
-      for (const inst of [st, ...parts.filter((p) => p.shown).map((p) => p.inst), ship]) if (stacks.visible(inst)) stacks.draw(inst);
+      for (const inst of [st, ...parts.filter((p) => p.shown).map((p) => p.inst), ...docked]) if (stacks.visible(inst)) stacks.draw(inst);
       particles.draw(fb, cam);
       sun.drawGlare(fb, cam, 1.5);
       const name = `${type}_${view}_${moment}`;
       savePng('stations', name, fb.color, W, H, 2);
       shots.push({
         name,
-        what: `A ${NAMES[ti]} space station floating in open space (nothing under it; it must not look like it stands on the ground), as the player approaches it in a pixel-art space game.`,
+        what: `A ${NAMES[ti]} space station floating in open space (nothing under it; it must not look like it stands on the ground), as the player approaches it in a pixel-art space game; a small freighter is docked on a landing pad on its deck and a long cruiser lies alongside one of its docking collars.`,
         tags: { type, view, moment, race: type === 'den' ? 'none' : race.key, sector: def.name },
       });
     }

@@ -125,3 +125,19 @@ no foreground, flat lighting) rather than about the station. The den stalls at 8
 (radius ~85 world units, built at twice detail), and at that size the judge reads its rock, spikes
 and deck as one mass; five rounds of real changes moved it from 7 / 4 to 8 / 8. Next for the den:
 a bolder single silhouette (fewer, larger shapes; maybe a big ring or sail) rather than more detail.
+
+## Docking points
+
+Each generator ends with its docking points: `k.pad(name, x, y, deck_z, face)` (light hulls; she flies
+in against `face`, swings round as she settles, and lifts off nose first the way she came) and
+`k.berth(name, x, y, z, face)` (capital hulls; a collar on the rim, the hull alongside it on the
+outboard side, in from astern and out ahead). build.py writes them into the parts sidecar and the
+voxelizer turns them into model texels (`points` in `<station>.parts.json`, yaws clockwise from above
+like the parts'); world.ts `dockPoints` / `dockPose` fly ships to them. check.mjs (points) wants pads
+level on the deck with nothing standing by them, collars within 4 texels of the station with a
+cruiser clear alongside (a destroyer at the den), every glide in from the gate clear, and no hulls
+overlapping. Placed by scanning the voxels (contact radius by height): the military outpost's
+berths are on its Y arms only (the X arm tips stand up into a glide), the refinery's and sensor
+array's sit just under the deck rim (lower down, tanks, flare stacks and dishes are in the way),
+and the den's is over its turret. Pads: trading 4, military 4, sensor 3, the rest 2; berths:
+trading 4, sensor 3, den 1, the rest 2.

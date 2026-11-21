@@ -104,3 +104,10 @@ def build(k, S):
     # The spire's beacon, flashing on the beat.
     with k.part('beacon', 0, 0, -86, beat=True, blink=0.6, duty=0.3):
         k.light(0, 0, -1.5, 'red', 4.4)
+
+    # Docking: four pads on the hub deck, flown in along the spokes, and a collar where each spoke
+    # meets the ring.
+    for i in range(4):
+        a = TAU*i/4
+        k.pad(f'pad{i + 1}', 22*cos(a), 22*sin(a), DECK, a)
+        k.berth(f'berth{i + 1}', 110*cos(a), 110*sin(a), 29.5, a + pi/2)

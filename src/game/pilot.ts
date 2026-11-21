@@ -103,7 +103,11 @@ export class Pilot {
   /** Inside the ring but moving too fast for the gate to lock on. */
   gateTooFast = false;
   readonly warp: WarpState = { phase: 0, t: 0, dur: 0, target: null, menu: false, sel: 0 };
-  readonly dockSeq: DockSeq = { phase: 0, t: 0, dur: 0, st: null, pad: [0, 0, 0], fromX: 0, fromY: 0, fromH: 0, vx: 0, vy: 0, course: 0, mode: 'pad' };
+  readonly dockSeq: DockSeq = { phase: 0, t: 0, dur: 0, st: null, pad: [0, 0, 0], pt: -1, fromX: 0, fromY: 0, fromH: 0, vx: 0, vy: 0, course: 0, mode: 'pad' };
+  /** Asked to dock with every fitting point taken: holding off this station for the next one (World.updateHolds). */
+  dockHold: Station | null = null;
+  /** When the hold began (World.time): the longest held gets the next free point. */
+  holdSince = 0;
   /** A hostile warship with her shields down, close enough to board. */
   boardPrompt: Ship | null = null;
   /** A captured ship close alongside: Enter takes her helm. */

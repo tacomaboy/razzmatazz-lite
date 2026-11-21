@@ -42,7 +42,7 @@ import type { Host, Link } from './transport';
 import { ClockSync, answerPing, type Ping, type Pong } from './clock';
 import {
   BEAT_MS, FAR_EVERY, HOLD_MS, INTERP_MS, MANEUVERS, MAX_PILOTS, NEAR, OF_ALIVE, OF_AUTO, OF_BOOST, OF_MANEUVER, PROTOCOL,
-  SF_ALIVE, SF_ANGRY, SF_ATT, SF_BOOST, SF_CAPTURED, SF_CHARGE, SF_HP, SF_HUNTING, SF_SPECIAL, SF_THROTTLE, SHOT_RANGE, SNAP_HZ,
+  SF_ALIVE, SF_ANGRY, SF_ATT, SF_BOOST, SF_CAPTURED, SF_CHARGE, SF_DOCK_Z, SF_HP, SF_HUNTING, SF_SPECIAL, SF_THROTTLE, SHOT_RANGE, SNAP_HZ,
   packControls, unpackControls, type ControlMsg, type Event, type FiredRec, type OwnRec, type SectorMsg, type ShipRec, type SnapshotMsg,
 } from './protocol';
 import { PREDICTED_SFX, type BoltWire, type MirrorInput, type Pilot, type Ship, type World, type WorldTap } from '../game/world';
@@ -657,6 +657,8 @@ export class HostSession implements WorldTap {
       if (e[0] !== hull || e[1] !== shield) { e[0] = hull; e[1] = shield; e[2] = 3; }
       if (e[2] > 0 || (id + t) % 20 === 0) { f |= SF_HP; rec.push(hull, shield); if (e[2] > 0) e[2]--; }
       if (s.mRoll || s.mPitch) { f |= SF_ATT; rec.push(Math.round(s.mRoll * 100), Math.round(s.mPitch * 100)); }
+      // A visiting ship down on a pad or in a berth (a pilot's own height comes with her docking).
+      if (!s.pilot && s.z !== 0) { f |= SF_DOCK_Z; rec.push(Math.round(s.z * 4)); }
       rec[4] = f;
       ships.push(rec);
     }
@@ -938,6 +940,7 @@ export class GuestSession {
         s.shield = sh;
       }
       if (fl & SF_ATT) { s.xRoll = r[i++] / 100; s.xPitch = r[i++] / 100; } else s.xRoll = s.xPitch = 0;
+      if (!s.pilot) s.z = fl & SF_DOCK_Z ? r[i++] / 4 : 0;
       const live = (fl & SF_ALIVE) !== 0;
       let list = this.samples.get(s);
       if (!list) { list = []; this.samples.set(s, list); }

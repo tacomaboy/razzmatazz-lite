@@ -627,8 +627,11 @@ function writePartSidecars() {
       return { model: p.model, at: r2(rel(p.at)), pivot: r2([-c[0], -c[1], -c[2]]), yaw: +(-(p.yaw + turn)).toFixed(4), motion };
     });
     const fx = spec.fx.map((e) => ({ fx: e.fx, at: r2(rel(e.at)), dir: r2(M(e.dir)), rate: e.rate }));
-    writeFileSync(join(OUT, `${id}.parts.json`), JSON.stringify({ id, kind: 'parts', parts, fx }));
-    console.log(`${id}: ${parts.length} parts, ${fx.length} emitters`);
+    // Docking points: their yaws (facing, and the way in) turned as the parts' are, clockwise from above.
+    const yawOf = (a) => +(-(a + turn)).toFixed(4);
+    const points = (spec.points || []).map((pt) => ({ name: pt.name, at: r2(rel(pt.at)), cap: pt.cap, yaw: yawOf(pt.yaw), app: yawOf(pt.app) }));
+    writeFileSync(join(OUT, `${id}.parts.json`), JSON.stringify({ id, kind: 'parts', parts, fx, points }));
+    console.log(`${id}: ${parts.length} parts, ${fx.length} emitters, ${points.length} points`);
   }
 }
 

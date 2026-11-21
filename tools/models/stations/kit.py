@@ -26,6 +26,7 @@ class Kit:
         self.tf = Matrix.Identity(4)
         # Moving parts (see part()): each its own mesh, plus particle emitters (fx()).
         self.parts, self.emitters = [], []
+        self.points = []
 
     # ---------------------------------------------------------------- moving parts
     @contextmanager
@@ -51,6 +52,24 @@ class Kit:
             self.parts.append(dict(name=name, at=tuple(pivot), yaw=base_yaw, motion=motion,
                                    verts=self.verts, faces=self.faces, roles=self.roles))
             self.verts, self.faces, self.roles, self.tf = saved
+
+    # ---------------------------------------------------------------- docking points
+    def point(self, name, x, y, z, cap, face, app):
+        """A docking point (exported in <station>.parts.json, flown to by world.ts): where a ship
+        sets down, which way her nose points once there (face) and which way she flies in (app),
+        both radians anticlockwise from +X. cap: a berth for capital hulls, else a pad for light ones."""
+        turn = atan2(self.tf[1][0], self.tf[0][0])
+        self.points.append(dict(name=name, at=self.tf @ Vector((x, y, z)), cap=cap, yaw=face + turn, app=app + turn))
+
+    def pad(self, name, x, y, z, face):
+        """A landing pad on the deck at (x, y), deck top z. She flies in against `face` (over the deck
+        from that side), swings round as she settles, and so lifts off nose first the way she came."""
+        self.point(name, x, y, z, False, face, face + pi)
+
+    def berth(self, name, x, y, z, face):
+        """A capital berth: a docking collar at (x, y, z) on the station's rim. The hull lies alongside
+        it on the outboard side, nose along `face`; she slides in from astern and leaves ahead."""
+        self.point(name, x, y, z, True, face, face)
 
     def fx(self, kind, x, y, z, dx=0, dy=0, dz=1, rate=6.0):
         """A particle emitter (flame, sparks, dust) at a point of the station, spraying along (dx, dy, dz)."""
