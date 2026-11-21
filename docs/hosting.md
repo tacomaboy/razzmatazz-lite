@@ -120,6 +120,9 @@ Each carries a random id made when the page opens and never stored, so beats can
 There are no cookies and nothing is stored on the player's device. The Worker adds the country and
 the browser family from the request and keeps no address. Reports go to Workers Analytics Engine
 (dataset `razzmatazz_play`, kept 3 months, 100,000 a day free); crashes also go to Workers Logs.
+Analytics Engine has to be switched on once for the account (dashboard > Workers & Pages >
+Analytics Engine > Enable; free) before the first deploy with this binding, or `npx wrangler deploy`
+fails with code 10089 and the live game stays as it was.
 Workers Logs keeps only what the Worker writes (`invocation_logs = false` in `wrangler.toml`), not a
 line for every request.
 
