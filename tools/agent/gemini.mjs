@@ -164,8 +164,11 @@ async function call(contents) {
       spent.usd += ((prompt - cached) * PRICE[0] + cached * PRICE[1] + out * PRICE[2]) / 1e6;
       return j.candidates?.[0]?.content ?? { role: 'model', parts: [{ text: `(no answer: ${j.candidates?.[0]?.finishReason ?? 'blocked'})` }] };
     }
-    const msg = (await r.text()).slice(0, 300);
-    if ((r.status === 429 || r.status >= 500 || r.status === 0) && attempt < 6) { log(`  api ${r.status}, retrying: ${msg.slice(0, 120)}`); await new Promise((ok) => setTimeout(ok, 5000 * 2 ** attempt)); continue; }
+    const full = await r.text(), msg = full.slice(0, 300);
+    // A daily quota (requests per model per day) does not come back by waiting a minute: stop now and say so.
+    const quota = (full.match(/"quotaId":\s*"([^"]+)"/) ?? [])[1] ?? '';
+    if (r.status === 429 && /PerDay/i.test(quota)) throw new Error(`Gemini daily quota for ${MODEL} is used up (${quota}); try another model or tomorrow`);
+    if ((r.status === 429 || r.status >= 500 || r.status === 0) && attempt < 6) { log(`  api ${r.status}${quota ? ` (${quota})` : ''}, retrying`); await new Promise((ok) => setTimeout(ok, 5000 * 2 ** attempt)); continue; }
     throw new Error(`Gemini API ${r.status}: ${msg}`);
   }
 }
@@ -188,7 +191,14 @@ const t0 = Date.now();
 log(`gemini agent: ${MODEL} in ${DIR}, budget $${BUDGET}`);
 for (let turn = 1; turn <= MAX_TURNS && !report; turn++) {
   const before = spent.in;
-  const msg = await call(contents);
+  let msg;
+  try {
+    msg = await call(contents);
+  } catch (e) {
+    // (The work so far stays in the folder; the report says why it stopped.)
+    report = `(stopped early: ${e.message})`;
+    break;
+  }
   lastPrompt = spent.in - before;
   contents.push(msg);
   const callsHere = (msg.parts ?? []).filter((p) => p.functionCall);
