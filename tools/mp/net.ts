@@ -48,6 +48,34 @@ import { Music } from '../../src/audio/music';
 import { FOOT_REST, type Avatar, type Boarding, type FootCommand } from '../../src/game/boarding';
 import { botFrame, meOf, spots, standBy } from './boardbot';
 
+// The game rolls Math.random in a few places (the market's restock, a mirrored rock's spin), which
+// moves ship spawns and instance ids, and a boarded ship's deck is laid out from her id: unseeded,
+// every run boards different decks at different moments. Seed it: NET_SEED=n picks the dice, and
+// NET_SEEDS=n runs seeds 1..n (each in a process of its own, no rebuild) and names the ones that fail.
+if (process.env.NET_SEEDS) await sweep(Number(process.env.NET_SEEDS));
+const SEED = Number(process.env.NET_SEED ?? 1);
+{
+  let s = (SEED * 2654435761) >>> 0;
+  Math.random = () => { s = (s * 1664525 + 1013904223) >>> 0; return s / 4294967296; };
+}
+console.log(`(seed ${SEED})`);
+async function sweep(n: number): Promise<never> {
+  const { spawn } = await import('node:child_process');
+  const one = (seed: number): Promise<string[]> => new Promise((done) => {
+    const p = spawn(process.execPath, [process.argv[1]], { env: { ...process.env, NET_SEEDS: '', NET_SEED: String(seed) } });
+    let out = '';
+    p.stdout.on('data', (d) => { out += d; });
+    p.stderr.on('data', (d) => { out += d; });
+    p.on('close', (code) => done(code ? out.split('\n').filter((l) => l.startsWith('FAIL')).concat(code && !/FAIL/.test(out) ? [`exit ${code}: ${out.slice(-400)}`] : []) : []));
+  });
+  const bad = new Map<number, string[]>();
+  let next = 1;
+  const lane = async (): Promise<void> => { while (next <= n) { const seed = next++; const f = await one(seed); if (f.length) bad.set(seed, f); console.log(`seed ${seed}: ${f.length ? f.join(' | ') : 'ok'}`); } };
+  await Promise.all(Array.from({ length: Number(process.env.NET_LANES ?? 6) }, lane));
+  console.log(`\n${n - bad.size}/${n} seeds pass${bad.size ? `; failing: ${[...bad.keys()].sort((a, b) => a - b).join(' ')}` : ''}`);
+  process.exit(bad.size ? 1 : 0);
+}
+
 class NodeImageData { data: Uint8ClampedArray; constructor(public width: number, public height: number) { this.data = new Uint8ClampedArray(width * height * 4); } }
 (globalThis as unknown as { ImageData: unknown }).ImageData = NodeImageData;
 for (const f of readdirSync('public/models')) if (f.endsWith('.json')) addVoxelFile(readFileSync(`public/models/${f}`, 'utf8'));
@@ -77,9 +105,11 @@ let net = new MemoryNet({ latency: 40, jitter: 15, loss: 0.05 });
 const HOST_CLOCK = 5000.25, HOST_EPOCH = 1234.5;
 const hostNow = (): number => T + HOST_CLOCK;
 
+// NPCs use their race specials here as in play (NET_SPECIALS=0 turns them off, to tell a flake
+// that is about the specials from one that is not).
+const NPC_SPECIALS = process.env.NET_SPECIALS !== '0';
 let hostWorld = new World(models, stacks, { multiplayer: true });
-// (The race specials have a suite of their own, test:specials: NPCs do not use theirs here, so this one plays out as it always has.)
-hostWorld.npcSpecials = false;
+hostWorld.npcSpecials = NPC_SPECIALS;
 hostWorld.host.name = 'HOSTESS';
 hostWorld.beatClock = () => (hostNow() - HOST_EPOCH) / BEAT_MS;
 const HULLS = [{ race: 0, cls: 1 }, { race: 6, cls: 0 }, { race: 2, cls: 2 }];
@@ -537,13 +567,19 @@ const adaBefore = { credits: 0, cargo: [] as number[] };
   p.cargo.fill(0);
   p.cargoCost.fill(0);
   run(0.5);
+  // The shelves drift back toward their usual stock at random (a unit every few seconds), and over
+  // the second this takes the dice could hand back two of the three sold: hold this station's
+  // restock still while the purchase goes through, so the sale itself is checked to the unit.
+  const restock = st.market.restock;
+  st.market.restock = () => {};
   const c0 = p.credits, s0 = st.market.stock[0];
   const buy = portDo(g1, 'buy', 0, 3);
   check(me().credits === c0 && buy.r === null, 'a purchase waits for the host (the mirror decides nothing)');
   run(0.5);
   check(!!buy.r && buy.r.ok && buy.r.text.startsWith('BOUGHT 3 FUEL'), `the guest buys: "${buy.r?.text}"`);
-  check(p.credits < c0 && p.cargo[0] === 3 && st.market.stock[0] <= s0 - 2, 'on the host: credits down, cargo aboard, stock down');
+  check(p.credits < c0 && p.cargo[0] === 3 && st.market.stock[0] === s0 - 3, `on the host: credits down, cargo aboard, stock down (${c0} -> ${p.credits} cr, ${p.cargo[0]} fuel, stock ${s0} -> ${st.market.stock[0]})`);
   check(me().credits === p.credits && me().cargo[0] === 3 && sameStock() && me().paidFor(0) > 0, 'and on the guest, with what it cost');
+  st.market.restock = restock;
   const c1 = p.credits;
   const sell = portDo(g1, 'sell', 0, 2);
   run(0.5);
@@ -1023,9 +1059,12 @@ console.log('Boarding together');
   let tough = true, fno = 0;
   /** Every frame of this section: boarders who cannot be shot down (unless a scene wants them mortal), then the scene's own look. */
   let look: (() => void) | null = null;
+  /** Ships that cannot be shot down while a scene has them waiting alongside an armed prey. */
+  let guard: Ship[] = [];
   each = () => {
     fno++;
     if (tough) for (const p of w.pilots) { const a = p.boarding?.avatar(p.id); if (a && !a.dead) a.hp = 100; }
+    for (const s of guard) if (s.alive) s.hull = s.hullMax;
     if (mb(g1)?.hack || mb(g2)?.hack) panel = true;
     look?.();
   };
@@ -1219,10 +1258,17 @@ console.log('Boarding together');
   beside(p1, B, 1);
   beside(p2, B, -1);
   place(hp.ship, bx + 900, by + 600);
+  // She is armed and hostile, and a light hull parked at her flank for a second can be shot down
+  // before Enter is pressed (then there is no board prompt and no request): that is the game being
+  // right, not boarding failing. The scene is about boarding together, so the two ships are kept
+  // whole until they are latched on, and the check below then really tests the boarding.
+  guard = [p1.ship, p2.ship];
   run(1.2);
+  check(p1.ship.alive && p2.ship.alive && !!m1().boardPrompt && !!m2().boardPrompt, 'both guests are alongside her, and offered to board');
   g1.world.beginBoard(m1(), m1().boardPrompt!);
   g2.world.beginBoard(m2(), m2().boardPrompt!);
   until(() => !!mb(g1) && !!mb(g2) && !!p1.boarding && !!p2.boarding, 10);
+  guard = [];
   run(0.5);
   const raid2 = B.raid!, R2: any = raid2;
   check(!!raid2 && p1.boarding === raid2 && p2.boarding === raid2 && hp.boarding === null, 'two guests board a destroyer together; the host stays outside');
@@ -1498,7 +1544,7 @@ console.log('Loading the session');
   const saved = readSession('2');
   check(saved !== null && JSON.stringify(saved) === JSON.stringify(savedSession), 'the slot still holds the session');
   hostWorld = new World(models, stacks, { multiplayer: true });
-  hostWorld.npcSpecials = false;
+  hostWorld.npcSpecials = NPC_SPECIALS;
   hostWorld.loadSession(saved!);
   hostWorld.host.name = saved!.hostName;
   hostWorld.beatClock = () => (hostNow() - HOST_EPOCH) / BEAT_MS;
