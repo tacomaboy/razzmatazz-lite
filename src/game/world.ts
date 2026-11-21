@@ -2966,8 +2966,11 @@ export class World implements StoryHost {
 
   /** What the interior needs to know about the ship being boarded. */
   private boardingSetup(s: Ship): BoardingSetup {
-    if (!s.derelict)
-      return { race: s.race, cls: s.cls, label: s.label, seed: s.inst.id * 7919 + this.sectorIndex * 131 + 17, down: [...s.down], damage: clamp(1 - s.hull / s.hullMax, 0, 1) };
+    if (!s.derelict) {
+      // In a session her crew musters to the party she sees: every friend's ship near her, or on its way aboard.
+      const party = this.multiplayer ? clamp(this.pilots.filter((o) => o.boardSeq.ship === s || (o.ship.alive && Math.hypot(o.ship.x - s.x, o.ship.y - s.y) < 2500)).length, 1, 4) : 1;
+      return { race: s.race, cls: s.cls, label: s.label, seed: s.inst.id * 7919 + this.sectorIndex * 131 + 17, down: [...s.down], damage: clamp(1 - s.hull / s.hullMax, 0, 1), party };
+    }
     // A wreck is the same wreck every visit: its deck comes from where it lies, not from this session's ids.
     const [sec, k] = s.wreckKey.split(':').map(Number);
     const seed = 50000 + sec * 977 + k * 131;

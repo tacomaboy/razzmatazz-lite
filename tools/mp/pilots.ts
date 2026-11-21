@@ -22,6 +22,8 @@ import { B_PD, B_PORT, B_STARBOARD, B_HELM, ROLE_MERCHANT, World, crewSeats, gun
 import { journalEntries } from '../../src/game/quests';
 import { FOOT_REST, type Avatar, type FootCommand, type FootControls } from '../../src/game/boarding';
 import { spots, standBy } from './boardbot';
+import { generateDeck } from '../../src/game/boardingDeck';
+import type { BoardingSetup } from '../../src/game/boarding';
 import type { SaveData } from '../../src/game/save';
 
 class NodeImageData { data: Uint8ClampedArray; constructor(public width: number, public height: number) { this.data = new Uint8ClampedArray(width * height * 4); } }
@@ -40,6 +42,7 @@ type Hidden = {
   kill(s: Ship, by: Ship | null): void;
   spawnPirates(n: number, x: number, y: number, prey: Ship | null, classes?: number[]): Ship[];
   raidTimer: number; distressTimer: number; beatNow: number;
+  boardingSetup(s: Ship): BoardingSetup;
 };
 const hid = (w: World): Hidden => w as unknown as Hidden;
 
@@ -839,6 +842,25 @@ console.log('Crewing a friend\'s warship:');
   bw.takeCommand(ben, f1);
   check(ben.ship.cls === 4 && !bw.ships.includes(f1), 'whoever asks first has her');
   ben.ship.hullMax = ben.ship.hull = 1e6;
+
+  // A cruiser's crew musters to the party alongside her: two boarders face far more than one would.
+  {
+    const down = [false, false, false, false, false];
+    const solo = generateDeck(6, 4242, 0, down).crew, two = generateDeck(6, 4242, 0, down, false, null, 2).crew;
+    const heavies = (c: { type: number }[]): number => c.filter((q) => q.type === 1).length;
+    check(solo.length >= 14 && two.length >= solo.length * 1.4 && heavies(two) > heavies(solo), `a cruiser holds ${solo.length} crew against one boarder, ${two.length} (${heavies(two)} heavies) against two`);
+    away(cap);
+    const cr = prey(6);
+    put(cr, x + 6000, y + 6000);
+    beside(ann, cr, 1);
+    beside(ben, cr, -1);
+    const party = hid(bw).boardingSetup(cr).party;
+    check(party === 2, `in a session she counts the friends alongside her: a party of ${party}`);
+    cr.alive = false;
+    away(ann);
+    away(ben, 1);
+    runB(0.1);
+  }
 
   // A reactor breach: everyone runs; one makes the airlock, one does not.
   away(cap);

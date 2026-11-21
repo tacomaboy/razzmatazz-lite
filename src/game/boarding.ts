@@ -64,6 +64,11 @@ export interface BoardingSetup {
   log?: string[];
   /** Derelicts: 0..1 how picked-over she is (1 = already stripped: few lockers left, less in them). */
   stripped?: number;
+  /**
+   * In a session: the size of the party she saw alongside when she was boarded (1..4). Her crew
+   * musters to match: more of them, more heavies, a little tougher (generateDeck, crewHp).
+   */
+  party?: number;
 }
 
 export interface BoardingResult {
@@ -396,6 +401,9 @@ export class Boarding {
   mismatch = false;
 
   private readonly setup: BoardingSetup;
+  /** Her crew's toughness and firepower against the usual: marines on capital ships, mustered against a party. */
+  private readonly hpMul: number;
+  private readonly dmgMul: number;
   private readonly race: number;
   private readonly deck: Deck;
   private readonly rnd: () => number;
@@ -492,7 +500,10 @@ export class Boarding {
     const stripped = clamp(setup.stripped ?? 0, 0, 1);
     // The deck follows the boarded ship's own hull when her voxel model is loaded.
     const cls = clamp(Math.round(setup.cls) || 4, 4, 9);
-    const d = (this.deck = generateDeck(cls, setup.seed >>> 0, clamp(setup.damage || 0, 0, 1), this.down, this.derelict, voxelFootprint(modelId(this.race, cls))));
+    const party = this.derelict ? 1 : clamp(Math.round(setup.party ?? 1), 1, 4);
+    this.hpMul = this.derelict ? 1 : [1, 1, 1.25, 1.35, 1.35, 1.5][cls - 4] * (1 + 0.1 * (party - 1));
+    this.dmgMul = this.derelict ? 1 : [1, 1, 1.15, 1.2, 1.2, 1.3][cls - 4];
+    const d = (this.deck = generateDeck(cls, setup.seed >>> 0, clamp(setup.damage || 0, 0, 1), this.down, this.derelict, voxelFootprint(modelId(this.race, cls)), party));
     const st = STYLES[this.race];
     const N = d.W * d.H;
     this.prev = new Int32Array(N);
@@ -651,7 +662,7 @@ export class Boarding {
       inst.scale = FIG_SCALE;
       const x = (c.tx + 0.5) * TILE, y = (c.ty + 0.5) * TILE;
       const cr: Crew = {
-        type: c.type, x, y, yaw: this.rnd() * TAU, hp: C_HP[c.type], set: sets[c.type], inst, home: c.room, state: ST_IDLE,
+        type: c.type, x, y, yaw: this.rnd() * TAU, hp: this.crewHp(c.type), set: sets[c.type], inst, home: c.room, state: ST_IDLE,
         path: new Int32Array(512), pathLen: 0, pathI: 0, wait: 1 + this.rnd() * 4, think: this.rnd() * 0.3, sees: false, seeT: 0,
         lastX: x, lastY: y, fire: 0, tele: 0, burst: 0, burstT: 0, strafe: 1, strafeT: 0, alert: 0, hitT: 99, walk: 0, moving: false,
         stuckT: 0, stuckX: x, stuckY: y, tgt: null, samples: [],
@@ -1772,7 +1783,7 @@ export class Boarding {
       ay += P.lastMy * (P.moving ? SPEED : 0) * lead * 0.6;
     }
     const a = Math.atan2(ax - sx, ay - sy) + (this.rnd() + this.rnd() - 1) * C_SPREAD[c.type];
-    const dmg = C_DMG[c.type] + Math.floor(this.rnd() * (c.type === 2 ? 3 : 4));
+    const dmg = Math.round((C_DMG[c.type] + Math.floor(this.rnd() * (c.type === 2 ? 3 : 4))) * this.dmgMul);
     this.spawnBolt(sx, sy, Math.sin(a), Math.cos(a), c.type === 2 ? 125 : 110, 1, dmg, null);
     this.snd('bGunEnemy');
     this.fxMuzzle(sx, sy, Math.sin(a), Math.cos(a), 25, FX_RED);
@@ -2082,6 +2093,11 @@ export class Boarding {
       this.titleT = 0;
     }
     return av;
+  }
+
+  /** A crew member's full health aboard her (guard, heavy, officer). */
+  private crewHp(type: number): number {
+    return Math.round(C_HP[type] * this.hpMul);
   }
 
   /** Shared: a boarder is off the deck (left, lost, or their pilot is gone from the session). */
@@ -2860,10 +2876,10 @@ export class Boarding {
       if (c.state === ST_DEAD || c.state === ST_SURRENDER) continue;
       if (!projectPoint(this.cam, c.x, c.y, FLOOR_Z + 15, pp)) continue;
       if (c.alert > 0) drawText(fb, '!', Math.round(pp.sx - 1), Math.round(pp.sy - 6), ALERT, INK);
-      else if (c.hitT < 2 && c.hp < C_HP[c.type]) {
+      else if (c.hitT < 2 && c.hp < this.crewHp(c.type)) {
         const w = 10, x = Math.round(pp.sx - w / 2), y = Math.round(pp.sy - 2);
         fillRect(fb, x - 1, y - 1, w + 2, 3, INK);
-        fillRect(fb, x, y, Math.max(1, Math.round((w * c.hp) / C_HP[c.type])), 1, ALERT);
+        fillRect(fb, x, y, Math.max(1, Math.round((w * c.hp) / this.crewHp(c.type))), 1, ALERT);
       }
     }
   }

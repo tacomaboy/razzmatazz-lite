@@ -149,7 +149,8 @@ export interface Deck {
 const LEN = [34, 40, 50, 62, 74, 86];
 const BEAM = [17, 19, 21, 23, 27, 29];
 const ROOMS = [7, 8, 10, 12, 14, 16];
-const CREW = [6, 8, 12, 16, 20, 26];
+/** Crew aboard a live ship by class (frigate .. dreadnought): capital ships carry a real complement. */
+const CREW = [6, 8, 14, 18, 22, 28];
 const DX = [0, 0, -1, 1], DY = [-1, 1, 0, 0];
 /** Hull decks: keel length in tiles, the widest deck allowed, and the narrowest core beam kept walkable. */
 const HULL_LEN = [44, 52, 62, 74, 86, 98];
@@ -208,20 +209,21 @@ interface Layout {
  * her hull; without one (or if no layout fits it) it falls back to the generic tapered hull. Tries successive
  * sub-seeds until every check passes.
  */
-export function generateDeck(cls: number, seed: number, damage: number, down: boolean[], derelict = false, footprint: Footprint | null = null): Deck {
+/** `party`: in a session, how many boarders her crew musters against (1..4; see BoardingSetup.party). */
+export function generateDeck(cls: number, seed: number, damage: number, down: boolean[], derelict = false, footprint: Footprint | null = null, party = 1): Deck {
   const ci = clamp(Math.round(cls), 4, 9) - 4;
   const shape = footprint ? hullShape(footprint, ci) : null;
   if (shape)
     for (let a = 0; a < 40; a++) {
       const rnd = mulberry32((seed + Math.imul(a, 0x9e3779b1)) >>> 0);
       const lay = layoutHull(ci, rnd, shape);
-      const d = lay && furnish(ci, rnd, lay, damage, down, derelict, shape.skin);
+      const d = lay && furnish(ci, rnd, lay, damage, down, derelict, shape.skin, party);
       if (d) return d;
     }
   for (let a = 0; a < 40; a++) {
     const rnd = mulberry32((seed + Math.imul(a, 0x9e3779b1)) >>> 0);
     const lay = layoutTaper(ci, rnd);
-    const d = lay && furnish(ci, rnd, lay, damage, down, derelict, null);
+    const d = lay && furnish(ci, rnd, lay, damage, down, derelict, null, party);
     if (d) return d;
   }
   throw new Error('boarding: no valid deck layout');
@@ -824,7 +826,7 @@ function layoutTaper(ci: number, rnd: () => number): Layout | null {
 }
 
 /** Everything after the rooms: system rooms, doors and locks, machines, props, lockers, crew, derelict dressing. */
-function furnish(ci: number, rnd: () => number, lay: Layout, damage: number, down: boolean[], derelict: boolean, skin: Uint8Array | null): Deck | null {
+function furnish(ci: number, rnd: () => number, lay: Layout, damage: number, down: boolean[], derelict: boolean, skin: Uint8Array | null, party = 1): Deck | null {
   const { W, H, tile, region, rooms, eng, brg, spine, airlock, sideRooms, side, hatch, kLo, kHi } = lay;
   const N = W * H;
   // Room statistics.
@@ -1260,7 +1262,9 @@ function furnish(ci: number, rnd: () => number, lay: Layout, damage: number, dow
   };
   // Derelicts: about 40% are silent; the rest hold scavengers clustered around the best loot.
   const scav = derelict ? (rnd() < 0.4 ? 0 : Math.round([2, 3, 4, 5, 6, 7][ci] + rnd() * 1.4)) : 0;
-  const total = derelict ? scav : Math.max(3, Math.round(CREW[ci] * clamp(Math.sqrt(lay.scale), 1, 1.4) * (1 - 0.3 * clamp(damage, 0, 1))));
+  // Against a bigger party she musters more of her crew: about 60% more for each boarder past the first.
+  const more = derelict ? 0 : clamp(Math.round(party), 1, 4) - 1;
+  const total = derelict ? scav : Math.max(3, Math.round(CREW[ci] * clamp(Math.sqrt(lay.scale), 1, 1.4) * (1 - 0.3 * clamp(damage, 0, 1)) * (1 + 0.6 * more)));
   const addCrew = (r: number, type: number): boolean => {
     const c = spot(r);
     if (c < 0) return false;
@@ -1287,8 +1291,8 @@ function furnish(ci: number, rnd: () => number, lay: Layout, damage: number, dow
       if (pick <= 0 && weights[r] > 0) break;
     }
     if (!weights[r]) continue;
-    if (crew.filter((c) => c.room === r).length >= Math.max(1, Math.floor(rooms[r].cells.length / 7))) continue;
-    const heavy = rnd() < 0.16 + 0.03 * ci + (rooms[r].kind === K_REACTOR || rooms[r].kind === K_WEAPONS ? 0.12 : 0);
+    if (crew.filter((c) => c.room === r).length >= Math.max(1, Math.floor(rooms[r].cells.length / (more ? 5 : 7)))) continue;
+    const heavy = rnd() < 0.16 + 0.03 * ci + 0.05 * more + (rooms[r].kind === K_REACTOR || rooms[r].kind === K_WEAPONS ? 0.12 : 0);
     addCrew(r, heavy ? 1 : 0);
   }
 
