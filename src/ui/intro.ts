@@ -20,8 +20,8 @@ import { makeInstance, type StackRenderer } from '../render/stack';
 import { voxelModel } from '../game/shipModels';
 import { modelId } from '../game/races';
 
-/** Title ships: one at a time, each flying LIFE beats (two bars) from the swoosh in to the sun. */
-const LIFE = 8;
+/** Title ships: one per two-bar SLOT (8 beats), appearing on a beat and flying FLIGHT beats into the sun. */
+const SLOT = 8, FLIGHT = 5.5;
 /** Classes the title ships are drawn from (mostly small craft, now and then a frigate or destroyer). */
 const TITLE_CLASSES = [0, 0, 1, 1, 2, 3, 4, 5];
 
@@ -48,6 +48,8 @@ export class Intro {
   private sizeKey = '';
   private stars: Float32Array;
   private shipCam = new Camera();
+  /** Trail glow, accumulated per frame (the strongest stamp wins). */
+  private trail: Float32Array | null = null;
 
   constructor() {
     const n = 260;
@@ -82,36 +84,116 @@ export class Intro {
   // ---- the backdrop (framebuffer, pixel art) --------------------------------------------------------
 
   /**
-   * One ship at a time flying away from the viewer into the distance, toward the sun: a new one every
-   * two bars from the drop on. It swooshes in big from the side on the first beat, banking, then on
-   * every beat lunges deeper toward the sun (a step, then a glide), swelling and brightening for a
-   * moment with its engines flaring, and reaches the sun as the next one swooshes in. Real hull
-   * models through a fixed camera behind them; the distance is laid on by hand (1 / depth).
+   * One ship at a time sweeping away from the viewer into the sunset. Ships appear on the beat (on
+   * the first or third beat of every other bar, from the drop on), then move smoothly: a swoosh in,
+   * big, from the edge of the screen, arcing as it veers into the sun, banking into the turn and
+   * levelling out as it shrinks into the distance. Each leaves a glowing trail, brightest just behind
+   * it, that fades slowly and is gone as the next ship appears. Real hull models through a fixed
+   * camera behind them; the distance is laid on by hand (position and size by 1 / depth).
    */
   drawShips(fb: FrameBuffer, stacks: StackRenderer, pos: MusicPos): void {
     if (this.stage === 'wait') return;
     const W = fb.width, H = fb.height;
-    const beats = (pos.bars - this.origin) * 4, first = LAND * 4 - 1;
+    const beats = (pos.bars - this.origin) * 4, first = LAND * 4;
     if (beats < first) return;
-    const n = Math.floor((beats - first) / LIFE), k = beats - first - n * LIFE;
-    const race = Math.floor(hashN(n, 1) * 9), cls = TITLE_CLASSES[Math.floor(hashN(n, 2) * TITLE_CLASSES.length)];
-    const model = voxelModel(modelId(race, cls));
-    if (!model) return;
     const horizon = Math.round(H * 0.62), sr = H * 0.24;
     const vx = W / 2, vy = horizon - sr * 0.3;
-    // Depth: the swoosh in over the first beat, then a step deeper on every beat (each about half as near again).
-    const f = beats - Math.floor(beats), pulse = Math.exp(-f * 6);
-    let z: number;
-    if (k < 1) z = 0.3 + (1 - (1 - k) * (1 - k) * (1 - k)) * 1.0;
-    else {
-      const kb = Math.floor(k), e = kb - 1 + (1 - (1 - f) * (1 - f) * (1 - f));
-      z = 1.3 * Math.pow(11, e / (LIFE - 1));
+    // Two-bar slots; the ship appears on beat 1 or 3 of its slot and is gone before the next one.
+    const launchOf = (m: number): number => first + m * SLOT + (hashN(m, 7) < 0.5 ? 0 : 2);
+    const classOf = (m: number): number => TITLE_CLASSES[Math.floor(hashN(m, 2) * TITLE_CLASSES.length)];
+    const lengthOf = (m: number): number => {
+      const cls = classOf(m);
+      return cls >= 4 ? 180 : cls >= 2 ? 150 : 130;
+    };
+    // Where ship m is at flight time t (0..1): screen point of its centre, its length on screen, its depth.
+    const P = { x: 0, y: 0, L: 0, z: 1 };
+    const at = (m: number, t: number): void => {
+      const side = m % 2 ? 1 : -1;
+      const x0 = side * (0.22 + hashN(m, 4) * 0.18) * W, y0 = (hashN(m, 5) * 0.4 - 0.26) * H;
+      // Depth grows geometrically: a fast swoosh up close, slowing as it recedes into the sun.
+      const z = 0.32 * Math.pow(45, t);
+      // The path arcs: the offset from the sun swings round as it closes, so the ship curves in.
+      const th = side * 0.75 * (1 - t) * (1 - t), c = Math.cos(th), s = Math.sin(th);
+      P.x = vx + (x0 * c - y0 * s) / z;
+      P.y = vy + (x0 * s + y0 * c) / z;
+      P.L = lengthOf(m) / z;
+      P.z = z;
+    };
+
+    // ---- The trails: this ship's so far, and the last one's while it fades.
+    if (!this.trail || this.trail.length !== W * H) this.trail = new Float32Array(W * H);
+    const acc = this.trail;
+    acc.fill(0);
+    let bx0 = W, by0 = H, bx1 = -1, by1 = -1;
+    const stamp = (x: number, y: number, r: number, w: number): void => {
+      const R = Math.ceil(r);
+      const xa = Math.max(0, Math.floor(x - R)), xb = Math.min(W - 1, Math.ceil(x + R));
+      const ya = Math.max(0, Math.floor(y - R)), yb = Math.min(H - 1, Math.ceil(y + R));
+      if (xa > xb || ya > yb) return;
+      if (xa < bx0) bx0 = xa;
+      if (xb > bx1) bx1 = xb;
+      if (ya < by0) by0 = ya;
+      if (yb > by1) by1 = yb;
+      for (let yy = ya; yy <= yb; yy++)
+        for (let xx = xa; xx <= xb; xx++) {
+          const d = Math.hypot(xx + 0.5 - x, yy + 0.5 - y) / (r + 0.5);
+          if (d >= 1) continue;
+          const v = w * (1 - d * d), i = yy * W + xx;
+          if (v > acc[i]) acc[i] = v;
+        }
+    };
+    const n = Math.floor((beats - first) / SLOT);
+    for (const m of [n - 1, n]) {
+      if (m < 0) continue;
+      const lm = launchOf(m), tNow = Math.min(1, (beats - lm) / FLIGHT);
+      if (tNow <= 0) continue;
+      const end = lm + FLIGHT, next = launchOf(m + 1);
+      // It fades out from the moment the ship reaches the sun until the next one appears.
+      const fade = beats <= end ? 1 : Math.max(0, 1 - (beats - end) / Math.max(0.5, next - end));
+      if (fade <= 0) continue;
+      const after = Math.max(0, beats - end);
+      let qx = 0, qy = 0, qr = 0, qw = 0, have = false;
+      const steps = 140;
+      for (let i = 0; i <= steps; i++) {
+        const tt = (tNow * i) / steps;
+        at(m, tt);
+        // The trail streams from the engines; older stretches are dimmer.
+        const x = P.x, y = P.y + P.L * 0.08, r = Math.min(4.5, Math.max(0.7, P.L * 0.045));
+        const age = (tNow - tt) * FLIGHT + after, w = fade * Math.exp(-age / 2.6);
+        if (have) {
+          const off = (x < -8 && qx < -8) || (x > W + 8 && qx > W + 8) || (y < -8 && qy < -8) || (y > H + 8 && qy > H + 8);
+          if (!off) {
+            const k = Math.min(400, Math.ceil(Math.hypot(x - qx, y - qy) / 1.1));
+            for (let j = 1; j <= k; j++) {
+              const f = j / k;
+              stamp(qx + (x - qx) * f, qy + (y - qy) * f, qr + (r - qr) * f, qw + (w - qw) * f);
+            }
+          }
+        }
+        qx = x; qy = y; qr = r; qw = w; have = true;
+      }
     }
-    const side = n % 2 ? 1 : -1;
-    const x0 = side * (0.26 + hashN(n, 4) * 0.2) * W, y0 = (hashN(n, 5) * 0.5 - 0.3) * H;
-    const sx = vx + x0 / z, sy = vy + y0 / z;
-    const L = ((cls >= 4 ? 190 : cls >= 2 ? 160 : 140) / z) * (1 + 0.2 * pulse);
-    if (L < 1.5) return;
+    // Lay the trails on: magenta where faint, white-hot cyan where fresh.
+    const px = fb.color;
+    for (let y = by0; y <= by1; y++)
+      for (let x = bx0; x <= bx1; x++) {
+        const i = y * W + x, v = acc[i];
+        if (v < 0.01) continue;
+        const c = px[i];
+        const tr = 255 * (0.9 - 0.25 * v), tg = 80 + 170 * v, tb = 255, a = v * 0.85;
+        const cr = Math.min(255, (c & 255) + tr * a), cg = Math.min(255, ((c >>> 8) & 255) + tg * a), cb = Math.min(255, ((c >>> 16) & 255) + tb * a);
+        px[i] = (0xff000000 | (cb << 16) | (cg << 8) | cr) >>> 0;
+      }
+
+    // ---- The ship itself.
+    const t = (beats - launchOf(n)) / FLIGHT;
+    if (t < 0 || t >= 1) return;
+    const race = Math.floor(hashN(n, 1) * 9);
+    const model = voxelModel(modelId(race, classOf(n)));
+    if (!model) return;
+    at(n, t);
+    const sx = P.x, sy = P.y, L = P.L, z = P.z, side = n % 2 ? 1 : -1;
+    if (L < 1.2) return;
     // A fixed orthographic camera looking along +y, a little from above (so screen x is world x).
     const cam = this.shipCam, pitch = 0.32, sp = Math.sin(pitch), cp = Math.cos(pitch);
     cam.set({ tx: 0, ty: 0, tz: 0, yaw: 0, pitch, fov: 0, zoom: 1 });
@@ -126,10 +208,9 @@ export class Intro {
     stacks.light = 1.15;
     const inst = makeInstance(model, 64000 + (n % 1000));
     inst.scale = L / Math.max(8, model.radius * 2);
-    inst.yaw = 0;
-    inst.bright = 1 + 0.6 * pulse;
-    // Banked hard through the swoosh, levelling off as it settles on the sun.
-    inst.roll = -side * (k < 1 ? 0.7 * (1 - k) + 0.15 : 0.15 * Math.max(0, 1 - (k - 1) / 3));
+    // Nose turned a little into the curve, banked into the turn, both easing out as it straightens.
+    inst.yaw = -side * 0.35 * (1 - t) * (1 - t);
+    inst.roll = -side * 0.75 * (1 - t) * (1 - t);
     const Y = z * 200;
     inst.x = sx;
     inst.y = Y;
@@ -138,17 +219,15 @@ export class Intro {
     stacks.camera = saved;
     stacks.lx = lx; stacks.ly = ly; stacks.lz = lz;
     stacks.light = light;
-    // The engines flare on every beat (and burn hot through the swoosh).
-    const gx = sx, gy = sy + L * 0.08, r = Math.max(2, L * 0.12) * (1 + 1.1 * pulse);
-    const a = k < 1 ? 1.2 : 0.35 + 1.0 * pulse;
-    const px = fb.color, R = Math.ceil(r * 2.2);
+    // A steady engine glow at the stern.
+    const gx = sx, gy = sy + L * 0.08, r = Math.max(1.4, L * 0.1), R = Math.ceil(r * 2.2);
     for (let y = Math.floor(gy - R); y <= gy + R; y++) {
       if (y < 0 || y >= H) continue;
       for (let x = Math.floor(gx - R); x <= gx + R; x++) {
         if (x < 0 || x >= W) continue;
         const d = Math.hypot(x + 0.5 - gx, y + 0.5 - gy) / (r * 2.2);
         if (d >= 1) continue;
-        const w = a * (1 - d) * (1 - d), c = px[y * W + x];
+        const w = 0.8 * (1 - d) * (1 - d), c = px[y * W + x];
         const cr = Math.min(255, (c & 255) + 150 * w), cg = Math.min(255, ((c >>> 8) & 255) + 230 * w), cb = Math.min(255, ((c >>> 16) & 255) + 255 * w);
         px[y * W + x] = (0xff000000 | (cb << 16) | (cg << 8) | cr) >>> 0;
       }
