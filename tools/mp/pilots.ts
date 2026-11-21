@@ -20,7 +20,7 @@ import { addVoxelFile } from '../../src/game/shipModels';
 import { buildModels } from '../../src/game/models';
 import { B_PD, B_PORT, B_STARBOARD, B_HELM, ROLE_MERCHANT, World, crewSeats, gunBatteries, gunnerOf, mountBattery, seatOf, type Controls, type Pilot, type Ship } from '../../src/game/world';
 import { journalEntries } from '../../src/game/quests';
-import { FOOT_REST, type Avatar, type FootCommand, type FootControls } from '../../src/game/boarding';
+import { Boarding, FOOT_REST, type Avatar, type FootCommand, type FootControls } from '../../src/game/boarding';
 import { spots, standBy } from './boardbot';
 import { generateDeck } from '../../src/game/boardingDeck';
 import type { BoardingSetup } from '../../src/game/boarding';
@@ -962,6 +962,37 @@ console.log('Crewing a friend\'s warship:');
   for (let i = 0; i < 600 && !sw.host.boarding; i++) run(sw, 1);
   const sb: any = sw.host.boarding;
   check(!!sb && sprey.raid === null && sb.mode === 0 && sb.avatars.length === 1 && sb.avatars[0].tally === sb.result && sw.stopped(true) && !sw.grappled(sprey) && !sw.latched(sw.host), 'single player: the interior is the pilot\'s own, space stops for it, and nothing is grappled or latched');
+}
+
+// ---- boarding readability: the way out is pointed at when it matters, and drawing changes nothing ----
+console.log('Boarding readability:');
+{
+  type Inner = { titleT: number; result: { overload: boolean }; captured: boolean; crew: { x: number; y: number; hp: number }[]; crewRings: unknown[]; deck: { tile: Uint8Array; hatch: number; hatchDir: number; W: number } };
+  const setup: BoardingSetup = { race: 2, cls: 6, label: 'TEST CRUISER', seed: 4242, down: [], damage: 0.2 };
+  const a = new Boarding(setup), b = new Boarding(setup);
+  const ai = a as unknown as Inner, bi = b as unknown as Inner;
+  check(a.airlockCue() === 1, 'on coming aboard the airlock is pointed out (arrival cue)');
+  ai.titleT = 8;
+  check(a.airlockCue() === 0, 'once settled aboard the airlock pointer stands down');
+  ai.result.overload = true;
+  check(a.airlockCue() === 2, 'with the reactor going the way out is pointed at');
+  ai.result.overload = false;
+  ai.captured = true;
+  check(a.airlockCue() === 2, 'with the bridge taken the way out is pointed at');
+  ai.captured = false;
+  check(ai.crewRings.length === ai.crew.length && ai.crew.length > 0, 'every crewman stands in a ring of his own');
+  const d = ai.deck;
+  check(d.tile[d.hatch + d.hatchDir] === 0, 'the hatch opens onto space, where the boarding tube is drawn');
+  // Draw one of two identical interiors many times over: the other must not drift from it.
+  const bfb = new FrameBuffer();
+  bfb.resize(480, 270);
+  const bst = new StackRenderer(bfb, new Camera());
+  for (let i = 0; i < 30; i++) {
+    bfb.beginFrame();
+    a.draw(bfb, bst, i * 0.25);
+  }
+  const sig = (q: Inner) => q.crew.map((c) => `${c.x.toFixed(3)},${c.y.toFixed(3)},${c.hp}`).join(';') + Array.from(q.deck.tile).join('');
+  check(sig(ai) === sig(bi), 'drawing the dock, labels and rings leaves the shared interior as it was');
 }
 
 // ---- single player has not moved: saves ----------------------------------------------------------------

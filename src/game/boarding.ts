@@ -34,13 +34,13 @@ import { sfx, type SfxName } from '../audio/sound';
 import { modelId } from './races';
 import { voxelFootprint } from './shipModels';
 import {
-  ACCENT, B_FREE, B_MACHINE, FLOOR_Z, K_AIRLOCK, K_BRIDGE, K_ENGINES, K_REACTOR, K_SHIELDS, K_WEAPONS,
+  ACCENT, B_FREE, B_MACHINE, FLOOR_Z, K_AIRLOCK, K_ARMOURY, K_BRIDGE, K_CORRIDOR, K_ENGINES, K_REACTOR, K_SHIELDS, K_WEAPONS,
   T_DOOR, T_FLOOR, T_VOID, T_WALL, TILE, CHUNK_T, WALL_Z, accentColor, deckBackground, generateDeck, paintDeck,
   type Deck, type DoorSpot, type Part,
 } from './boardingDeck';
 import {
   FX_DEBRIS, FX_FIRE, FX_GOLD, FX_HEAL, FX_RED, FX_SMOKE, FX_SPARK, STYLES, buildCommandConsole, buildDoorLamp, buildDoorLeaf,
-  buildEngine, buildFigureSet, buildLocker, buildMedkit, buildReactor, buildShadow, buildPilotRing, buildCargoPod, buildItemCase, buildEmergencyLamp, GOOD_COLORS, buildShields, buildWeapons, mixRGB, muzzleOffset,
+  buildEngine, buildFigureSet, buildLocker, buildMedkit, buildReactor, buildShadow, buildPilotRing, buildCrewRing, buildCargoPod, buildItemCase, buildEmergencyLamp, GOOD_COLORS, buildShields, buildWeapons, mixRGB, muzzleOffset,
   crewLook, pilotLook, scavLook, buildCredits, FIG_SCALE, STRIDE, WALK_FRAMES,
   type FigureSet, type MachinePalette,
 } from './boardingArt';
@@ -217,6 +217,21 @@ const ST_IDLE = 0, ST_COMBAT = 1, ST_SEARCH = 2, ST_SURRENDER = 3, ST_DEAD = 4;
 
 const WHITE = hex(PAL.white), GOLD = hex(PAL.gold), CYAN = hex(PAL.cyan), ALERT = hex(PAL.alert), INK = hex(PAL.ink);
 const DIM = hex(0x7c86a8), GREEN = hex(0x7cf08a), PANEL = hex(0x10131f), ORANGE = hex(0xff9a6a);
+const BOLT_SHADOW = hex(0x0c0e16);
+/** What each room kind is called on its name card (index: room kind). */
+const ROOM_NAME = ['ENGINE ROOM', 'SHIELD GENERATOR', 'FIRE CONTROL', 'REACTOR', 'BRIDGE', 'AIRLOCK', 'CREW QUARTERS', 'CARGO HOLD', 'MESS HALL', 'ARMOURY', 'CORRIDOR'];
+/** And the line under it: what the room's machine is for, while it still runs. */
+const ROOM_HINT = [
+  'WRECK THE ENGINES AND SHE CANNOT RUN', 'WRECK THE GENERATOR AND HER SHIELDS FALL', 'WRECK FIRE CONTROL AND HER GUNS GO QUIET',
+  'BREACH THE CORE - THEN RUN FOR THE AIRLOCK', 'CLEAR IT, THEN HACK THE CONSOLE TO TAKE HER', 'YOUR SHIP IS DOCKED HERE - YOUR WAY OUT',
+];
+/** The boarding tube: how far it reaches out from the hull, and its half-width (world units). */
+const TUBE_LEN = 2.4 * TILE, TUBE_HALF = 0.9 * TILE;
+/**
+ * The tube's and the pilot's ship's colours: outline, plate, tube highlight, rib, lit rim, seam,
+ * window, gold stripe, hazard yellow, beacon, guide light, engine glow core, engine glow.
+ */
+const DOCK_COLS = [0x12141c, 0x4a5468, 0x8a94aa, 0x2c323e, 0x9aa4bc, 0x363d4e, 0x8ff0ff, 0xd8a840, 0xffd23a, 0x40ff70, 0x7cf08a, 0xfff0c0, 0xff9a3a].map(hex);
 
 interface Crew {
   type: number;
@@ -487,6 +502,11 @@ export class Boarding {
   private readonly seen: Uint8Array;
   private readonly feed: Line[] = [];
   private banner: Line = { text: '', color: 0, t: 0 };
+  /** The room this machine's pilot stands in, and when (draw time) they walked into it, for its name card. Draw-side only. */
+  private roomAt = -1;
+  private roomT0 = -99;
+  /** Each crewman's ground ring (red; doubled for a heavy, gold-crowned for an officer), by index into `crew`. */
+  private readonly crewRings: StackInstance[] = [];
   private readonly fx = { x: 0, y: 0 };
 
   constructor(setup: BoardingSetup, opts: { shared?: boolean; mirror?: boolean } = {}) {
@@ -545,14 +565,22 @@ export class Boarding {
     this.shadow.scale = FIG_SCALE;
 
     // Doors.
-    const leaf = buildDoorLeaf(mixRGB(st.ramp[1], 0x40444c, 0.4), st.trim, 0x26262c);
+
+    const panelCol = mixRGB(st.ramp[1], 0x40444c, 0.4);
+    const leafLocked = buildDoorLeaf(panelCol, 0xff3030, 0x991010);
+    const leafOpen = buildDoorLeaf(panelCol, 0x40ff70, 0x109920);
+    const leafDead = buildDoorLeaf(panelCol, st.trim, 0x26262c);
     this.lampRed = buildDoorLamp(0xff3030);
     this.lampGreen = buildDoorLamp(0x40ff70);
     const lampDead = buildDoorLamp(0x2a2a30);
-    d.doors.forEach((s, i) => {
+
+    for (let i = 0; i < d.doors.length; i++) {
+      const s = d.doors[i];
       const x = (s.tx + 0.5) * TILE, y = (s.ty + 0.5) * TILE;
       const yaw = s.axis === 0 ? 0 : -Math.PI / 2;
+      const leaf = s.locked ? leafLocked : this.derelict ? leafDead : leafOpen;
       const a = makeInstance(leaf, 1100 + i), b = makeInstance(leaf, 1100 + i), lamp = makeInstance(s.locked ? this.lampRed : this.derelict ? lampDead : this.lampGreen, 1050);
+
       a.yaw = yaw;
       b.yaw = yaw + Math.PI;
       a.z = b.z = FLOOR_Z;
@@ -563,7 +591,7 @@ export class Boarding {
       // Unpowered derelict doors hang stuck somewhere between half and fully open.
       const stuck = this.derelict && !s.locked ? 0.5 + this.rnd() * 0.5 : -1;
       this.doors.push({ spot: s, x, y, open: Math.max(0, stuck), locked: s.locked, cool: 0, leafA: a, leafB: b, lamp, stuck });
-    });
+    }
 
     // Machines.
     const mp = (sys: number): MachinePalette => ({
@@ -656,6 +684,7 @@ export class Boarding {
     for (const c of d.medkits) this.addPickup(PK_MEDKIT, MEDKIT_HP, ((c % d.W) + 0.5) * TILE, (((c / d.W) | 0) + 0.5) * TILE);
 
     // Crew.
+    const crewRings: StackModel[] = [];
     d.crew.forEach((c, i) => {
       const inst = makeInstance(sets[c.type].walk[0], 2000 + i);
       inst.z = FLOOR_Z;
@@ -669,6 +698,10 @@ export class Boarding {
       };
       if (this.down[K_BRIDGE] && c.room === d.systemRoom[K_BRIDGE]) cr.state = ST_IDLE;
       this.crew.push(cr);
+      const ring = makeInstance(crewRings[c.type] ??= buildCrewRing(c.type), 1990);
+      ring.z = FLOOR_Z;
+      ring.scale = FIG_SCALE;
+      this.crewRings.push(ring);
     });
 
     // Fires and sparks on a battered hull.
@@ -2617,9 +2650,17 @@ export class Boarding {
     for (const l of this.pods) if (stacks.visible(l.inst)) stacks.draw(l.inst);
     for (const inst of this.wreckage) if (stacks.visible(inst)) stacks.draw(inst);
     for (const pk of this.pickups) if (!pk.taken && stacks.visible(pk.inst)) stacks.draw(pk.inst);
-    for (const c of this.crew) {
+    for (let i = 0; i < this.crew.length; i++) {
+      const c = this.crew[i];
       if (!stacks.visible(c.inst)) continue;
       if (c.state !== ST_DEAD) this.drawShadow(stacks, c.x, c.y);
+      // Hostile crew stand in a red ring; one who has given up loses it.
+      const ring = this.crewRings[i];
+      if (ring && c.state !== ST_DEAD && c.state !== ST_SURRENDER) {
+        ring.x = c.x;
+        ring.y = c.y;
+        stacks.draw(ring);
+      }
       stacks.draw(c.inst);
     }
     // The boarders, this machine's own last (each stands in a ring of their colour while on their feet).
@@ -2634,6 +2675,7 @@ export class Boarding {
         stacks.draw(av.inst);
       }
     this.drawSpace(fb);
+    this.drawDock(fb, time);
     outlinePass(fb, cam);
     if (this.derelict) this.lampMask(fb, time);
     this.drawGlows(fb, time);
@@ -2654,12 +2696,16 @@ export class Boarding {
       if (this.blife[i] <= 0) continue;
       const vx = this.bvx[i], vy = this.bvy[i], k = 7 / (Math.hypot(vx, vy) || 1);
       const pl = this.bown[i] === 0;
+      // A dark line under every bolt keeps it readable on any deck, gold or red or blue.
+      drawBeam(fb, cam, this.bx[i] - vx * k, this.by[i] - vy * k, GUN_Z - 1.4, this.bx[i], this.by[i], GUN_Z - 1.4, BOLT_SHADOW, BOLT_SHADOW, true);
       drawBeam(fb, cam, this.bx[i] - vx * k, this.by[i] - vy * k, GUN_Z, this.bx[i], this.by[i], GUN_Z, pl ? hex(0xfff6d0) : hex(0xffe0d8), pl ? hex(0xffb040) : hex(0xff3030), true);
     }
 
     if (this.result.overload && !this.me.dead) this.tint(fb, 0.5 + 0.5 * Math.sin(time * 7));
     this.drawWorldHud(fb, time);
     this.drawHud(fb, time);
+    // Last, so no panel hides the way out.
+    this.drawAirlockPointer(fb, time);
   }
 
   /** Whether a flickering emergency lamp is lit this frame. */
@@ -2841,6 +2887,188 @@ export class Boarding {
     }
   }
 
+  /** The hatch's centre on the deck, in world units. */
+  private hatchXY(): [number, number] {
+    const d = this.deck;
+    return [((d.hatch % d.W) + 0.5) * TILE, (((d.hatch / d.W) | 0) + 0.5) * TILE];
+  }
+
+  /**
+   * When the way out is worth pointing at: for the first seconds aboard (so the pilot sees where
+   * they came in), and from the moment it is time to leave (the reactor is going, or the bridge is
+   * taken) until they do. 0 none, 1 arrival, 2 time to leave.
+   */
+  airlockCue(): number {
+    if (this.me.dead || this.me.out) return 0;
+    if (this.result.overload || this.captured || this.capturedBy >= 0) return 2;
+    return this.titleT < 7 ? 1 : 0;
+  }
+
+  /**
+   * The way home, painted into the space beyond the hatch: the boarding tube latched to the hull by a
+   * hazard-striped collar with beacons, green guide lights running out along it, and the flank of the
+   * pilot's own ship at its far end. Only space pixels are painted, so the hull always stays in front.
+   */
+  private drawDock(fb: FrameBuffer, time: number): void {
+    const d = this.deck, pp = this.pp, dir = d.hatchDir;
+    const [hx, hy] = this.hatchXY();
+    const edge = hx + dir * TILE * 0.5;
+    if (!projectPoint(this.cam, edge, hy, FLOOR_Z, pp)) return;
+    const ox = pp.sx, oy = pp.sy;
+    projectPoint(this.cam, edge + 1, hy + 1, FLOOR_Z, pp);
+    // Screen pixels per world unit, across (x) and along (y) the deck.
+    const kx = pp.sx - ox, ky = pp.sy - oy;
+    if (!kx || !ky) return;
+    const W = fb.width, H = fb.height, col = fb.color, depth = fb.depth;
+    const SHIP = TUBE_LEN + 0.5, BEAM = 46, AFT = -70, FWD = 54, NOSE = 34;
+    // The screen box the tube and ship can cover.
+    const xa = ox, xb = ox + dir * (SHIP + BEAM) * kx;
+    const ya = oy + (FWD + NOSE) * ky, yb = oy + (AFT - 8) * ky;
+    const x0 = Math.max(0, Math.floor(Math.min(xa, xb))), x1 = Math.min(W - 1, Math.ceil(Math.max(xa, xb)));
+    const y0 = Math.max(0, Math.floor(Math.min(ya, yb))), y1 = Math.min(H - 1, Math.ceil(Math.max(ya, yb)));
+    if (x0 > x1 || y0 > y1) return;
+    const P = DOCK_COLS;
+    const flow = time * 14, beacon = Math.sin(time * 6) > 0, nav = (time * 1.3) % 1 < 0.25;
+    for (let y = y0; y <= y1; y++) {
+      const v = (y - oy) / ky;
+      let idx = y * W + x0;
+      for (let x = x0; x <= x1; x++, idx++) {
+        if (depth[idx] !== Infinity) continue;
+        const u = (dir * (x - ox)) / Math.abs(kx), av = Math.abs(v);
+        let c = -1;
+        if (u >= 0 && u < 2.4 && av < TUBE_HALF + 2.4) {
+          // The collar: hazard stripes, a beacon on each side blinking in turn.
+          if (av > TUBE_HALF + 0.8 && u > 0.5 && u < 1.9) c = (v > 0) === beacon ? P[9] : P[0];
+          else c = (Math.floor((u + v) * 0.8) & 1) === 0 ? P[8] : P[0];
+        } else if (u >= 0 && u < SHIP && av < TUBE_HALF) {
+          // The tube: a ribbed cylinder, lit down its middle, guide lights running out to the ship.
+          if (av > TUBE_HALF - 1) c = P[0];
+          else if (av < 0.9 && (((u - flow) % 7) + 7) % 7 < 1.6) c = P[10];
+          else c = ((u % 3.5) + 3.5) % 3.5 < 0.9 ? P[3] : av < TUBE_HALF * 0.45 ? P[2] : P[1];
+        } else if (u >= SHIP) {
+          const a = u - SHIP;
+          if (a > BEAM) continue;
+          // The ship's flank, end-on to the tube: a long body, a tapering nose forward, engines aft.
+          let half = BEAM / 2;
+          if (v > FWD) half *= Math.pow(Math.max(0, 1 - (v - FWD) / NOSE), 0.6);
+          const off = Math.abs(a - BEAM / 2);
+          if (v < AFT) {
+            if (v > AFT - 7 && (Math.abs(a - 11) < 6 || Math.abs(a - 35) < 6)) c = v < AFT - 5 ? P[11] : P[12];
+          } else if (off <= half) {
+            if (half - off < 1.2 || v < AFT + 1) c = P[0];
+            else if (av < TUBE_HALF + 1.5 && a < 3) c = P[8];
+            else if (v > FWD + NOSE * 0.55 && off < 2) c = nav ? P[10] : P[0];
+            else if (a < 3) c = P[4];
+            else if (a > 5 && a < 7) c = P[7];
+            else if (a > 9 && a < 11 && v > AFT + 10 && v < FWD && ((v % 8) + 8) % 8 < 3) c = P[6];
+            else if (((v % 12) + 12) % 12 < 0.8 || Math.abs(a - BEAM / 2) < 0.4) c = P[5];
+            else c = (x + y) & 1 && a > BEAM * 0.7 ? P[5] : P[1];
+          }
+        }
+        if (c >= 0) col[idx] = c;
+      }
+    }
+  }
+
+  /**
+   * Where the way out is: a label over the hatch and over the pilot's ship whenever they are in
+   * view; when the hatch is off screen and it matters (arrival, time to leave) an arrow at the
+   * screen's edge pointing to it with the distance; and on arrival, rings closing on the hatch.
+   */
+  private drawAirlockPointer(fb: FrameBuffer, time: number): void {
+    const me = this.me, d = this.deck;
+    if (me.dead) return;
+    const cue = this.airlockCue();
+    const [hx, hy] = this.hatchXY();
+    const W = fb.width, H = fb.height, pp = this.pp;
+    const blink = (time * 3) % 1 < 0.6;
+    const col = cue === 2 ? (blink ? ALERT : WHITE) : GOLD;
+    // The pilot's own ship, named in the space where it lies.
+    if (projectPoint(this.cam, hx + d.hatchDir * (TUBE_LEN + 0.5 + 23), hy, FLOOR_Z, pp) && pp.sx > 20 && pp.sx < W - 20 && pp.sy > 10 && pp.sy < H - 10) {
+      const t = 'YOUR SHIP';
+      drawText(fb, t, Math.round(pp.sx - textWidth(t) / 2), Math.round(pp.sy - 3), GOLD, INK);
+    }
+    if (!projectPoint(this.cam, hx, hy, FLOOR_Z + WALL_Z, pp)) return;
+    const px = pp.sx, py = pp.sy, pad = 14;
+    if (px >= pad && px < W - pad && py >= pad + 10 && py < H - pad) {
+      const msg = cue === 2 ? 'AIRLOCK - LEAVE HERE' : cue === 1 ? 'AIRLOCK - YOU CAME IN HERE' : 'AIRLOCK';
+      const tw = textWidth(msg), x = clamp(Math.round(px - tw / 2), 2, W - tw - 2), y = Math.round(py - 14);
+      if (cue) shadeRect(fb, x - 2, y - 2, tw + 4, 9, INK);
+      drawText(fb, msg, x, y, cue ? col : mix(GOLD, INK, 0.25), INK);
+      // A down-pointing chevron onto the hatch.
+      const ax = Math.round(px), ay = y + 8 + (cue ? Math.round(Math.sin(time * 6)) : 0);
+      for (let r = 0; r < 3; r++) fillRect(fb, ax - 2 + r, ay + r, 5 - 2 * r, 1, cue ? col : GOLD);
+      // Arrival: rings closing in on the hatch, so the eye goes there first.
+      if (cue === 1 && this.titleT < 4.5) {
+        const f = (this.titleT * 0.8) % 1, rad = 6 + 34 * (1 - f);
+        for (let k = 0; k < 40; k++) {
+          const ang = (k / 40) * TAU;
+          fillRect(fb, Math.round(px + Math.cos(ang) * rad), Math.round(py + 10 + Math.sin(ang) * rad * 0.8), 2, 2, (k & 1) === 0 ? GOLD : WHITE);
+        }
+      }
+      return;
+    }
+    if (!cue) return;
+    // Off screen: an arrow at the edge, pointing the way, with how far.
+    const cx = W / 2, cy = H / 2, dx = px - cx, dy = py - cy;
+    const sc = Math.min((W / 2 - pad) / Math.max(1e-3, Math.abs(dx)), (H / 2 - pad) / Math.max(1e-3, Math.abs(dy)));
+    let ex = cx + dx * sc, ey = cy + dy * sc;
+    // Keep it clear of the status panel (top left) and the deck map (top right).
+    const ms = Math.min(2, (H * 0.32) / d.H, (W * 0.2) / d.W);
+    // Clear of the countdown and room card (top centre) too.
+    if (ex < 116 && ey < 88) ey = 88;
+    else if (ey < 54) ey = 54;
+    if (ex > W - Math.ceil(d.W * ms) - 14 && ey < Math.ceil(d.H * ms) + 16) ey = Math.ceil(d.H * ms) + 16;
+    const ang = Math.atan2(dy, dx), ca = Math.cos(ang), sa = Math.sin(ang);
+    for (let j = -8; j <= 8; j++)
+      for (let i = -8; i <= 8; i++) {
+        // A fat arrowhead: inside a triangle pointing along the angle, a dark rim round it.
+        const a = i * ca + j * sa, b = -i * sa + j * ca;
+        const inT = (w: number) => a > -5 - w && a < 6 + w && Math.abs(b) < (6 + w - a) * 0.6;
+        if (inT(0)) fillRect(fb, Math.round(ex + i), Math.round(ey + j), 1, 1, col);
+        else if (inT(1.3)) fillRect(fb, Math.round(ex + i), Math.round(ey + j), 1, 1, INK);
+      }
+    const dist = Math.round(Math.hypot(hx - me.x, hy - me.y) / TILE);
+    const msg = `AIRLOCK ${dist}M`, tw = textWidth(msg);
+    const tx = clamp(Math.round(ex - ca * 14 - tw / 2), 2, W - tw - 2), ty = clamp(Math.round(ey - sa * 12 - 3), 2, H - 9);
+    shadeRect(fb, tx - 2, ty - 2, tw + 4, 9, INK);
+    drawText(fb, msg, tx, ty, col, INK);
+  }
+
+  /** The room the pilot has just walked into, by name, with what its machine does while it runs. */
+  private drawRoomCard(fb: FrameBuffer, time: number): void {
+    const d = this.deck, me = this.me;
+    const tx = Math.floor(me.x / TILE), ty = Math.floor(me.y / TILE);
+    if (tx < 0 || ty < 0 || tx >= d.W || ty >= d.H) return;
+    const k = ty * d.W + tx;
+    if (d.tile[k] === T_FLOOR) {
+      const r = d.region[k];
+      if (r !== this.roomAt) {
+        this.roomAt = r;
+        // Not over the title card on arrival: the airlock has its own label then.
+        if (d.rooms[r].kind !== K_CORRIDOR && this.titleT > 3.2) this.roomT0 = time;
+      }
+    }
+    const age = time - this.roomT0;
+    if (this.roomAt < 0 || age < 0 || age > 3 || me.dead) return;
+    const kind = d.rooms[this.roomAt].kind, W = fb.width;
+    const name = ROOM_NAME[kind] ?? '';
+    let hint = this.derelict ? (kind === K_AIRLOCK ? ROOM_HINT[K_AIRLOCK] : '') : (ROOM_HINT[kind] ?? '');
+    if (!this.derelict && kind < K_BRIDGE) {
+      const m = this.machines.find((q) => q.sys === kind);
+      if (!m || m.wrecked) hint = `${SYS_LABEL[kind]} DESTROYED`;
+    } else if (kind === K_BRIDGE && !this.derelict && (this.captured || this.down[K_BRIDGE])) hint = this.captured ? 'SHE IS YOURS - GET BACK TO THE AIRLOCK' : '';
+    const fade = age > 2.4 ? (age - 2.4) / 0.6 : 0;
+    const acc = kind <= K_AIRLOCK ? hex(ACCENT[kind]) : kind === K_ARMOURY ? hex(ACCENT[K_ARMOURY]) : hex(0xd8dce8);
+    const y = this.result.overload ? 36 : 26;
+    const nw = textWidth(name), hw = hint ? textWidth(hint) : 0, bw = Math.max(nw * 2, hw) + 12;
+    const x0 = Math.round((W - bw) / 2);
+    shadeRect(fb, x0, y - 3, bw, hint ? 24 : 17, INK);
+    fillRect(fb, x0, y - 4, bw, 1, mix(acc, INK, fade));
+    drawTextScaled(fb, name, Math.round((W - nw * 2) / 2), y, mix(acc, INK, fade), 2, INK);
+    if (hint) drawText(fb, hint, Math.round((W - hw) / 2), y + 13, mix(WHITE, INK, Math.min(1, fade + 0.15)), INK);
+  }
+
   /** Machine health bars and crew alert marks, pinned to the world. */
   private drawWorldHud(fb: FrameBuffer, time: number): void {
     const pp = this.pp;
@@ -2860,12 +3088,39 @@ export class Boarding {
       const w = textWidth(f.text), c = f.t > 1 ? mix(f.color, INK, Math.min(1, (f.t - 1) / 0.4) * 0.8) : f.color;
       drawText(fb, f.text, Math.round(pp.sx - w / 2), Math.round(pp.sy - 3), c, INK);
     }
+    // Guide lights on the airlock floor, running in to the hatch one after another.
+    const d = this.deck, [hx, hy] = this.hatchXY(), cue = this.airlockCue();
+    for (let k = 1; k <= 3; k++) {
+      const gx = hx - d.hatchDir * k * TILE, ti = Math.floor(hy / TILE) * d.W + Math.floor(gx / TILE);
+      if (d.tile[ti] !== T_FLOOR || d.region[ti] !== d.airlock || !projectPoint(this.cam, gx, hy, FLOOR_Z, pp)) continue;
+      const on = Math.floor(time * 4) % 4 === 3 - k;
+      const c = on ? (cue === 2 ? ALERT : hex(0x40ff70)) : hex(cue ? 0x1c5a2c : 0x163a20);
+      const x = Math.round(pp.sx), y = Math.round(pp.sy);
+      // A chevron pointing at the hatch.
+      for (let r = 0; r < 4; r++) {
+        fillRect(fb, x + d.hatchDir * (r - 2), y - 3 + r, 2, 1, c);
+        fillRect(fb, x + d.hatchDir * (r - 2), y + 3 - r, 2, 1, c);
+      }
+    }
+    // The machines: what each is, and how much is left of it, while the pilot is near enough to care.
     for (const m of this.machines) {
-      if (m.wrecked || m.hitT > 2.5) continue;
+      if (m.wrecked || this.derelict) continue;
+      const near = Math.hypot(m.x - this.me.x, m.y - this.me.y) < 13 * TILE;
+      if (!near && m.hitT > 2.5) continue;
       if (!projectPoint(this.cam, m.x, m.y, m.top + 2, pp)) continue;
-      const w = 24, x = Math.round(pp.sx - w / 2), y = Math.round(pp.sy - 6);
+      const w = 24, x = Math.round(pp.sx - w / 2), y = Math.round(pp.sy - 6), acc = hex(ACCENT[m.sys]);
       fillRect(fb, x - 1, y - 1, w + 2, 4, INK);
-      fillRect(fb, x, y, Math.round((w * m.hp) / SYS_HP[m.sys]), 2, hex(ACCENT[m.sys]));
+      fillRect(fb, x, y, Math.round((w * m.hp) / SYS_HP[m.sys]), 2, acc);
+      if (near && (this.roomAt === this.deck.systemRoom[m.sys] || Math.hypot(m.x - this.me.x, m.y - this.me.y) < 6 * TILE)) {
+        const t = `${SYS_LABEL[m.sys]} - SHOOT IT`, tw = textWidth(t);
+        drawText(fb, t, Math.round(pp.sx - tw / 2), y - 8, acc, INK);
+      }
+    }
+    // The bridge's command console, the one thing aboard that is hacked rather than shot.
+    const ci = this.consoleInst;
+    if (!this.derelict && !this.captured && !this.down[K_BRIDGE] && Math.hypot(ci.x - this.me.x, ci.y - this.me.y) < 10 * TILE && projectPoint(this.cam, ci.x, ci.y, FLOOR_Z + 12, pp)) {
+      const t = 'COMMAND CONSOLE - HACK IT', tw = textWidth(t);
+      drawText(fb, t, Math.round(pp.sx - tw / 2), Math.round(pp.sy - 8), hex(ACCENT[K_BRIDGE]), INK);
     }
     // The rest of the party: each under their name.
     for (const av of this.avatars) {
@@ -2875,12 +3130,14 @@ export class Boarding {
     for (const c of this.crew) {
       if (c.state === ST_DEAD || c.state === ST_SURRENDER) continue;
       if (!projectPoint(this.cam, c.x, c.y, FLOOR_Z + 15, pp)) continue;
-      if (c.alert > 0) drawText(fb, '!', Math.round(pp.sx - 1), Math.round(pp.sy - 6), ALERT, INK);
-      else if (c.hitT < 2 && c.hp < this.crewHp(c.type)) {
-        const w = 10, x = Math.round(pp.sx - w / 2), y = Math.round(pp.sy - 2);
-        fillRect(fb, x - 1, y - 1, w + 2, 3, INK);
-        fillRect(fb, x, y, Math.max(1, Math.round((w * c.hp) / this.crewHp(c.type))), 1, ALERT);
+      // Health once hurt (a heavy's bar is longer: there is more of him), the alert mark above it.
+      const max = this.crewHp(c.type);
+      if (c.hp < max && (c.hitT < 4 || c.state === ST_COMBAT)) {
+        const w = c.type === 1 ? 16 : 10, x = Math.round(pp.sx - w / 2), y = Math.round(pp.sy - 2);
+        fillRect(fb, x - 1, y - 1, w + 2, 4, INK);
+        fillRect(fb, x, y, Math.max(1, Math.round((w * c.hp) / max)), 2, c.hitT < 0.15 ? WHITE : ALERT);
       }
+      if (c.alert > 0) drawText(fb, '!', Math.round(pp.sx - 1), Math.round(pp.sy - 9), ALERT, INK);
     }
   }
 
@@ -2953,6 +3210,7 @@ export class Boarding {
     if (this.mode !== SOLO) this.drawParty(fb, this.derelict ? (this.item ? 62 : 55) : 75, blink);
 
     this.drawMinimap(fb, blink);
+    this.drawRoomCard(fb, time);
 
     // Reactor countdown.
     if (this.result.overload && !me.dead) {

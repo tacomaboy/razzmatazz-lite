@@ -10,6 +10,7 @@ import { Camera } from '../../src/render/camera';
 import { StackRenderer } from '../../src/render/stack';
 import { Boarding, type BoardingSetup } from '../../src/game/boarding';
 import { TILE } from '../../src/game/boardingDeck';
+import { projectPoint } from '../../src/render/particles';
 import { RACES, CLASSES } from '../../src/game/races';
 import { addVoxelFile } from '../../src/game/shipModels';
 
@@ -75,6 +76,42 @@ for (let race = 0; race < RACES.length; race++) {
   stand(b, br.cx * TILE, br.cy * TILE - 10);
   step(b, 2);
   snap(b, `${RACES[race].key}_bridge`, `${base}: the bridge with its command console. HUD overlays are part of the game screen.`, { ...tags, room: 'bridge' });
+  if (race % 3 !== 0) continue;
+  // The moments the airlock must be found: the arrival, and the run home with the reactor going.
+  const a = new Boarding(setup);
+  const ai = a as unknown as { titleT: number; machines: { x: number; y: number; sys: number }[]; result: { overload: boolean }; overT: number; overTotal: number; crew: { x: number; y: number; state: number }[]; cam: Camera };
+  step(a, 10);
+  ai.titleT = 1.3;
+  snap(a, `${RACES[race].key}_arrive`, `${base}: the moment of coming aboard. The airlock the boarder came in through, with the boarding tube to their own ship beyond it, must be unmistakable. HUD overlays are part of the game screen.`, { ...tags, room: 'airlock' });
+  const far = ai.machines.reduce((p, m) => (Math.hypot(m.x - a.me.x, m.y - a.me.y) > Math.hypot(p.x - a.me.x, p.y - a.me.y) ? m : p));
+  stand(a, far.x, far.y - 14);
+  ai.result.overload = true;
+  ai.overT = ai.overTotal = 75;
+  step(a, 2);
+  snap(a, `${RACES[race].key}_leave`, `${base}: the reactor is going critical and the boarder is far from the airlock; an arrow at the screen's edge must point the way out with the distance. HUD overlays are part of the game screen.`, { ...tags, room: 'escape' });
+  // A firefight: stand off from a knot of crew and shoot at them while they shoot back.
+  const f = new Boarding({ ...setup, seed: setup.seed + 1 });
+  const fi = f as unknown as typeof ai;
+  step(f, 10);
+  const fd = f as unknown as { deck: { rooms: { cx: number; cy: number }[] }; crew: { x: number; y: number; state: number; home: number }[] };
+  const c0 = fd.crew[Math.floor(fd.crew.length / 2)], home = fd.deck.rooms[c0.home];
+  stand(f, home.cx * TILE + 4, home.cy * TILE - 4);
+  input.mouse = input.mouseInside = true;
+  const fb2 = f as unknown as { blife: Float32Array; bown: Int8Array };
+  for (let i = 0; i < 240; i++) {
+    // Stop on a frame with a crewman's shot in the air.
+    if (i > 60 && fb2.blife.some((l, k) => l > 0 && fb2.bown[k] !== 0)) break;
+    fb.beginFrame();
+    f.draw(fb, stacks, time);
+    const pp = { sx: 0, sy: 0, zc: 0, scale: 0 };
+    const live = fi.crew.find((c) => c.state !== 4 && Math.hypot(c.x - f.me.x, c.y - f.me.y) < 80) ?? c0;
+    projectPoint(fi.cam, live.x, live.y, 9, pp);
+    f.update(1 / 60, input as never, pp.sx, pp.sy);
+    time += 1 / 60;
+    input.endFrame();
+  }
+  input.mouse = input.mouseInside = false;
+  snap(f, `${RACES[race].key}_fight`, `${base}: a firefight. The crew (red rings under them; a heavy's ring doubled, an officer's gold-crowned) must be easy to tell from the boarder and from each other, and both sides' shots must stand out. HUD overlays are part of the game screen.`, { ...tags, room: 'fight' });
 }
 
 // Derelicts: dead ships explored by lamp light.
