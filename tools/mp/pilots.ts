@@ -25,6 +25,10 @@ import { spots, standBy } from './boardbot';
 import { generateDeck } from '../../src/game/boardingDeck';
 import type { BoardingSetup } from '../../src/game/boarding';
 import type { SaveData } from '../../src/game/save';
+import { ELITE_ODDS } from '../../src/game/world';
+import { paintPrice } from '../../src/game/outfit';
+import { C_DESTROYER, C_FIGHTER, C_FREIGHTER, C_FRIGATE } from '../../src/game/races';
+import { FIN_CHROME, FIN_GOLD, FIN_STOCK } from '../../src/render/metal';
 
 class NodeImageData { data: Uint8ClampedArray; constructor(public width: number, public height: number) { this.data = new Uint8ClampedArray(width * height * 4); } }
 (globalThis as unknown as { ImageData: unknown }).ImageData = NodeImageData;
@@ -1038,6 +1042,62 @@ console.log('Single-player saves:');
   const d3 = JSON.parse(JSON.stringify(s3.saveState())) as SaveData;
   // What the old game itself wrote on saving this again: the last dock is forgotten, being in another sector.
   check(same({ ...d3, at: 0 }, { ...old, at: 0, lastDock: -1 }), 'and saves again exactly as the old game saved it');
+}
+
+console.log('Gold and chrome:');
+{
+  const s1 = new World(models, stacks);
+  talk(s1);
+  const p = s1.host;
+  p.credits = 100000;
+  const stockModel = p.ship.inst.model, purse = p.credits;
+  check(s1.paintHull(p, FIN_GOLD) === 'PAINTED GOLD' && p.ship.finish === FIN_GOLD && p.credits === purse - paintPrice(FIN_GOLD, p.ship.cls), 'the paint shop paints the hull GOLD, for its price');
+  check(p.ship.inst.model !== stockModel && p.ship.inst.model.glint !== null && p.ship.inst.model.count === stockModel.count, 'a metal model of the same voxels, with a glint');
+  s1.paintHull(p, FIN_CHROME);
+  const chrome = p.ship.inst.model;
+  s1.paintHull(p, FIN_GOLD);
+  s1.paintHull(p, FIN_CHROME);
+  check(p.ship.inst.model === chrome, 'each finish is built once and kept');
+  check(!s1.portDo(p, 'paint', FIN_GOLD).ok, 'not sold to a pilot who is not docked');
+  const d1 = JSON.parse(JSON.stringify(s1.saveState())) as SaveData;
+  check(d1.paint === FIN_CHROME, 'the save holds the finish');
+  const s2 = new World(models, stacks);
+  s2.loadState(JSON.parse(JSON.stringify(d1)) as SaveData);
+  check(s2.host.ship.finish === FIN_CHROME && s2.host.ship.inst.model === chrome, 'and a loaded game flies chrome again');
+  s2.host.credits = 1e6;
+  s2.buyShip(s2.host, s2.host.ship.race, C_FRIGATE);
+  check(s2.host.ship.cls === C_FRIGATE && s2.host.ship.finish === FIN_CHROME, 'the paint goes onto a new hull');
+  const old = JSON.parse(readFileSync('tools/mp/save-before-pilots.json', 'utf8')) as SaveData;
+  s2.loadState(old);
+  check(s2.host.ship.finish === FIN_STOCK, 'a save from before paint shops keeps stock paint');
+  s1.paintHull(p, FIN_STOCK);
+  check(p.ship.finish === FIN_STOCK && p.ship.inst.model === stockModel && !('paint' in s1.saveState()), 'STOCK PAINT takes it back (and stock is not written)');
+
+  // Elites: about one in ELITE_ODDS of the big ones flies in metal, tougher, with it in her name; the small never do.
+  const w = s1 as unknown as { spawnPirates(n: number, x: number, y: number, prey: Ship | null, classes?: number[]): Ship[]; spawnMerchant(anywhere: boolean): void };
+  const tally = (list: Ship[], fin: number): number => list.filter((s) => s.finish === fin).length;
+  const drop = (list: Ship[]): void => { s1.ships = s1.ships.filter((s) => !list.includes(s)); };
+  const big: Ship[] = [], small: Ship[] = [];
+  for (let i = 0; i < 400; i++) {
+    const got = w.spawnPirates(6, 8000, 8000, null, [C_DESTROYER, C_DESTROYER, C_DESTROYER, C_FIGHTER, C_FIGHTER, C_FIGHTER]);
+    big.push(...got.slice(0, 3)); small.push(...got.slice(3));
+    drop(got);
+  }
+  const rate = tally(big, FIN_CHROME) / big.length;
+  check(Math.abs(rate - ELITE_ODDS) < 0.015 && tally(big, FIN_GOLD) === 0, `pirate captains fly chrome at the intended rarity (${(rate * 100).toFixed(1)}% of ${big.length}, meant ${ELITE_ODDS * 100}%)`);
+  check(tally(small, FIN_CHROME) + tally(small, FIN_GOLD) === 0, 'pirate fighters never do');
+  const ace = big.find((s) => s.finish === FIN_CHROME)!, plain = big.find((s) => s.finish === FIN_STOCK)!;
+  check(ace.label.startsWith('CHROME ') && ace.hullMax > plain.hullMax && ace.shieldMax >= plain.shieldMax, `a chrome captain is tougher, and says so: "${ace.label}"`);
+  const merchants: Ship[] = [];
+  for (let i = 0; i < 3000; i++) {
+    const was = s1.ships.length;
+    w.spawnMerchant(true);
+    merchants.push(...s1.ships.slice(was));
+  }
+  drop(merchants);
+  const freighters = merchants.filter((s) => s.cls === C_FREIGHTER), others = merchants.filter((s) => s.cls !== C_FREIGHTER);
+  const fr = tally(freighters, FIN_GOLD) / freighters.length;
+  check(Math.abs(fr - ELITE_ODDS) < 0.02 && tally(others, FIN_GOLD) + tally(merchants, FIN_CHROME) === 0, `merchants' freighters fly gold at the intended rarity (${(fr * 100).toFixed(1)}% of ${freighters.length}), smaller hulls never`);
 }
 
 if (failures) { console.error(`${failures} check(s) failed.`); process.exit(1); }

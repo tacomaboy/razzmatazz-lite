@@ -23,10 +23,11 @@ import { sfx } from '../audio/sound';
 import type { Pilot, Ship, Station, World } from '../game/world';
 import { GOODS, STATION_TYPE_NAMES, ST_MILITARY } from '../game/economy';
 import { CLASSES, RACES, modelId, topSpeed } from '../game/races';
-import { ARMORY_MAX, MAX_TIER, SIZE_NAMES, W_RAIL, fits, gunLine, gunName, gunPrice, resale, stockAt, type Fit } from '../game/outfit';
+import { ARMORY_MAX, MAX_TIER, SIZE_NAMES, W_RAIL, fits, gunLine, gunName, gunPrice, paintPrice, resale, stockAt, type Fit } from '../game/outfit';
 import { mountCount } from '../game/weapons';
 import { specialOf } from '../game/specials';
-import { voxelModel } from '../game/shipModels';
+import { voxelModelFinish } from '../game/shipModels';
+import { FINISH_NAMES, FIN_CHROME, FIN_GOLD, FIN_STOCK } from '../render/metal';
 import { CONTACTS, chapterOfStage, clockText } from '../game/story';
 import { SECTORS } from '../world/sector';
 import { CONTACT_LOOKS, Portrait, PH, PW, RACE_LOOKS } from './portraits';
@@ -402,6 +403,7 @@ export class DockMenu {
       if (right || clicked === 'maker:1') this.yardRace = (this.yardRace + 1) % n;
       if (this.yardRace !== yardWas) sfx('uiMove');
       if (enter || clicked === 'buyship') go('buy', 'buyShip', st.def.yard[this.yardRace % n], this.sel);
+      if (kind === 'paint') go('buy', 'paint', +arg);
     } else if (this.tab === TAB_OUTFIT) {
       // A/D (or a click) picks the hardpoint, W/S the gun; ENTER buys and fits it, X sells what is fitted.
       const hps = world.local.hardpoints(), hpWas = this.hpSel;
@@ -807,10 +809,10 @@ export class DockMenu {
   }
 
   /** A hull on a slowly turning table inside a framed box. */
-  private turntable(fb: FrameBuffer, stacks: StackRenderer, id: string, bx: number, by: number, bw: number, bh: number): void {
+  private turntable(fb: FrameBuffer, stacks: StackRenderer, id: string, bx: number, by: number, bw: number, bh: number, finish = FIN_STOCK): void {
     fillRect(fb, bx, by, bw, bh, hex(0x0b0d18));
     border(fb, bx, by, bw, bh, DIM);
-    const model = voxelModel(id);
+    const model = voxelModelFinish(id, finish);
     if (!model) return;
     const cam = this.previewCam;
     cam.set({ tx: 0, ty: 0, tz: 0, yaw: this.spin, pitch: 0.55, fov: 0, zoom: (Math.min(bw, bh) * 0.85) / Math.max(20, model.radius * 2) });
@@ -925,7 +927,8 @@ export class DockMenu {
     // Turntable preview + stats of the selected hull.
     const c = CLASSES[this.sel];
     const bx = px + listW + 10, bw = pw - listW - 16, by = y, bh = Math.min(ph - 92, 76);
-    this.turntable(fb, stacks, modelId(race, this.sel), bx, by, bw, bh);
+    // Shown in the pilot's own paint, which goes onto any hull they buy.
+    this.turntable(fb, stacks, modelId(race, this.sel), bx, by, bw, bh, world.local.ship.finish);
     let sy = by + bh + 3;
     const stat = (k: string, v: string) => { text(fb, k, bx, sy, DIM); text(fb, v, bx + bw - textWidth(v), sy, WHITE); sy += 7; };
     stat('HULL/SHLD', `${c.hull}/${c.shield}`);
@@ -936,6 +939,17 @@ export class DockMenu {
     stat('TRADE-IN', `${world.local.tradeIn()}`);
     const owned = world.local.ship.race === race && world.local.ship.cls === this.sel;
     button(fb, owned ? 'OWNED' : 'BUY HULL', bx, sy + 1, 'buyship', GOLD, !owned && c.price - world.local.tradeIn() <= world.local.credits);
+    // The paint shop, for the hull the pilot flies now: GOLD, CHROME, or back to stock.
+    const me = world.local.ship, py = sy + 13;
+    if (py + 16 > y + ph) return;
+    const COLORS = [hex(0xb8c0d8), hex(0xf0c444), hex(0xdfe6ef)];
+    let x = bx;
+    for (const f of [FIN_GOLD, FIN_CHROME, FIN_STOCK]) {
+      const label = f === FIN_STOCK ? 'STOCK PAINT' : FINISH_NAMES[f];
+      x += button(fb, label, x, py, `paint:${f}`, COLORS[f], me.finish !== f && paintPrice(f, me.cls) <= world.local.credits) + 3;
+    }
+    const price = [FIN_GOLD, FIN_CHROME].map((f) => `${FINISH_NAMES[f]} ${me.finish === f ? '(YOURS)' : paintPrice(f, me.cls)}`).join('  ');
+    text(fb, price, bx, py + 11, DIM);
   }
 
   private drawContracts(fb: FrameBuffer, world: World, st: Station, px: number, y: number, pw: number): void {
@@ -1008,7 +1022,7 @@ export class DockMenu {
     const full = world.local.fuel >= world.local.fuelMax;
     button(fb, full ? 'TANK FULL' : `REFUEL - ${world.refuelCost(world.local)} CR  (F)`, px + 8, ly + 16, 'refuel', hex(0xc890ff), !full && world.local.credits > 0);
     const bx = px + listW + 10, tw = pw - listW - 16, bh = Math.min(ph - 70, 96);
-    this.turntable(fb, stacks, modelId(p.race, p.cls), bx, y, tw, bh);
+    this.turntable(fb, stacks, modelId(p.race, p.cls), bx, y, tw, bh, p.finish);
   }
 
   /** What this port sells that fits the chosen hardpoint. */

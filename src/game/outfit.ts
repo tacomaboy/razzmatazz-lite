@@ -10,6 +10,8 @@
  * the same handling, and costs a good deal more. Ports sell what their trade suggests.
  */
 import { W_CANNON, W_FLAK, W_LASER, W_MISSILE, W_PLASMA, W_RAIL, WEAPONS } from './weapons';
+import { CLASSES } from './races';
+import { FIN_GOLD, FIN_STOCK } from '../render/metal';
 
 export const SZ_LIGHT = 0, SZ_MEDIUM = 1, SZ_HEAVY = 2, SZ_SPINAL = 3;
 export const SIZE_NAMES = ['LIGHT', 'MEDIUM', 'HEAVY', 'SPINAL'];
@@ -54,6 +56,12 @@ export const TIER_DMG = [1, 1, 1.3, 1.6];
 const TIER_PRICE = [0, 1, 2.2, 4];
 /** Base price of each gun (Mk I). */
 const GUN_PRICE = [260, 220, 300, 520, 1400, 420];
+
+/** What a shipyard charges to paint a hull of this class in a finish (metal.ts); FIN_STOCK strips it back to stock paint. Steep: it is for show. */
+export function paintPrice(finish: number, cls: number): number {
+  if (finish === FIN_STOCK) return 300;
+  return Math.round(((finish === FIN_GOLD ? 12000 : 9000) + CLASSES[cls].price * 0.25) / 50) * 50;
+}
 
 export function gunPrice(weapon: number, tier: number): number {
   return Math.round(GUN_PRICE[weapon] * TIER_PRICE[tier]);

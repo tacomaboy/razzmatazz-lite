@@ -42,7 +42,7 @@ import type { Host, Link } from './transport';
 import { ClockSync, answerPing, type Ping, type Pong } from './clock';
 import {
   BEAT_MS, FAR_EVERY, HOLD_MS, INTERP_MS, MANEUVERS, MAX_PILOTS, NEAR, OF_ALIVE, OF_AUTO, OF_BOOST, OF_MANEUVER, PROTOCOL,
-  SF_ALIVE, SF_ANGRY, SF_ATT, SF_BOOST, SF_CAPTURED, SF_CHARGE, SF_HP, SF_HUNTING, SF_SPECIAL, SF_THROTTLE, SHOT_RANGE, SNAP_HZ,
+  SF_ALIVE, SF_ANGRY, SF_ATT, SF_BOOST, SF_CAPTURED, SF_CHARGE, SF_FINISH, SF_HP, SF_HUNTING, SF_SPECIAL, SF_THROTTLE, SHOT_RANGE, SNAP_HZ,
   packControls, unpackControls, type ControlMsg, type Event, type FiredRec, type OwnRec, type SectorMsg, type ShipRec, type SnapshotMsg,
 } from './protocol';
 import { PREDICTED_SFX, type BoltWire, type MirrorInput, type Pilot, type Ship, type World, type WorldTap } from '../game/world';
@@ -52,6 +52,7 @@ import type { Controls } from '../game/pilot';
 import type { ManeuverKind } from '../game/maneuvers';
 import { sfx, type SfxName } from '../audio/sound';
 import { wrapAngle } from '../core/math';
+import { FIN_CHROME } from '../render/metal';
 import { cleanStored, pilotName, type StoredPilot } from '../game/keep';
 
 const NEUTRAL: Controls = { steer: 0, thrust: 0, boost: false, fire: false, missile: false, aimX: 0, aimY: 0, aimValid: false };
@@ -668,7 +669,7 @@ export class HostSession implements WorldTap {
       if (!near && (id + t) % FAR_EVERY !== 0) continue;
       let f = (s.alive ? SF_ALIVE : 0) | (s.boosting ? SF_BOOST : 0) | (s.captured ? SF_CAPTURED : 0)
         | (s.provoked > 0 && (s.provokedBy === null || s.provokedBy === pilot) ? SF_ANGRY : 0) | (s.target === me ? SF_HUNTING : 0)
-        | (Math.min(7, Math.round(s.throttle * 4)) << SF_THROTTLE) | (s.spT > 0 ? SF_SPECIAL : 0) | (s.spCharge >= 0 ? SF_CHARGE : 0);
+        | (Math.min(7, Math.round(s.throttle * 4)) << SF_THROTTLE) | (s.spT > 0 ? SF_SPECIAL : 0) | (s.spCharge >= 0 ? SF_CHARGE : 0) | (s.finish << SF_FINISH);
       const rec: ShipRec = [id, Math.round(s.x * 4), Math.round(s.y * 4), Math.round(wrapAngle(s.heading) * 100), 0];
       // Hull and shield when they change (said three times, since a snapshot may be lost), and now and then regardless.
       const hull = Math.max(0, Math.round(s.hull)), shield = Math.round(s.shield);
@@ -976,6 +977,8 @@ export class GuestSession {
       else if (s.target === mine) s.target = null;
       s.throttle = ((fl >> SF_THROTTLE) & 7) / 4;
       w.mirrorSpecial(s, (fl & SF_SPECIAL) !== 0, (fl & SF_CHARGE) !== 0);
+      const fin = (fl >> SF_FINISH) & 3;
+      if (fin !== s.finish && fin <= FIN_CHROME) w.paintShip(s, fin);
       const smp: Sample = { t: at, x: r[1] / 4, y: r[2] / 4, h: r[3] / 100 };
       const last = list[list.length - 1];
       if (last) {
