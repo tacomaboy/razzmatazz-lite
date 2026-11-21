@@ -261,7 +261,7 @@ export class SectorMap {
   private imgSector: unknown = null;
   private imgSize = 0;
   private ptr: Pointer = { x: -100, y: -100, click: false };
-  /** A destination picked on the chart that is not in the list (open space, a pirate den); used while `world.warp.sel` is -1. */
+  /** A destination picked on the chart that is not in the list (open space, a pirate den); used while `world.local.warp.sel` is -1. */
   private custom: WarpTarget | null = null;
   private scroll = 0;
   private marks: Mark[] = [];
@@ -278,15 +278,15 @@ export class SectorMap {
     this.ptr = ptr;
     if (input.pressed('KeyM') || input.pressed('Escape') || input.pressed('Backspace') || clicked === 'map:close') {
       sfx('uiBack');
-      world.warp.menu = false;
+      world.local.warp.menu = false;
       return;
     }
-    const list = world.warpTargets();
+    const list = world.warpTargets(world.local);
     const n = list.length;
-    const selWas = world.warp.sel;
+    const selWas = world.local.warp.sel;
     const move = (d: number) => {
-      const sel = world.warp.sel;
-      world.warp.sel = sel < 0 ? (d > 0 ? 0 : n - 1) : (sel + d + n) % n;
+      const sel = world.local.warp.sel;
+      world.local.warp.sel = sel < 0 ? (d > 0 ? 0 : n - 1) : (sel + d + n) % n;
     };
     if (input.pressed('KeyW') || input.pressed('ArrowUp')) move(-1);
     if (input.pressed('KeyS') || input.pressed('ArrowDown')) move(1);
@@ -294,7 +294,7 @@ export class SectorMap {
     if (input.wheel !== 0 && ptr.x >= lr.x && ptr.x < lr.x + lr.w && ptr.y >= lr.y && ptr.y < lr.y + lr.h) move(input.wheel > 0 ? 1 : -1);
     let go = input.pressed('Enter') || input.pressed('NumpadEnter');
     if (clicked) {
-      if (clicked.startsWith('map:row:')) world.warp.sel = Math.max(0, Math.min(n - 1, +clicked.slice(8)));
+      if (clicked.startsWith('map:row:')) world.local.warp.sel = Math.max(0, Math.min(n - 1, +clicked.slice(8)));
       else if (clicked === 'map:warp') go = true;
       else if (clicked === 'map:chart') {
         const k = SECTOR / this.s;
@@ -305,10 +305,10 @@ export class SectorMap {
         if (t) this.pick(world, list, t);
       }
     }
-    if (world.warp.sel !== selWas) sfx('uiMove');
+    if (world.local.warp.sel !== selWas) sfx('uiMove');
     if (go) {
       const t = this.current(world, list);
-      if (t && !world.warpBlock(t)) { sfx('uiSelect'); world.startWarp(t); }
+      if (t && !world.warpBlock(world.local, t)) { sfx('uiSelect'); world.startWarp(world.local, t); }
       else sfx('uiError');
     }
   }
@@ -316,18 +316,18 @@ export class SectorMap {
   /** Make `t` the selected destination: its row in the list if it has one, else a custom pick. */
   private pick(world: World, list: WarpTarget[], t: WarpTarget): void {
     const i = list.findIndex((q) => q.kind === t.kind && Math.abs(q.x - t.x) < 1 && Math.abs(q.y - t.y) < 1 && (t.kind !== 'objective' || q.label.slice(0, 3) === t.label.slice(0, 3)));
-    if (i >= 0) world.warp.sel = i;
+    if (i >= 0) world.local.warp.sel = i;
     else {
       this.custom = t;
-      world.warp.sel = -1;
+      world.local.warp.sel = -1;
     }
   }
 
   /** The selected destination. */
   private current(world: World, list: WarpTarget[]): WarpTarget | null {
-    if (world.warp.sel < 0 && this.custom) return this.custom;
+    if (world.local.warp.sel < 0 && this.custom) return this.custom;
     if (!list.length) return null;
-    return list[Math.max(0, Math.min(list.length - 1, world.warp.sel))];
+    return list[Math.max(0, Math.min(list.length - 1, world.local.warp.sel))];
   }
 
   /** The warp target for a click id's tail ("station:2", "planet:1", "gate", "wreck:0", "objective", "job"). */
@@ -352,7 +352,7 @@ export class SectorMap {
       return o ? { label: `OBJECTIVE: ${o.label}`, x: o.x, y: o.y, stop: 900, kind: 'objective' } : null;
     }
     if (kind === 'job') {
-      const o = world.tracked ? jobPos(world, world.tracked) : null;
+      const o = world.local.tracked ? jobPos(world, world.local, world.local.tracked) : null;
       return o ? { label: `JOB: ${o.label}`, x: o.x, y: o.y, stop: 650, kind: 'objective' } : null;
     }
     return null;
@@ -478,17 +478,17 @@ export class SectorMap {
     }
   }
 
-  /** Draws the map over the frame. Called every frame while `world.warp.menu` is true. */
+  /** Draws the map over the frame. Called every frame while `world.local.warp.menu` is true. */
   draw(fb: FrameBuffer, world: World, time: number): void {
     const W = fb.width, H = fb.height;
     const L = this.layout(W, H);
     const { px, py, pw, ph, cx, cy, s } = L;
     this.cx = cx; this.cy = cy; this.s = s;
     this.listRect = L.list;
-    const pl = world.player;
+    const pl = world.local.ship;
     const k = s / SECTOR;
     const mx = (x: number) => cx + Math.floor(x * k), my = (y: number) => cy + s - 1 - Math.floor(y * k);
-    const list = world.warpTargets();
+    const list = world.warpTargets(world.local);
     const sel = this.current(world, list);
 
     // Dim the game, then the panel.
@@ -534,15 +534,15 @@ export class SectorMap {
     // Ships.
     for (const sh of world.ships) {
       if (sh === pl || !sh.alive) continue;
-      const c = sh.tag ? GOLD : sh.mother === pl ? CYAN : sh.role === ROLE_MERCHANT ? TRADER : sh.role === ROLE_PATROL ? PATROL : PIRATE;
+      const c = sh.pilot ? hex(sh.pilot.color) : sh.tag ? GOLD : sh.mother === pl ? CYAN : sh.role === ROLE_MERCHANT ? TRADER : sh.role === ROLE_PATROL ? PATROL : PIRATE;
       const x = mx(sh.x), y = my(sh.y);
-      if (sh.tag || sh.mother === pl) { put(fb, x, y - 1, c); put(fb, x - 1, y, c); put(fb, x, y, c); put(fb, x + 1, y, c); put(fb, x, y + 1, c); }
+      if (sh.tag || sh.mother === pl || sh.pilot) { put(fb, x, y - 1, c); put(fb, x - 1, y, c); put(fb, x, y, c); put(fb, x + 1, y, c); put(fb, x, y + 1, c); }
       else { put(fb, x, y, c); put(fb, x + 1, y, c); put(fb, x, y + 1, c); put(fb, x + 1, y + 1, c); }
     }
 
     // Lines to where you are going.
     const obj = world.objectivePos();
-    const job = world.tracked ? jobPos(world, world.tracked) : null;
+    const job = world.local.tracked ? jobPos(world, world.local, world.local.tracked) : null;
     const ppx = mx(pl.x) + 0.5, ppy = my(pl.y) + 0.5;
     if (job) dashLine(fb, ppx, ppy, mx(job.x), my(job.y), 3, 3, 3, CYAN);
     if (obj) dashLine(fb, ppx, ppy, mx(obj.x), my(obj.y), 3, 3, 0, GOLD);
@@ -679,12 +679,12 @@ export class SectorMap {
 
   /** "YOU C2 9.4K, 6.1K", then the drive: fuel pips (the ones the selected jump burns glow), COOLING or MASS LOCKED. */
   private drawHead(fb: FrameBuffer, world: World, r: Rect, sel: WarpTarget | null): void {
-    const p = world.player;
+    const p = world.local.ship;
     text(fb, 'YOU', r.x, r.y, CYAN);
     text(fb, `${gridRef(p.x, p.y)}  ${kilo(p.x)}, ${kilo(p.y)}`, r.x + 16, r.y, WHITE);
     let y = r.y + 9;
     text(fb, 'FUEL', r.x, y, DIM);
-    const fuel = Math.floor(world.fuel), max = world.fuelMax, burn = sel ? world.warpFuel(sel) : 0;
+    const fuel = Math.floor(world.local.fuel), max = world.local.fuelMax, burn = sel ? world.warpFuel(world.local, sel) : 0;
     const px0 = r.x + 20;
     for (let i = 0; i < max; i++) {
       const on = i < fuel, burning = on && burn > 0 && burn <= fuel && i >= fuel - burn;
@@ -694,22 +694,22 @@ export class SectorMap {
     let x = px0 + max * 4 + 3;
     text(fb, count, x, y, BODY);
     x += textWidth(count) + 8;
-    const status = world.warpCool > 0 ? `COOLING ${Math.ceil(world.warpCool)}S` : world.massLocked() ? 'MASS LOCKED' : 'DRIVE READY';
-    const sc = world.warpCool > 0 ? ORANGE : world.massLocked() ? ALERT : GREEN;
+    const status = world.local.warpCool > 0 ? `COOLING ${Math.ceil(world.local.warpCool)}S` : world.massLocked(world.local) ? 'MASS LOCKED' : 'DRIVE READY';
+    const sc = world.local.warpCool > 0 ? ORANGE : world.massLocked(world.local) ? ALERT : GREEN;
     if (x + textWidth(status) > r.x + r.w) { x = r.x; y += 8; }
     text(fb, status, x, y, sc);
   }
 
   /** The destination list: icon, name, distance and the fuel the jump burns; scrolls to keep the selection in view. */
   private drawList(fb: FrameBuffer, world: World, list: WarpTarget[], r: Rect): void {
-    const p = world.player;
+    const p = world.local.ship;
     text(fb, 'DESTINATIONS', r.x + 1, r.y, DIM);
     const fuelX = r.x + r.w - 16, distX = fuelX - 28;
     text(fb, 'DIST', distX + 4, r.y, DIM);
     text(fb, 'FUEL', fuelX - 2, r.y, DIM);
     const rows = Math.max(1, Math.floor((r.h - 9) / 8));
     const n = list.length;
-    const sel = world.warp.sel;
+    const sel = world.local.warp.sel;
     if (sel >= 0) {
       if (sel < this.scroll) this.scroll = sel;
       if (sel >= this.scroll + rows) this.scroll = sel - rows + 1;
@@ -721,11 +721,11 @@ export class SectorMap {
       if (i === sel || hot) fillRect(fb, r.x, y - 1, r.w, 8, i === sel ? SEL : HOVER);
       const th = describe(world, t);
       glyph(fb, th.icon, r.x + 4, y + 2, th.color, false);
-      const d = Math.hypot(t.x - p.x, t.y - p.y), need = world.warpFuel(t);
+      const d = Math.hypot(t.x - p.x, t.y - p.y), need = world.warpFuel(world.local, t);
       text(fb, fit(t.label, distX - r.x - 12), r.x + 10, y, i === sel ? WHITE : BODY);
       const ds = kilo(d);
       text(fb, ds, distX + 22 - textWidth(ds), y, i === sel ? WHITE : BODY);
-      text(fb, `${need}`, fuelX + 5, y, need > world.fuel ? ALERT : BODY);
+      text(fb, `${need}`, fuelX + 5, y, need > world.local.fuel ? ALERT : BODY);
     }
     if (this.scroll > 0) text(fb, '^', r.x + 54, r.y, GOLD);
     if (this.scroll + rows < n) text(fb, 'V', r.x + 60, r.y, GOLD);
@@ -735,7 +735,7 @@ export class SectorMap {
   private drawDetail(fb: FrameBuffer, world: World, t: WarpTarget | null, r: Rect): void {
     fillRect(fb, r.x, r.y - 2, r.w, 1, DIM);
     if (!t) return;
-    const p = world.player;
+    const p = world.local.ship;
     const dx = t.x - p.x, dy = t.y - p.y, d = Math.hypot(dx, dy);
     const th = describe(world, t);
     glyph(fb, th.icon, r.x + 4, r.y + 4, th.color, false);
@@ -743,9 +743,9 @@ export class SectorMap {
     text(fb, fit(th.what, r.w), r.x, r.y + 10, th.color === BODY ? DIM : th.color);
     const dist = `DIST ${kilo(d)}  BEARING ${compass(dx, dy)}`;
     text(fb, textWidth(dist) <= r.w ? dist : `${kilo(d)} ${compass(dx, dy)}`, r.x, r.y + 18, BODY);
-    const need = world.warpFuel(t), short = need > world.fuel;
-    text(fb, fit(`FUEL NEEDED ${need}  ABOARD ${Math.floor(world.fuel)}/${world.fuelMax}`, r.w), r.x, r.y + 26, short ? ALERT : BODY);
-    const why = world.warpBlock(t);
+    const need = world.warpFuel(world.local, t), short = need > world.local.fuel;
+    text(fb, fit(`FUEL NEEDED ${need}  ABOARD ${Math.floor(world.local.fuel)}/${world.local.fuelMax}`, r.w), r.x, r.y + 26, short ? ALERT : BODY);
+    const why = world.warpBlock(world.local, t);
     const by = r.y + r.h - 9;
     if (why) {
       const lines = wrap(why, r.w).slice(0, Math.max(1, Math.floor((by - (r.y + 35)) / 7)));
@@ -756,9 +756,9 @@ export class SectorMap {
 
   /** What the pointer is on: name, what it is, distance and bearing, fuel; kept inside the panel. */
   private tooltip(fb: FrameBuffer, world: World, L: Layout, name: string, th: { what: string; color: number }, t: WarpTarget): void {
-    const p = world.player;
+    const p = world.local.ship;
     const dx = t.x - p.x, dy = t.y - p.y;
-    const l2 = th.what, l3 = `${kilo(Math.hypot(dx, dy))} ${compass(dx, dy)}`, l4 = `FUEL ${world.warpFuel(t)}  CLICK TO SELECT`;
+    const l2 = th.what, l3 = `${kilo(Math.hypot(dx, dy))} ${compass(dx, dy)}`, l4 = `FUEL ${world.warpFuel(world.local, t)}  CLICK TO SELECT`;
     const w = Math.max(textWidth(name), textWidth(l2), textWidth(l3), textWidth(l4)) + 8, h = 4 * 7 + 5;
     let x = Math.round(this.ptr.x) + 10, y = Math.round(this.ptr.y) + 12;
     const rx = L.px + L.pw - 3, ry = L.py + L.ph - 3;

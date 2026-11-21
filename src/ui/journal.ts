@@ -26,7 +26,7 @@ export class Journal {
 
   /** Keys and clicks while the journal is open (\`clicked\` is the id of the button under last frame's click). */
   handle(input: Input, world: World, clicked: string | null): void {
-    const entries = journalEntries(world);
+    const entries = journalEntries(world, world.local);
     const n = entries.length;
     if (input.pressed('Escape') || input.pressed('KeyJ') || input.pressed('Backspace') || clicked === 'jr:close') {
       sfx('uiBack');
@@ -42,14 +42,14 @@ export class Journal {
     const m = entries[this.sel]?.mission ?? null;
     if (!m) return;
     if (input.pressed('Enter') || input.pressed('Space') || input.pressed('KeyT') || clicked === 'jr:track') {
-      world.tracked = world.tracked === m ? null : m;
+      world.track(world.local, world.local.tracked === m ? null : m);
       sfx('uiSelect');
       this.confirm = false;
     }
     if (input.pressed('KeyX') || input.pressed('Delete') || clicked === 'jr:drop') {
       if (!this.confirm) { this.confirm = true; sfx('uiSelect'); }
       else {
-        this.msg = world.abandon(m);
+        this.msg = world.abandon(world.local, m);
         this.msgT = 3;
         this.confirm = false;
       }
@@ -59,7 +59,7 @@ export class Journal {
   draw(fb: FrameBuffer, world: World, dt: number): void {
     this.msgT = Math.max(0, this.msgT - dt);
     const W = fb.width, H = fb.height;
-    const entries = journalEntries(world);
+    const entries = journalEntries(world, world.local);
     if (this.sel >= entries.length) this.sel = entries.length - 1;
     const pw = Math.min(W - 8, 340), ph = Math.min(H - 20, 230);
     const px = Math.floor((W - pw) / 2), py = Math.floor((H - ph) / 2);
@@ -69,7 +69,7 @@ export class Journal {
     border(fb, px, py, pw, ph, GOLD);
     region(px, py, pw, ph, 'jr:panel'); // swallow clicks on the panel's empty space
     text(fb, 'JOURNAL', px + 6, py + 5, GOLD);
-    const head = `${world.sector.name}  CR ${world.credits}`;
+    const head = `${world.sector.name}  CR ${world.local.credits}`;
     text(fb, head, px + pw - 6 - textWidth(head), py + 5, DIM);
     fillRect(fb, px + 4, py + 13, pw - 8, 1, DIM);
 
@@ -79,7 +79,7 @@ export class Journal {
     entries.forEach((e, i) => {
       if (e.group !== group) {
         group = e.group;
-        const count = group === 'CONTRACTS' ? `  ${world.contracts.length}/3` : group === 'SIDE JOBS' ? `  ${world.sideJobs.length}/3` : '';
+        const count = group === 'CONTRACTS' ? `  ${world.local.contracts.length}/3` : group === 'SIDE JOBS' ? `  ${world.local.sideJobs.length}/3` : '';
         text(fb, group + count, px + 6, y, DIM);
         y += 8;
       }

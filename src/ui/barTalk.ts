@@ -197,10 +197,10 @@ export function barLook(race: number): Look {
 export function tradeTip(world: World, st: Station, n: number): string {
   type Run = { good: number; other: Station; here: number; there: number; margin: number };
   let out = null as Run | null, inn = null as Run | null;
-  const sHere = world.standing[st.def.race];
+  const sHere = world.local.standing[st.def.race];
   for (const o of world.stations) {
     if (o === st || !o.lawful) continue;
-    const sThere = world.standing[o.def.race];
+    const sThere = world.local.standing[o.def.race];
     for (let g = 0; g < GOODS.length; g++) {
       if (st.market.stock[g] > 0) {
         const here = st.market.buyPrice(g, sHere), there = o.market.sellPrice(g, sThere);

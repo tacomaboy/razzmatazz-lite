@@ -1,7 +1,8 @@
 # Multiplayer plan
 
-Status: **draft, not started.** Work begins after the new story and opening (Razz, the attorney's call,
-the starter ship, the branching campaign) have landed, because the first phase touches the same files.
+Status: **phase 1 (the multi-pilot world) is built**; see "As built" under it for where it differs from
+this plan. The session codes, transports and signaling for phase 2 exist in `src/net/`; nothing is
+wired into the game yet.
 
 ## Goal
 
@@ -117,6 +118,71 @@ bounties and standing go to the pilot whose bolt it was; `canHit` lets no pilot 
 **Done when** single player plays exactly as before with one pilot, and a debug toggle adds a second,
 AI-flown or keyboard-split pilot in the same world.
 
+### As built
+
+Phase 1 is in the tree: `src/game/pilot.ts` (the `Pilot` class and the `Controls` a pilot sends),
+`World.pilots` / `host` / `local`, and every per-pilot field above moved off `World`. What differs
+from the list above, and what the later phases should know:
+
+- **Also per pilot:** `jammed` (the nebula is where the pilot is), `boostPaidLine` / `boostPulse`,
+  `boarding` (the interior a pilot is inside), `auto` (flown by the world; see the wingman).
+- **The gate jump stays on the world.** `world.jump` is the host's: `gatePrompt` / `gateTooFast` are
+  per pilot, `requestJump(pilot)` from anyone but the host only says "THE HOST TAKES THE PARTY
+  THROUGH", and `loadSector` brings every pilot out of the far gate, fanned out. `world.jumping(pilot)`
+  says whether the gate has a pilot's controls: the host from the moment it charges, the rest only
+  for the transit, so guests fly on while the host's drive spins up. A guest who is docked, landing
+  or aboard a ship when the host jumps is simply pulled out and brought along (phase 3 should ask
+  them first, or wait).
+- **Ships:** `Ship.pilot` (who flies it), `Ship.provokedBy` (a lawful ship is angry at the pilot who
+  shot it, not at the party), `Ship.saboteur` (whose boarders breached the reactor: the kill is
+  theirs), and `Ship.escortOf` is now the contract itself, not an index into one player's list.
+  `canHit`: nothing a pilot or a pilot's carrier wing fires hits another pilot or their wing.
+- **Messages and sounds:** `world.tell(pilot, …)` puts a line on one pilot's feed, `world.say(…)` on
+  everyone's (sector news: entering a sector, a route opening, pirate activity rising, a wreck on
+  sensors, a pilot joining). Sounds of a pilot's own ship and interface go through `world.hear(pilot,
+  …)` and play only for `world.local`; sounds out in space are still placed with `sfx()`. Phase 2
+  turns both into events for the pilot's client.
+- **Whose job is it:** contracts, side jobs and distress calls are on one pilot's books
+  (`world.ownerOf`), and the owner is paid whoever in the party does the work (kills the quarry,
+  flies through the pods, clears the raiders). A distress call goes to one flying pilot at random.
+  An escorted freighter waits for the pilot who signed for her. Wreck sensors are shared: one pilot
+  finding a wreck puts it on everyone's chart.
+- **Sizing for the party:** `world.partyRating` (every pilot's hull together) rates a job's risk and
+  decides whether an ambush brings a frigate; each pilot beyond the strongest adds one raider (two
+  if they fly a warship) to convoy ambushes and to raids, and raises the cap on raiders in the
+  sector by the same. Raids pick one pilot out in the open. With one pilot all of it is as it was.
+- **The story** has an `active` flag. A world made with `{ multiplayer: true }` switches it off for
+  good: no beats, no contact, no story ships, `unlocked()` true for every route. In a single-player
+  world it follows the host; the debug wingman does not switch it off.
+- **What stops space** goes through `world.stopped(overlay)` (pause, journal, map, and being aboard
+  a boarded ship, all from `main.ts`) and the world's own `commsHold` (raids and distress calls wait
+  while a story contact talks). Both are false in a multiplayer world, and `main.ts` then lets the
+  world run on with the local pilot's controls at rest. Port menus never stopped space; only the
+  story's clocks wait while the host is docked.
+- **Saves:** `world.pilotState(pilot)` / `world.loadPilot(data, pilot?)` carry one pilot's own state
+  (`PilotSave` in `save.ts`: name, hull and its damage, fits, armory, credits, kills, cargo and its
+  cost, standing, fuel, contracts and side jobs, place, last dock). `SaveData` is a `PilotSave` (the
+  host's, flat, without the name) plus the world's fields, so single-player saves are unchanged in
+  both directions. Phase 3 adds `pilots: PilotSave[]` beside it and calls `loadPilot(d)` (no second
+  argument: it adds the pilot) for each friend who rejoins.
+- **The local pilot:** `main.ts` takes `const me = world.local` once a frame; the HUD, menus,
+  journal, map and target panel read `world.local`. They still take the `World`, so a guest's
+  client (which has no World of its own) needs either a mirror World fed by snapshots or these
+  screens moved onto a narrower view; decide in phase 2.
+- **The wingman:** `world.addPilot({ auto: 'wingman' })` (`razz.addPilot()` in the console) adds a
+  pilot the world flies through the same `control()` a player uses: it holds station off the host's
+  quarter, fights what is hostile near either of them, and warps after a host who has warped away.
+  `world.removePilot(pilot)` takes any pilot but the host out again (a disconnect, later).
+- **One boarding party per ship** for now: a second pilot is refused while another is alongside or
+  aboard (phase 5 lifts it).
+
+Checked with `npm run test:mp` (two pilots in one headless world, the multiplayer flag, the
+wingman, single-player saves and a save from before there were pilots), `npm run test:story`, and
+`npm run trace:sp`: a 19,000-frame scripted single-player session (flight, maneuvers, trade,
+contracts, outfitting, fights, warp, boarding, a prize, a carrier, death, a gate, save and load,
+an escort) whose trace of the whole world was identical, line for line, before and after the move
+to pilots (sha1 `9b663ff3547d2c1ff301ac063cf0bd88e35557e1` at the time).
+
 ## What changes in multiplayer
 
 | Feature | Multiplayer |
@@ -169,7 +235,9 @@ Each phase ends playable.
 
 ## Testing
 
-- Phase 1: the existing playthrough tests and saves keep passing; a scripted two-pilot run.
+- Phase 1: the existing playthrough tests and saves keep passing; a scripted two-pilot run
+  (`npm run test:mp`), and the single-player trace (`npm run trace:sp`) unchanged across the refactor.
+  Run the trace before and after any later change to the simulation that should leave single player alone.
 - Phase 2 on: two tabs on localhost over the dev transport (automated), then two machines; measured
   snapshot size, bandwidth per guest, clock offset and beat alignment (shots within a few ms of the hat
   on both clients); a soak with 4 pilots in a large fight for frame time on the host.

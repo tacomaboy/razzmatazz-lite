@@ -10,7 +10,7 @@
  */
 import type { Mission } from './economy';
 import { GOODS } from './economy';
-import type { Ship, Station, World } from './world';
+import type { Pilot, Ship, Station, World } from './world';
 import { CLASSES, RACES } from './races';
 import { SECTOR, SECTORS } from '../world/sector';
 import { clockText } from './story';
@@ -162,8 +162,7 @@ export function rollJobs(world: World, st: Station, rnd: () => number): Mission[
 
 /** The freighter an escort contract is about, if she is still flying. */
 export function escortShip(world: World, m: Mission): Ship | null {
-  const i = world.missions.indexOf(m);
-  return world.ships.find((s) => s.alive && s.escortOf === i && i >= 0) ?? null;
+  return world.ships.find((s) => s.alive && s.escortOf === m) ?? null;
 }
 
 /** The ship a hunt or a distress call is about, if she is still flying. */
@@ -171,8 +170,8 @@ export function jobShip(world: World, m: Mission): Ship | null {
   return world.ships.find((s) => s.alive && s.job === m && s.lead) ?? null;
 }
 
-/** Where the pilot should head for this job right now, in this sector (null: nowhere to point). */
-export function jobPos(world: World, m: Mission): { x: number; y: number; label: string } | null {
+/** Where the pilot should head for this job of theirs right now, in this sector (null: nowhere to point). */
+export function jobPos(world: World, pilot: Pilot, m: Mission): { x: number; y: number; label: string } | null {
   if (m.done || m.failed || m.sector !== world.sectorIndex) return null;
   const giver = world.stations[m.giver];
   const back = giver ? { x: giver.x, y: giver.y, label: giver.def.name } : null;
@@ -186,7 +185,7 @@ export function jobPos(world: World, m: Mission): { x: number; y: number; label:
   }
   if (m.kind === 'bounty') {
     // The nearest raider on the scopes.
-    const p = world.player;
+    const p = pilot.ship;
     let best: Ship | null = null, bd = Infinity;
     for (const s of world.ships) {
       if (!s.alive || s.role < 3 || s.captured) continue;
@@ -218,9 +217,9 @@ export function jobPos(world: World, m: Mission): { x: number; y: number; label:
 }
 
 /** A few characters of progress for the journal row and the HUD tracker. */
-export function jobStatus(world: World, m: Mission): string {
+export function jobStatus(world: World, pilot: Pilot, m: Mission): string {
   if (m.kind === 'bounty') return `${m.progress}/${m.count}`;
-  if (m.kind === 'deliver') return `${Math.min(m.qty, world.cargo[m.good])}/${m.qty}`;
+  if (m.kind === 'deliver') return `${Math.min(m.qty, pilot.cargo[m.good])}/${m.qty}`;
   if (m.kind === 'escort') {
     const f = escortShip(world, m);
     return f ? (f.holding ? 'WAITING' : `HULL ${Math.round((100 * Math.max(0, f.hull)) / f.hullMax)}%`) : '';
@@ -233,7 +232,7 @@ export function jobStatus(world: World, m: Mission): string {
 }
 
 /** What to do about a job, in full sentences. */
-function jobLines(world: World, m: Mission): string[] {
+function jobLines(world: World, pilot: Pilot, m: Mission): string[] {
   const sectorName = SECTORS[m.sector]?.name ?? '';
   const here = m.sector === world.sectorIndex;
   const giver = here ? world.stations[m.giver]?.def.name ?? '' : '';
@@ -242,7 +241,7 @@ function jobLines(world: World, m: Mission): string[] {
   const lines: string[] = [];
   if (m.kind === 'deliver') {
     lines.push(`CARRY ${m.qty} ${GOODS[m.good]} FROM ${from} TO ${dest || 'A STATION IN ' + sectorName}.`);
-    lines.push(`IN YOUR HOLD: ${world.cargo[m.good]}. PAID WHEN YOU DOCK THERE WITH THE FULL LOAD.`);
+    lines.push(`IN YOUR HOLD: ${pilot.cargo[m.good]}. PAID WHEN YOU DOCK THERE WITH THE FULL LOAD.`);
   } else if (m.kind === 'bounty') {
     lines.push(`DESTROY ${m.count} PIRATES, ANYWHERE. ${m.progress} DOWN SO FAR. PAID ON THE LAST KILL.`);
     lines.push('TAKING A RAIDER\'S BRIDGE COUNTS AS A KILL.');
@@ -262,18 +261,19 @@ function jobLines(world: World, m: Mission): string[] {
     if (m.kind === 'distress') lines.push('DESTROY HER ATTACKERS BEFORE SHE IS LOST. THE CALL WILL NOT LAST.');
   }
   const risk = jobRisk(world, m);
-  lines.push(`RISK IN YOUR ${world.player.def.name}: ${risk.word}. ${risk.why}`);
+  lines.push(`RISK IN YOUR ${pilot.ship.def.name}: ${risk.word}. ${risk.why}`);
   return lines;
 }
 
 const RISK_WORDS = ['LOW', 'MODERATE', 'HIGH', 'SEVERE'];
 
 /**
- * How dangerous a job is in the ship the pilot flies now: 0 low .. 3 severe, the word for
- * it, and a sentence on what to expect. Shown before a job is taken, and in the journal.
+ * How dangerous a job is in the ship the pilot flies now (with friends, in the ships they all
+ * fly): 0 low .. 3 severe, the word for it, and a sentence on what to expect. Shown before a job
+ * is taken, and in the journal.
  */
 export function jobRisk(world: World, m: Mission): { level: number; word: string; why: string } {
-  const r = world.combatRating;
+  const r = world.partyRating;
   const threat = SECTORS[m.sector]?.threat ?? 0;
   /** Opposition, in fighters' worth, against what the pilot's hull can handle. */
   const grade = (enemy: number): number => {
@@ -332,10 +332,10 @@ export interface JournalEntry {
   tracked: boolean;
 }
 
-/** Everything the pilot has on: the story first, then station contracts, then side jobs. */
-export function journalEntries(world: World): JournalEntry[] {
+/** Everything a pilot has on: the story first (where there is one), then station contracts, then side jobs. */
+export function journalEntries(world: World, pilot: Pilot): JournalEntry[] {
   const out: JournalEntry[] = [];
-  const p = world.player;
+  const p = pilot.ship;
   const whereOf = (pos: { x: number; y: number; label: string } | null, sector: number): string => {
     if (sector !== world.sectorIndex) return `IN ${SECTORS[sector]?.name ?? 'ANOTHER SECTOR'} (THROUGH THE GATE)`;
     return pos ? `${bearingText(pos.x - p.x, pos.y - p.y)}: ${pos.label}` : '';
@@ -344,7 +344,12 @@ export function journalEntries(world: World): JournalEntry[] {
   const b = story.current;
   // The record of what Razz has decided and how it went (the last few).
   const record = story.log.length ? [`SO FAR: ${story.log.slice(-5).join(' ')}`] : [];
-  if (b) {
+  if (!story.active) {
+    out.push({
+      group: 'STORY', title: 'OPEN SPACE', status: '', reward: '',
+      lines: ['NO STORY IN THIS SESSION. EVERY JUMP ROUTE IS OPEN. TRADE, HUNT, SALVAGE.'], where: '', mission: null, tracked: false,
+    });
+  } else if (b) {
     let obj = b.objective.toUpperCase();
     if (b.trigger === 'pirates') obj += ` (${story.kills}/${b.amount ?? 1})`;
     if (story.timer >= 0) obj += ` TIME LEFT: ${clockText(story.timer)}.`;
@@ -362,11 +367,11 @@ export function journalEntries(world: World): JournalEntry[] {
     });
   }
   for (const side of [false, true]) {
-    for (const m of world.missions) {
+    for (const m of pilot.missions) {
       if (!!m.side !== side || m.done || m.failed) continue;
       out.push({
-        group: side ? 'SIDE JOBS' : 'CONTRACTS', title: m.title, status: jobStatus(world, m), reward: `${m.reward} CR`,
-        lines: jobLines(world, m), where: whereOf(jobPos(world, m), m.sector), mission: m, tracked: world.tracked === m,
+        group: side ? 'SIDE JOBS' : 'CONTRACTS', title: m.title, status: jobStatus(world, pilot, m), reward: `${m.reward} CR`,
+        lines: jobLines(world, pilot, m), where: whereOf(jobPos(world, pilot, m), m.sector), mission: m, tracked: pilot.tracked === m,
       });
     }
   }

@@ -13,10 +13,13 @@ export const SAVE_VERSION = 1;
 export type SlotId = 'auto' | '1' | '2' | '3';
 export const SLOTS: SlotId[] = ['auto', '1', '2', '3'];
 
-export interface SaveData {
-  v: number;
-  /** When it was written (ms since 1970). */
-  at: number;
+/**
+ * One pilot's own state (World.pilotState / loadPilot). A single-player save is the host's, flat
+ * in SaveData; a hosted session will keep one of these per friend, by name.
+ */
+export interface PilotSave {
+  /** Who it belongs to (not written into a single-player save). */
+  name?: string;
   race: number;
   cls: number;
   hull: number;
@@ -26,7 +29,6 @@ export interface SaveData {
   cargo: number[];
   cargoCost: number[];
   fuel: number;
-  sector: number;
   x: number;
   y: number;
   heading: number;
@@ -34,17 +36,24 @@ export interface SaveData {
   dockedAt: number;
   lastDock: number;
   lastDockSector: number;
+  missions: unknown[];
+  /** What is fitted to each hardpoint (older saves have none: the hull's defaults). */
+  fits?: ({ weapon: number; tier: number } | null)[];
+  /** Spare guns in the armory. */
+  armory?: { weapon: number; tier: number }[];
+}
+
+export interface SaveData extends PilotSave {
+  v: number;
+  /** When it was written (ms since 1970). */
+  at: number;
+  sector: number;
   /** Where the story is on the original twelve-beat scale (saves from before it branched have only this), and whether it is over. */
   beat: number;
   complete: boolean;
   /** The story's beat, flags, clock and record (missing in saves from before the story branched). */
   story?: StorySave;
   routes: boolean[];
-  missions: unknown[];
-  /** What is fitted to each hardpoint (older saves have none: the hull's defaults). */
-  fits?: ({ weapon: number; tier: number } | null)[];
-  /** Spare guns in the armory. */
-  armory?: { weapon: number; tier: number }[];
   wreckLoot: [string, number][];
   wreckFound: string[];
   /** For the slot list. */

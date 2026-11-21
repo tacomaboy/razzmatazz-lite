@@ -311,6 +311,10 @@ Every surface is plated in the race's own way (ashlar with gilt inlay, bolted pl
 
 Bridge crew are drawn after their species (antennae for the Vex, crystal heads for the Kaelos, tendrils for the Thyren, hoods for the Morvak, domes for the Ixara). The dashboard or consoles carry live instruments: a radar with the sweep and nearby contacts, hull/shield/boost, speed, the locked target, and a NAV screen with the sector map, which replaces the HUD minimap in this view. In the cockpit your guns fire toward wherever the cursor points.
 
+### Pilots
+
+A `World` holds a list of pilots (`world.pilots`); pilot 0 is the host, and in single player the only one. Everything that is one player's own lives on a `Pilot`: the ship they fly, credits, cargo, standing with each race, contracts and side jobs, the armory, fuel, their message feed, and the state of their controls, missile lock, maneuvers, prompts and the docking, boarding and warp autopilots. Ships, shots, pickups, stations, wrecks, the sector and its gate, pirate pressure and the beat clock exist once and are shared. World methods that act for a player take the pilot first, as in `world.control(pilot, controls)`, `world.dock(pilot, station)` or `world.buy(pilot, good, qty)`. A kill, its bounty and what the locals think of it go to the pilot whose shot it was, and pilots cannot damage each other. The camera, HUD, menus, music and the sounds of one's own ship follow `world.local`. The story follows the host and runs only in a single-player world; a world made with `multiplayer` set has no story, every jump route open, and never stops space for one pilot's journal, map or pause. This is the groundwork for co-op play (`docs/multiplayer-plan.md`); until there is a network, `razz.addPilot()` in the console adds a second pilot whom the world flies as a wingman.
+
 ### Sound
 
 The effects are recorded sounds at 48 kHz, not synthesized beeps. They were made for this game with ElevenLabs' sound-effects model, alongside the original Razzmatazz's own set, and chosen by a judge that runs locally (see Tools): every effect was generated several times, each take was scored, sounds that scored badly were taken again with a firmer prompt, and the best take won. The sounds heard many times a second (guns, hits, explosions, rocks) keep their two or three best takes and play them in turn, with a little pitch wander, so a long burst never repeats the same shot.
@@ -385,6 +389,7 @@ node tools/voxelize.mjs --assets "<path to Razzmatazz/Assets>"
 - `src/render/cubemap.ts`, `framebuffer.ts`, `color.ts`: cube maps, framebuffer, palette helpers
 - `src/world/sector.ts`: the five sector definitions (stations, planets, nebulae, asteroid fields, gate, traffic) and the baked nebula field and asteroid layout
 - `src/game/world.ts`: simulation, AI roles, combat, turret batteries, carrier wings, warp drive, standing, trading, the docking / landing / boarding autopilots, planet ports, repairs, contracts
+- `src/game/pilot.ts`: a pilot: everything that is one player's own (ship, credits, cargo, standing, contracts, armory, and the state of their controls, locks, maneuvers and autopilots)
 - `src/game/boarding.ts`, `src/game/boardingArt.ts`: the inside of a boarded warship (deck generation, figures, crew AI, hacking, ship systems, its HUD)
 - `src/game/weapons.ts`: weapon specs, per-class hardpoint layouts, turret placement and models
 - `src/game/races.ts`: races, factions, hull classes (size, handling, durability)
@@ -414,6 +419,7 @@ node tools/voxelize.mjs --assets "<path to Razzmatazz/Assets>"
 - `tools/audio/`: the sound pipeline: `sounds.py` (every effect: its prompt, the caption it is judged against, length and takes) and `make_sfx.py` (generates takes with ElevenLabs, judges them with a local CLAP model, re-takes the weak ones, writes `public/sfx/` and `report.md`)
 - `tools/gallery/`: headless renderers (Node) that save pictures of the sky, port scenes, cockpits, boarding interiors and the opening scenes to `gallery/`
 - `tools/story/`: headless tests of the story (`npm run test:story`): every route through the graph, and the story played in a world
+- `tools/mp/`: headless tests of the multi-pilot world (`npm run test:mp`: two pilots flying, firing on the beat, trading, fighting, docking and dying side by side, and saves from before there were pilots), and `npm run trace:sp`, a scripted single-player session whose trace of the whole world can be compared before and after a change to the simulation
 - `tools/judge.mjs`: shows a gallery to a local vision model (Ollama) and writes scores and a ranked report
 
 ## Looking at the art without the game
@@ -440,5 +446,6 @@ The music has a judge too. The songs are rendered by the game's own engine in th
 In the browser console:
 
 - `razz`: game objects (world, camera rig, camera, framebuffer, dock menu, journal, input, and `gfx`: per-sector render resources)
+- `razz.addPilot()`: add a second pilot to the world, flown by the world as a wingman who follows you and fights (`razz.addPilot({ race: 6, cls: 0, name: 'KESTREL' })` picks the hull and name; `razz.world.removePilot(pilot)` takes them out again)
 - `razzFreeze(true | false)`: freeze or resume the live loop
 - `razzStep(n, dtMs)`: advance n frames synchronously (works while the tab is throttled)

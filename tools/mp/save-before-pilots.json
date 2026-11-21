@@ -1,0 +1,166 @@
+{
+ "armory": [
+  {
+   "tier": 2,
+   "weapon": 0
+  },
+  {
+   "tier": 1,
+   "weapon": 0
+  },
+  {
+   "tier": 2,
+   "weapon": 1
+  },
+  {
+   "tier": 1,
+   "weapon": 0
+  },
+  {
+   "tier": 1,
+   "weapon": 0
+  },
+  {
+   "tier": 1,
+   "weapon": 1
+  }
+ ],
+ "at": 0,
+ "beat": 2,
+ "cargo": [
+  0,
+  0,
+  0,
+  0,
+  0,
+  0
+ ],
+ "cargoCost": [
+  0,
+  0,
+  0,
+  0,
+  0,
+  0
+ ],
+ "chapter": "CH 2 OLD DEBTS",
+ "cls": 8,
+ "complete": false,
+ "credits": 769138,
+ "dockedAt": -1,
+ "fits": [
+  {
+   "tier": 1,
+   "weapon": 2
+  },
+  {
+   "tier": 1,
+   "weapon": 2
+  },
+  {
+   "tier": 1,
+   "weapon": 5
+  },
+  {
+   "tier": 1,
+   "weapon": 5
+  }
+ ],
+ "fuel": 14,
+ "heading": -2.52604699684329,
+ "hull": 2800,
+ "kills": 7,
+ "lastDock": 1,
+ "lastDockSector": 0,
+ "missions": [
+  {
+   "brief": "A FREIGHTER DUMPED 5 PODS 4.9K EAST OF HERE TO OUTRUN RAIDERS. THE OWNER WANTS THEM BACK, AND SO DO THE RAIDERS. 980 CR FOR THE LOT, BROUGHT HERE.",
+   "count": 5,
+   "done": false,
+   "failed": false,
+   "giver": 0,
+   "good": 0,
+   "kind": "recover",
+   "progress": 0,
+   "qty": 0,
+   "race": 0,
+   "reward": 980,
+   "sector": 0,
+   "side": true,
+   "stage": 0,
+   "standing": 5,
+   "target": 0,
+   "title": "RECOVER 5 CARGO PODS",
+   "x": 9935,
+   "y": 9402
+  },
+  {
+   "brief": "THE PERDITA WENT DARK 2.3K WEST OF HERE. HER OWNERS WANT THE BLACK BOX, NO QUESTIONS ASKED. 1300 CR WHEN IT IS ON THIS BAR.",
+   "count": 0,
+   "done": false,
+   "failed": false,
+   "giver": 0,
+   "good": 0,
+   "key": "0:1",
+   "kind": "salvage",
+   "name": "PERDITA",
+   "progress": 0,
+   "qty": 0,
+   "race": 0,
+   "reward": 1300,
+   "sector": 0,
+   "side": true,
+   "stage": 0,
+   "standing": 5,
+   "target": 0,
+   "title": "BLACK BOX OF THE PERDITA",
+   "x": 3006,
+   "y": 7452
+  }
+ ],
+ "race": 1,
+ "routes": [
+  true,
+  false,
+  false,
+  false,
+  false
+ ],
+ "sector": 1,
+ "standing": [
+  16.39999999999999,
+  -2.4000000000000004,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0
+ ],
+ "story": {
+  "complete": false,
+  "ending": "",
+  "flags": [
+   "cold",
+   "suspicious",
+   "ship_fighter",
+   "call:ok",
+   "knows_korrex",
+   "deacon_meet:ok"
+  ],
+  "id": "deacon_price",
+  "log": [
+   "X"
+  ],
+  "paid": [],
+  "timer": -1
+ },
+ "v": 1,
+ "wreckFound": [
+  "0:1"
+ ],
+ "wreckLoot": [],
+ "x": 13400.744350452649,
+ "y": 2979.24389652067
+}

@@ -11,7 +11,7 @@ import { Camera } from '../../src/render/camera';
 import { StackRenderer } from '../../src/render/stack';
 import { addVoxelFile } from '../../src/game/shipModels';
 import { buildModels } from '../../src/game/models';
-import { World, type Ship } from '../../src/game/world';
+import { World, type Pilot, type Ship } from '../../src/game/world';
 import type { SaveData } from '../../src/game/save';
 
 class NodeImageData { data: Uint8ClampedArray; constructor(public width: number, public height: number) { this.data = new Uint8ClampedArray(width * height * 4); } }
@@ -25,9 +25,9 @@ const fb = new FrameBuffer();
 fb.resize(320, 180);
 const models = buildModels();
 const stacks = new StackRenderer(fb, new Camera());
-type Hidden = { kill(s: Ship, by: Ship | null): void; capture(s: Ship): void };
+type Hidden = { kill(s: Ship, by: Ship | null): void; capture(pilot: Pilot, s: Ship): void };
 
-function tick(w: World, sec = 0.1): void { for (let i = 0; i < Math.max(1, Math.round(sec * 60)); i++) { w.player.hull = w.player.hullMax; w.update(1 / 60); } }
+function tick(w: World, sec = 0.1): void { for (let i = 0; i < Math.max(1, Math.round(sec * 60)); i++) { w.local.ship.hull = w.local.ship.hullMax; w.update(1 / 60); } }
 /** Hear the contact out and answer with the reply whose text starts with `pick` (or the first). */
 function talk(w: World, pick = ''): void {
   const s = w.story;
@@ -43,9 +43,9 @@ function goTo(w: World, name: string): void {
   // The contact has their say first; arriving counts once the channel closes.
   if (w.story.talking) talk(w);
   const st = w.stations.find((q) => q.def.name === name)!;
-  w.player.x = st.x + st.dockRange + 60;
-  w.player.y = st.y;
-  w.player.vx = w.player.vy = 0;
+  w.local.ship.x = st.x + st.dockRange + 60;
+  w.local.ship.y = st.y;
+  w.local.ship.vx = w.local.ship.vy = 0;
   tick(w, 0.2);
 }
 const tagged = (w: World, tag: string): Ship[] => w.ships.filter((s) => s.alive && s.tag === tag);
@@ -53,10 +53,10 @@ const tagged = (w: World, tag: string): Ship[] => w.ships.filter((s) => s.alive 
 // ---- a new game: the starter hull and the opening's answers --------------------------------------
 console.log('New game, the fighter, cold and suspicious; then the back-door route and the mercenary ending:');
 let w = new World(models, stacks);
-const credits0 = w.credits;
-w.chooseStarter(6, 0);
-check(w.player.race === 6 && w.player.cls === 0, 'chooseStarter puts Razz in a Morvak fighter');
-check(w.credits === credits0 && w.fuel === w.fuelMax && w.player.hull === w.player.hullMax, 'credits untouched, a full tank, a sound hull');
+const credits0 = w.local.credits;
+w.chooseStarter(w.local, 6, 0);
+check(w.local.ship.race === 6 && w.local.ship.cls === 0, 'chooseStarter puts Razz in a Morvak fighter');
+check(w.local.credits === credits0 && w.local.fuel === w.local.fuelMax && w.local.ship.hull === w.local.ship.hullMax, 'credits untouched, a full tank, a sound hull');
 w.story.begin(['cold', 'suspicious', 'ship_fighter'], ["CORWIN AND RAZZ HADN'T SPOKEN IN YEARS."]);
 check(w.story.id === 'call' && w.story.text.startsWith('Razz?'), "Mara's first call opens the story");
 w.story.advance(); w.story.advance();
@@ -65,9 +65,9 @@ talk(w, 'TELK');
 check(w.story.id === 'deacon_meet', 'the call leads to the trip to Deacon');
 goTo(w, 'TRADINGPOST ALPHA');
 check(w.story.id === 'deacon_price', 'arriving at TradingPost Alpha moves on');
-const c1 = w.credits;
+const c1 = w.local.credits;
 talk(w, "WHAT'S IN IT");
-check(w.credits === c1 + 300 + 500 && w.story.flags.has('deacon_paid'), "Deacon's advance is paid (+300, and +500 for the objective)");
+check(w.local.credits === c1 + 300 + 500 && w.story.flags.has('deacon_paid'), "Deacon's advance is paid (+300, and +500 for the objective)");
 check(w.story.id === 'tail', 'then the tail');
 check(w.story.text.includes('teeth') || w.story.flags.has('ship_fighter'), 'the starter ship is a story flag');
 talk(w);
@@ -84,7 +84,7 @@ const saved = JSON.parse(JSON.stringify(w.saveState())) as SaveData;
 let w2 = new World(models, stacks);
 w2.loadState(saved);
 check(w2.story.id === 'deacon_burned' && w2.story.flags.has('tail:fail') && w2.story.flags.has('cold') && w2.story.log.length === w.story.log.length, 'a save keeps the beat, the flags and the record');
-check(w2.player.race === 6 && w2.player.cls === 0, 'and the starter hull');
+check(w2.local.ship.race === 6 && w2.local.ship.cls === 0, 'and the starter hull');
 const old = { ...saved, story: undefined, beat: 5, complete: false } as SaveData;
 w2 = new World(models, stacks);
 w2.loadState(old);
@@ -96,9 +96,9 @@ check(w2.story.complete && w2.story.endingTitle === "CORWIN'S LEGACY", 'an old f
 // ---- the back door, the race, the hauler, the money ---------------------------------------------
 goTo(w, 'SUNBREAKER DEN');
 check(w.story.id === 'broker', 'Sunbreaker Den: Mother Tallow');
-const helios = w.standing[0];
+const helios = w.local.standing[0];
 talk(w, 'PUT IT');
-check(w.standing[0] === helios - 10 && w.story.flags.has('tallow_debt'), "the back door costs Hegemony standing (-10)");
+check(w.local.standing[0] === helios - 10 && w.story.flags.has('tallow_debt'), "the back door costs Hegemony standing (-10)");
 goTo(w, 'RESEARCH STATION HELIX');
 check(w.story.id === 'graxis_run', 'Dr. Locke has decoded it: the race to Graxis');
 talk(w);
@@ -109,14 +109,14 @@ check(w.story.id === 'cache_lost', 'too slow: the Combine reached Graxis first')
 talk(w);
 const hauler = tagged(w, 'hauler')[0];
 check(!!hauler, 'the Combine hauler is sent in');
-(w as unknown as Hidden).kill(hauler, w.player);
+(w as unknown as Hidden).kill(hauler, w.local.ship);
 tick(w);
 check(w.story.id === 'offer' && w.story.flags.has('cache_lost:ok'), 'the hauler destroyed: the core is back; Halvarn calls');
 check(w.story.text.length > 0, 'Halvarn speaks');
 for (let i = 0; i < 20 && w.story.talking && !w.story.choosing; i++) w.story.advance();
 check(w.story.choices.length === 3, 'three answers for Halvarn');
 talk(w, 'NAME');
-const c2 = w.credits;
+const c2 = w.local.credits;
 check(w.story.id === 'offer_terms', 'NAME A NUMBER goes to his terms');
 for (let i = 0; i < 20 && w.story.talking && !w.story.choosing; i++) w.story.advance();
 w.chooseReply(w.story.choices.findIndex((c) => c.text === 'DEAL.'));
@@ -126,19 +126,19 @@ w.chooseReply(w.story.choices.findIndex((c) => c.text === 'DEAL.'));
   const wr = new World(models, stacks);
   wr.loadState(mid);
   check(wr.story.id === 'offer_terms' && !wr.story.flags.has('sold_out'), 'a save taken mid-answer replays the beat from its start');
-  const cm = wr.credits;
+  const cm = wr.local.credits;
   talk(wr, 'DEAL');
-  check(wr.credits === cm + 1250 && wr.story.id === 'mara_cuts', 'and does not pay the same reply twice');
+  check(wr.local.credits === cm + 1250 && wr.story.id === 'mara_cuts', 'and does not pay the same reply twice');
 }
 for (let i = 0; i < 20 && w.story.talking; i++) w.story.advance();
 tick(w);
-check(w.credits === c2 + 5000 + 1250 && w.story.id === 'mara_cuts', 'DEAL: five thousand (and +1250 for the objective), and Mara cuts ties');
+check(w.local.credits === c2 + 5000 + 1250 && w.story.id === 'mara_cuts', 'DEAL: five thousand (and +1250 for the objective), and Mara cuts ties');
 goTo(w, 'HEX EXCHANGE');
 check(w.story.id === 'double_cross', 'the double-cross at the Hex Exchange');
 talk(w);
 const enf = tagged(w, 'enforcer');
 check(enf.length === 3, 'three enforcers');
-for (const s of enf) (w as unknown as Hidden).kill(s, w.player);
+for (const s of enf) (w as unknown as Hidden).kill(s, w.local.ship);
 tick(w);
 check(w.story.id === 'last_call', 'survived: Dr. Locke calls');
 talk(w, "I'LL STOP");
@@ -146,7 +146,7 @@ check(w.story.id === 'ashgrave', 'the Ashgrave');
 talk(w);
 const boss = tagged(w, 'boss')[0];
 check(!!boss, 'the Ashgrave is sent in');
-(w as unknown as Hidden).capture(boss);
+(w as unknown as Hidden).capture(w.local, boss);
 tick(w);
 check(w.story.id === 'end_captain', 'boarded and captured: the captain ending');
 talk(w);
@@ -159,7 +159,7 @@ w = new World(models, stacks);
 w.loadState({ ...saved, story: { id: 'hunted', flags: ['warm', 'reyes_honest'], timer: -1, log: [], complete: false, ending: '' } });
 talk(w);
 check(tagged(w, 'enforcer').length === 3, 'enforcers sent in');
-(w as unknown as Hidden).kill(w.player, null);
+(w as unknown as Hidden).kill(w.local.ship, null);
 tick(w);
 check(w.story.id === 'shard_taken' && tagged(w, 'enforcer').length === 0, 'shot down in a story fight: the shard is taken, the enforcers leave');
 check(/Reyes pulled you out/.test(w.story.text), 'Reyes (told the truth earlier) pulled Razz from the wreck');
@@ -173,12 +173,12 @@ check(w.objectivePos()?.label === vip.label, 'the waypoint is on her');
 // Bring her to the door of Shipyard Delta with Razz alongside.
 const dest = w.stations.find((q) => q.def.name === 'SHIPYARD DELTA')!;
 vip.x = dest.x + dest.dockRange + 30; vip.y = dest.y; vip.holding = false;
-w.player.x = vip.x + 80; w.player.y = vip.y;
+w.local.ship.x = vip.x + 80; w.local.ship.y = vip.y;
 tick(w, 4);
 check(w.story.id === 'ashgrave' && w.story.flags.has('mara_run:ok'), 'she made port: on to the Ashgrave');
 talk(w);
 const ash = tagged(w, 'boss')[0];
-(w as unknown as Hidden).kill(ash, w.player);
+(w as unknown as Hidden).kill(ash, w.local.ship);
 tick(w);
 check(w.story.id === 'end_legacy', "the Ashgrave destroyed: Corwin's legacy");
 talk(w);

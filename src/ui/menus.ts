@@ -253,7 +253,7 @@ export class DockMenu {
     this.barOffer = null;
     this.barPassed = 0;
     const v = TRADER_VOICES[st.def.race];
-    const standing = world.standing[st.def.race];
+    const standing = world.local.standing[st.def.race];
     this.quip = Math.floor(world.time * 7) + st.index * 3;
     this.speak(pickLine(standing >= 15 ? v.friend : standing < -15 ? v.cold : v.greet, this.quip));
   }
@@ -354,7 +354,7 @@ export class DockMenu {
     const right = input.pressed('KeyD') || input.pressed('ArrowRight');
     const enter = input.pressed('Enter') || input.pressed('Space');
     const many = input.down('ShiftLeft') || input.down('ShiftRight') ? 10 : 1;
-    const rows = this.tab === TAB_MARKET ? GOODS.length : this.tab === TAB_YARD ? CLASSES.length : this.tab === TAB_CONTRACTS ? st.missions.length : this.tab === TAB_OUTFIT ? this.outfitStock(world, st).length + world.armory.length : 0;
+    const rows = this.tab === TAB_MARKET ? GOODS.length : this.tab === TAB_YARD ? CLASSES.length : this.tab === TAB_CONTRACTS ? st.missions.length : this.tab === TAB_OUTFIT ? this.outfitStock(world, st).length + world.local.armory.length : 0;
     const selWas = this.sel;
     if (rows > 0) {
       if (up) this.sel = (this.sel + rows - 1) % rows;
@@ -363,22 +363,22 @@ export class DockMenu {
       if (this.sel >= rows) this.sel = rows - 1;
     }
     if (this.sel !== selWas) sfx('uiMove');
-    const credits = world.credits, active = world.missions.length;
+    const credits = world.local.credits, active = world.local.missions.length;
     let acted = false;
     let act: 'buy' | 'sell' | 'repair' | 'refuel' | 'accept' = 'buy';
     const yardWas = this.yardRace;
     if (this.tab === TAB_MARKET) {
-      if (right || enter || kind === 'buy') { this.flash(world.buy(this.sel, many)); acted = true; act = 'buy'; }
-      if (left || kind === 'sell') { this.flash(world.sell(this.sel, many)); acted = true; act = 'sell'; }
+      if (right || enter || kind === 'buy') { this.flash(world.buy(world.local, this.sel, many)); acted = true; act = 'buy'; }
+      if (left || kind === 'sell') { this.flash(world.sell(world.local, this.sel, many)); acted = true; act = 'sell'; }
     } else if (this.tab === TAB_YARD && st.def.yard.length) {
       const n = st.def.yard.length;
       if (left || clicked === 'maker:-1') this.yardRace = (this.yardRace + n - 1) % n;
       if (right || clicked === 'maker:1') this.yardRace = (this.yardRace + 1) % n;
       if (this.yardRace !== yardWas) sfx('uiMove');
-      if (enter || clicked === 'buyship') { this.flash(world.buyShip(st.def.yard[this.yardRace % n], this.sel)); acted = true; act = 'buy'; }
+      if (enter || clicked === 'buyship') { this.flash(world.buyShip(world.local, st.def.yard[this.yardRace % n], this.sel)); acted = true; act = 'buy'; }
     } else if (this.tab === TAB_OUTFIT) {
       // A/D (or a click) picks the hardpoint, W/S the gun; ENTER buys and fits it, X sells what is fitted.
-      const hps = world.hardpoints(), hpWas = this.hpSel;
+      const hps = world.local.hardpoints(), hpWas = this.hpSel;
       if (left) this.hpSel = (this.hpSel + hps.length - 1) % Math.max(1, hps.length);
       if (right) this.hpSel = (this.hpSel + 1) % Math.max(1, hps.length);
       if (kind === 'hp') this.hpSel = +arg;
@@ -388,29 +388,29 @@ export class DockMenu {
       // The list is the port's stock (what fits this hardpoint), then the spares in the armory.
       const stock = this.outfitStock(world, st), spare = this.sel - stock.length;
       if (enter || kind === 'fit') {
-        if (spare >= 0 && world.armory[spare]) { this.flash(world.fitSpare(this.hpSel, spare)); acted = true; act = 'buy'; }
-        else if (spare < 0 && stock[this.sel]) { this.flash(world.fitGun(this.hpSel, stock[this.sel])); acted = true; act = 'buy'; }
+        if (spare >= 0 && world.local.armory[spare]) { this.flash(world.fitSpare(world.local, this.hpSel, spare)); acted = true; act = 'buy'; }
+        else if (spare < 0 && stock[this.sel]) { this.flash(world.fitGun(world.local, this.hpSel, stock[this.sel])); acted = true; act = 'buy'; }
       }
-      if ((input.pressed('KeyG') || clicked === 'spare') && spare < 0 && stock[this.sel]) { this.flash(world.buySpare(stock[this.sel])); acted = true; act = 'buy'; }
-      if ((input.pressed('Delete') || clicked === 'sellspare') && spare >= 0 && world.armory[spare]) { this.flash(world.sellSpare(spare)); acted = true; act = 'sell'; }
-      if (input.pressed('KeyU') || clicked === 'upgrade') { this.flash(world.upgradeGun(this.hpSel, stockAt(st.def.type))); acted = true; act = 'buy'; }
-      if (input.pressed('KeyR') || clicked === 'store') { this.flash(world.storeGun(this.hpSel)); acted = true; act = 'sell'; }
-      if (input.pressed('KeyX') || clicked === 'strip') { this.flash(world.stripGun(this.hpSel)); acted = true; act = 'sell'; }
+      if ((input.pressed('KeyG') || clicked === 'spare') && spare < 0 && stock[this.sel]) { this.flash(world.buySpare(world.local, stock[this.sel])); acted = true; act = 'buy'; }
+      if ((input.pressed('Delete') || clicked === 'sellspare') && spare >= 0 && world.local.armory[spare]) { this.flash(world.sellSpare(world.local, spare)); acted = true; act = 'sell'; }
+      if (input.pressed('KeyU') || clicked === 'upgrade') { this.flash(world.upgradeGun(world.local, this.hpSel, stockAt(st.def.type))); acted = true; act = 'buy'; }
+      if (input.pressed('KeyR') || clicked === 'store') { this.flash(world.storeGun(world.local, this.hpSel)); acted = true; act = 'sell'; }
+      if (input.pressed('KeyX') || clicked === 'strip') { this.flash(world.stripGun(world.local, this.hpSel)); acted = true; act = 'sell'; }
     } else if (this.tab === TAB_CONTRACTS && (enter || kind === 'accept')) {
-      this.flash(world.acceptMission(st, this.sel));
+      this.flash(world.acceptMission(world.local, st, this.sel));
       acted = true;
       act = 'accept';
     } else if (this.tab === TAB_REPAIR && (enter || clicked === 'repair')) {
-      this.flash(world.repair());
+      this.flash(world.repair(world.local));
       acted = true;
       act = 'repair';
     } else if (this.tab === TAB_REPAIR && (input.pressed('KeyF') || clicked === 'refuel')) {
-      this.flash(world.refuel());
+      this.flash(world.refuel(world.local));
       acted = true;
       act = 'refuel';
     }
     if (acted) {
-      const ok = world.credits !== credits || world.missions.length !== active;
+      const ok = world.local.credits !== credits || world.local.missions.length !== active;
       this.react(st.def.race, ok);
       // (world fires missionAccept itself)
       if (!ok) sfx('uiError');
@@ -504,7 +504,7 @@ export class DockMenu {
       this.barOffer = null;
       this.barSel = 0;
       if (pick === 0) {
-        const msg = world.takeJob(st, offer);
+        const msg = world.takeJob(world.local, st, offer);
         if (msg.startsWith('JOB TAKEN')) {
           this.barSay('DONE. IT IS IN YOUR JOURNAL: PRESS J. THE CYAN MARKER WILL TAKE YOU THERE.');
           this.flash(msg);
@@ -523,11 +523,11 @@ export class DockMenu {
         this.barSel = 0;
         const risk = jobRisk(world, offer);
         this.barRisk = risk.word;
-        this.barSay(`${v.work} ${offer.brief ?? offer.title} (${risk.word} RISK IN YOUR ${world.player.def.name}: ${risk.why})`);
+        this.barSay(`${v.work} ${offer.brief ?? offer.title} (${risk.word} RISK IN YOUR ${world.local.ship.def.name}: ${risk.why})`);
       } else this.barSay(v.noWork);
     } else if (pick === 4) {
       if (this.barRound) { sfx('uiError'); this.barSay('ONE ROUND A VISIT. THEY HAVE WORK IN THE MORNING.'); }
-      else if (world.buyRound(ROUND_COST)) {
+      else if (world.buyRound(world.local, ROUND_COST)) {
         sfx('buy');
         this.barRound = true;
         this.barSay(v.round);
@@ -671,15 +671,15 @@ export class DockMenu {
   private drawHeader(fb: FrameBuffer, world: World, st: Station): void {
     const W = fb.width;
     const race = RACES[st.def.race];
-    const standing = Math.round(world.standing[st.def.race]);
+    const standing = Math.round(world.local.standing[st.def.race]);
     fillRect(fb, 0, 0, W, 21, hex(0x0c0e18));
     fillRect(fb, 0, 21, W, 1, hex(race.color));
     text(fb, st.def.name, 5, 4, GOLD);
     const kind = st.planet ? `${race.name} SURFACE PORT` : `${race.name} ${STATION_TYPE_NAMES[st.def.type]}`;
     text(fb, kind, 5 + textWidth(st.def.name) + 8, 4, hex(race.color));
     text(fb, `STANDING ${standing >= 0 ? '+' : ''}${standing} ${standingWord(standing)}`, 5, 12, DIM);
-    const p = world.player;
-    const purse = `CR ${world.credits}  HOLD ${world.cargoUsed()}/${p.def.cargo}`;
+    const p = world.local.ship;
+    const purse = `CR ${world.local.credits}  HOLD ${world.local.cargoUsed()}/${p.def.cargo}`;
     text(fb, purse, W - 5 - textWidth(purse), 4, WHITE);
     const hull = `HULL ${Math.max(0, Math.round(p.hull))}/${p.hullMax}`;
     text(fb, hull, W - 5 - textWidth(hull), 12, p.hull >= p.hullMax ? GREEN : p.hull < p.hullMax * 0.4 ? ALERT : GOLD);
@@ -688,7 +688,7 @@ export class DockMenu {
   /** The pilot's own ship, parked in the bay or on the pad. */
   private drawParked(fb: FrameBuffer, world: World, stacks: StackRenderer, spot: { x: number; y: number; w: number; h: number } | null): void {
     if (!spot) return;
-    const p = world.player;
+    const p = world.local.ship;
     const id = modelId(p.race, p.cls);
     const model = voxelModel(id);
     if (!model) return;
@@ -759,7 +759,7 @@ export class DockMenu {
     shadeRect(fb, px + 2, py + 2, pw - 4, 35, PANEL);
     border(fb, px, py, pw, ph, GOLD);
     const race = RACES[st.def.race];
-    const standing = Math.round(world.standing[st.def.race]);
+    const standing = Math.round(world.local.standing[st.def.race]);
     // The quartermaster, live on the station comms screen.
     this.trader(st.def.race).draw(fb, px + 4, py + 4, hex(race.color), dt, this.clock, this.say, this.sayChars);
     const lx = px + PW + 10;
@@ -767,7 +767,7 @@ export class DockMenu {
     const sub = st.planet ? `${race.name} SURFACE PORT` : `${race.name} ${STATION_TYPE_NAMES[st.def.type]}`;
     text(fb, sub, px + pw - 6 - textWidth(sub), py + 5, hex(race.color));
     text(fb, `STANDING ${standing >= 0 ? '+' : ''}${standing} ${standingWord(standing)}`, lx, py + 13, DIM);
-    const hold = `CR ${world.credits}  HOLD ${world.cargoUsed()}/${world.player.def.cargo}`;
+    const hold = `CR ${world.local.credits}  HOLD ${world.local.cargoUsed()}/${world.local.ship.def.cargo}`;
     text(fb, hold, px + pw - 6 - textWidth(hold), py + 13, WHITE);
     const said = this.say.slice(0, Math.floor(this.sayChars));
     if (said) text(fb, `"${said}${said.length < this.say.length ? '' : '"'}`, lx, py + 21, hex(0xe8dcc0));
@@ -831,7 +831,7 @@ export class DockMenu {
    * is cheapest, who pays most, and what the units in the hold cost.
    */
   private drawMarket(fb: FrameBuffer, world: World, st: Station, px: number, y: number, pw: number): void {
-    const s = world.standing[st.def.race];
+    const s = world.local.standing[st.def.race];
     const wide = pw >= 320;
     const cols = [px + 8, px + pw * 0.3, px + pw * 0.46, px + pw * 0.62, px + pw * 0.7];
     const head = ['GOOD', wide ? 'BUY  VS AVG' : 'BUY', wide ? 'SELL VS AVG' : 'SELL', 'STOCK', 'HOLD'];
@@ -843,7 +843,7 @@ export class DockMenu {
       const ry = y + 11 + i * 11;
       const { sel } = this.row(fb, i, px + 5, ry - 2, bx - px - 8, 9);
       const c = sel ? WHITE : hex(0xb8c0d8);
-      const ps = world.priceStats(i);
+      const ps = world.priceStats(world.local, i);
       const buy = st.market.buyPrice(i, s), sell = st.market.sellPrice(i, s);
       // Below the sector's average is a good price to buy at; above it, a good price to sell at.
       const db = ps.avgBuy ? (buy - ps.avgBuy) / ps.avgBuy : 0;
@@ -858,13 +858,13 @@ export class DockMenu {
         text(fb, pct(ds), Math.floor(cols[2]) + 17, ry, cs === c ? DIM : cs);
       }
       text(fb, `${st.market.stock[i]}`, Math.floor(cols[3]), ry, c);
-      text(fb, `${world.cargo[i]}`, Math.floor(cols[4]), ry, world.cargo[i] ? GOLD : DIM);
+      text(fb, `${world.local.cargo[i]}`, Math.floor(cols[4]), ry, world.local.cargo[i] ? GOLD : DIM);
       const w = button(fb, 'BUY', bx, ry - 2, `buy:${i}`, GREEN, st.market.stock[i] > 0);
-      button(fb, 'SELL', bx + w + 3, ry - 2, `sell:${i}`, GOLD, world.cargo[i] > 0);
+      button(fb, 'SELL', bx + w + 3, ry - 2, `sell:${i}`, GOLD, world.local.cargo[i] > 0);
     }
     // The selected good, spelled out.
     const g = Math.min(this.sel, GOODS.length - 1);
-    const ps = world.priceStats(g);
+    const ps = world.priceStats(world.local, g);
     const buy = st.market.buyPrice(g, s), sell = st.market.sellPrice(g, s);
     let ly = y + 11 + GOODS.length * 11 + 3;
     const line = (t: string, c: number) => {
@@ -878,10 +878,10 @@ export class DockMenu {
     if (ps.cheapest) where.push(`CHEAPEST AT ${ps.cheapest.name} (${ps.cheapest.price}).`);
     if (ps.best) where.push(`${ps.best.name} PAYS MOST (${ps.best.price}).`);
     if (where.length) line(where.join(' '), DIM);
-    if (world.cargo[g] > 0) {
-      const paid = Math.round(world.paidFor(g));
+    if (world.local.cargo[g] > 0) {
+      const paid = Math.round(world.local.paidFor(g));
       const gain = sell - paid;
-      line(`IN YOUR HOLD: ${world.cargo[g]}, ${paid > 0 ? `BOUGHT AT ${paid} EACH` : 'WHICH COST YOU NOTHING'}. SELLING HERE ${gain >= 0 ? 'MAKES' : 'LOSES'} ${Math.abs(gain)} EACH.`, gain >= 0 ? GREEN : BAD);
+      line(`IN YOUR HOLD: ${world.local.cargo[g]}, ${paid > 0 ? `BOUGHT AT ${paid} EACH` : 'WHICH COST YOU NOTHING'}. SELLING HERE ${gain >= 0 ? 'MAKES' : 'LOSES'} ${Math.abs(gain)} EACH.`, gain >= 0 ? GREEN : BAD);
     } else if (ps.best && st.market.stock[g] > 0) {
       const gain = ps.best.price - buy;
       line(gain > 0 ? `BUY HERE, SELL AT ${ps.best.name}: +${gain} EACH.` : 'NO PROFIT IN BUYING THIS HERE.', gain > 0 ? GREEN : DIM);
@@ -907,9 +907,9 @@ export class DockMenu {
       const c = CLASSES[i];
       const ry = y + 11 + i * 8;
       const { sel } = this.row(fb, i, px + 5, ry - 2, listW, 8);
-      const owned = world.player.race === race && world.player.cls === i;
-      const cost = c.price - world.tradeIn();
-      const col = owned ? GREEN : cost > world.credits ? DIM : sel ? WHITE : hex(0xb8c0d8);
+      const owned = world.local.ship.race === race && world.local.ship.cls === i;
+      const cost = c.price - world.local.tradeIn();
+      const col = owned ? GREEN : cost > world.local.credits ? DIM : sel ? WHITE : hex(0xb8c0d8);
       text(fb, c.name, px + 8, ry, col);
       const pr = owned ? 'OWNED' : `${c.price}`;
       text(fb, pr, px + listW - textWidth(pr), ry, col);
@@ -925,9 +925,9 @@ export class DockMenu {
     stat('ARMAMENT', turrets ? `${turrets} TURRETS${this.sel === 8 ? ' + WING' : ''}` : `${c.guns} GUNS ${c.missiles} MSL`);
     stat('LENGTH/SPEED', `${c.length}/${Math.round(topSpeed(c))}`);
     stat('CARGO', `${c.cargo}`);
-    stat('TRADE-IN', `${world.tradeIn()}`);
-    const owned = world.player.race === race && world.player.cls === this.sel;
-    button(fb, owned ? 'OWNED' : 'BUY HULL', bx, sy + 1, 'buyship', GOLD, !owned && c.price - world.tradeIn() <= world.credits);
+    stat('TRADE-IN', `${world.local.tradeIn()}`);
+    const owned = world.local.ship.race === race && world.local.ship.cls === this.sel;
+    button(fb, owned ? 'OWNED' : 'BUY HULL', bx, sy + 1, 'buyship', GOLD, !owned && c.price - world.local.tradeIn() <= world.local.credits);
   }
 
   private drawContracts(fb: FrameBuffer, world: World, st: Station, px: number, y: number, pw: number): void {
@@ -948,20 +948,20 @@ export class DockMenu {
       text(fb, tag, tx2, ry, RISK[risk.level]);
       const room = Math.floor((tx2 - 6 - (px + 8)) / 4);
       text(fb, m.title.length > room ? `${m.title.slice(0, Math.max(4, room - 2))}..` : m.title, px + 8, ry, sel ? WHITE : hex(0xb8c0d8));
-      button(fb, 'ACCEPT', px + pw - 8 - bw, ry - 2, `accept:${i}`, GREEN, world.contracts.length < 3);
+      button(fb, 'ACCEPT', px + pw - 8 - bw, ry - 2, `accept:${i}`, GREEN, world.local.contracts.length < 3);
     }
     let ay = y + 11 + 3 * 11 + 2;
     const pick = st.missions[this.sel];
     if (pick) {
       const risk = jobRisk(world, pick);
-      for (const l of wrap(`${risk.word} RISK IN YOUR ${world.player.def.name}: ${risk.why}`, pw - 16)) {
+      for (const l of wrap(`${risk.word} RISK IN YOUR ${world.local.ship.def.name}: ${risk.why}`, pw - 16)) {
         text(fb, l, px + 8, ay, RISK[risk.level]);
         ay += 7;
       }
     }
     ay += 4;
-    text(fb, `ACTIVE ${world.contracts.length}/3  (J - JOURNAL)`, px + 8, ay, DIM);
-    world.contracts.forEach((m, i) => {
+    text(fb, `ACTIVE ${world.local.contracts.length}/3  (J - JOURNAL)`, px + 8, ay, DIM);
+    world.local.contracts.forEach((m, i) => {
       const prog = m.kind === 'bounty' ? ` (${m.progress}/${m.count})` : '';
       text(fb, `${m.title}${prog}`, px + 8, ay + 9 + i * 8, CYAN);
     });
@@ -969,7 +969,7 @@ export class DockMenu {
 
   /** The repair bay: the hull's condition, what the yard charges, and the ship on the stand. */
   private drawRepair(fb: FrameBuffer, world: World, st: Station, px: number, y: number, pw: number, ph: number, stacks: StackRenderer): void {
-    const p = world.player;
+    const p = world.local.ship;
     const listW = Math.floor(pw * 0.52);
     const bw = listW - 12;
     const bar = (label: string, v: number, max: number, c: number, yy: number) => {
@@ -982,36 +982,36 @@ export class DockMenu {
     text(fb, p.label, px + 8, y, WHITE);
     bar('HULL', p.hull, p.hullMax, p.hull < p.hullMax * 0.4 ? ALERT : p.hull < p.hullMax ? GOLD : GREEN, y + 12);
     bar('SHIELDS', p.shield, p.shieldMax, CYAN, y + 28);
-    const cost = world.repairCost();
+    const cost = world.repairCost(world.local);
     const sound = p.hull >= p.hullMax;
     let ly = y + 48;
     const line = (t: string, c: number) => { for (const l of wrap(t, bw)) { text(fb, l, px + 8, ly, c); ly += 7; } };
     if (sound) line('NO DAMAGE TO REPAIR. SHE IS SOUND.', GREEN);
     else {
-      line(`FULL HULL REPAIR: ${cost} CR`, cost <= world.credits ? WHITE : hex(0xff9a5a));
-      if (cost > world.credits) line('NOT ENOUGH FOR THE WHOLE JOB. THE YARD WILL PATCH WHAT YOUR CREDITS COVER.', DIM);
+      line(`FULL HULL REPAIR: ${cost} CR`, cost <= world.local.credits ? WHITE : hex(0xff9a5a));
+      if (cost > world.local.credits) line('NOT ENOUGH FOR THE WHOLE JOB. THE YARD WILL PATCH WHAT YOUR CREDITS COVER.', DIM);
     }
     ly += 3;
     line(st.def.type === ST_MILITARY ? 'MILITARY YARD: FLEET RATES.' : 'SHIELDS RECHARGE FREE WHILE DOCKED.', DIM);
-    button(fb, sound ? 'HULL AT 100%' : cost <= world.credits ? `REPAIR HULL - ${cost} CR` : 'PATCH WHAT I CAN AFFORD', px + 8, ly + 4, 'repair', GOLD, !sound && world.credits > 0);
+    button(fb, sound ? 'HULL AT 100%' : cost <= world.local.credits ? `REPAIR HULL - ${cost} CR` : 'PATCH WHAT I CAN AFFORD', px + 8, ly + 4, 'repair', GOLD, !sound && world.local.credits > 0);
     // The warp drive's tank.
     ly += 22;
-    bar('WARP FUEL', world.fuel, world.fuelMax, hex(0xc890ff), ly);
-    const full = world.fuel >= world.fuelMax;
-    button(fb, full ? 'TANK FULL' : `REFUEL - ${world.refuelCost()} CR  (F)`, px + 8, ly + 16, 'refuel', hex(0xc890ff), !full && world.credits > 0);
+    bar('WARP FUEL', world.local.fuel, world.local.fuelMax, hex(0xc890ff), ly);
+    const full = world.local.fuel >= world.local.fuelMax;
+    button(fb, full ? 'TANK FULL' : `REFUEL - ${world.refuelCost(world.local)} CR  (F)`, px + 8, ly + 16, 'refuel', hex(0xc890ff), !full && world.local.credits > 0);
     const bx = px + listW + 10, tw = pw - listW - 16, bh = Math.min(ph - 70, 96);
     this.turntable(fb, stacks, modelId(p.race, p.cls), bx, y, tw, bh);
   }
 
   /** What this port sells that fits the chosen hardpoint. */
   private outfitStock(world: World, st: Station): Fit[] {
-    const h = world.hardpoints()[this.hpSel];
+    const h = world.local.hardpoints()[this.hpSel];
     return h ? stockAt(st.def.type).filter((f) => fits(f.weapon, h.size)) : [];
   }
 
   /** OUTFIT: the ship's hardpoints on the left; on the right the guns this port sells that fit the chosen one, and the armory's spares. */
   private drawOutfit(fb: FrameBuffer, world: World, st: Station, px: number, y: number, pw: number, ph: number): void {
-    const hps = world.hardpoints();
+    const hps = world.local.hardpoints();
     if (this.hpSel >= hps.length) this.hpSel = 0;
     const lw = Math.floor(pw * 0.42), rx = px + lw + 8, rw = pw - lw - 14;
     const INFO = hex(0xbfe8ff), BAD = hex(0x8a6a6a), RED = hex(0xff9a5a);
@@ -1035,7 +1035,7 @@ export class DockMenu {
     const h = hps[this.hpSel];
     yy = y + 12 + Math.min(hps.length, maxRows) * 9 + 6;
     if (h) {
-      const lines = wrap(h.fit ? `${gunName(h.fit)}: ${gunLine(h.fit, h.fixed, world.arcOn(this.hpSel, h.fit.weapon))}` : 'EMPTY HARDPOINT: IT DOES NOT FIRE.', lw - 12);
+      const lines = wrap(h.fit ? `${gunName(h.fit)}: ${gunLine(h.fit, h.fixed, world.local.arcOn(this.hpSel, h.fit.weapon))}` : 'EMPTY HARDPOINT: IT DOES NOT FIRE.', lw - 12);
       for (const l of lines) { text(fb, l, px + 8, yy, INFO); yy += 7; }
       if (h.fit) {
         yy += 3;
@@ -1043,16 +1043,16 @@ export class DockMenu {
         if (f.tier < MAX_TIER) {
           const next = { weapon: f.weapon, tier: f.tier + 1 }, cost = world.upgradeCost(f);
           const here = stockAt(st.def.type).some((g) => g.weapon === next.weapon && g.tier === next.tier);
-          if (here) button(fb, `UPGRADE TO ${gunName(next).split(' ').slice(1).join(' ')} - ${cost} CR (U)`, px + 8, yy, 'upgrade', GOLD, cost <= world.credits);
+          if (here) button(fb, `UPGRADE TO ${gunName(next).split(' ').slice(1).join(' ')} - ${cost} CR (U)`, px + 8, yy, 'upgrade', GOLD, cost <= world.local.credits);
           else text(fb, `NO ${gunName(next)} PARTS HERE`, px + 8, yy + 2, DIM);
         } else text(fb, 'MK III: THE BEST THERE IS', px + 8, yy + 2, DIM);
         yy += 12;
-        const w = button(fb, 'TO ARMORY (R)', px + 8, yy, 'store', CYAN, world.armory.length < ARMORY_MAX);
+        const w = button(fb, 'TO ARMORY (R)', px + 8, yy, 'store', CYAN, world.local.armory.length < ARMORY_MAX);
         button(fb, `SELL ${resale(f.weapon, f.tier)} CR (X)`, px + 8 + w + 4, yy, 'strip', RED);
       }
     }
     // The port's stock that fits this hardpoint, then the armory: one list, W/S through both.
-    const stock = this.outfitStock(world, st), all = stockAt(st.def.type).length, spares = world.armory;
+    const stock = this.outfitStock(world, st), all = stockAt(st.def.type).length, spares = world.local.armory;
     const n = stock.length + spares.length;
     const show = Math.max(4, Math.floor((ph - 118) / 9));
     const top = Math.max(0, Math.min(this.sel - Math.floor(show / 2), n - show));
@@ -1074,7 +1074,7 @@ export class DockMenu {
       if (i < stock.length) {
         const f = stock[i], price = gunPrice(f.weapon, f.tier), tag = `${price} CR`;
         text(fb, gunName(f), rx, sy, sel ? WHITE : hex(0xd8dcec));
-        text(fb, tag, rx + rw - 6 - textWidth(tag), sy, price <= world.credits ? GOLD : RED);
+        text(fb, tag, rx + rw - 6 - textWidth(tag), sy, price <= world.local.credits ? GOLD : RED);
       } else {
         const f = spares[i - stock.length], ok = !!h && fits(f.weapon, h.size), tag = ok ? 'SPARE' : 'TOO BIG';
         text(fb, gunName(f), rx, sy, !ok ? hex(0x6a6070) : sel ? WHITE : hex(0xd8dcec));
@@ -1090,15 +1090,15 @@ export class DockMenu {
     if (this.sel < stock.length) {
       const f = stock[this.sel];
       if (!f) return;
-      for (const l of wrap(gunLine(f, h.fixed, world.arcOn(this.hpSel, f.weapon)), rw - 4)) { text(fb, l, rx, sy, INFO); sy += 7; }
+      for (const l of wrap(gunLine(f, h.fixed, world.local.arcOn(this.hpSel, f.weapon)), rw - 4)) { text(fb, l, rx, sy, INFO); sy += 7; }
       const net = gunPrice(f.weapon, f.tier) - (h.fit ? resale(h.fit.weapon, h.fit.tier) : 0);
-      const w = button(fb, `FIT TO ${this.hpSel + 1} - ${net} CR`, rx, sy + 3, `fit:${this.sel}`, GOLD, net <= world.credits);
-      button(fb, 'SPARE (G)', rx + w + 4, sy + 3, 'spare', CYAN, spares.length < ARMORY_MAX && gunPrice(f.weapon, f.tier) <= world.credits);
+      const w = button(fb, `FIT TO ${this.hpSel + 1} - ${net} CR`, rx, sy + 3, `fit:${this.sel}`, GOLD, net <= world.local.credits);
+      button(fb, 'SPARE (G)', rx + w + 4, sy + 3, 'spare', CYAN, spares.length < ARMORY_MAX && gunPrice(f.weapon, f.tier) <= world.local.credits);
     } else {
       const k = this.sel - stock.length, f = spares[k];
       if (!f) return;
       const ok = fits(f.weapon, h.size);
-      for (const l of wrap(ok ? gunLine(f, h.fixed, world.arcOn(this.hpSel, f.weapon)) : f.weapon === W_RAIL ? 'THE RAIL NEEDS A SPINAL MOUNT' : `TOO BIG FOR A ${SIZE_NAMES[h.size]} HARDPOINT`, rw - 4)) { text(fb, l, rx, sy, ok ? INFO : BAD); sy += 7; }
+      for (const l of wrap(ok ? gunLine(f, h.fixed, world.local.arcOn(this.hpSel, f.weapon)) : f.weapon === W_RAIL ? 'THE RAIL NEEDS A SPINAL MOUNT' : `TOO BIG FOR A ${SIZE_NAMES[h.size]} HARDPOINT`, rw - 4)) { text(fb, l, rx, sy, ok ? INFO : BAD); sy += 7; }
       const w = button(fb, `FIT TO ${this.hpSel + 1}`, rx, sy + 3, `fit:${this.sel}`, GOLD, ok);
       button(fb, `SELL ${resale(f.weapon, f.tier)} CR (DEL)`, rx + w + 4, sy + 3, 'sellspare', RED);
     }
@@ -1116,7 +1116,7 @@ export class DockMenu {
     const colW = Math.floor((pw - 16) / 3);
     RACES.forEach((r, i) => {
       const cx = px + 8 + (i % 3) * colW, ry = ly + Math.floor(i / 3) * 14;
-      const v = world.standing[i];
+      const v = world.local.standing[i];
       text(fb, r.name, cx, ry, hex(r.color));
       fillRect(fb, cx, ry + 7, colW - 8, 3, INK);
       const mid = cx + Math.floor((colW - 8) / 2);
@@ -1224,10 +1224,10 @@ export function drawJumpMenu(fb: FrameBuffer, world: World): void {
 
 /** The nav computer: warp destinations in this sector, with distances. */
 export function drawNavMenu(fb: FrameBuffer, world: World): void {
-  const w = world.warp;
+  const w = world.local.warp;
   if (!w.menu) return;
-  const list = world.warpTargets();
-  const p = world.player;
+  const list = world.warpTargets(world.local);
+  const p = world.local.ship;
   const W = fb.width;
   const rowH = 9;
   const pw = Math.min(W - 16, 250), ph = 31 + list.length * rowH;
@@ -1236,8 +1236,8 @@ export function drawNavMenu(fb: FrameBuffer, world: World): void {
   region(px, py, pw, ph, 'panel');
   border(fb, px, py, pw, ph, CYAN);
   text(fb, `NAV - WARP DRIVE - ${world.sector.name}`, px + 6, py + 5, CYAN);
-  const state = world.massLocked() ? 'MASS LOCKED' : world.warpCool > 0 ? `COOLING ${Math.ceil(world.warpCool)}S` : `FUEL ${world.fuel}/${world.fuelMax}`;
-  text(fb, state, px + pw - 6 - textWidth(state), py + 5, world.massLocked() || world.warpCool > 0 ? ALERT : hex(0xc890ff));
+  const state = world.massLocked(world.local) ? 'MASS LOCKED' : world.local.warpCool > 0 ? `COOLING ${Math.ceil(world.local.warpCool)}S` : `FUEL ${world.local.fuel}/${world.local.fuelMax}`;
+  text(fb, state, px + pw - 6 - textWidth(state), py + 5, world.massLocked(world.local) || world.local.warpCool > 0 ? ALERT : hex(0xc890ff));
   list.forEach((t, i) => {
     const ry = py + 15 + i * rowH;
     const hot = region(px + 3, ry - 2, pw - 6, rowH, `nav:${i}`);
@@ -1246,9 +1246,9 @@ export function drawNavMenu(fb: FrameBuffer, world: World): void {
     const st = world.stations.find((s) => s.def.name === t.label);
     const c = t.kind === 'objective' ? GOLD : t.kind === 'gate' ? GATE : st ? hex(RACES[st.def.race].color) : hex(0x9aa4c0);
     text(fb, `${i < 9 ? i + 1 : ' '} ${t.label}`, px + 7, ry, sel || hot ? WHITE : c);
-    const need = world.warpFuel(t);
+    const need = world.warpFuel(world.local, t);
     const d = `${need}F  ${(Math.hypot(t.x - p.x, t.y - p.y) / 1000).toFixed(1)}K`;
-    text(fb, d, px + pw - 8 - textWidth(d), ry, need > world.fuel ? ALERT : DIM);
+    text(fb, d, px + pw - 8 - textWidth(d), ry, need > world.local.fuel ? ALERT : DIM);
   });
   text(fb, 'W/S + ENTER OR CLICK  M CLOSE', px + 6, py + ph - 10, DIM);
   const cl = 'CLOSE';
@@ -1257,7 +1257,7 @@ export function drawNavMenu(fb: FrameBuffer, world: World): void {
 
 /** Warp drive status while it aligns and spools. */
 export function drawWarpStatus(fb: FrameBuffer, world: World, time: number): void {
-  const w = world.warp;
+  const w = world.local.warp;
   if (w.phase < 1 || w.phase > 2 || !w.target) return;
   const t = w.phase === 1 ? `WARP DRIVE ALIGNING - ${w.target.label}` : `WARP DRIVE CHARGING - ${w.target.label}`;
   const W = fb.width, y = 64;
@@ -1274,13 +1274,15 @@ const projTmp = { sx: 0, sy: 0, zc: 0, scale: 0 };
  * anything recently hit, hunting the pilot, or part of the story.
  */
 export function drawShipBars(fb: FrameBuffer, cam: Camera, world: World): void {
-  const p = world.player;
+  const p = world.local.ship;
   for (const s of world.ships) {
     if (s === p || !s.alive) continue;
-    const locked = s === world.lock;
-    const sel = s === world.selected;
-    const charge = s.escortOf >= 0 || (s.job !== null && s.lead);
-    if (!locked && !sel && !charge && s.hitT > 4 && !s.tag && !(s.target === p && world.hostile(s, p))) continue;
+    const locked = s === world.local.lock;
+    const sel = s === world.local.selected;
+    const charge = s.escortOf !== null || (s.job !== null && s.lead);
+    // Another pilot's ship always shows, under their name.
+    const friend = s.pilot;
+    if (!locked && !sel && !charge && !friend && s.hitT > 4 && !s.tag && !(s.target === p && world.hostile(s, p))) continue;
     if (!projectPoint(cam, s.x, s.y, s.z, projTmp)) continue;
     if (sel) {
       // Cyan corner marks around the selected ship.
@@ -1300,6 +1302,7 @@ export function drawShipBars(fb: FrameBuffer, cam: Camera, world: World): void {
     if (s.shieldMax > 0) fillRect(fb, x, y, Math.round(w * Math.max(0, s.shield / s.shieldMax)), 2, CYAN);
     const f = Math.max(0, s.hull / s.hullMax);
     fillRect(fb, x, y + 3, Math.round(w * f), 2, f > 0.5 ? GREEN : f > 0.25 ? hex(0xf2d36b) : ALERT);
+    if (friend && y > 8) text(fb, friend.name, Math.round(projTmp.sx - textWidth(friend.name) / 2), y - 8, hex(friend.color));
   }
 }
 
@@ -1368,14 +1371,14 @@ export function drawObjective(fb: FrameBuffer, world: World, cam: Camera, time: 
     y += 7;
   }
   // The tracked contract or side job: one cyan line under the story, and a cyan waypoint of its own.
-  const m = world.tracked;
+  const m = world.local.tracked;
   if (m && !m.done && !m.failed) {
-    const st = jobStatus(world, m);
+    const st = jobStatus(world, world.local, m);
     const max = Math.max(12, Math.floor((W - 150) / 4));
     let line = `${m.title}${st ? ` (${st})` : ''}`;
     if (line.length > max) line = `${m.title.slice(0, Math.max(4, max - st.length - 5))}..${st ? ` (${st})` : ''}`;
     text(fb, line, Math.floor((W - textWidth(line)) / 2), y, CYAN);
-    const tp = jobPos(world, m);
+    const tp = jobPos(world, world.local, m);
     if (tp) waypoint(fb, cam, world, tp, CYAN, time, 1.6);
   }
   const target = world.objectivePos();
@@ -1385,7 +1388,7 @@ export function drawObjective(fb: FrameBuffer, world: World, cam: Camera, time: 
 /** A diamond on something in view, or an arrow on the screen edge toward it, with its name and distance. */
 function waypoint(fb: FrameBuffer, cam: Camera, world: World, target: { x: number; y: number; label: string }, color: number, time: number, phase: number): void {
   const W = fb.width, H = fb.height;
-  const p = world.player;
+  const p = world.local.ship;
   const dist = Math.round(Math.hypot(target.x - p.x, target.y - p.y));
   const dx = target.x - cam.tx, dy = target.y - cam.ty, dz = -cam.tz;
   const zc = dx * cam.fx + dy * cam.fy + dz * cam.fz;
@@ -1435,9 +1438,9 @@ export function drawPrompt(fb: FrameBuffer, t: string, color = CYAN, y = fb.heig
  * armament, standing and the lock status.
  */
 export function drawTarget(fb: FrameBuffer, world: World): void {
-  const s = world.selected ?? world.lockOn;
+  const s = world.local.selected ?? world.local.lockOn;
   if (!s || !s.alive) return;
-  const p = world.player;
+  const p = world.local.ship;
   const W = fb.width;
   // On a narrow screen the panel drops below the objective text it would otherwise cover.
   const pw = Math.min(136, W - 8), x = W - pw - 3, y = W < 430 ? 52 : 26;
@@ -1447,7 +1450,7 @@ export function drawTarget(fb: FrameBuffer, world: World): void {
   const hostile = world.hostile(p, s);
   const turrets = s.mounts.length;
   const arms = turrets ? `${turrets} TURRETS${s.cls === 8 ? ' + WING' : ''}` : `${s.def.guns} GUNS ${s.def.missiles} MSL`;
-  const st = Math.round(world.standing[s.race]);
+  const st = Math.round(world.local.standing[s.race]);
   const rows: [string, string, number][] = [
     ['CLASS', `${s.def.name} ${s.length}M`, WHITE],
     ['SPEED', `${Math.round(s.speed)}/${Math.round(topSpeed(s.def))}`, WHITE],
@@ -1467,7 +1470,7 @@ export function drawTarget(fb: FrameBuffer, world: World): void {
   if (s.overloadT >= 0) rows.push(['REACTOR', `CRITICAL ${Math.ceil(s.overloadT)}`, ALERT]);
   const ph = 33 + rows.length * 7 + 9;
   fillRect(fb, x, y, pw, ph, hex(0x0c0e18));
-  border(fb, x, y, pw, ph, s === world.selected ? CYAN : rc);
+  border(fb, x, y, pw, ph, s === world.local.selected ? CYAN : rc);
   const maxC = Math.floor((pw - 8) / 4);
   text(fb, s.label.length > maxC ? s.label.slice(0, maxC) : s.label, x + 4, y + 3, rc);
   text(fb, `${race.name} ${role}`, x + 4, y + 10, hostile ? ALERT : DIM);
@@ -1487,13 +1490,13 @@ export function drawTarget(fb: FrameBuffer, world: World): void {
   });
   // Lock status along the bottom.
   const ly = y + ph - 8;
-  if (world.lock === s) text(fb, 'MISSILE LOCK', x + 4, ly, ALERT);
-  else if (world.lockOn === s) {
+  if (world.local.lock === s) text(fb, 'MISSILE LOCK', x + 4, ly, ALERT);
+  else if (world.local.lockOn === s) {
     text(fb, 'LOCKING', x + 4, ly, GOLD);
     fillRect(fb, x + 36, ly + 1, pw - 42, 3, INK);
-    fillRect(fb, x + 36, ly + 1, Math.round((pw - 42) * world.lockT), 3, GOLD);
+    fillRect(fb, x + 36, ly + 1, Math.round((pw - 42) * world.local.lockT), 3, GOLD);
   } else if (s.derelict) text(fb, 'ADRIFT - COME ALONGSIDE TO BOARD', x + 4, ly, hex(0xb0a0ff));
   else if (s.captured) text(fb, 'PRIZE - STRUCK HER COLOURS', x + 4, ly, GOLD);
-  else if (world.boardable(s)) text(fb, 'SHIELDS DOWN - BOARD HER', x + 4, ly, hex(0xff9a4a));
+  else if (world.boardable(world.local, s)) text(fb, 'SHIELDS DOWN - BOARD HER', x + 4, ly, hex(0xff9a4a));
   else text(fb, hostile ? 'NOT LOCKED' : 'NOT HOSTILE', x + 4, ly, DIM);
 }

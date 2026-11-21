@@ -622,10 +622,22 @@ export class Story {
   /** Replies already paid out ('beat:reply'). */
   private readonly paid = new Set<string>();
 
+  /** False in a world that has no story (a multiplayer sandbox): no beat, no contact, nothing to wait for. */
+  active = true;
+
   constructor(private host: StoryHost) {}
 
+  /** Switch the story off for good: this world plays without one. */
+  off(): void {
+    this.active = false;
+    this.line = -1;
+    this.mode = 'lines';
+    this.timer = -1;
+    this.pendingSpawn = null;
+  }
+
   get current(): Beat | null {
-    return this.complete ? null : BEAT[this.id] ?? null;
+    return this.complete || !this.active ? null : BEAT[this.id] ?? null;
   }
 
   get talking(): boolean {
@@ -810,6 +822,7 @@ export class Story {
   }
 
   update(dt: number): void {
+    if (!this.active) return;
     this.flash = Math.max(0, this.flash - dt);
     if (this.line < 0) {
       this.live = true;
