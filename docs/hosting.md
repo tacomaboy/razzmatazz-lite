@@ -170,7 +170,9 @@ that folder's `.sourcemaps/`: copy it into the project's before deleting the exp
 
 - **Session codes only let a guest knock.** Opening a room returns a random host token; collecting
   guests' offers (which carry their network addresses), answering them and closing the room all need
-  it. A code that is in use cannot be opened again, so nobody can take over a live session.
+  it. A code that is in use cannot be opened again, so nobody can take over a live session; the one
+  exception is its own host, presenting that token (a reloaded page takes its session's code back,
+  and what was waiting for the old page is dropped).
 - **Limits per caller address** (`tools/signal/rooms.ts`): 30 lookups of codes that do not exist per
   10 minutes (guessing among about a billion codes gets nowhere), 20 new rooms per 10 minutes, 900
   calls a minute. At most 5,000 rooms, 32 guests waiting per room; stale rooms and messages expire.
