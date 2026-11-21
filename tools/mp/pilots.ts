@@ -31,6 +31,7 @@ import { ELITE_ODDS } from '../../src/game/world';
 import { paintPrice } from '../../src/game/outfit';
 import { C_FREIGHTER, C_FRIGATE } from '../../src/game/races';
 import { FIN_CHROME, FIN_GOLD, FIN_STOCK } from '../../src/render/metal';
+import { SECTORS } from '../../src/world/sector';
 
 class NodeImageData { data: Uint8ClampedArray; constructor(public width: number, public height: number) { this.data = new Uint8ClampedArray(width * height * 4); } }
 (globalThis as unknown as { ImageData: unknown }).ImageData = NodeImageData;
@@ -1042,11 +1043,24 @@ console.log('Single-player saves:');
   s3.loadState(JSON.parse(JSON.stringify(old)) as SaveData);
   const h = s3.host;
   check(h.ship.race === old.race && h.ship.cls === old.cls && h.credits === old.credits && h.kills === old.kills && h.fuel === old.fuel && same(h.standing, old.standing), 'a save from before there were pilots loads: hull, credits, kills, fuel, standing');
-  check(s3.sectorIndex === old.sector && h.ship.x === old.x && h.ship.y === old.y && s3.story.id === old.story?.id, 'in its sector, at its place, at its story beat');
+  // Its place is now over OLD THUNDER (Ember Reach was spread out after it was written): it comes back just off the planet's rim.
+  const thunder = SECTORS[old.sector].planets.find((q) => q.name === 'OLD THUNDER')!;
+  const off = Math.hypot(h.ship.x - thunder.x, h.ship.y - thunder.y) - thunder.r;
+  check(s3.sectorIndex === old.sector && off > 0 && off < 400 && Math.hypot(h.ship.x - old.x, h.ship.y - old.y) < 1000 && s3.story.id === old.story?.id, 'in its sector, by its place (clear of the planet now there), at its story beat');
   check(h.missions.length === old.missions.length && same(h.armory, old.armory) && same(h.fitsState(), old.fits), 'with its side jobs, armory and fittings');
   const d3 = JSON.parse(JSON.stringify(s3.saveState())) as SaveData;
   // What the old game itself wrote on saving this again: the last dock is forgotten, being in another sector.
-  check(same({ ...d3, at: 0 }, { ...old, at: 0, lastDock: -1 }), 'and saves again exactly as the old game saved it');
+  check(same({ ...d3, at: 0, x: 0, y: 0 }, { ...old, at: 0, lastDock: -1, x: 0, y: 0 }), 'and saves again as the old game saved it (but for where the ship now is)');
+
+  // A save in flight from where a station or planet stands now (they were moved apart once) comes back clear of it.
+  const sec0 = SECTORS[0];
+  for (const at of [sec0.stations.find((q) => q.name === 'OUTPOST KORREX')!, sec0.planets.find((q) => q.name === 'GRAXIS')!]) {
+    const s4 = new World(models, stacks);
+    s4.loadState({ ...(JSON.parse(JSON.stringify(d1)) as SaveData), sector: 0, dockedAt: -1, x: at.x + 40, y: at.y - 25 });
+    const q = s4.host.ship;
+    const inside = s4.sector.planets.some((pl) => Math.hypot(q.x - pl.x, q.y - pl.y) < pl.r) || s4.stations.some((st) => !st.planet && Math.hypot(q.x - st.x, q.y - st.y) < st.dockRange - 1);
+    check(!inside && Math.hypot(q.x - at.x, q.y - at.y) < 3000, `a save from inside ${at.name} is set down just outside it`);
+  }
 }
 
 console.log('Gold and chrome:');

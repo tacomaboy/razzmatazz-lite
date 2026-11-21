@@ -131,6 +131,8 @@ console.log('Solar Veil (Helios):');
   put(s, ox, oy);
   const pir = npc(R_VEX, C_FIGHTER, ROLE_PIRATE, 0, 500, false);
   pir.cd1 = pir.cd2 = 1e9;
+  // She looks round on the first frame (a new ship's first look is up to two seconds off, by the dice).
+  pir.aiTimer = 0;
   run(1.5);
   check(pir.target === s || pir.target === pal.ship, 'a raider goes for a pilot she can see');
   pir.target = s;

@@ -130,14 +130,14 @@ export const SECTORS: SectorDef[] = [
     planets: [
       { name: 'GRAXIS', x: 13200, y: 11600, z: -1300, r: 620, kind: 'gas', atmo: 0xf8d8a0, spin: 0.018, tilt: 0.22, seed: 11, ring: { inner: 790, outer: 1220 } },
       { name: 'VELLARA PRIME', x: 3040, y: 13200, z: -760, r: 330, kind: 'inhabited', atmo: 0x8fd0ff, spin: 0.035, tilt: 0.4, seed: 22, port: { race: 0, type: 0, yard: [0, 1] } },
-      { name: 'VELLARA B', x: 4720, y: 14480, z: -520, r: 72, kind: 'rock', atmo: -1, spin: 0.01, tilt: 0.1, seed: 33 },
+      { name: 'VELLARA B', x: 5900, y: 14600, z: -520, r: 72, kind: 'rock', atmo: -1, spin: 0.01, tilt: 0.1, seed: 33 },
       { name: 'KORREX IV', x: 14000, y: 2480, z: -1050, r: 430, kind: 'industrial', atmo: 0xffa060, spin: 0.012, tilt: 0.3, seed: 44, port: { race: 3, type: 4, yard: [] } },
     ],
     stations: [
       { name: 'KESTREL HAVEN', type: 0, race: 0, x: 5200, y: 8000, yard: [] },
       { name: 'TRADINGPOST ALPHA', type: 0, race: 1, x: 8400, y: 3400, yard: [1] },
-      { name: 'OUTPOST KORREX', type: 1, race: 0, x: 14200, y: 3040, yard: [] },
-      { name: 'RESEARCH STATION HELIX', type: 2, race: 5, x: 2800, y: 13400, yard: [] },
+      { name: 'OUTPOST KORREX', type: 1, race: 0, x: 13800, y: 5500, yard: [] },
+      { name: 'RESEARCH STATION HELIX', type: 2, race: 5, x: 5200, y: 11400, yard: [] },
       { name: 'SHIPYARD DELTA', type: 3, race: 3, x: 8600, y: 14800, yard: [3, 0, 7] },
       { name: 'BLOOMROOT DEPOT', type: 6, race: 4, x: 13200, y: 7520, yard: [4] },
       { name: 'HEX EXCHANGE', type: 4, race: 2, x: 15120, y: 15280, yard: [2, 6] },
@@ -153,7 +153,7 @@ export const SECTORS: SectorDef[] = [
       { x: 3280, y: 3520, r: 1250, count: 112, big: 0.2 }, // around the den
     ],
     belt: { planet: 0, radius: 1030, spread: 150, count: 520 },
-    gate: { x: 10600, y: 14200, yaw: 2.05, links: [1, 2, 3, 4] },
+    gate: { x: 8400, y: 12600, yaw: 2.05, links: [1, 2, 3, 4] },
     traffic: [0, 0, 1, 3, 4, 5, 2],
     pirates: [0, 2, 3, 4, 6, 7],
   },
@@ -164,7 +164,7 @@ export const SECTORS: SectorDef[] = [
     planets: [
       { name: 'CINDERFALL', x: 13200, y: 13400, z: -900, r: 380, kind: 'lava', atmo: 0xff7040, spin: 0.014, tilt: 0.3, seed: 109 },
       { name: 'SAHRN EXPANSE', x: 3600, y: 2800, z: -1300, r: 420, kind: 'desert', atmo: 0xf0b070, spin: 0.012, tilt: 0.2, seed: 113, port: { race: 6, type: 0, yard: [6] } },
-      { name: 'OLD THUNDER', x: 16900, y: 1200, z: -1700, r: 640, kind: 'gas', atmo: 0xffc080, spin: 0.016, tilt: 0.35, seed: 118, ring: { inner: 820, outer: 1100 } },
+      { name: 'OLD THUNDER', x: 14400, y: 2000, z: -1700, r: 640, kind: 'gas', atmo: 0xffc080, spin: 0.016, tilt: 0.35, seed: 118, ring: { inner: 820, outer: 1100 } },
     ],
     stations: [
       { name: 'FORGEYARD OMEGA', type: 3, race: 3, x: 13200, y: 6000, yard: [3, 6] },
@@ -173,7 +173,7 @@ export const SECTORS: SectorDef[] = [
     ],
     regions: [{ x: 3200, y: 3600, r: 1900, pal: 2 }], // Emberfog
     fields: [{ x: 11600, y: 9800, r: 1550, count: 192, big: 0.15 }], // Ember Drift
-    gate: { x: 14600, y: 4600, yaw: 2.2, links: [0] },
+    gate: { x: 11000, y: 4600, yaw: 2.2, links: [0] },
     traffic: [3, 3, 6, 6, 2, 0],
     pirates: [3, 6],
   },
@@ -187,7 +187,7 @@ export const SECTORS: SectorDef[] = [
       { name: 'NEW HALCYON', x: 3000, y: 3000, z: -1200, r: 450, kind: 'inhabited', atmo: 0x9ad8ff, spin: 0.03, tilt: 0.25, seed: 119, port: { race: 1, type: 0, yard: [1, 7] } },
     ],
     stations: [
-      { name: 'OBSERVATORY CETI', type: 2, race: 5, x: 8000, y: 14000, yard: [] },
+      { name: 'OBSERVATORY CETI', type: 2, race: 5, x: 8600, y: 14200, yard: [] },
       { name: 'FREEPORT NADIR', type: 0, race: 1, x: 14000, y: 8400, yard: [1, 7] },
       { name: 'BLUEWATCH ARRAY', type: 5, race: 7, x: 2400, y: 6800, yard: [] },
     ],
@@ -222,7 +222,7 @@ export const SECTORS: SectorDef[] = [
     sky: { seed: 5401, hues: [[0x08080e, 0x181820, 0x30303c], [0x0c0a10, 0x201a24, 0x403440], [0x0a0c10, 0x1a2028, 0x343c48], [0x100c0c, 0x281e1c, 0x483634]] },
     planets: [
       { name: 'VERIDIA SUMP', x: 13600, y: 14000, z: -1000, r: 380, kind: 'toxic', atmo: 0xa0d050, spin: 0.02, tilt: 0.3, seed: 111 },
-      { name: "TITAN'S MAW", x: 16700, y: 900, z: -1500, r: 600, kind: 'gas', atmo: 0xc0d0e0, spin: 0.014, tilt: 0.2, seed: 117 },
+      { name: "TITAN'S MAW", x: 14400, y: 2000, z: -1500, r: 600, kind: 'gas', atmo: 0xc0d0e0, spin: 0.014, tilt: 0.2, seed: 117 },
       { name: 'ASHPORT', x: 3000, y: 3000, z: -1200, r: 340, kind: 'industrial', atmo: 0xff9050, spin: 0.02, tilt: 0.25, seed: 120, port: { race: 6, type: 0, yard: [6, 2] } },
     ],
     stations: [
@@ -234,7 +234,7 @@ export const SECTORS: SectorDef[] = [
       { x: 10400, y: 13600, r: 1625, count: 208, big: 0.2 }, // Cinder Belt
       { x: 2800, y: 6800, r: 1750, count: 240, big: 0.2 }, // Maw Scatter
     ],
-    gate: { x: 14000, y: 6200, yaw: 2.74, links: [0] },
+    gate: { x: 12400, y: 5200, yaw: 2.74, links: [0] },
     traffic: [2, 2, 8, 8, 7],
     pirates: [2, 0, 6, 7, 4, 3],
   },
