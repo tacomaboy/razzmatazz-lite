@@ -1574,6 +1574,9 @@ console.log('Boarding together');
       check(open && mb(g2).lockers[li].open && av(p2).tally.loot > 0 && av(p2).tally.loot === meOf(mb(g2)).tally.loot && mb(g2).pickups.length === R3.pickups.length, `stranded, the guest opens a locker and picks up what spills (${av(p2).tally.loot} CR; the same pickups left on both decks)`);
     }
     const loot = av(p2).tally.loot, cr = p2.credits;
+    // (Walking over the spill, the bot may have pressed E by a locked door and opened its hack
+    // panel: it backs out with Esc, as a player would, before heading for the airlock.)
+    if (mb(g2).hack) { g2.foot = () => ({ ...FOOT_REST, esc: true }); run(0.1); g2.foot = () => FOOT_REST; }
     stand(p2, standBy(raid3, sp.hatch.x, sp.hatch.y));
     run(0.5);
     check(mb(g2).prompt === 'E - LEAVE BY ESCAPE POD', 'the airlock offers an escape pod');

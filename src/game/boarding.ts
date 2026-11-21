@@ -1341,6 +1341,10 @@ export class Boarding {
     const hx = ((d.hatch % d.W) + 0.5) * TILE, hy = (((d.hatch / d.W) | 0) + 0.5) * TILE;
     const dh = Math.hypot(hx - me.x, hy - me.y);
     if (dh < best + 1.5) { best = dh; kind = 1; }
+    // Time to go (stranded with your ship gone, the reactor counting down, or the bridge taken): at
+    // the airlock E means leave, whatever locked door or locker is as close.
+    const leaving = (this.outside?.lost ?? false) || this.overT > 0 || this.captured;
+    if (kind === 1 && leaving) best = -1;
     this.doors.forEach((dr, i) => {
       if (!dr.locked) return;
       const dd = Math.hypot(dr.x - me.x, dr.y - me.y);
