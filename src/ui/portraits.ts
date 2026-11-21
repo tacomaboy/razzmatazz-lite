@@ -18,7 +18,7 @@ export const PW = 26;
 export const PH = 30;
 
 type Hair = 'short' | 'long' | 'bun' | 'slick' | 'cropped' | 'none';
-type Extra = 'glasses' | 'cap' | 'beard' | 'earpiece' | 'implant' | 'goggles' | 'scar';
+type Extra = 'glasses' | 'cap' | 'beard' | 'earpiece' | 'implant' | 'goggles' | 'scar' | 'streak' | 'bowtie' | 'sweat';
 type Species = 'human' | 'nadir' | 'vex' | 'ossar' | 'thyren' | 'kaelos' | 'morvak' | 'dreyne' | 'ixara';
 
 export interface Look {
@@ -239,6 +239,15 @@ function paint(look: Look, eye: number, mouth: number): Pix {
       p.rect(6, 5, 19, 6, hex(0x3a3028)); p.ellipse(9.5, 5.5, 1.8, 1.3, hex(0x8ad8ff)); p.ellipse(15.5, 5.5, 1.8, 1.3, hex(0x8ad8ff));
     } else if (e === 'scar') {
       p.set(16, 13, hex(0xe8b8a8)); p.set(17, 14, hex(0xe8b8a8)); p.set(17, 15, hex(0xe8b8a8));
+    } else if (e === 'streak') {
+      // A dyed streak through the fringe.
+      const teal = hex(0x3ad8c8);
+      p.set(14, 2, teal); p.set(15, 3, teal); p.set(15, 4, teal); p.set(16, 5, teal); p.set(16, 6, shade(teal, 0.8)); p.set(17, 7, shade(teal, 0.8));
+    } else if (e === 'bowtie') {
+      const bow = hex(0x9a2838), knot = hex(0x6a1828);
+      p.rect(9, 22, 11, 24, bow); p.rect(14, 22, 16, 24, bow); p.rect(12, 22, 13, 23, knot);
+    } else if (e === 'sweat') {
+      p.set(6, 7, hex(0xd8f4ff)); p.set(6, 8, hex(0x9ad0f0));
     }
   }
   p.outline(INK);
@@ -252,6 +261,11 @@ export const CONTACT_LOOKS: Record<string, Look> = {
   reyes: { species: 'human', skin: 0x7a4a32, hair: 0x1a1414, hairStyle: 'cropped', eyes: 0x3a2a1a, coat: 0x2a3a5a, trim: 0xf2c14e, extras: ['cap'] },
   locke: { species: 'human', skin: 0xf0d0b8, hair: 0x6a4a3a, hairStyle: 'bun', eyes: 0x3a6aa8, coat: 0xe8ecf0, trim: 0x6ff3ff, extras: ['glasses'] },
   halvarn: { species: 'human', skin: 0xd8c4b4, hair: 0xb8bcc8, hairStyle: 'slick', eyes: 0x5a6a7a, coat: 0x1a1a22, trim: 0xc0303a, extras: ['implant'] },
+  // The data broker at Sunbreaker Den, a Morvak in a broker's waxed coat.
+  tallow: { species: 'morvak', skin: 0, hair: 0, hairStyle: 'none', eyes: 0, coat: 0x5a2e3a, trim: 0xe0a040, extras: [] },
+  // The opening: Razz, and the estate attorney on the vid call.
+  razz: { species: 'human', skin: 0xb07a52, hair: 0x2a1e2a, hairStyle: 'short', eyes: 0x5a3a1a, coat: 0xd8742c, trim: 0x5a3a24, extras: ['streak'] },
+  telk: { species: 'human', skin: 0xecc8ac, hair: 0x9a9284, hairStyle: 'cropped', eyes: 0x4a5a7a, coat: 0x34304a, trim: 0xe8e4d8, extras: ['glasses', 'bowtie', 'sweat'] },
 };
 
 export const RACE_LOOKS: Look[] = [

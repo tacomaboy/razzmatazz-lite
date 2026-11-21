@@ -27,7 +27,7 @@ import { CLASSES, RACES, modelId, topSpeed } from '../game/races';
 import { ARMORY_MAX, MAX_TIER, SIZE_NAMES, W_RAIL, fits, gunLine, gunName, gunPrice, resale, stockAt, type Fit } from '../game/outfit';
 import { mountCount } from '../game/weapons';
 import { voxelModel, voxelSize } from '../game/shipModels';
-import { BEATS, CONTACTS } from '../game/story';
+import { CONTACTS, chapterOfStage, clockText } from '../game/story';
 import { SECTORS } from '../world/sector';
 import { CONTACT_LOOKS, Portrait, PH, PW, RACE_LOOKS } from './portraits';
 import { TRADER_VOICES, pickLine } from './traderLines';
@@ -1214,7 +1214,7 @@ export function drawJumpMenu(fb: FrameBuffer, world: World): void {
       const c = k < def.threat ? hex(THREAT_COLORS[def.threat]) : hex(0x2a3150);
       fillRect(fb, px + pw - 26 + k * 5, ry + 1, 3, 3, c);
     }
-    const sub = open ? def.blurb : `LOCKED - OPENS IN CHAPTER ${BEATS[Math.min(def.unlockBeat, BEATS.length - 1)].chapter}`;
+    const sub = open ? def.blurb : `LOCKED - OPENS IN CHAPTER ${chapterOfStage(def.unlockBeat)}`;
     text(fb, sub, px + 15, ry + 7, open ? DIM : hex(0xa05a5a));
   });
   text(fb, 'W/S + ENTER OR CLICK', px + 6, py + ph - 9, DIM);
@@ -1341,7 +1341,7 @@ export function drawObjective(fb: FrameBuffer, world: World, cam: Camera, time: 
   const b = story.current;
   let y = 44;
   if (!b) {
-    const t = 'THE INHERITANCE - COMPLETE. THE SECTOR IS YOURS.';
+    const t = `THE INHERITANCE - ${story.endingTitle || 'COMPLETE'}. THE SECTOR IS YOURS.`;
     text(fb, t, Math.floor((W - textWidth(t)) / 2), 34, GOLD);
   } else {
     const head = `CH ${b.chapter} ${b.chapterTitle}`;
@@ -1351,13 +1351,21 @@ export function drawObjective(fb: FrameBuffer, world: World, cam: Camera, time: 
     const lines = wrap(obj, W - 150);
     lines.forEach((l, i) => text(fb, l, Math.floor((W - textWidth(l)) / 2), 37 + i * 7, WHITE));
     y = 38 + lines.length * 7;
-    if (story.flash > 0) {
-      if (Math.floor(time * 4) % 2 === 0) {
-        const t = 'OBJECTIVE COMPLETE';
-        text(fb, t, Math.floor((W - textWidth(t)) / 2), y, GREEN);
-      }
+    // A mission against the clock: the time left, red and blinking for the last twenty seconds.
+    if (story.timer >= 0) {
+      const t = `TIME ${clockText(story.timer)}`;
+      const late = story.timer < 20;
+      if (!late || Math.floor(time * 4) % 2 === 0) text(fb, t, Math.floor((W - textWidth(t)) / 2), y, late ? ALERT : GOLD);
       y += 7;
     }
+  }
+  // How the last objective went: done, or failed and why.
+  if (story.flash > 0) {
+    if (Math.floor(time * 4) % 2 === 0) {
+      const t = story.flashOk ? 'OBJECTIVE COMPLETE' : `OBJECTIVE FAILED: ${story.flashText}`;
+      text(fb, t, Math.floor((W - textWidth(t)) / 2), y, story.flashOk ? GREEN : ALERT);
+    }
+    y += 7;
   }
   // The tracked contract or side job: one cyan line under the story, and a cyan waypoint of its own.
   const m = world.tracked;

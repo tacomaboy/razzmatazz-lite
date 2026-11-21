@@ -1,6 +1,6 @@
 # Razzmatazz Lite
 
-A browser-based 2.5D pixel-art space game set in five large sectors of the Razzmatazz universe, linked by jump gates and crossed with a warp drive. Ships follow the original game's size ladder, from a 20-unit fighter to a 960-unit dreadnought with eight turrets, and you can fly any of them from the cockpit or the bridge. You inherit a courier ship from your uncle, Corwin Vann, and follow his trail through a five-chapter story ("The Inheritance"), trading between race-owned stations and planet-side ports, taking contracts, mining asteroids and upgrading to bigger hulls. You dock and land through animated approaches, walk the port in a Privateer-style scene, and can board a warship whose shields are down and fight through her decks. Barkeeps pass on side jobs, derelict hulls drift in the dark waiting to be boarded and stripped, merchants call for help, and a journal keeps track of all of it. Nebulae jam missile locks.
+A browser-based 2.5D pixel-art space game set in five large sectors of the Razzmatazz universe, linked by jump gates and crossed with a warp drive. Ships follow the original game's size ladder, from a 20-unit fighter to a 960-unit dreadnought with eight turrets, and you can fly any of them from the cockpit or the bridge. You play Razz, a small-time courier woken one morning by an estate attorney's call: Razz's estranged uncle, Corwin Vann, is dead, and what he left behind starts a branching five-chapter story ("The Inheritance") whose missions can fail and whose choices change where it goes and how it ends. Between its beats you trade between race-owned stations and planet-side ports, take contracts, mine asteroids and upgrade to bigger hulls. You dock and land through animated approaches, walk the port in a Privateer-style scene, and can board a warship whose shields are down and fight through her decks. Barkeeps pass on side jobs, derelict hulls drift in the dark waiting to be boarded and stripped, merchants call for help, and a journal keeps track of all of it. Nebulae jam missile locks.
 
 TypeScript and HTML Canvas only: no 3D engine and no WebGL.
 
@@ -44,6 +44,8 @@ npm run typecheck
 | Sector map and warp drive       | M, then W S or click / Enter       |
 | Journal (story, contracts, jobs) | J, then W S / T track / X give up |
 | Reply to a contact              | 1-3, or W S + Enter                |
+| New game opening: next / skip   | Enter or click / Esc               |
+| Opening: pick Razz's ship       | A D or 1-3, Enter (or click)       |
 | Menus, replies, comms           | Mouse: click rows and buttons      |
 | In port: go through a door      | Click it, or 1-6 (A D + Enter)     |
 | In port: switch service tabs    | Q / E (or 1-5)                     |
@@ -71,9 +73,9 @@ npm run typecheck
 
 ### Title, saving and loading
 
-The game opens on its titles. After the first key or click (browsers only start sound then), the title music builds for two bars over a neon horizon whose grid scrolls one line per beat, and RAZZMATAZZ flies in from the right across the last beat of the build, landing exactly on the drop with a flash, a shockwave and the colours splitting; it then pulses on every kick. Stars stream out from behind the sun, and from the drop on, ships appear one at a time on the beat (on the downbeat of every other bar, a random race and class): each swooshes in big from above and curves gently in toward the sun, its nose angled into the distance along its path (turning as it arcs), banked a little into the turn, and flies on and on, shrinking until it is a pinpoint far away in the sun, leaving a glowing magenta-to-cyan trail that fades slowly and is gone as the next one appears. The menu slides in an item a beat: CONTINUE (the newest save, with its chapter, hull, credits and sector), NEW GAME, LOAD GAME and OPTIONS (sound and music volume, sharp or pixel text, ship outlines). Starting a game leaves on the next bar line as the music crosses into the flight song.
+The game opens on its titles. After the first key or click (browsers only start sound then), the title music builds for two bars over a neon horizon whose grid scrolls one line per beat, and RAZZMATAZZ flies in from the right across the last beat of the build, landing exactly on the drop with a flash, a shockwave and the colours splitting; it then pulses on every kick. Stars stream out from behind the sun, and from the drop on, ships appear one at a time on the beat (on the downbeat of every other bar, a random race and class): each swooshes in big from above and curves gently in toward the sun, its nose angled into the distance along its path (turning as it arcs), banked a little into the turn, and flies on and on, shrinking until it is a pinpoint far away in the sun, leaving a glowing magenta-to-cyan trail that fades slowly and is gone as the next one appears. The menu slides in an item a beat: CONTINUE (the newest save, with its chapter, hull, credits and sector), NEW GAME, LOAD GAME and OPTIONS (sound and music volume, sharp or pixel text, ship outlines). Starting a game leaves on the next bar line as the music crosses into the next song: a new game opens in Razz's cabin (see The Inheritance), a saved one goes straight back to flight.
 
-Esc in flight opens the pause menu: resume, save to one of three slots, load, options, or quit to the titles (which play again on the beat). The game also autosaves whenever you dock or arrive in a sector. A save keeps what is yours: your hull and its damage, credits, kills, standing with every race, cargo and what it cost you, fuel, the open jump routes, your contracts and side jobs, the wrecks you have found and stripped, the story, the sector and where you were. Escort and distress contracts are not kept (their ships only exist while they fly), and loading replays the current story beat from its start. Saves live in the browser's local storage.
+Esc in flight opens the pause menu: resume, save to one of three slots, load, options, or quit to the titles (which play again on the beat). The game also autosaves whenever you dock or arrive in a sector. A save keeps what is yours: your hull and its damage, credits, kills, standing with every race, cargo and what it cost you, fuel, the open jump routes, your contracts and side jobs, the wrecks you have found and stripped, the story (its beat, the flags your choices have set, any mission clock and the record of what you have done), the sector and where you were. Escort and distress contracts are not kept (their ships only exist while they fly), and loading replays the current story beat from its start, with what was left on its clock (never less than half a minute). Saves from before the story branched load at the same point of the new one. Saves live in the browser's local storage.
 
 
 ### Sectors and jump gates
@@ -190,7 +192,7 @@ Dying aboard loses the ship like dying in space.
 
 ### Journal, tracking and escorts
 
-J opens the journal (in flight or in port; space stands still while it is open). It lists the story objective, your station contracts (three at most) and your side jobs (three at most, plus any distress call), each with its progress and reward. Select one to read what to do, where it is from here ("2.4K NORTH-EAST: KESTREL HAVEN", or which sector it is in) and what state it is in. TRACK puts the HUD's second waypoint on it: a cyan diamond or edge arrow with the distance, a cyan line under the story objective, a blinking mark on the minimap and a JOB entry at the top of the nav computer, next to the story's gold one. The newest job is tracked automatically. GIVE UP drops a job for a small loss of standing.
+J opens the journal (in flight or in port; space stands still while it is open). It lists the story objective (with the time left, if the mission has a clock, and a short record of what Razz has decided and how the missions went), your station contracts (three at most) and your side jobs (three at most, plus any distress call), each with its progress and reward. Select one to read what to do, where it is from here ("2.4K NORTH-EAST: KESTREL HAVEN", or which sector it is in) and what state it is in. TRACK puts the HUD's second waypoint on it: a cyan diamond or edge arrow with the distance, a cyan line under the story objective, a blinking mark on the minimap and a JOB entry at the top of the nav computer, next to the story's gold one. The newest job is tracked automatically. GIVE UP drops a job for a small loss of standing.
 
 An escorted freighter no longer leaves without you. She holds just clear of the station until you come within 700 units, says so when she gets under way, and stops to wait if you fall more than 2,200 behind. Her health bar is always shown, she is armoured for the run (nearly twice a normal freighter's hull and shields), and nothing else raids the convoy while it is under way. Raiders ambush it once on a short run and twice on one longer than 7,000 units, and the ambush is sized to the sector and to what you fly: a single fighter in home space against a light hull, up to four raiders (one of them a frigate) in the lawless sectors against a warship. Half of them go for you rather than the freighter.
 
@@ -223,11 +225,26 @@ Standing with each race runs from -100 to +100. It moves prices by up to 20%, dr
 
 ### The Inheritance
 
-The original game's twelve-beat campaign over five chapters, with contacts Mara Vann, Deacon, Commander Reyes, Dr. Sena Locke and Halvarn, ending with Halvarn's flagship, the Ashgrave. The original generated the contacts' dialogue with a local LLM; here the lines are scripted. The HUD shows the current objective with a waypoint (or an edge arrow when it is off screen). The story lives in Origin Reach; from any other sector the waypoint points to the gate home. Story hunters (the tail, Halvarn's enforcers, the Ashgrave) follow you through a gate, keeping their damage.
+You play Razz, a small-time courier who scrapes by hauling other people's cargo out of Kestrel Haven.
 
-Contacts talk through animated pixel portraits on a comms panel along the bottom of the screen: they blink, their mouths move with the typed text, their heads bob, and each new line arrives with a burst of comms static. Whoever a story beat sends after you (the tail, the enforcers, the Ashgrave) arrives only once the contact has finished speaking, and pirate raids hold off while a contact is talking.
+A new game opens in Razz's cabin, before any flying: Razz asleep in a cramped bunk under the night lights, the alarm blinking unanswered, until a call comes in. Razz grumbles, sits up as the lights flicker on, and the wall screen shows Ambrose Telk of Telk and Marrow, estate counsel, nervous about something he never names. Razz's estranged uncle, Corwin Vann, has died in a "docking accident"; Razz is named in the will; the estate is mostly debts, but leaves a modest sum and a sealed personal case from Corwin's ship, left at Razz's hatch by a courier. Razz answers Telk twice (cold, warm or doubtful about Corwin; suspicious or trusting of Telk), and the story remembers both. Razz pulls on a jacket, picks up the case and heads for the flight deck, and the last page asks which ship Razz has been scraping by in: a Morvak fighter (quick, with missiles, almost no hold), the Helios shuttle (the all-rounder) or an Ossar transport (slow and tough, thirty units of hold), each on a turntable with its numbers. Then the picture dissolves into flight and Mara Vann's first call. Enter or a click moves the scenes on and Esc skips straight to the ship; continuing or loading a game never plays them.
 
-When a contact finishes speaking you can answer with one of a few optional replies (number keys, W/S and Enter, or a click). Each draws its own response, and a few carry small consequences: an advance on credits from Deacon, or standing with the Hegemony for how you treat Commander Reyes. The story moves on whichever you choose.
+The story grew from the original game's twelve-beat campaign (whose contacts' lines a local LLM wrote; here they are scripted) into a graph of 26 beats over five chapters. The contacts are Mara Vann (Corwin's niece, the cousin Razz has never met), his old smuggling partner Deacon, Commander Reyes of the Hegemony Navy, Dr. Sena Locke, an archivist of deep-space signals, and Halvarn of the Brightline Combine, with Mother Tallow, a data broker at the pirate den, on one route. The case holds an encrypted shard, the key to Corwin's last manifest, and the manifest points at a pre-collapse cache in the cloud tops of the gas giant Graxis that the Combine wants for itself. Where it goes depends on what Razz says and on how the missions turn out:
+
+- Missions can fail without ending the game, and failing leads somewhere else, never to a retry. The tail Deacon sends you after warps out if it is not destroyed within a minute and a half. The race to Graxis is lost if the Combine's survey ship gets there first (three minutes of flight). The Combine hauler jumps out with the cache's core after two minutes. Mara's ship can be shot down on the run you escort her on. Being shot down in a story fight loses that fight: the enforcers take the shard from your wreck, the Ashgrave gets away. Clocks count only in flight and show under the objective; a failure flashes OBJECTIVE FAILED and why, and goes into the journal's record.
+- Lose the tail and Deacon is exposed and flees. Commander Reyes will not touch you after that, so the manifest has to come in the back door, from Mother Tallow, at a cost in Hegemony standing.
+- Deacon can be reminded of what he owed Corwin, threatened, or asked for money; Commander Reyes can be told the truth, asked who buried the file, or bribed (with 500 credits, if you have them).
+- Halvarn makes an offer. Refuse it and his enforcers come for you, then you escort Mara from Kestrel Haven to Shipyard Delta before the Ashgrave comes. Take his money and Mara cuts ties, Halvarn double-crosses you at the Hex Exchange anyway, and only Dr. Locke still answers.
+- At the end the Ashgrave can be destroyed, or boarded once her shields are down and captured, after which you can take command of her.
+- Early choices come back later: Mara knows how Razz took the news, Halvarn knows whether Telk was a friend or a leak, Deacon remembers how he was treated, a bribed Reyes ends up under inquiry and an honest one pulls you out of a wreck, and the ship Razz flies gets remarked on.
+
+There are five endings: Corwin's Legacy (the Ashgrave destroyed, the cache to be shared), Captain of the Ashgrave (she strikes her colours to Razz), A Fortune in Ashes (sold out, betrayed, and burned her anyway), The Long Game (Halvarn gets away with the shard) and The Combine's Pawn (sold out and left for dead). `npm run test:story` walks every route through the graph and checks that every beat is reachable and every route ends.
+
+The HUD shows the current objective with a waypoint (or an edge arrow when it is off screen). The story lives in Origin Reach; from any other sector the waypoint points to the gate home. Story hunters (the tail, Halvarn's enforcers, the Combine hauler, the Ashgrave) follow you through a gate, keeping their damage; Mara's ship cannot, so jumping away during her run leaves her behind.
+
+Contacts talk through animated pixel portraits on a comms panel along the bottom of the screen: they blink, their mouths move with the typed text, their heads bob, and each new line arrives with a burst of comms static. Whoever a story beat sends in (the tail, the enforcers, the hauler, Mara's ship, the Ashgrave) arrives only once the contact has finished speaking, and pirate raids hold off while a contact is talking.
+
+When a contact finishes speaking you answer with one of a few replies (number keys, W/S and Enter, or a click). Each draws its own response; some carry consequences (credits paid or received, standing with the Hegemony), some set what later lines remember, and some change where the story goes.
 
 ## How it works
 
@@ -364,7 +381,8 @@ node tools/voxelize.mjs --assets "<path to Razzmatazz/Assets>"
 - `src/ui/journal.ts`: the journal screen
 - `src/ui/map.ts`: the sector map and nav computer
 - `src/render/sectorImage.ts`: the chart of a sector (nebulae and planets) behind the minimap and the map
-- `src/game/story.ts`: The Inheritance and its reply choices
+- `src/game/story.ts`: The Inheritance: the story graph, its flags and reply choices, missions that can fail, the endings
+- `src/ui/opening.ts`: a new game's opening scenes (Razz's cabin, the attorney's call) and the starter ship
 - `src/game/cameraRig.ts`: view presets (including first-person) and spring blending
 - `src/game/models.ts`: sprite stacks painted in code (asteroids, ore, crates, missiles, refinery, mining platform, pirate den, fallbacks)
 - `src/ui/hud.ts`, `src/ui/font.ts`: HUD and 3x5 pixel font
@@ -381,7 +399,8 @@ node tools/voxelize.mjs --assets "<path to Razzmatazz/Assets>"
 - `src/core/`: math, noise, input
 - `tools/voxelize.mjs`: GLB to sprite-stack converter
 - `tools/audio/`: the sound pipeline: `sounds.py` (every effect: its prompt, the caption it is judged against, length and takes) and `make_sfx.py` (generates takes with ElevenLabs, judges them with a local CLAP model, re-takes the weak ones, writes `public/sfx/` and `report.md`)
-- `tools/gallery/`: headless renderers (Node) that save pictures of the sky, port scenes, cockpits and boarding interiors to `gallery/`
+- `tools/gallery/`: headless renderers (Node) that save pictures of the sky, port scenes, cockpits, boarding interiors and the opening scenes to `gallery/`
+- `tools/story/`: headless tests of the story (`npm run test:story`): every route through the graph, and the story played in a world
 - `tools/judge.mjs`: shows a gallery to a local vision model (Ollama) and writes scores and a ranked report
 
 ## Looking at the art without the game
@@ -393,6 +412,7 @@ npm run gallery:scenes     # every station type for every race, and the planet p
 npm run gallery:cockpits   # every race's fighter, freighter, cruiser and dreadnought interiors
 npm run gallery:boarding   # decks of boarded ships and derelicts
 npm run gallery:rooms      # the rooms behind the port doors (bar, market, mission room, repair bay, yard office)
+npm run gallery:opening    # a new game's opening, frame by frame, and the starter ship page
 npm run gallery:sky        # the starfield from each view, before and after three seconds of flight
 ```
 

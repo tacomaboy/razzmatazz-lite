@@ -7,6 +7,7 @@
  */
 import { SECTORS } from '../world/sector';
 import { CLASSES, RACES } from './races';
+import type { StorySave } from './story';
 
 export const SAVE_VERSION = 1;
 export type SlotId = 'auto' | '1' | '2' | '3';
@@ -33,8 +34,11 @@ export interface SaveData {
   dockedAt: number;
   lastDock: number;
   lastDockSector: number;
+  /** Where the story is on the original twelve-beat scale (saves from before it branched have only this), and whether it is over. */
   beat: number;
   complete: boolean;
+  /** The story's beat, flags, clock and record (missing in saves from before the story branched). */
+  story?: StorySave;
   routes: boolean[];
   missions: unknown[];
   /** What is fitted to each hardpoint (older saves have none: the hull's defaults). */

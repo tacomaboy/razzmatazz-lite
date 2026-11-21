@@ -13,6 +13,7 @@ import { GOODS } from './economy';
 import type { Ship, Station, World } from './world';
 import { CLASSES, RACES } from './races';
 import { SECTOR, SECTORS } from '../world/sector';
+import { clockText } from './story';
 
 /** Hulls found adrift: "WRECK OF THE <name>". */
 export const WRECK_NAMES = [
@@ -339,18 +340,26 @@ export function journalEntries(world: World): JournalEntry[] {
     if (sector !== world.sectorIndex) return `IN ${SECTORS[sector]?.name ?? 'ANOTHER SECTOR'} (THROUGH THE GATE)`;
     return pos ? `${bearingText(pos.x - p.x, pos.y - p.y)}: ${pos.label}` : '';
   };
-  const b = world.story.current;
+  const story = world.story;
+  const b = story.current;
+  // The record of what Razz has decided and how it went (the last few).
+  const record = story.log.length ? [`SO FAR: ${story.log.slice(-5).join(' ')}`] : [];
   if (b) {
     let obj = b.objective.toUpperCase();
-    if (b.trigger === 'pirates') obj += ` (${world.story.kills}/${b.amount ?? 1})`;
+    if (b.trigger === 'pirates') obj += ` (${story.kills}/${b.amount ?? 1})`;
+    if (story.timer >= 0) obj += ` TIME LEFT: ${clockText(story.timer)}.`;
+    const failed = story.flash > 0 && !story.flashOk ? [`OBJECTIVE FAILED: ${story.flashText}.`] : [];
     const pos = world.objectivePos();
     out.push({
-      group: 'STORY', title: `CH ${b.chapter} ${b.chapterTitle}: ${b.title}`, status: '', reward: '',
-      lines: [obj, 'THE GOLD MARKER ON THE HUD AND THE MAP ALWAYS POINTS AT THIS.'],
+      group: 'STORY', title: `CH ${b.chapter} ${b.chapterTitle}: ${b.title}`, status: story.timer >= 0 ? clockText(story.timer) : '', reward: '',
+      lines: [obj, ...failed, 'THE GOLD MARKER ON THE HUD AND THE MAP ALWAYS POINTS AT THIS.', ...record],
       where: pos ? `${bearingText(pos.x - p.x, pos.y - p.y)}: ${pos.label}` : '', mission: null, tracked: false,
     });
   } else {
-    out.push({ group: 'STORY', title: 'THE INHERITANCE: COMPLETE', status: '', reward: '', lines: ['THE SECTOR IS YOURS. TRADE, HUNT, SALVAGE.'], where: '', mission: null, tracked: false });
+    out.push({
+      group: 'STORY', title: `THE INHERITANCE: ${story.endingTitle || 'COMPLETE'}`, status: 'ENDED', reward: '',
+      lines: [story.epilogue || 'THE STORY IS OVER.', ...record, 'THE SECTOR IS YOURS. TRADE, HUNT, SALVAGE.'], where: '', mission: null, tracked: false,
+    });
   }
   for (const side of [false, true]) {
     for (const m of world.missions) {

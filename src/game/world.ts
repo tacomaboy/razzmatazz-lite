@@ -1,12 +1,13 @@
 /**
- * Gameplay: a frontier sector of nine races. The pilot flies an inherited
+ * Gameplay: a frontier sector of nine races. The pilot, Razz, flies a small
  * courier, trades between race-owned stations, takes missions, upgrades to
  * bigger hulls at shipyards, and follows Corwin Vann's trail ("The Inheritance").
  *
  * Every ship has a race, a hull class and a role:
  *   merchants haul between stations and flee pirates; patrols guard their
  *   station and punish anyone who provokes them; pirates prey on everyone; the
- *   story spawns a tail, enforcers and the Ashgrave.
+ *   story sends a tail, enforcers, a Combine hauler and the Ashgrave after Razz,
+ *   and Mara Vann's ship for Razz to escort.
  * Standing with each race (-100..100) moves with what the pilot does and sets
  * prices and how patrols treat them. The simulation is 2D on the ecliptic, so
  * every camera view plays the same game.
@@ -30,7 +31,7 @@ import {
 } from './races';
 import { voxelEngines, voxelModel, voxelModelTinted, voxelModelWreck, voxelSize } from './shipModels';
 import { GOODS, G_CONTRABAND, G_FUEL, G_MINERALS, G_TECH, G_WEAPONS, Market, ST_DEN, ST_MILITARY, ST_MINING, ST_REFINERY, generateMissions, type Mission } from './economy';
-import { BEATS, Story, type StoryHost } from './story';
+import { Story, spawnTag, type Spawn, type StoryHost } from './story';
 import { ARMORY_MAX, FIXED, MAX_TIER, SIZE_NAMES, SZ_LIGHT, TIER_DMG, arcOf, fits, gunName, gunPrice, mountSize, noseArc, resale, type Fit } from './outfit';
 import { SAVE_VERSION, type SaveData } from './save';
 import { Boarding, type BoardingSetup, type ShipSystem } from './boarding';
@@ -111,7 +112,7 @@ export class Ship {
   aiThrust = 0;
   /** Seconds this lawful ship stays angry at the player after being shot. */
   provoked = 0;
-  /** Story tag: 'tail' | 'enforcer' | 'boss' | ''. */
+  /** Story tag: 'tail' | 'enforcer' | 'boss' | 'hauler' | 'vip' (a ship Razz escorts) | ''. */
   tag = '';
   /** Index into World.missions for escorted freighters (-1 = none). */
   escortOf = -1;
@@ -506,7 +507,7 @@ export class World implements StoryHost {
     private stacks: StackRenderer,
   ) {
     for (let i = 0; i < GN * GN; i++) this.grid.push([]);
-    // Corwin's courier: a Helios shuttle, launched from Kestrel Haven in Origin Reach.
+    // Razz's courier: a Helios shuttle out of Kestrel Haven in Origin Reach (a new game's opening may pick another light hull: chooseStarter).
     this.player = this.makeShip(R_HELIOS, C_SHUTTLE, ROLE_PLAYER);
     this.story = new Story(this);
     this.loadSector(0, false);
@@ -607,7 +608,7 @@ export class World implements StoryHost {
 
   /** Everything that is the pilot's, as plain data (see save.ts). */
   saveState(): SaveData {
-    const p = this.player, b = BEATS[Math.min(this.story.beat, BEATS.length - 1)];
+    const p = this.player;
     return {
       v: SAVE_VERSION,
       at: Date.now(),
@@ -627,8 +628,9 @@ export class World implements StoryHost {
       dockedAt: this.docked ? this.docked.index : -1,
       lastDock: this.lastDock ? this.lastDock.index : -1,
       lastDockSector: this.lastDockSector,
-      beat: this.story.beat,
+      beat: this.story.stage,
       complete: this.story.complete,
+      story: this.story.snapshot(),
       routes: [...this.routesOpen],
       // Escorts and distress calls hang on ships that only exist while they fly: they are not kept.
       missions: this.missions.filter((m) => !m.done && !m.failed && m.kind !== 'escort' && m.kind !== 'distress').map((m) => ({ ...m })),
@@ -636,7 +638,7 @@ export class World implements StoryHost {
       armory: this.armory.map((f) => ({ ...f })),
       wreckLoot: [...this.wreckLoot.entries()],
       wreckFound: [...this.wreckFound],
-      chapter: this.story.complete ? 'THE INHERITANCE - COMPLETE' : `CH ${b.chapter} ${b.chapterTitle}`,
+      chapter: this.story.label,
     };
   }
 
@@ -654,7 +656,7 @@ export class World implements StoryHost {
     d.routes.forEach((v, i) => { this.routesOpen[i] = v; });
     this.wreckLoot = new Map(d.wreckLoot);
     this.wreckFound = new Set(d.wreckFound);
-    this.story.resume(d.beat, d.complete);
+    this.story.resume(d.story ?? null, d.beat, d.complete);
     if (this.player.race !== d.race || this.player.cls !== d.cls) this.setPlayerShip(d.race, d.cls);
     this.loadSector(d.sector, false);
     this.lastDockSector = d.lastDockSector;
@@ -687,7 +689,7 @@ export class World implements StoryHost {
 
   /** Whether the jump route to a sector is open (story progress, as in the original). */
   unlocked(i: number): boolean {
-    return i === 0 || this.story.complete || this.story.beat >= SECTORS[i].unlockBeat;
+    return i === 0 || this.story.complete || this.story.stage >= SECTORS[i].unlockBeat;
   }
 
   /**
@@ -730,8 +732,10 @@ export class World implements StoryHost {
       sfx('missionFail');
       this.say('ESCORT LEFT BEHIND - CONTRACT FAILED', C.red);
     }
-    // Story hunters (the tail, enforcers, the Ashgrave) follow the pilot through the gate.
-    const followers = viaGate ? this.ships.filter((s) => s.alive && s.tag && s !== this.player) : [];
+    // Story hunters (the tail, enforcers, the hauler, the Ashgrave) follow the pilot through the gate;
+    // a ship Razz is escorting cannot, and is left behind.
+    if (this.ships.some((s) => s.alive && s.tag === 'vip')) this.story.onEvent('abandoned');
+    const followers = viaGate ? this.ships.filter((s) => s.alive && s.tag && s.tag !== 'vip' && s !== this.player) : [];
     this.ships.length = 0;
     this.ships.push(this.player);
     this.bolts.length = 0;
@@ -1329,6 +1333,18 @@ export class World implements StoryHost {
     this.ships[this.ships.indexOf(old)] = n;
     this.player = n;
     this.fuel = this.fuelMax;
+  }
+
+  /**
+   * A new game's opening: the light hull Razz starts in, with its class's standard guns and a full
+   * tank (credits are not touched). Saves pick it up like any other hull.
+   */
+  chooseStarter(race: number, cls: number): void {
+    const p = this.player;
+    if (p.race === race && p.cls === cls) return;
+    this.setPlayerShip(race, cls);
+    this.player.vx = p.vx;
+    this.player.vy = p.vy;
   }
 
   /** How much warp fuel the pilot's hull carries. */
@@ -2203,7 +2219,7 @@ export class World implements StoryHost {
       this.kills++;
       this.waveKills++;
       for (const m of this.missions) if (m.kind === 'bounty' && !m.done) m.progress++;
-      this.story.onKill(true, s.tag === 'boss', s.tag === 'enforcer');
+      this.story.onKill(s.tag, 'captured');
       let near: Station | null = null, nd = Infinity;
       for (const st of this.stations) {
         if (!st.lawful) continue;
@@ -2844,11 +2860,13 @@ export class World implements StoryHost {
       if (s.ambushes < plan.ambushes && gone > at) {
         s.ambushes++;
         const a = Math.atan2(dest.x - s.x, dest.y - s.y) + (this.rnd() - 0.5) * 1.2;
-        const classes = Array.from({ length: plan.size }, (_, i) => (plan.heavy && i === 0 ? C_FRIGATE : C_FIGHTER));
-        const gang = this.spawnPirates(plan.size, s.x + Math.sin(a) * 1300, s.y + Math.cos(a) * 1300, s, classes);
+        // The Combine wants Mara Vann more than any raider wants a cargo: one more of them.
+        const vip = s.tag === 'vip', size = plan.size + (vip ? 1 : 0);
+        const classes = Array.from({ length: size }, (_, i) => (plan.heavy && i === 0 ? C_FRIGATE : C_FIGHTER));
+        const gang = this.spawnPirates(size, s.x + Math.sin(a) * 1300, s.y + Math.cos(a) * 1300, s, classes);
         // Half of them go for the escort, not the freighter.
-        gang.forEach((r, i) => { if (i % 2 === 1) r.target = p; });
-        this.say(`RAIDERS INBOUND: ${plan.size} FROM THE ${compass(Math.sin(a), Math.cos(a))}`, C.red);
+        gang.forEach((r, i) => { if (i % 2 === 1) r.target = p; if (vip) r.label = `COMBINE INTERCEPTOR (${r.def.name})`; });
+        this.say(`${vip ? 'COMBINE INTERCEPTORS' : 'RAIDERS'} INBOUND: ${size} FROM THE ${compass(Math.sin(a), Math.cos(a))}`, C.red);
       }
     }
     return false;
@@ -2913,11 +2931,17 @@ export class World implements StoryHost {
     this.selected = best && bd < 70 + this.player.length * 0.2 ? best : null;
   }
 
-  /** The pilot answered a contact on the comms channel; some replies carry consequences. */
+  /** Razz answered a contact on the comms channel; some replies carry consequences. */
   chooseReply(i: number): void {
     const c = this.story.choose(i);
     if (!c) return;
-    if (c.credits) this.storyReward(c.credits, 'ADVANCE FROM THE CONTACT');
+    if (c.credits && c.credits > 0) this.storyReward(c.credits, c.credits >= 1000 ? 'PAYMENT FROM THE CONTACT' : 'ADVANCE FROM THE CONTACT');
+    else if (c.credits) {
+      // A payment (the reply is offered only when Razz can make it).
+      this.credits = Math.max(0, this.credits + c.credits);
+      sfx('credits');
+      this.say(`PAID ${-c.credits} CR`, C.orange);
+    }
     if (c.standing) {
       const [race, delta] = c.standing;
       this.adjustStanding(race, delta, '');
@@ -2929,7 +2953,7 @@ export class World implements StoryHost {
   // StoryHost
   // ------------------------------------------------------------------------------------------
 
-  spawnStoryShips(kind: 'tail' | 'enforcers' | 'boss'): void {
+  spawnStoryShips(kind: Spawn): boolean {
     const p = this.player;
     const at = (d: number) => {
       const a = this.rnd() * TAU;
@@ -2949,6 +2973,32 @@ export class World implements StoryHost {
         s.label = `COMBINE ENFORCER (${s.def.name})`;
         s.target = p;
       }
+    } else if (kind === 'hauler') {
+      // The Combine's hauler with the cache core aboard, and a fighter riding shotgun.
+      const [x, y] = at(1500);
+      const s = this.placeShip(this.makeShip(R_HELIOS, C_FREIGHTER, ROLE_PIRATE), x, y, 0);
+      s.tag = 'hauler';
+      s.label = 'BRIGHTLINE HAULER';
+      s.hullMax = s.hull = Math.round(s.hullMax * 1.5);
+      s.target = p;
+      const [ex, ey] = at(1300);
+      const e = this.placeShip(this.makeShip(R_HELIOS, C_FIGHTER, ROLE_PIRATE), ex, ey, 0);
+      e.label = 'COMBINE ESCORT (FIGHTER)';
+      e.target = p;
+    } else if (kind === 'vip') {
+      // Mara Vann's ship holds off Kestrel Haven until her escort joins her, then runs for Shipyard Delta.
+      const from = this.stations.find((q) => q.def.name === 'KESTREL HAVEN'), to = this.stations.find((q) => q.def.name === 'SHIPYARD DELTA');
+      if (this.sectorIndex !== 0 || !from || !to) return false;
+      const a = Math.atan2(to.x - from.x, to.y - from.y);
+      const off = from.inst.model.radius * from.inst.scale + 170;
+      const f = this.placeShip(this.makeShip(R_HELIOS, C_FREIGHTER, ROLE_MERCHANT), from.x + Math.sin(a) * off, from.y + Math.cos(a) * off, a);
+      f.tag = 'vip';
+      f.label = 'LANTERN (MARA VANN)';
+      f.home = from;
+      f.dest = to;
+      f.holding = true;
+      f.hullMax = f.hull = Math.round(f.hullMax * 1.8);
+      f.shieldMax = f.shield = Math.round(f.shieldMax * 1.8);
     } else {
       const [x, y] = at(3600);
       const s = this.placeShip(this.makeShip(R_HELIOS, C_DREADNOUGHT, ROLE_BOSS), x, y, 0);
@@ -2959,6 +3009,7 @@ export class World implements StoryHost {
       s.target = p;
       this.say('WARNING: CAPITAL SHIP INBOUND - ASHGRAVE', C.red);
     }
+    return true;
   }
 
   distanceTo(name: string, kind: 'station' | 'planet'): number {
@@ -2977,6 +3028,34 @@ export class World implements StoryHost {
     this.say(`${text}  +${credits} CR`, C.gold);
   }
 
+  storyFailed(text: string): void {
+    sfx('missionFail');
+    this.say(text, C.red);
+  }
+
+  /** A failed beat's ships leave: they jump out in a flash (a tail that got away, a flagship that ran). */
+  storyDismiss(tag: string): void {
+    for (const s of this.ships) {
+      if (!s.alive || s === this.player || s.tag !== tag) continue;
+      s.alive = false;
+      if (this.lock === s) this.lock = null;
+      for (let k = 0; k < 30; k++) {
+        const a = this.rnd() * TAU, v = 40 + this.rnd() * 160;
+        this.particles.spawn(s.x, s.y, s.z, Math.sin(a) * v, Math.cos(a) * v, (this.rnd() - 0.5) * 60, 0.5 + this.rnd() * 0.6, 3 + s.length / 40, SALVAGE, 0, 1.2);
+      }
+      sfx('warpJump', { x: s.x, y: s.y, size: s.length });
+    }
+  }
+
+  /** Story clocks run in flight, not in port or aboard a boarded ship. */
+  storyClock(): boolean {
+    return !this.docked && !this.boarding && this.dockSeq.phase === 0;
+  }
+
+  funds(): number {
+    return this.credits;
+  }
+
   /** Where the current objective points (for the HUD waypoint), or null. */
   objectivePos(): { x: number; y: number; label: string } | null {
     const b = this.story.current;
@@ -2993,10 +3072,15 @@ export class World implements StoryHost {
       // The story lives in Origin Reach: from anywhere else, head for the gate home.
       return { x: this.gate.x, y: this.gate.y, label: 'GATE TO ORIGIN REACH' };
     }
-    if (b.trigger === 'pirates' || b.trigger === 'boss') {
-      const tag = b.trigger === 'boss' ? 'boss' : b.spawn === 'enforcers' ? 'enforcer' : 'tail';
+    if (b.spawn) {
+      const tag = spawnTag(b.spawn);
       const s = this.ships.find((q) => q.tag === tag && q.alive);
       if (s) return { x: s.x, y: s.y, label: s.label };
+    }
+    if (b.trigger === 'escort' && b.target) {
+      // Not under way yet: she waits off her station (from another sector, head for the gate home).
+      const st = this.stations.find((q) => q.def.name === b.target);
+      return st ? { x: st.x, y: st.y, label: st.def.name } : { x: this.gate.x, y: this.gate.y, label: 'GATE TO ORIGIN REACH' };
     }
     return null;
   }
@@ -3102,8 +3186,8 @@ export class World implements StoryHost {
     for (let i = this.rocks.length - 1; i >= 0; i--) if (!this.rocks[i].alive) this.rocks.splice(i, 1);
     this.particles.update(dt, () => -1e9);
     this.story.update(dt);
-    // A new line on the story channel (or a reply to the pilot) is a transmission.
-    const ck = this.story.line >= 0 ? this.story.beat * 1000 + this.story.line * 2 + (this.story.replying ? 1 : 0) : -1;
+    // A new line on the story channel (or an answer to Razz) is a transmission.
+    const ck = this.story.line >= 0 ? this.story.serial : -1;
     if (ck >= 0 && ck !== this.commKey) sfx('comm');
     this.commKey = ck;
     for (const m of this.missions) if (m.kind === 'bounty' && !m.done && m.progress >= m.count) this.completeMission(m);
@@ -3388,7 +3472,7 @@ export class World implements StoryHost {
     }
     // Pirate raids: on the pilot out in the open, or on a merchant in the lanes.
     // Nor while a convoy is under way: its ambushes are the raids.
-    const convoy = this.ships.some((s) => s.alive && s.escortOf >= 0 && !s.holding);
+    const convoy = this.ships.some((s) => s.alive && (s.escortOf >= 0 || s.tag === 'vip') && !s.holding);
     if (!this.story.talking && !convoy) this.raidTimer -= dt;
     const threat = this.sector.def.threat;
     if (this.raidTimer <= 0 && pirates < 3 + threat * 2 + this.wave) {
@@ -3450,6 +3534,7 @@ export class World implements StoryHost {
       if (Math.hypot(dest.x - s.x, dest.y - s.y) < dest.dockRange) {
         s.alive = false; // docked at its destination
         if (s.escortOf >= 0 && this.missions[s.escortOf]) this.completeMission(this.missions[s.escortOf]);
+        if (s.tag === 'vip') { this.say(`${s.label} HAS MADE PORT`, C.cyan); this.story.onEvent('arrived'); }
         if (s.job && s.lead && !s.job.done && !s.job.failed) {
           s.job.failed = true;
           sfx('missionFail');
@@ -3457,7 +3542,7 @@ export class World implements StoryHost {
         }
         return;
       }
-      if (s.escortOf >= 0 && mode !== 'flee' && this.escortHolds(s, dest)) {
+      if ((s.escortOf >= 0 || s.tag === 'vip') && mode !== 'flee' && this.escortHolds(s, dest)) {
         s.aiSteer = 0;
         s.aiThrust = 0;
         s.boosting = false;
@@ -3717,11 +3802,14 @@ export class World implements StoryHost {
       this.dockSeq.st = null;
       s.inst.scale = s.scale;
       this.say('YOUR SHIP WAS DESTROYED', C.red);
+      // Shot down in a story fight: that mission is lost.
+      this.story.onEvent('died');
       return;
     }
     const byPlayer = killer === this.player;
     const hostileShip = s.role >= ROLE_PIRATE;
-    if (hostileShip && (byPlayer || s.tag)) this.story.onKill(true, s.tag === 'boss', s.tag === 'enforcer');
+    if (hostileShip && (byPlayer || s.tag)) this.story.onKill(s.tag, 'destroyed');
+    if (s.tag === 'vip') { this.say(`${s.label} WAS LOST`, C.red); this.story.onEvent('lost'); }
     if (s.escortOf >= 0 && this.missions[s.escortOf]) {
       this.missions[s.escortOf].failed = true;
       sfx('missionFail');

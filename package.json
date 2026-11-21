@@ -15,6 +15,8 @@
     "gallery:scenes": "rolldown tools/gallery/scenes.ts --file .gallery/scenes.mjs --platform node && node .gallery/scenes.mjs",
     "gallery:figures": "rolldown tools/gallery/figures.ts --file .gallery/figures.mjs --platform node && node .gallery/figures.mjs",
     "gallery:rooms": "rolldown tools/gallery/rooms.ts --file .gallery/rooms.mjs --platform node && node .gallery/rooms.mjs",
+    "gallery:opening": "rolldown tools/gallery/opening.ts --file .gallery/opening.mjs --platform node && node .gallery/opening.mjs",
+    "test:story": "rolldown tools/story/routes.ts --file .gallery/routes.mjs --platform node && node .gallery/routes.mjs && rolldown tools/story/world.ts --file .gallery/storyworld.mjs --platform node && node .gallery/storyworld.mjs",
     "judge": "node tools/judge.mjs"
   },
   "devDependencies": {

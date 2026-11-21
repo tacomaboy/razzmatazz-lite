@@ -28,6 +28,7 @@ import { sfx, sound } from './audio/sound';
 import { music, type Song } from './audio/music';
 import { Intro } from './ui/intro';
 import { GameMenu, type MenuAction } from './ui/gameMenu';
+import { Opening } from './ui/opening';
 import { latestSave, readSave, writeSave, type SaveData } from './game/save';
 import { sharpTextBegin, sharpTextDraw, sharpTextOn, sharpTextResolve, sharpTextToggle } from './ui/font';
 import { SECTOR, SECTORS, STATION_MODEL } from './world/sector';
@@ -159,6 +160,8 @@ async function boot(): Promise<void> {
   const pauseMenu = new GameMenu('pause', menuOpts);
   /** The pause menu is open (Esc in flight). */
   let pausedMenu = false;
+  /** A new game's opening scenes (Razz's cabin, the attorney's call, the starter ship); null once Razz launches. */
+  let opening: Opening | null = null;
   /** Every new or loaded world autosaves when the pilot docks or arrives in a sector. */
   const adopt = (w: typeof world): void => {
     world = w;
@@ -179,13 +182,15 @@ async function boot(): Promise<void> {
   /** What a menu chose. Returns true when the game should start (from the title). */
   const act = (a: MenuAction | null): boolean => {
     if (!a) return false;
-    if (a.type === 'new') { fresh(null); return true; }
-    if (a.type === 'continue') { const l = latestSave(); if (l) { fresh(l.data); return true; } return false; }
-    if (a.type === 'load') { const d = readSave(a.slot); if (d) { fresh(d); return true; } return false; }
+    // A new game opens in Razz's cabin; a saved one goes straight back to where it was.
+    if (a.type === 'new') { fresh(null); opening = new Opening(); return true; }
+    if (a.type === 'continue') { const l = latestSave(); if (l) { fresh(l.data); opening = null; return true; } return false; }
+    if (a.type === 'load') { const d = readSave(a.slot); if (d) { fresh(d); opening = null; return true; } return false; }
     if (a.type === 'save') { writeSave(a.slot, world.saveState()); return false; }
     if (a.type === 'resume') return true;
     if (a.type === 'quit') {
       fresh(null);
+      opening = null;
       const bar = Math.floor(music.pos().bars) + 1;
       music.want('title');
       intro.restart(bar);
@@ -298,8 +303,8 @@ async function boot(): Promise<void> {
       if (intro.menuShown(mp)) {
         const k = pixelScale;
         if (act(titleMenu.handle(input, mx * k, my * k, ptr.click))) {
-          // Into the game on the next bar line, as the music crosses into flight.
-          music.want('flight');
+          // Into the game on the next bar line, as the music crosses into flight (or, for a new game, the opening's lounge song).
+          music.want(opening ? 'bar' : 'flight');
           intro.leave(mp);
         }
       }
@@ -321,6 +326,37 @@ async function boot(): Promise<void> {
       }
     }
     anyKey = false;
+
+    // ---- a new game's opening scenes: space waits until Razz is in the cockpit -----------------
+    if (opening) {
+      const mp = music.pos();
+      if (music.started && intro.stage !== 'leave') music.want('bar');
+      music.muffle(false);
+      sound.engine(-1, p.length);
+      sound.ambience('ship');
+      sound.update(dtRaw);
+      opening.handle(input, clicked);
+      opening.update(dtRaw);
+      fb.beginFrame();
+      sharpTextBegin(fb);
+      beginUi(ptr);
+      opening.draw(fb, stacks, dtRaw);
+      drawCursor(fb, ptr);
+      sharpTextResolve(fb);
+      ctx.putImageData(fb.image, 0, 0);
+      sharpTextDraw(textCtx, pixelScale);
+      // The logo zooming away over the first moments.
+      if (intro.active) intro.drawOverlay(textCtx, mp, now / 1000);
+      input.endFrame();
+      if (opening.done) {
+        // Razz is in the cockpit of the ship picked: into flight, and Mara's first call.
+        world.chooseStarter(opening.ship.race, opening.ship.cls);
+        world.story.begin(opening.flags, opening.log);
+        opening = null;
+        cutFade = 1;
+      }
+      return;
+    }
 
     // The beat grid for this frame (guns and the boost keep time with the music).
     world.beginFrame();
