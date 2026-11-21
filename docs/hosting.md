@@ -96,6 +96,73 @@ one back.
 
 `npx wrangler delete` takes the game offline (it deletes the Worker).
 
+## Watching the live game
+
+**Without any setup**, the Cloudflare dashboard shows:
+
+- razzmatazzgame.com > **Analytics & Logs**: visitors, requests and countries, counted at Cloudflare's
+  edge (ad blockers cannot hide them).
+- Workers & Pages > razzmatazz-lite > **Metrics**: calls to the multiplayer service and its errors.
+  **Observability** there holds Workers Logs: the Worker's own failures and every crash players report,
+  kept 3 days, searchable (`npx wrangler tail` shows them live too).
+
+**The game reports how it is played** (`src/net/pulse.ts`, format and checks in
+`tools/signal/pulse.ts`) to `/signal/pulse` on its own address:
+
+- `start` once it has loaded: load time, window size, controls (keys, mouse, touch, pad);
+- `beat` every five minutes while it is played: scene (title, opening, flight sim, space, docked,
+  aboard...), single player, host or guest, sector, pilots in the session, frame rate, and whether a
+  control was touched in those five minutes;
+- `error` for a crash in the page: its message and where (at most five different ones a page, none
+  from browser extensions).
+
+Each carries a random id made when the page opens and never stored, so beats can be counted per page.
+There are no cookies and nothing is stored on the player's device. The Worker adds the country and
+the browser family from the request and keeps no address. Reports go to Workers Analytics Engine
+(dataset `razzmatazz_play`, kept 3 months, 100,000 a day free); crashes also go to Workers Logs.
+Workers Logs keeps only what the Worker writes (`invocation_logs = false` in `wrangler.toml`), not a
+line for every request.
+
+**The stats page**, https://razzmatazzgame.com/stats (`tools/signal/stats.ts`): playing now, visits
+and hours played a day for 30 days, controls, browsers, countries, where the time goes, frame rate
+and load time, and the crashes of the last 7 days grouped by message and build. It reads the reports
+with the SQL API and runs no script. Until the setup below is done it says it is not set up. Setup,
+once:
+
+1. **A read-only API token.** Dashboard > My Profile > API Tokens > Create Token > Custom token:
+   permission *Account > Account Analytics > Read*, on this account only. Then, in the project:
+
+   ```
+   npx wrangler secret put STATS_TOKEN
+   ```
+
+   and paste the token when asked. It is stored encrypted with the Worker; it is never in the
+   repository.
+2. **Cloudflare Access in front of `/stats`.** Dashboard > Zero Trust (the first time: pick a team name
+   and the Free plan) > Access > Applications > Add an application > Self-hosted. Domain
+   `razzmatazzgame.com`, path `stats`. Policy: Allow, Include > Emails > your own email. Login method:
+   One-time PIN (a code by email). Save.
+3. **Tell the Worker which Access application to trust.** Put the team's domain
+   (`<team>.cloudflareaccess.com`, under Zero Trust > Settings) and the application's *Application
+   Audience (AUD) Tag* (on the application's page) in `wrangler.toml` as `ACCESS_TEAM` and `ACCESS_AUD`
+   under `[vars]`, commit, and deploy. The page checks Access's signed pass itself as well, so it stays
+   shut even if Access is ever switched off.
+
+Each view of the page makes six queries and it refreshes every five minutes: an open tab uses about
+1,700 of the 10,000 reads a day the free plan allows.
+
+**Turning a crash location into a source line.** Locations are in the minified build
+(`assets/index-<hash>.js:1:482113`). `npm run build` keeps each build's source map in `.sourcemaps/`
+(git ignores it; the maps never go into `dist/`, so they are not published), and
+
+```
+node tools/signal/where.mjs "assets/index-DoGZ-gWz.js:1:482113"
+```
+
+names the file, line and function. A build made in a temporary export (see above) keeps its map in
+that folder's `.sourcemaps/`: copy it into the project's before deleting the export. The stats page's
+*Builds running* table says which build each crash came from.
+
 ## What protects what
 
 - **Session codes only let a guest knock.** Opening a room returns a random host token; collecting
@@ -125,11 +192,17 @@ requests a day) and once against Durable Objects (100,000 a day); both reset at 
 - A host looks for guests every 0.7 s in the lobby, then every 3 s once the session is launched: about
   1,200 calls an hour while a session runs.
 - A guest joining makes a few calls a second for the few seconds it takes.
+- Play reports: about 13 calls an hour for each player (a start, a beat every five minutes, the odd
+  crash). They do not touch Durable Objects.
 
 So roughly 80 session-hours a day fit in the free plan. If it runs out, hosting and joining fail until
 midnight UTC (sessions already connected play on: they no longer need the service).
 
 ## Privacy
+
+The game sends anonymous play reports and crash reports to its own server (see "Watching the live
+game"): no cookies, nothing stored on the device, no address kept, only a page id that is forgotten
+when the page closes. The credits say so.
 
 Players connect directly, so each player's IP address is visible to the others in the session (and to
 the public STUN servers that help connect through home routers). That is normal for peer-to-peer games.

@@ -4,6 +4,7 @@
  * use cannot be opened again; callers are held to their budgets; stale rooms go.
  */
 import { Rooms, type Caller } from './rooms';
+import { pulseTests } from './pulsetest';
 
 function check(cond: boolean, what: string): void {
   if (cond) console.log(`  ok  ${what}`);
@@ -97,4 +98,7 @@ const GUEST = 'abcdef0123456789', OTHER = 'ffffffffffffffffffffffffffffffff';
   check(rooms.size === 0, 'and so is every other room left open');
 }
 
-if (process.exitCode !== 1) console.log('OK: the signaling rooms hold.');
+// The play reports and the stats page (tools/signal/pulse.ts, stats.ts).
+await pulseTests(check);
+
+if (process.exitCode !== 1) console.log('OK: the signaling rooms, the play reports and the stats page hold.');

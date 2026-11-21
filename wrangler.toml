@@ -20,9 +20,9 @@ preview_urls = false
 [assets]
 directory = "./dist"
 binding = "ASSETS"
-# Only API calls reach the Worker's code first; every game file is served straight from the assets
-# (free, and with the headers in public/_headers).
-run_worker_first = ["/signal/*"]
+# Only API calls (and the stats page) reach the Worker's code first; every game file is served
+# straight from the assets (free, and with the headers in public/_headers).
+run_worker_first = ["/signal/*", "/stats"]
 
 # The signaling rooms: one Durable Object, in memory. The free plan allows only SQLite-backed classes
 # (the rooms never touch storage; this only decides which kind of object it is).
@@ -33,3 +33,23 @@ class_name = "SignalRooms"
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["SignalRooms"]
+
+# Watching the live game (docs/hosting.md): the game's play reports, kept 3 months (free plan:
+# 100,000 a day), read back by the stats page at /stats.
+[[analytics_engine_datasets]]
+binding = "PLAY"
+dataset = "razzmatazz_play"
+
+# Workers Logs: the Worker's own errors and the crashes players report, kept 3 days (free plan:
+# 200,000 lines a day). Not every request: those lines would carry players' details for nothing.
+[observability]
+enabled = true
+
+[observability.logs]
+invocation_logs = false
+
+# The stats page's settings (tools/signal/stats.ts). None is secret: the API token it reads with is,
+# and is kept as a Worker secret (`npx wrangler secret put STATS_TOKEN`), never here.
+# ACCESS_TEAM and ACCESS_AUD come from Cloudflare Access once /stats is put behind it.
+[vars]
+ACCOUNT_ID = "e4f5c07171f99671edfd3e96b1bfe269"

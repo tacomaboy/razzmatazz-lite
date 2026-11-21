@@ -1,8 +1,9 @@
 import { defineConfig, type Plugin } from 'vite';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { Rooms } from './tools/signal/rooms';
+import { PULSE_MAX, pulseLine, pulsePoint } from './tools/signal/pulse';
 
 /**
  * Dev only: POST /__sink?set=music&name=flight with a body saves it as gallery/<set>/<name>.wav.
@@ -66,6 +67,15 @@ function signal(): Plugin {
       req.on('end', () => {
         let body: unknown;
         try { body = parts.length ? JSON.parse(Buffer.concat(parts).toString('utf8')) : undefined; } catch { body = undefined; }
+        // A play report (tools/signal/pulse.ts): checked as the hosted game checks it, and printed.
+        if (op === 'pulse') {
+          const ua = req.headers['user-agent'];
+          const point = size <= PULSE_MAX ? pulsePoint(body, { country: null, ua: typeof ua === 'string' ? ua : null }) : null;
+          if (point) console.log(pulseLine(point));
+          res.statusCode = point ? 204 : 400;
+          res.end();
+          return;
+        }
         reply(body);
       });
     });
@@ -106,10 +116,34 @@ function headers(): Plugin {
   };
 }
 
+/**
+ * Builds only: the source maps go to .sourcemaps/ (git ignores it) instead of dist/, so they are never
+ * published, yet a crash the live game reports can be traced to its source line
+ * (`node tools/signal/where.mjs "assets/index-<hash>.js:1:2345"`). Each build's map is named after its
+ * script, so the maps of earlier builds stay beside it.
+ */
+function mapsOut(): Plugin {
+  return {
+    name: 'razz-sourcemaps-out',
+    apply: 'build',
+    closeBundle() {
+      const from = join(process.cwd(), 'dist', 'assets'), to = join(process.cwd(), '.sourcemaps');
+      if (!existsSync(from)) return;
+      mkdirSync(to, { recursive: true });
+      for (const f of readdirSync(from)) {
+        if (!f.endsWith('.map')) continue;
+        rmSync(join(to, f), { force: true });
+        renameSync(join(from, f), join(to, f));
+      }
+    },
+  };
+}
+
 export default defineConfig({
   base: './',
   server: { port: 5181, strictPort: true },
   preview: { port: 4181, strictPort: true },
-  build: { target: 'es2022', outDir: 'dist' },
-  plugins: [sink(), signal(), headers()],
+  // 'hidden': maps are made but the scripts do not point to them (and mapsOut takes them out of dist).
+  build: { target: 'es2022', outDir: 'dist', sourcemap: 'hidden' },
+  plugins: [sink(), signal(), headers(), mapsOut()],
 });
