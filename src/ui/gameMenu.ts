@@ -31,7 +31,9 @@ export type MenuAction =
   // (`hull`: which of the starter ships the pilot flies; `load`: host this saved session again rather than a new one.)
   | { type: 'host'; name: string; hull: number; load?: SlotId } | { type: 'join'; code: string; name: string; hull: number } | { type: 'launch' } | { type: 'leave' }
   // The host's SHARE INVITE: a link that opens JOIN GAME with the code filled in.
-  | { type: 'share' };
+  | { type: 'share' }
+  // A new game's flight sim (game/tutorial.ts): out of it, and into the real game.
+  | { type: 'leave-sim' };
 
 /** How a session stands, for the lobby page (main.ts keeps it current). */
 export interface LobbyState {
@@ -118,6 +120,8 @@ export class GameMenu {
   touch = false;
   /** A line under SHARE INVITE once it has been used (shared, or copied). */
   shareNote = '';
+  /** In a new game's flight sim: the pause menu offers LEAVE THE SIMULATOR. */
+  sim = false;
 
   constructor(readonly mode: 'title' | 'pause', private opts: MenuOptions) {}
 
@@ -149,8 +153,9 @@ export class GameMenu {
         if (this.mode === 'pause' && this.session) return [
           { id: 'resume', label: 'RESUME' }, ...launch, ...share, { id: 'options', label: 'OPTIONS' }, { id: 'quit', label: 'LEAVE SESSION' },
         ];
+        const sim: Item[] = this.sim ? [{ id: 'leave-sim', label: 'LEAVE THE SIMULATOR', detail: 'SKIP THE FLIGHT SCHOOL AND START THE GAME' }] : [];
         if (this.mode === 'pause') return [
-          { id: 'resume', label: 'RESUME' }, { id: 'save', label: 'SAVE GAME' }, { id: 'load', label: 'LOAD GAME' },
+          { id: 'resume', label: 'RESUME' }, ...sim, { id: 'save', label: 'SAVE GAME' }, { id: 'load', label: 'LOAD GAME' },
           { id: 'options', label: 'OPTIONS' }, { id: 'quit', label: 'QUIT TO TITLE' },
         ];
         const last = latestSave();
@@ -417,6 +422,7 @@ export class GameMenu {
       case 'launch': return { type: 'launch' };
       case 'leave': this.go('main'); return { type: 'leave' };
       case 'share': return { type: 'share' };
+      case 'leave-sim': return { type: 'leave-sim' };
     }
     if (it.id.startsWith('slot:')) {
       const slot = it.id.slice(5) as SlotId;

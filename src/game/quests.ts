@@ -344,7 +344,16 @@ export function journalEntries(world: World, pilot: Pilot): JournalEntry[] {
   const b = story.current;
   // The record of what Razz has decided and how it went (the last few).
   const record = story.log.length ? [`SO FAR: ${story.log.slice(-5).join(' ')}`] : [];
-  if (!story.active) {
+  const sim = world.tutorial;
+  if (sim) {
+    // A new game's flight sim: the journal keeps its orders.
+    const o = sim.objective;
+    out.push({
+      group: 'STORY', title: 'FLIGHT SIM - PRACTICE RUN', status: o.head, reward: '',
+      lines: [`${o.title}: ${o.hint}.`, 'NOTHING IN THE SIM IS REAL: NO DAMAGE, NO CREDITS, NO GRUDGES. THE REAL GAME BEGINS WHEN IT ENDS.'],
+      where: '', mission: null, tracked: false,
+    });
+  } else if (!story.active) {
     out.push({
       group: 'STORY', title: 'OPEN SPACE', status: '', reward: '',
       lines: ['NO STORY IN THIS SESSION. EVERY JUMP ROUTE IS OPEN. TRADE, HUNT, SALVAGE.'], where: '', mission: null, tracked: false,

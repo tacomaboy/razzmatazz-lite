@@ -36,6 +36,7 @@ import {
 import { voxelEngines, voxelModel, voxelModelTinted, voxelModelWreck, voxelSize } from './shipModels';
 import { GOODS, G_CONTRABAND, G_FUEL, G_MINERALS, G_TECH, G_WEAPONS, Market, ST_DEN, ST_MILITARY, ST_MINING, ST_REFINERY, generateMissions, type Mission } from './economy';
 import { Story, spawnTag, type Spawn, type StoryHost } from './story';
+import { Tutorial } from './tutorial';
 import { MANEUVER_COST, MANEUVER_DUR, MANEUVER_NAME, type ManeuverKind } from './maneuvers';
 import { SPECIALS, Specials, makeDrone, specialOf, type SpecialDef } from './specials';
 import { ARMORY_MAX, FIXED, MAX_TIER, SIZE_NAMES, TIER_DMG, arcOf, fits, gunName, gunPrice, mountSize, resale, stockAt, type Fit } from './outfit';
@@ -642,6 +643,8 @@ export class World implements StoryHost {
   private missionIds = new WeakMap<Mission, number>();
   private missionSeq = 0;
   readonly story: Story;
+  /** A new game's flight school while it runs (tutorial.ts): this world is then a simulation, thrown away when it ends. */
+  tutorial: Tutorial | null = null;
   wave = 1;
   waveKills = 0;
   time = 0;
@@ -1039,6 +1042,8 @@ export class World implements StoryHost {
 
   /** A saved game as plain data (see save.ts): the host's own state, and the world's (the sector, the story, open routes, wrecks). */
   saveState(): SaveData {
+    // During the flight sim a save is the clean start of the real game (Mara's call at the launch position).
+    if (this.tutorial) return { ...this.tutorial.checkpoint, at: Date.now() };
     // The host's name is not part of a single-player save.
     const { name: _name, ...own } = this.pilotState(this.host);
     return {
@@ -1126,7 +1131,8 @@ export class World implements StoryHost {
 
   /** Whether the jump route to a sector is open (story progress, as in the original; every route where there is no story). */
   unlocked(i: number): boolean {
-    return i === 0 || !this.story.active || this.story.complete || this.story.stage >= SECTORS[i].unlockBeat;
+    // (The flight sim holds the story, but its routes are the real game's.)
+    return i === 0 || (!this.story.active && !this.tutorial) || this.story.complete || this.story.stage >= SECTORS[i].unlockBeat;
   }
 
   /**
@@ -1273,6 +1279,7 @@ export class World implements StoryHost {
   /** Ask to jump through the current gate (opens the route menu at hubs). The host leads: the whole party goes with them. */
   requestJump(pilot: Pilot): void {
     if (this.jump.phase !== 0 || !pilot.gatePrompt) return;
+    if (this.tutorial) { this.tell(pilot, 'SIMULATOR: THE GATE IS OUT OF BOUNDS', C.orange); return; }
     if (pilot !== this.host) {
       this.tell(pilot, `${this.host.name} TAKES THE PARTY THROUGH`, hex(0xc890ff));
       return;
@@ -1464,6 +1471,7 @@ export class World implements StoryHost {
   /** Why the drive cannot jump there right now ('' if it can). */
   warpBlock(pilot: Pilot, t: WarpTarget): string {
     const p = pilot.ship;
+    if (this.tutorial) return 'SIMULATOR: WARP DRIVE OFFLINE';
     if (Math.hypot(t.x - p.x, t.y - p.y) < t.stop + p.half + 700) return `ALREADY AT ${t.label}`;
     if (pilot.warpCool > 0) return `WARP DRIVE COOLING - ${Math.ceil(pilot.warpCool)}S`;
     if (this.massLocked(pilot)) return 'WARP BLOCKED - HOSTILES NEARBY';
@@ -1928,6 +1936,28 @@ export class World implements StoryHost {
     pilot.ship.vy = p.vy;
   }
 
+  /**
+   * Make this (fresh, single-player) world a new game's flight sim (tutorial.ts): Razz in the hull
+   * picked, the real start kept aside as the checkpoint a save writes, Mara's call held, and the
+   * range cleared of traffic. When the sim ends main.ts drops this world for a fresh one.
+   */
+  startSim(race: number, cls: number, flags: string[], log: string[]): void {
+    const host = this.host;
+    this.chooseStarter(host, race, cls);
+    this.story.begin(flags, log);
+    const checkpoint = this.saveState();
+    this.story.off();
+    for (const s of [...this.ships]) if (!s.pilot) this.forget(s);
+    host.messages.length = 0;
+    const drone = (): Ship => {
+      const s = this.makeShip(R_HELIOS, C_FIGHTER, ROLE_PIRATE);
+      s.label = 'PRACTICE DRONE';
+      this.ships.push(s);
+      return s;
+    };
+    this.tutorial = new Tutorial(this, { race, cls }, flags, log, checkpoint, drone);
+  }
+
   // ------------------------------------------------------------------------------------------
   // Asteroids
   // ------------------------------------------------------------------------------------------
@@ -1997,7 +2027,8 @@ export class World implements StoryHost {
   }
 
   private damageRock(r: Rock, dmg: number, byPlayer: boolean): void {
-    if (this.mirror) {
+    // (In the flight sim the rocks only show the hit: no ore to pick up.)
+    if (this.mirror || (byPlayer && this.tutorial)) {
       // The host breaks rocks; here a hit only shows.
       if (this.replaying) return;
       r.inst.flash = 0.5;
@@ -2151,13 +2182,15 @@ export class World implements StoryHost {
       });
     }
     const mhat = this.hatShot();
-    if (missile && p.cd2 <= 0 && (mhat || p.def.missiles <= 0 || !pilot.lock)) {
+    // (The flight sim lends a hull without missiles a training launcher for its launch step.)
+    const mis = p.def.missiles > 0 ? p.def.missiles : this.tutorial?.launcher && pilot === this.host ? 1 : 0;
+    if (missile && p.cd2 <= 0 && (mhat || mis <= 0 || !pilot.lock)) {
       this.sfxAt = mhat?.at;
-      if (p.def.missiles > 0 && !pilot.lock) {
+      if (mis > 0 && !pilot.lock) {
         p.cd2 = 0.6;
         this.tell(pilot, pilot.lockOn ? 'NO MISSILE LOCK YET' : 'NO TARGET TO LOCK', C.orange);
-      } else if (p.def.missiles > 0) {
-        p.cd2 = 1.1 / p.def.missiles;
+      } else if (mis > 0) {
+        p.cd2 = 1.1 / mis;
         this.fireMissile(p, pilot.lock);
       } else {
         p.cd2 = 1;
@@ -2440,6 +2473,8 @@ export class World implements StoryHost {
   beginDock(pilot: Pilot, st: Station): void {
     const p = pilot.ship, d = pilot.dockSeq;
     if (d.phase !== 0 || pilot.docked || !p.alive) return;
+    // In the flight sim a docking request is its last goal, never a real docking.
+    if (this.tutorial) { this.tutorial.dockAsked(); return; }
     // A mirror asks: the host docks the pilot, and says how the approach goes.
     if (this.mirror) { this.ask?.('dock', st.index); return; }
     // Her gunners launch before she docks: each makes port (or not) in their own ship.
@@ -2798,6 +2833,7 @@ export class World implements StoryHost {
   beginBoard(pilot: Pilot, s: Ship): void {
     const p = pilot.ship, q = pilot.boardSeq;
     if (pilot.berthed || !p.alive || !this.boardable(pilot, s)) return;
+    if (this.tutorial) { this.tell(pilot, 'SIMULATOR: NO BOARDING IN THIS EXERCISE', C.orange); return; }
     // (A guest asks the host.)
     if (this.mirror) { this.ask?.('board', this.shipRef(s)); return; }
     // One pilot's interior in single player; in a session friends board the same ship together and share hers.
@@ -3981,6 +4017,7 @@ export class World implements StoryHost {
 
   /** Where the current objective points (for the HUD waypoint), or null. */
   objectivePos(): { x: number; y: number; label: string } | null {
+    if (this.tutorial) return this.tutorial.target();
     const b = this.story.current;
     if (!b) return null;
     if (b.trigger === 'station') {
@@ -4049,7 +4086,8 @@ export class World implements StoryHost {
       if (pilot) {
         if (s.alive) this.fly(s, pilot.steerCmd.steer, pilot.steerCmd.thrust, dt);
       } else {
-        this.think(s, dt);
+        // (The flight sim's drone just hangs there: no AI, no guns.)
+        if (s !== this.tutorial?.drone) this.think(s, dt);
         // No engines (or no crew): she drifts.
         const adrift = s.captured || s.overloadT >= 0 || s.down.includes('engines') || this.grappled(s);
         this.fly(s, adrift ? 0 : s.aiSteer, adrift ? 0 : s.aiThrust, dt);
@@ -4076,6 +4114,7 @@ export class World implements StoryHost {
     for (let i = this.rocks.length - 1; i >= 0; i--) if (!this.rocks[i].alive) this.rocks.splice(i, 1);
     this.particles.update(dt, () => -1e9);
     this.story.update(dt);
+    this.tutorial?.update(dt);
     // A new line on the story channel (or an answer to Razz) is a transmission.
     const ck = this.story.line >= 0 ? this.story.serial : -1;
     if (ck >= 0 && ck !== this.commKey) this.hear(this.host, 'comm');
@@ -4555,6 +4594,8 @@ export class World implements StoryHost {
   }
 
   private traffic(dt: number): void {
+    // The flight sim's range stays empty: no merchants, patrols, distress calls or raids.
+    if (this.tutorial) return;
     let merchants = 0, pirates = 0;
     for (const s of this.ships) {
       if (s.role === ROLE_MERCHANT && !s.escortOf) merchants++;
@@ -5039,6 +5080,13 @@ export class World implements StoryHost {
       s.hitT = 0;
       sfx(s.shield > 0 ? 'shieldHit' : 'hullHit', { x: s.x, y: s.y, size: s.length });
       this.sparks(x, y, z, s.shield > 0 ? 4 : 8, SPARK);
+      return;
+    }
+    // The flight sim: a hit only shows (nothing is hurt, so nothing is killed, looted or held against Razz).
+    if (this.tutorial?.absorb(s, attacker)) {
+      s.inst.flash = 1;
+      sfx('shieldHit', { x: s.x, y: s.y, size: s.length });
+      this.sparks(x, y, z, 4, SPARK);
       return;
     }
     s.inst.flash = s.length >= CAPITAL_LEN ? 0.35 : 1;

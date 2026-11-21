@@ -186,7 +186,7 @@ const HELMET: Record<'gold' | 'chrome', [number, number, number]> = {
  * chrome with an LED visor showing a little equalizer), a black jacket, gloved hands on the gear,
  * and the head dropping on every beat. `beat` counts beats of the bar's music.
  */
-function robotDJ(o: Surf, x: number, by: number, K: number, gold: boolean, beat: number): void {
+export function robotDJ(o: Surf, x: number, by: number, K: number, gold: boolean, beat: number): void {
   const f = beat - Math.floor(beat);
   const nod = Math.round((f < 0.3 ? 1 - f / 0.3 : 0) * K * 0.6);
   const sway = gold ? 0 : Math.round(Math.sin(beat * Math.PI) * K * 0.45);
