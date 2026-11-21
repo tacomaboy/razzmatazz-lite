@@ -45,6 +45,7 @@ import { CameraRig, VIEW_FIRST, VIEW_NAMES, VIEW_THIRD } from './game/cameraRig'
 import { drawCockpit, type CockpitView } from './ui/cockpit';
 import { CLASSES, RACES, topSpeed } from './game/races';
 import { loadVoxelModels } from './game/shipModels';
+import { loadStationParts } from './game/stationParts';
 import { Input } from './core/input';
 import { TouchPad, touchKeys, type TouchButton, type TouchFrame } from './core/touch';
 import { PadReader } from './core/gamepad';
@@ -145,6 +146,8 @@ async function boot(): Promise<void> {
   const ids = new Set<string>();
   for (const r of RACES) for (const c of CLASSES) ids.add(`${r.key}_${c.key}`);
   for (const id of STATION_MODEL) if (id) ids.add(id);
+  // The stations' moving parts (each its own model, listed in a sidecar per station model).
+  for (const id of await loadStationParts(STATION_MODEL.filter((s): s is string => !!s))) ids.add(id);
   ids.add('jump_gate');
   ids.add('jump_gate_ring');
   await loadVoxelModels([...ids], (done, total) => {
@@ -963,7 +966,12 @@ async function boot(): Promise<void> {
     // Only when the eye is really inside: every seat is within half a hull length of the centre.
     const eyeInHull = cam.k > 0 && Math.hypot(cam.eyeX - pl0.x, cam.eyeY - pl0.y) < pl0.half + 2 && Math.abs(cam.eyeZ - pl0.z) < pl0.length * 0.2 + 20;
     instances.length = 0;
-    for (const st of world.stations) if (!st.hidden) instances.push(st.inst);
+    for (const st of world.stations) {
+      if (st.hidden) continue;
+      instances.push(st.inst);
+      // Its moving parts, only while the station itself is on screen.
+      if (st.parts.length && stacks.visible(st.inst)) for (const p of st.parts) if (p.shown) instances.push(p.inst);
+    }
     instances.push(world.gate.inst);
     if (world.gate.ring) instances.push(world.gate.ring);
     for (const r of world.rocks) instances.push(r.inst);

@@ -34,6 +34,7 @@ import {
   CLASSES, RACES, R_HELIOS, factionName, modelId, topSpeed, type ClassDef,
 } from './races';
 import { voxelEngines, voxelModel, voxelModelTinted, voxelModelWreck, voxelSize } from './shipModels';
+import { emitParts, makeParts, poseParts, type StationPart } from './stationParts';
 import { GOODS, G_CONTRABAND, G_FUEL, G_MINERALS, G_TECH, G_WEAPONS, Market, ST_DEN, ST_MILITARY, ST_MINING, ST_REFINERY, generateMissions, type Mission } from './economy';
 import { Story, spawnTag, type Spawn, type StoryHost } from './story';
 import { MANEUVER_COST, MANEUVER_DUR, MANEUVER_NAME, type ManeuverKind } from './maneuvers';
@@ -324,6 +325,9 @@ export class Station {
   /** A surface port on this planet (landed on, not docked with; nothing is drawn). */
   planet: PlanetDef | null = null;
   hidden = false;
+  /** Its voxel model's id (null for the code-built fallbacks), and the model's moving parts (stationParts.ts). */
+  modelId: string | null = null;
+  parts: StationPart[] = [];
 
   constructor(readonly def: StationDef, readonly index: number, model: StackModel, id: number, seed: number) {
     this.inst = makeInstance(model, id);
@@ -1147,6 +1151,10 @@ export class World implements StoryHost {
       const st = new Station(sd, k, model, this.id(), def.seed + 9100 + k * 37);
       if (sd.type === ST_DEN) st.inst.z = -14;
       st.inst.yaw = (k * 1.7) % TAU;
+      if (stationModel && model.name.startsWith('station_')) {
+        st.modelId = stationModel;
+        st.parts = makeParts(stationModel, st.inst, (id) => (sd.type === ST_DEN ? voxelModel(id) : voxelModelTinted(id, RACES[sd.race].color)));
+      }
       this.stations.push(st);
     });
     // Surface ports on landable planets work like stations (nothing is drawn: you land).
@@ -1306,6 +1314,21 @@ export class World implements StoryHost {
    * The gate's frame faces the way the sector has it; its inner ring turns about the through-axis,
    * slowly at rest and winding up while a jump spools, and its lights swell a little on each beat.
    */
+  /**
+   * Stations' moving parts follow the world clock (cosmetic, the same on every machine); their
+   * flames, sparks and dust are only made while a pilot is close enough to see them.
+   */
+  private animateStations(dt: number): void {
+    const beat = this.beatClock?.() ?? null;
+    for (const st of this.stations) {
+      if (!st.modelId || st.hidden) continue;
+      if (st.parts.length) poseParts(st.parts, st.inst, this.time, beat, this.stacks);
+      const reach = st.inst.model.radius * st.inst.scale + 1600;
+      if (this.pilots.some((q) => q.ship.alive && Math.abs(q.ship.x - st.x) < reach && Math.abs(q.ship.y - st.y) < reach))
+        emitParts(st.modelId, st.inst, dt, this.particles, this.stacks);
+    }
+  }
+
   private spinGate(dt: number): void {
     const g = this.gate;
     g.inst.yaw = SECTORS[this.sectorIndex].gate.yaw;
@@ -4041,6 +4064,7 @@ export class World implements StoryHost {
       if (pilot.selected && (!pilot.selected.alive || this.veiled(pilot.selected) === 2)) pilot.selected = null;
     }
     this.spinGate(dt);
+    this.animateStations(dt);
 
     for (const s of this.ships) {
       const pilot = s.pilot;
@@ -6038,6 +6062,7 @@ export class World implements StoryHost {
     this.updateLock(me, dt);
     if (me.selected && (!me.selected.alive || this.veiled(me.selected) === 2)) me.selected = null;
     this.spinGate(dt);
+    this.animateStations(dt);
     // What is left of the host's last correction eases in.
     const c = this.corr, k = 1 - Math.exp(-dt / 0.05);
     own.x += c.x * k; own.y += c.y * k; own.heading = wrapAngle(own.heading + c.h * k);

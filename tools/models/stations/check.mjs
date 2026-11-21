@@ -9,7 +9,7 @@
 //   berths   a capital ship's berth (findBerth) from sixteen bearings reaches the hull;
 //   specks   texels with at most one solid neighbour (detail that breaks up into dots);
 //   shapes   top-down and side silhouettes: no two types overlap more than 72% (IoU).
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 
 const args = process.argv.slice(2);
 const DIR = args.includes('--models') ? args[args.indexOf('--models') + 1] : 'public/models';
@@ -24,7 +24,11 @@ const WAS = {
 const DECK = new Set(['3a4152', 'ffd23c', '262b38', '22232b', 'f3c34a']);
 
 function load(type) {
-  const m = JSON.parse(readFileSync(`${DIR}/station_${type}.json`, 'utf8'));
+  return loadModel(`station_${type}`);
+}
+
+function loadModel(id) {
+  const m = JSON.parse(readFileSync(`${DIR}/${id}.json`, 'utf8'));
   const grid = new Uint8Array(m.sx * m.sy * m.sz);
   const runs = Buffer.from(m.rle, 'base64');
   let p = 0;
@@ -103,6 +107,65 @@ for (const type of TYPES) {
     zTop = Math.max(zTop, vz); zBot = Math.min(zBot, vz);
     const nb = !!m.at(x - 1, y, z) + !!m.at(x + 1, y, z) + !!m.at(x, y - 1, z) + !!m.at(x, y + 1, z) + !!m.at(x, y, z - 1) + !!m.at(x, y, z + 1);
     if (nb <= 1) specks++;
+  }
+  // Its moving parts (stationParts.ts), at rest, count toward its size.
+  const pf = `${DIR}/station_${type}.parts.json`;
+  const spec = existsSync(pf) ? JSON.parse(readFileSync(pf, 'utf8')) : { parts: [], fx: [] };
+  for (const p of spec.parts) {
+    if (!existsSync(`${DIR}/${p.model}.json`)) { fail(type, `part ${p.model} missing`); continue; }
+    const q = loadModel(p.model);
+    // world.ts / stack.ts rotation: yaw (clockwise from above) after a tilt about the part's X.
+    const ch = Math.cos(p.yaw), sh = Math.sin(p.yaw), ca = Math.cos(p.motion.tilt ?? 0), sa = Math.sin(p.motion.tilt ?? 0);
+    for (let z = 0; z < q.sz; z++) for (let y = 0; y < q.sy; y++) for (let x = 0; x < q.sx; x++) {
+      if (!q.at(x, y, z)) continue;
+      const lx = x + 0.5 - q.sx / 2 - p.pivot[0], ly0 = y + 0.5 - q.sy / 2 - p.pivot[1], lz0 = z + 0.5 - q.sz / 2 - p.pivot[2];
+      const ly = ly0 * ca - lz0 * sa, lz = ly0 * sa + lz0 * ca;
+      const vx = p.at[0] + lx * ch + ly * sh, vy = p.at[1] - lx * sh + ly * ch, vz = p.at[2] + lz;
+      r2 = Math.max(r2, vx * vx + vy * vy + vz * vz); h2 = Math.max(h2, vx * vx + vy * vy);
+    }
+  }
+  // No flat bottom: what hangs lowest must be a point (a spire, an antenna, engines), not a floor.
+  {
+    let z0 = m.sz, x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+    for (let z = 0; z < m.sz && z0 === m.sz; z++) for (let y = 0; y < m.sy; y++) for (let x = 0; x < m.sx; x++) if (m.at(x, y, z)) z0 = z;
+    for (let y = 0; y < m.sy; y++) for (let x = 0; x < m.sx; x++)
+      if (m.at(x, y, z0)) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
+    const wide = Math.max(x1 - x0 + 1, y1 - y0 + 1) * k;
+    // Also: the broadest level face seen from straight below (a slab underneath reads as a floor).
+    let flat = 0, under = 0;
+    const lowest = new Int32Array(m.sx * m.sy).fill(-1);
+    for (let y = 0; y < m.sy; y++) for (let x = 0; x < m.sx; x++) for (let z = 0; z < m.sz; z++) if (m.at(x, y, z)) { lowest[y * m.sx + x] = z; under++; break; }
+    // Only the solid middle of a level patch counts (a 7 x 7 neighbourhood all at its height):
+    // an open lattice of girders seen from below is not a floor.
+    const seen = new Uint8Array(m.sx * m.sy);
+    for (let y = 0; y < m.sy; y++) for (let x = 0; x < m.sx; x++) {
+      const i = y * m.sx + x;
+      if (lowest[i] < 0) { seen[i] = 1; continue; }
+      for (let dy = -3; dy <= 3 && !seen[i]; dy++) for (let dx = -3; dx <= 3; dx++) {
+        const xx = x + dx, yy = y + dy;
+        if (xx < 0 || yy < 0 || xx >= m.sx || yy >= m.sy || lowest[yy * m.sx + xx] !== lowest[i]) { seen[i] = 1; break; }
+      }
+    }
+    for (let i = 0; i < lowest.length; i++) {
+      if (lowest[i] < 0 || seen[i]) continue;
+      let n = 0;
+      const stack = [i];
+      seen[i] = 1;
+      while (stack.length) {
+        const j = stack.pop(), x = j % m.sx, y = (j / m.sx) | 0;
+        n++;
+        for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+          const xx = x + dx, yy = y + dy, jj = yy * m.sx + xx;
+          if (xx < 0 || yy < 0 || xx >= m.sx || yy >= m.sy || seen[jj] || lowest[jj] !== lowest[i]) continue;
+          seen[jj] = 1;
+          stack.push(jj);
+        }
+      }
+      flat = Math.max(flat, n);
+    }
+    console.log(`          bottom: lowest layer ${wide.toFixed(0)} texels across; broadest flat underside ${(100 * flat / under).toFixed(0)}% of the footprint`);
+    if (wide > 6) fail(type, `flat bottom: its lowest layer is ${wide.toFixed(0)} texels across (a point, please)`);
+    if (flat / under > 0.2) fail(type, `a level slab underneath covers ${(100 * flat / under).toFixed(0)}% of its footprint (reads as a floor)`);
   }
   const radius = (Math.sqrt(r2) + 1) * k, reach = Math.sqrt(h2) * k, height = (zTop - zBot + 1) * k;
   const [wr, wh] = WAS[type];

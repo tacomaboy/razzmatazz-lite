@@ -54,13 +54,25 @@ for (const race of RACES) {
 // A type without one falls back to the original game's GLB (Resources/Stations/"Station_" + type),
 // scaled to a length. The den is built at twice the detail and drawn at half the scale (world.ts).
 const STATION_OUT = join(here, 'models/out/stations');
+/** Station id -> its parts spec (Blender frame), turned into the game's sidecar once all are voxelized. */
+const PARTS = new Map();
 const LEGACY_STATIONS = {
   trading: ['Station_TradingPost', 250], military: ['Station_MilitaryOutpost', 212], research: ['Station_ResearchStation', 200],
   shipyard: ['Station_Shipyard', 262], sensor: ['Station_SensorArray', 424],
 };
 for (const type of ['trading', 'military', 'research', 'shipyard', 'refinery', 'sensor', 'mining', 'den']) {
   const id = `station_${type}`, src = join(STATION_OUT, id + '.glb');
-  if (existsSync(src)) JOBS.push({ id, src, texel: 1, authored: true, kind: 'station' });
+  if (existsSync(src)) {
+    JOBS.push({ id, src, texel: 1, authored: true, kind: 'station', alongX: false });
+    // Its moving parts (tools/models/stations/build.py: <id>.parts.json), voxelized at the same
+    // texel scale, so they line up; the sidecar placing them is written once all are done.
+    const pf = join(STATION_OUT, id + '.parts.json');
+    if (existsSync(pf)) {
+      const spec = JSON.parse(readFileSync(pf, 'utf8'));
+      PARTS.set(id, spec);
+      for (const p of spec.parts) JOBS.push({ id: p.model, src: join(STATION_OUT, p.model + '.glb'), texel: 1, authored: true, kind: 'part', alongX: false });
+    }
+  }
   else if (LEGACY_STATIONS[type]) JOBS.push({ id, file: `Resources/Stations/${LEGACY_STATIONS[type][0]}.glb`, length: LEGACY_STATIONS[type][1], kind: 'station' });
 }
 // The jump gate is this project's own, built in Blender by tools/models/jump_gate.py: a fixed frame
@@ -237,7 +249,7 @@ function voxelize(job) {
   // Orientation: glTF is +Y up. The fore-aft axis is the longer horizontal one; for ships
   // the nose is the end with the smaller cross-section (engines make sterns fat), refined below.
   const ex = maxX - minX, ez = maxZ - minZ, ey = maxY - minY;
-  const alongX = job.noseMinusX || ex >= ez;
+  const alongX = job.alongX ?? (job.noseMinusX || ex >= ez);
   const len = alongX ? ex : ez;
   // Texels per source unit: fixed for a model made to measure (`texel`), else from the class length.
   const scale = job.texel ?? job.length / Math.max(len, 1e-6);
@@ -423,6 +435,8 @@ function voxelize(job) {
       rle: rle(grid),
     },
     grid, sx, sy, sz, palette: [...palette, ...emPal],
+    // The source's bounding-box centre (the model's pivot) in Blender's frame (Z up), and how it was turned.
+    centre: [cx, -cz, cy], alongX,
   };
 }
 
@@ -588,6 +602,36 @@ function writeSheet(file, tiles, wrapShips) {
 
 // ------------------------------------------------------------------------------------------
 
+/** Voxelized model id -> its pivot (Blender frame) and turn, for placing parts. */
+const FRAMES = new Map();
+
+/**
+ * <station>.parts.json for the game (src/game/stationParts.ts): each part's model, where its pivot
+ * sits (texels from the station model's pivot, in the station model's axes), the pivot inside the
+ * part's own model, its fixed turn (the game's yaw convention: clockwise from above), its motion;
+ * and the particle emitters. Written only when the station and every part were voxelized.
+ */
+function writePartSidecars() {
+  for (const [id, spec] of PARTS) {
+    const st = FRAMES.get(id);
+    if (!st || spec.parts.some((p) => !FRAMES.has(p.model))) continue;
+    // Blender -> the station model's axes (the voxelizer may have turned it a quarter: alongX).
+    const M = ([x, y, z]) => (st.alongX ? [y, -x, z] : [x, y, z]);
+    const rel = (p) => M([p[0] - st.centre[0], p[1] - st.centre[1], p[2] - st.centre[2]]);
+    const r2 = (v) => v.map((n) => +n.toFixed(2));
+    const turn = st.alongX ? -Math.PI / 2 : 0;
+    const parts = spec.parts.map((p) => {
+      const c = FRAMES.get(p.model).centre;
+      const motion = { ...p.motion };
+      if (motion.slide) motion.slide = r2(M(motion.slide));
+      return { model: p.model, at: r2(rel(p.at)), pivot: r2([-c[0], -c[1], -c[2]]), yaw: +(-(p.yaw + turn)).toFixed(4), motion };
+    });
+    const fx = spec.fx.map((e) => ({ fx: e.fx, at: r2(rel(e.at)), dir: r2(M(e.dir)), rate: e.rate }));
+    writeFileSync(join(OUT, `${id}.parts.json`), JSON.stringify({ id, kind: 'parts', parts, fx }));
+    console.log(`${id}: ${parts.length} parts, ${fx.length} emitters`);
+  }
+}
+
 mkdirSync(OUT, { recursive: true });
 if (PREVIEW) mkdirSync(PREVIEW, { recursive: true });
 const sheets = new Map();
@@ -598,6 +642,7 @@ for (const job of JOBS) {
     const r = voxelize(job);
     if (r.skipped) { console.log(`${job.id}: skipped (${r.skipped})`); continue; }
     writeFileSync(join(OUT, `${job.id}.json`), JSON.stringify(r.model));
+    FRAMES.set(job.id, { centre: r.centre, alongX: r.alongX });
     console.log(`${job.id}: ${r.sx}x${r.sy}x${r.sz}, ${r.model.palette.length} colors, ${r.model.engines.length} engines, ${(r.model.rle.length / 1024).toFixed(0)} KB, ${((Date.now() - t0) / 1000).toFixed(1)} s`);
     if (PREVIEW) {
       const group = job.kind === 'ship' ? job.id.split('_')[0] : 'stations';
@@ -608,4 +653,5 @@ for (const job of JOBS) {
     console.log(`${job.id}: FAILED ${e.message}`);
   }
 }
+writePartSidecars();
 if (PREVIEW) for (const [group, tiles] of sheets) writeSheet(join(PREVIEW, `${group}.png`), tiles, group !== 'stations');

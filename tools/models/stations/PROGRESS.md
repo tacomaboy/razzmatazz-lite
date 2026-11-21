@@ -1,89 +1,127 @@
 # Stations: progress and judging log
 
-Eight station types rebuilt as this game's own Blender models, in the fleet's look (bold colour
-blocks, crisp shapes, emissive lights), replacing the original game's station GLBs and the
-code-built refinery, mining platform and den.
+Eight station types built as this game's own Blender models, in the fleet's look (bold colour
+blocks, crisp shapes, emissive lights). Second pass (2026-11-21): every one redesigned as a real
+SPACE station (nothing may look like it stands on, or was built on, the ground), with moving parts.
 
 ## How to run (from the project root)
 
     sh tools/models/stations/run.sh [type ...]   # Blender build -> voxelize to out/stations/vox -> audit -> gallery
-    sh tools/models/stations/run.sh --publish    # audit the staged models, then copy them to public/models
-    node tools/judge.mjs --dir gallery/stations --only iso_far   # the vision judge, a few pictures per round
+    sh tools/models/stations/run.sh --publish    # audit the staged models, then copy them (and parts) to public/models
+    node tools/judge.mjs --dir gallery/stations --only _a   # the vision judge on the moment-a pictures
+    npx rolldown tools/models/stations/frametime.ts --file .gallery/frametime.mjs --platform node && node .gallery/frametime.mjs
 
 - `kit.py`: solids in texels (1 Blender unit = 1 voxel texel), landing decks (`deck_disc`,
-  `deck_rect`: flush-tiled so markings stay crisp), rocks. `build.py`: exports
-  `tools/models/out/stations/station_<type>.glb` (git-ignored). One module per type.
-- Voxelized at one texel per unit (`texel: 1`, authored paint swatches) by `tools/voxelize.mjs`;
-  a type without a GLB falls back to the original game's model.
-- Drawn at STATION_SCALE 4.5 world units per texel; the den is built at twice the detail and
-  drawn at half that (STATION_DETAIL in world.ts).
-- `check.mjs`: size vs what each replaces (radius and horizontal reach within 10%), a landing deck
-  that the docking autopilot's pad search (findPad, copied) always picks for fighter / freighter /
-  frigate footprints from eight bearings, berths reaching the hull, specks, silhouette overlap.
+  `deck_rect`, flush-tiled; `stripe` widens the hazard stripes for small-scale decks), rocks (pointed
+  poles, no flat caps), and the space vocabulary: `axial`/`tube`/`capsule` (modules along any line),
+  `truss`, `solar`, `fins` (radiators), `spire` (the underside's point).
+- `style.py`: a `Style` draws the shared pieces (module, drum, tank, ring, spire) and may override
+  paints. Type modules lay a station out and call `build(k, S)`; a race style for the next run is a
+  Style subclass registered in `STYLES`, built with `build.py -- trading:thyren` (model id
+  `station_trading_thyren`, with its own parts). Layout and styling are separate.
+- `build.py`: exports `tools/models/out/stations/station_<type>.glb`, one GLB per moving part
+  (`station_<type>_<part>.glb`) and `station_<type>.parts.json` (pivots in Blender's frame, motion,
+  particle emitters). All git-ignored.
+- `tools/voxelize.mjs`: voxelizes parts at the station's texel scale, then writes the game's sidecar
+  `<model>.parts.json` (`id`, `kind: 'parts'`, each part's model, pivot offset from the station
+  model's pivot in its axes, pivot inside the part, fixed yaw in the game's convention, motion; the
+  emitters). `--publish` copies all `station_*.json` (stations, parts, sidecars).
+- `check.mjs`: size vs what each replaces (radius and horizontal reach within 10%, parts included at
+  rest), the deck and the docking autopilot's pads, berths, specks, silhouettes, and the new
+  no-flat-bottom rule: the lowest layer at most 6 texels across (a point: spire, antenna, engines),
+  and no level slab seen from below (eroded by 3 texels so open girder lattices do not count)
+  covering more than 20% of the footprint.
 - Rule learnt: the autopilot lands on the highest level spot. Anything taller than the deck must
-  be thin (3 texels or less across, e.g. masts, flare stacks) or it becomes the pad.
-- `tools/gallery/stations.ts` (`npm run gallery:stations`; `STATIONS_DIR=` to read the staging
-  folder): top, isometric and chase views, on approach and close up, two owner-race tints.
+  be thin (3 texels or less across). Rule learnt: a deck top exactly on a texel boundary (den at
+  scale .6, deck 50 -> 30.0) splits into two levels and is not found; and fine black/yellow stripes
+  at small scale average into brown boundary texels.
+- `tools/gallery/stations.ts` (`npm run gallery:stations`; `STATIONS_DIR=` for the staging folder):
+  each type in its first sector, tinted for that owner, against that sector's sky (nebula, stars,
+  sun body and glare), isometric (fitted) and chase (the pilot drops back until the whole station,
+  spire included, is in frame), at three moments (a 3 s, b 7.5 s, c 8.3 s) with parts posed and
+  emitters run.
 
-## Designs
+## The parts system (src/game/stationParts.ts)
 
-| type | design |
-|---|---|
-| trading | drum hub with the deck on top, cargo ring on four spokes stacked with bright containers, four beacon-lit docking arms |
-| military | stepped armoured octagonal keep, deck on the crown, four bastion arms with twin-gun battery towers, lit hangar mouths, red armour bands |
-| research | spindle: ring of six lab pods with glass domes, three antenna-array masts, slim column up to a round deck, glowing core under |
-| shipyard | 262-long open slipway: low armoured walls, three A-frame gantry cranes, a capital hull on the ways (bare ribs at the bow, weld lights), control block with the deck at the stern |
-| refinery | octagonal process platform, cracking tower crowned by the deck, three spherical tanks, upright tank banks, pipes, two flare stacks |
-| sensor | tapering tower with the deck at the crown, three big tilted dishes on outriggers, three lattice masts above the deck, a listening dish under |
-| mining | gantry bridge over a captured asteroid held by grapple claws, drill rig, ore conveyors to two hoppers, control house with the deck |
-| den | asteroid with a red-and-black hazard collar, scrap spikes, raked red raider fins, bolted-on cans, a scaffold deck on top, twin-gun turret, ram spar, red lights (never tinted) |
+Declared in a generator: `with k.part('name', x, y, z, yaw=..., <motion>):` builds the part about its
+own pivot; `k.fx('flame' | 'sparks' | 'dust', x, y, z, dx, dy, dz, rate)` adds an emitter. Motion:
+`spin` (rad/s, `axis` 'z' or the part's 'x'), `sweep` + `period` (+ `phase`), fixed `tilt` (about the
+part's X), `slide` (+ `chase` for a run-and-jump-back), `bob`, `blink`/`duty`, `beat` (lights on the
+music's beat). The game loads the sidecar with the station models (main.ts; tests and tools get it
+through `addVoxelFile`), `World.loadSector` makes the part instances (tinted like the station, the
+station's object id), `World.animateStations` poses them from `world.time` every update (host and
+guests alike, nothing networked) and runs the emitters near a pilot (a cosmetic hash, not the game's
+RNG); main.ts draws them only while the station is on screen. Cost (frametime.ts, iso approach):
++0.2-0.45 ms per station drawn (+13-38% of that station's draw), all eight 10.3 -> 12.5 ms.
 
-## Rounds
+## Designs (second pass)
 
-Judge: `node tools/judge.mjs` (qwen3.8:27b), overall / detail / identity, on the approach shots.
-It docks every picture for the black background (the game draws its sky separately) and for not
-seeing the transport (a few pixels on a 1000-unit station): those notes are ignored.
+| type | design | parts |
+|---|---|---|
+| trading | drum hub, deck on top, cargo wheel on spokes and under-braces, four round docking collars, docking spire below | docking ring with cargo pods (spin), guide lights running up to the pad (chase slide), spire beacon (beat) |
+| military | stepped octagonal keep, deck on the crown, long armoured keel spike, tapered bastion wings to pointed battery pods (2 gun, 2 missile), hangars | 2 twin-gun turrets (sweep), radar (spin), keel beacon (beat) |
+| research | spindle: six round-bottomed lab capsules with domes, three antenna masts, open core cage, instrument spire | sensor ring (spin), dome lights (beat), core crystal (spin + bob) |
+| shipyard | open space dock: four longerons, square bulkheads, X-braced flanks, a capital hull under construction on cradle arms, control block with deck tapering to a spire | 2 gantry cranes (slide), weld lights (fast blink) + 2 spark emitters |
+| refinery | cracking column through a floating triangular truss, spherical tanks astride the frame, hanging capsule tanks, raking flare stacks, finned spine and spire | centrifuge (spin), flare flames (flicker) + 2 flame emitters, warning lights (beat) |
+| sensor | octagonal spine widest at the dish arms, deck at the crown, three lattice masts, blue-and-gold solar wings, downward listening dish and spike | 3 dishes (tilted, panning), mast tips (beat) |
+| mining | mottled asteroid girded by a clamp collar with grapple claws, a spine through the rock carrying the deck module, cage arms to a thruster pod (flame emitters) below | drill bit (spin about its axis) + dust emitter, 2 ore barges (bob), mooring lights (beat) |
+| den | spiked-mine asteroid: toothed, furnace-lit maw with red eye ports (a skull face), hangar mouth opposite, hazard collar, eight long spikes, raked engine nacelles, diamond-turned scrap deck, thruster bells and antenna below | twin-gun turret (sweep), searchlight (sweep), warning lights (beat); exhaust flames |
 
-### Round 1 (iso_far, third_near)
-- iso_far: trading 9/9/9, military 9/8/9, research 8/7/9, shipyard 3/3/2, refinery 8/7/8,
-  sensor 8/7/9, mining 5/6/5, den 3/3/2. third_near 2-4 for all: close-up chase shots of a
-  station this big show a wall or a crown; from round 2 the chase shots judged are on approach.
-- Fixed: shipyard did not read as one (an orange ladder): lower walls, three tall A-frame gantry
-  cranes instead of five low arches, a capital hull on the ways (painted stern, bare ribs forward,
-  weld lights). Decks "indistinct from the platform": darker deck, glowing aim ring / frame on
-  every deck. Den "an unrecognizable blob": brighter rock, red-and-black hazard collar, a ring of
-  scrap spikes, bigger turret, ram-spiked spar, hazard-yellow can; its antenna had poked up
-  through its own deck (the audit caught it). Mining rock lighter. Military upper tier ribbed,
-  with a window band.
+## Rounds (second pass; judge qwen3.8:27b, overall / detail / identity; moment-a pictures)
 
-### Round 2 (iso_far, third_far)
-- iso_far: trading 8, military 9, research 8, shipyard 4 (old hull, rendered before the fix),
-  refinery 8, sensor 8, mining 5 ("deck too small and cluttered"), den 5 (up from 3).
-- third_far 1-6: the gallery zoomed the chase view out until the station was specks (a framing
-  bug, fixed: the chase approach now stands a fixed way past the rim at the game's zoom).
-- Also fixed: sensor dishes speckled (a finely curved shell): two flat facets now. Trading ring
-  plain from above: panel seams and a crane gantry over each container yard (kept under the
-  deck: anything flat above it becomes the pad). Shipyard hull reshaped into a real ship: arrow
-  plan, stepped decks, stripe, bridge tower, engine bells. Long stations turned in the gallery so
-  the chase camera sees their length.
+### Round 1 (all 16)
+- iso: trading 9, military 9, research 9, shipyard 9, refinery 9, sensor 8, mining 9, den 7.
+- third (chase pulled back 2.1 radii, too far): trading 8, military 9, research 9, shipyard 8,
+  refinery 8, sensor 9, mining 8, den 4 ("too small and indistinct").
+- Before judging, by eye: mining's deck stood on four struts over the rock (a table again): replaced
+  by a spine skewered through the rock. Refinery tanks speckled: faceted (3 steps).
+- Fixed after: the chase camera now fits (closest distance with the whole station in frame); den
+  rebuilt (dominant rock, big glowing cave mouth, six big spikes, smaller deck share); sensor given
+  colour (blue-and-gold solar wings, gold band); shipyard cranes made tall yellow gantries.
 
-### Round 3 (iso_far all, third_far for four)
-- iso_far: trading 8, military 9, research 9, shipyard 7, refinery 8, sensor 8, mining 8, den 5.
-- third_far: military 8, mining 5, refinery 5, shipyard 3 (the pictures look right; the notes
-  are about the empty sky and the tiny transport).
-- Fixed: mining deck widened (52 x 42), its corner lights moved off the pad. Refinery platform
-  floor given its own colour (it shared the deck grey). Den: two raked red raider fins.
+### Round 2 (chase views, sensor / den / shipyard iso)
+- third: trading 9, military 8, research 9, shipyard 9, refinery 9, sensor 8, mining 9, den 6.
+  iso: sensor 9, den 8, shipyard 9.
+- Fixed: military's slanted armour ribs dropped out into dark speckle at range: removed, window
+  slits and plate seams instead. Sensor dishes given a colour band. Den: a toothed maw with red eye
+  ports on the approach side, a hangar mouth opposite. Station models now keep Blender's axes in the
+  voxelizer (alongX: false; a quarter turn had put the den's maw on the far side). Chase camera
+  starts closer.
 
-### Round 4 (den, refinery, mining)
-- den iso 4 ("a floating rock"; it looks better to me than round 3), refinery iso 9, refinery
-  third 5 ("deck indistinct"), mining iso 8. No real movement: stopped here.
+### Round 3 (all 16)
+- iso: trading 9, military 9, research 9, shipyard 9, refinery 9, sensor 8, mining 8, den 7.
+- third: trading 9, military 9, research 9, shipyard 8, refinery 9, sensor 9, mining 8, den 7.
+- Fixed: shipyard control block plain: panel bays, window rows, stripe. Sensor shaft flat: gold
+  collars and red marker lights. Mining rock dull: darker facet patches (kit.rock patches); its
+  tethered fragment read as "floating debris": removed (mooring lights pulse instead). Den: fins and
+  cans gone (clutter), lighter rock, longer spikes, deck turned 45 degrees (it had drifted to 74% IoU
+  with the mining platform's silhouette).
+
+### Round 4 (den, mining, sensor, shipyard)
+- den 8 / 7, mining 9 / 8, sensor 9 / 9, shipyard 9 / 8 (iso / third).
+- Fixed: thruster bells bigger with flame emitters (den, mining); container stacks inside the
+  shipyard frame. The chase fit now includes the posed parts (a barge near the camera had hidden the
+  rock); mining's barges swung 60 degrees so the approach sees the rock and its thrusters.
+
+### Round 5 (den, mining, shipyard)
+- den 8 / 8, mining 9 / 9, shipyard 9 / 9.
+- Den: two engine nacelles raking aft with exhaust; round 6: iso 8, third 5 ("generic sci-fi hub",
+  on a picture barely changed from the 8).
+
+### Final round (all 16, unchanged pictures)
+- iso: trading 9, military 9, research 9, shipyard 9, refinery 9, sensor 9, mining 8, den 8.
+- third: trading 9, military 8, research 9, shipyard 9, refinery 9, sensor 8, mining 9, den 8.
+- Best per view across rounds: every type 9 / 9 except the den (8 / 8).
 
 ## Status
 
-All eight types DONE: built, voxelized, audited (check.mjs OK), published to public/models, and
-wired into the game (STATION_MODEL lists all eight; models.ts serves the voxel refinery, mining
-platform and den, falling back to the code-built ones if a file is missing; the den is drawn at
-half scale, built at twice the detail; the sensor array is now at the normal scale).
-Final judge scores (iso approach): trading 8, military 9, research 9, shipyard 7, refinery 9,
-sensor 8, mining 8, den 4-5. Weakest: the den (small by design, radius ~85 world units, so it
-reads as a lump at range); next would be a stronger silhouette at that size.
+All eight built, audited (check.mjs OK, including the no-flat-bottom rule: every lowest layer 2-4
+texels across, no slab underneath over 1% of the footprint), published with parts to public/models,
+wired into the game. Tests: tsc, test:mp, test:story, test:specials, test:touch OK, build OK.
+
+Judge: the scorer swings by a point between runs on the same picture (military chase 9 -> 8, sensor
+chase 9 -> 8, mining iso 9 -> 8 with nothing changed); its notes on those are generic (empty sky,
+no foreground, flat lighting) rather than about the station. The den stalls at 8: it is small
+(radius ~85 world units, built at twice detail), and at that size the judge reads its rock, spikes
+and deck as one mass; five rounds of real changes moved it from 7 / 4 to 8 / 8. Next for the den:
+a bolder single silhouette (fewer, larger shapes; maybe a big ring or sail) rather than more detail.

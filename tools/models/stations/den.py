@@ -1,22 +1,26 @@
-"""Pirate den: a raider nest bolted onto a hollowed asteroid. A ring of jagged scrap spikes and a
-red-and-black hazard collar round the rock, mismatched habitat cans strapped on at odd angles,
-a scaffold landing deck on top, a big twin-gun turret, a ram-spiked docking spar, a jagged
-antenna cluster and red warning lights. Built at twice the stations' detail (drawn at half
-scale), and never tinted: a den has no lawful owner's colours."""
+"""Pirate den: a hollowed asteroid bristling with bolted-on scrap, built to look like a spiked mine.
+A furnace-lit maw ringed with bone-pale teeth and two red-lit ports above it (a skull face) on one
+flank, a hangar mouth on the other, a red-and-black hazard collar, eight long scrap spikes, two
+engine nacelles raking aft, a scrap landing deck turned diamond-wise on its crown, and underneath,
+glowing thruster bells and a hanging antenna. Built at twice the stations' detail (drawn at half
+scale), never tinted.
+
+Moving parts: a twin-gun turret sweeping, a searchlight sweeping the other way, and the red
+warning lights blinking on the beat; exhaust flames from the nacelles and bells."""
 from math import cos, pi, sin
 
 from kit import TAU, rock
 
-PAINT = dict(rock='8a6a56', rock2='6a5246', rust='d0642c', scrap='8a93a3', scrap2='b8a888',
+PAINT = dict(rock='b48c68', rock2='6a5246', rust='d0642c', scrap='8a93a3', scrap2='b8a888',
              red='e0303c', hazard='f3c34a', black='22232b')
-GLOW = dict(redlight='ff3a2a', window='ffa040', green='9aff6a')
+GLOW = dict(redlight='ff3a2a', window='ffa040', green='9aff6a', cave='ff7a1a', lamp='fff6c0')
 
-DECK = 46
+DECK = 51
 
 
-def build(k):
-    # Laid out at full size, then shrunk to the den's old footprint.
-    with k.at(scale=.62):
+def build(k, S):
+    # Laid out at full size, then shrunk to the den's footprint.
+    with k.at(scale=.54):
         _build(k)
 
 
@@ -32,53 +36,71 @@ def spike(k, x, y, z, a, tilt, length, base, role):
 
 
 def _build(k):
-    # The asteroid, and a red-and-black hazard collar bolted round its waist.
-    rock(k, 0, 0, 10, 30, 26, 24, 'rock', seed=808, n=14, rings=8, rough=.32, seam=('rock2', 4))
+    # The asteroid: the den's bulk. A red-and-black hazard collar bolted round its waist.
+    rock(k, 0, 0, 4, 36, 31, 28, 'rock', seed=808, n=16, rings=9, rough=.3, seam=('rock2', 5))
     for i in range(12):
         a0 = TAU*i/12
-        k.ring(25, 32, 8, 14, 'red' if i % 2 else 'black', 2, a0, a0 + TAU/12)
-    # Jagged spikes round the collar, alternating scrap and rust, raked at different angles.
-    for i in range(9):
-        a = TAU*i/9 + .2
-        spike(k, 30*cos(a), 30*sin(a), 11, a, (-.25, .15, .45)[i % 3], 9 + 4*(i % 2), 6, 'scrap' if i % 2 else 'rust')
-    # Bolted-on habitat cans, each a different scrap colour, with lit portholes and strap bands.
-    cans = [(-24, -8, 22, 0.3, 'rust', 22), (22, 12, 22, -0.5, 'scrap', 20), (4, -22, 24, 1.2, 'hazard', 18)]
-    for x, y, z, yaw, role, length in cans:
-        with k.at(x=x, y=y, z=z, yaw=yaw, pitch=pi/2):
-            k.cyl(7, -length/2, length/2, role, n=8, phase=pi/8, top='black', bottom='black')
-            k.cyl(7.8, -3, 0, 'black', n=8, phase=pi/8)
-        with k.at(x=x, y=y, z=z, yaw=yaw):
-            for t in (-length/4, length/4):
-                k.cbox(t, 0, 6, 3.6, 3, 3, 'window')
-    # Scaffold landing deck on top: four struts, a hazard-striped square deck.
-    for sx in (-1, 1):
-        for sy in (-1, 1):
-            k.beam((sx*10, sy*9, 26), (sx*16, sy*16, DECK - 3), 4, 4, 'black')
-    k.cbox(0, 0, DECK - 7, 40, 40, 4, 'scrap')
-    k.deck_rect(46, 46, DECK, 3, deck='black', mark='hazard', edge='black', band=4)
-    for sx, sy, role in ((-1, -1, 'redlight'), (1, 1, 'redlight'), (1, -1, 'green')):
-        k.light(sx*24, sy*24, DECK - 2, role, 3.4)
-    # Two big raked raider fins on the flanks, red with a black stripe.
+        k.ring(33, 41, 0, 8, 'red' if i % 2 else 'black', 2, a0, a0 + TAU/12)
+    # The maw: a big dark hollow in the +Y flank, furnace-lit inside, ringed with bone-pale teeth, two
+    # red-lit ports above it like eyes: the den looks back at whoever comes in.
+    k.cbox(0, 31, -10, 30, 12, 22, 'black')
+    k.cbox(0, 30, -6, 22, 11, 14, 'cave')
+    for x in (-10, -3.5, 3.5, 10):
+        spike(k, x, 37, 10, pi/2, -.9, 9, 5, 'scrap2')
+    for x in (-7, 0, 7):
+        spike(k, x, 37, -9, pi/2, .9, 8, 5, 'scrap2')
+    for x in (-9, 9):
+        k.cbox(x, 33.5, 17, 7, 4, 5, 'black')
+        k.cbox(x, 34.5, 18, 4.4, 3, 3, 'redlight')
+    # A smaller hangar mouth on the far flank, with a hazard-striped lip.
+    k.cbox(0, -31, -6, 20, 10, 14, 'black')
+    k.cbox(0, -29.5, -3, 14, 9, 8, 'window')
+    for j, x in enumerate((-9, -3, 3, 9)):
+        k.cbox(x, -36, 8, 6, 3, 3.4, 'hazard' if j % 2 == 0 else 'black')
+    # Big jagged spikes round the collar, scrap and rust, raked every which way (clear of the mouths).
+    for i, (a, tilt, length) in enumerate(((.25, .1, 30), (.95, -.3, 26), (2.25, .3, 30), (3.3, -.1, 30),
+                                           (3.95, .35, 26), (5.55, -.25, 30), (4.75, .1, 28), (6.1, .5, 22))):
+        spike(k, 34*cos(a), 34*sin(a), 4, a, tilt, length, 9, 'scrap' if i % 2 else 'rust')
+    for a, tilt, z in ((.4, .8, 30), (2.9, .75, 28)):
+        spike(k, 20*cos(a), 20*sin(a), z, a, tilt, 18, 7, 'rust')
+    # Scrap deck bolted to the crown: a tapered scrap block under a hazard-striped square deck.
+    k.cyl(12, 30, DECK - 7, 'scrap', r1=22, n=8, phase=pi/8)
+    with k.at(yaw=pi/4):
+        k.cbox(0, 0, DECK - 7, 46, 46, 4, 'black')
+        k.deck_rect(52, 52, DECK, 3, deck='black', mark='hazard', edge='black', band=6, stripe=8)
+    # Underneath: three big thruster bells raking out and down, glowing, and a hanging antenna.
+    k.cyl(10, -32, -22, 'black', r1=15, n=8)
+    for i in range(3):
+        a = TAU*i/3 + .5
+        k.tube((7*cos(a), 7*sin(a), -28), (15*cos(a), 15*sin(a), -40), 4.5, 'scrap', r1=7, n=8)
+        k.tube((15*cos(a), 15*sin(a), -40), (16*cos(a), 16*sin(a), -41.5), 6.4, 'window', n=8)
+        k.fx('flame', 16.5*cos(a), 16.5*sin(a), -43, .55*cos(a), .55*sin(a), -1, rate=9)
+    k.cyl(1.6, -48, -32, 'scrap2', r1=3.4, n=6)
+    k.light(0, 0, -51, 'redlight', 3.4)
+    # Two big engine nacelles strapped to the flanks, bells glowing, exhaust streaming aft (-X).
     for sy in (-1, 1):
-        k.poly([(-20, sy*24), (8, sy*24), (-6, sy*40), (-30, sy*44)], 20, 25, 'red')
-        k.poly([(-14, sy*26), (-6, sy*26), (-16, sy*40), (-24, sy*41)], 25, 26.5, 'black')
-    # Big twin-gun turret on the rock's flank.
-    with k.at(x=26, y=-16, z=26, yaw=-0.6):
-        k.cyl(8, 0, 6, 'black', n=8)
-        k.cbox(0, 0, 6, 16, 14, 8, 'red')
-        k.cbox(0, 0, 14, 10, 10, 2, 'black')
+        y = sy*31
+        k.tube((-16, y, 22), (-42, y, 30), 5, 'black', n=8)
+        k.tube((-16, y, 22), (-28, y, 25.7), 5.6, 'red', n=8)
+        k.tube((-42, y, 30), (-48, y, 31.4), 5, 'scrap', r1=7.5, n=8)
+        k.tube((-48, y, 31.4), (-49.5, y, 31.8), 6.8, 'window', n=8)
+        k.fx('flame', -49, y, 32, -1, 0, .2, rate=10)
+    # Jagged antenna mast with a light.
+    k.beam((-20, -22, 26), (-28, -28, 50), 3.4, 3.4, 'scrap2')
+    k.light(-28, -28, 50, 'redlight', 4)
+
+    # Moving parts --------------------------------------------------------------------------------
+    with k.part('turret', 28, 4, 26, yaw=-0.6, sweep=0.7, period=6):
+        k.cyl(8, -1, 4, 'black', n=8)
+        k.cbox(0, 0, 4, 16, 14, 8, 'red')
+        k.cbox(0, 0, 12, 10, 10, 2, 'black')
         for y in (-3.5, 3.5):
-            k.box(6, 24, y - 2, y + 2, 8, 12, 'black')
-            k.box(21, 26, y - 2.6, y + 2.6, 7.4, 12.6, 'scrap2')
-    # Jagged antenna cluster with red lights.
-    for x, y, h, lean in ((-28, 14, 26, -.3), (-20, 26, 20, -.25)):
-        k.beam((x, y, 24), (x + lean*h, y, 24 + h), 3.4, 3.4, 'scrap2')
-        k.light(x + lean*h, y, 24 + h, 'redlight', 4)
-    # Docking spar with a ram spike and a red light.
-    k.beam((24, 18, 10), (38, 26, 8), 5, 5, 'scrap')
-    k.cbox(38, 26, 3, 10, 10, 10, 'red')
-    spike(k, 42, 28, 8, .55, 0, 8, 7, 'scrap2')
-    k.light(38, 26, 13, 'redlight', 4)
-    # Under-rock thruster block with a hot glow.
-    k.cbox(0, 4, -16, 14, 12, 6, 'black')
-    k.light(0, 4, -18, 'window', 4)
+            k.box(6, 26, y - 2, y + 2, 6, 10, 'black')
+            k.box(22, 28, y - 2.6, y + 2.6, 5.4, 10.6, 'scrap2')
+    with k.part('searchlight', -26, 10, 22, yaw=2.4, sweep=0.9, period=7.5, phase=.5):
+        k.cyl(4, -1, 5, 'black', n=8)
+        k.tube((-3, 0, 8), (6, 0, 9), 6, 'scrap', n=8)
+        k.tube((6, 0, 9), (8, 0, 9.2), 5.2, 'lamp', n=8)
+    with k.part('warning', 0, 0, 0, beat=True, blink=0.6, duty=0.4):
+        for sx, sy in ((-1, 0), (1, 0), (0, -1), (0, 1)):
+            k.light(sx*36, sy*36, DECK - 2, 'redlight', 3.4)
