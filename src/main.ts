@@ -867,7 +867,8 @@ async function boot(): Promise<void> {
     // Space stands still while the game is paused or the journal or the sector map is open, and
     // while the pilot is aboard a boarded ship. World.stopped decides: with several pilots nothing
     // stops, and the pilot's ship just flies on untouched under the overlay.
-    const overlay = paused || pausedMenu || journal.open || warp.menu || turnAsk;
+    // (The help, too: in single player it pauses while it is read.)
+    const overlay = paused || pausedMenu || journal.open || warp.menu || turnAsk || (showHelp && chat === null);
     const held = world.stopped(overlay);
     const dt = held ? 0 : dtRaw;
     if (me.boarding && world.multiplayer) {
@@ -1318,7 +1319,6 @@ async function boot(): Promise<void> {
     drawHud(fb, hud);
     drawTarget(fb, world);
     beginUi(ptr);
-    if (showHelp && chat === null) drawHelp(fb, helpPage);
     if (!me.docked) {
       drawObjective(fb, world, cam, t);
       if (world.multiplayer && flightPanels) drawTeammates(fb, world, cam);
@@ -1367,7 +1367,10 @@ async function boot(): Promise<void> {
       if (!journal.open && !pausedMenu) drawChat(fb, world, chat);
     }
     if (journal.open) journal.draw(fb, world, dtRaw);
-    if ((me.docked || jump.menu || warp.menu || story.choosing || journal.open) && !pausedMenu) drawCursor(fb, ptr);
+    // The help, over everything in flight (its tabs take clicks: the pointer shows).
+    const helpUp = showHelp && chat === null && !pausedMenu;
+    if (helpUp) drawHelp(fb, helpPage, !world.multiplayer);
+    if ((me.docked || jump.menu || warp.menu || story.choosing || journal.open || helpUp) && !pausedMenu) drawCursor(fb, ptr);
     // The touch controls' context button: the prompt's action (what Enter would do), under the prompt line.
     contextLabel = '';
     if (!me.docked && p.alive && !jump.menu && !warp.menu && jump.phase === 0 && warp.phase === 0) {

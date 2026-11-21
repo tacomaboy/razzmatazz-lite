@@ -282,96 +282,115 @@ export function drawHud(fb: FrameBuffer, s: HudState): void {
   }
 }
 
-/** The help screen's pages (H): the controls, grouped by what the pilot is doing. */
-export const HELP_PAGES: { tab: string; lines: string[] }[] = [
+/** The help screen's pages (H): one control a line, its key, then what it does, grouped by what the pilot is doing. */
+export const HELP_PAGES: { tab: string; rows: [string, string][] }[] = [
   {
-    tab: 'FLIGHT',
-    lines: [
-      'W/S  THRUST   A/D  TURN   SHIFT  BOOST',
-      'A A / D D  BARREL ROLL   W W S  FAST 180',
-      'S S  REVERSE KICK   A D A  JINK + FLARES',
-      'M  NAV COMPUTER - WARP (BURNS FUEL, NEEDS TO COOL)',
-      'WARP NEAR HOSTILES: A SLOW CHARGE; HITS SET IT BACK',
-      'ENTER  JUMP (CRUISE SLOWLY INTO A GATE RING)',
-      '1 2 3 4  TOP / ISO / 3RD / COCKPIT VIEW',
-      'WHEEL  ZOOM (PAST 3RD VIEW: INTO THE COCKPIT)',
-      'C  CYCLE VIEW   Q/E  ROTATE VIEW',
+    tab: 'FLY',
+    rows: [
+      ['W / S', 'THRUST / BRAKE'], ['A / D', 'TURN'], ['SHIFT', 'BOOST'],
+      ['A A  D D', 'BARREL ROLL'], ['W W S', 'FAST 180'], ['S S', 'REVERSE KICK'], ['A D A', 'JINK AND FLARES'],
+      ['M', 'WARP (SLOW TO CHARGE NEAR HOSTILES)'], ['ENTER', 'JUMP (SLOWLY INTO A GATE RING)'],
     ],
   },
   {
-    tab: 'COMBAT',
-    lines: [
-      'MOUSE  AIM   LMB/SPACE  LASERS (INSIDE THE GUN ARC)',
-      'RMB  SELECT TARGET (DETAILS)',
-      'MMB/F  MISSILE (NEEDS A LOCK; LOCKING TAKES TIME)',
-      "Z  YOUR SHIP'S RACE SPECIAL (OSSAR: HOLD TO CHARGE)",
-      'ENTER  BOARD (WARSHIP, SHIELDS DOWN, CLOSE + SLOW)',
-      'ABOARD: WASD MOVE, MOUSE AIM, LMB FIRE, E USE',
-      'ABOARD: WRECK HER SYSTEMS OR TAKE HER BRIDGE',
-      'ENTER  TAKE COMMAND OF A CAPTURED SHIP (ALONGSIDE)',
+    tab: 'VIEW',
+    rows: [['1 2 3 4', 'TOP / ISO / 3RD / COCKPIT'], ['WHEEL', 'ZOOM'], ['C', 'NEXT VIEW'], ['Q / E', 'TURN THE VIEW'], ['O', 'OUTLINES ON / OFF']],
+  },
+  {
+    tab: 'FIGHT',
+    rows: [
+      ['MOUSE', 'AIM'], ['LMB / SPACE', 'FIRE'], ['RMB', 'SELECT A TARGET'], ['MMB / F', 'MISSILE (ONCE LOCKED ON)'],
+      ['Z', "YOUR SHIP'S RACE SPECIAL"], ['ENTER', 'BOARD (SHIELDS DOWN, CLOSE, SLOW)'], ['ENTER', 'TAKE A CAPTURED SHIP'],
     ],
   },
   {
-    tab: 'PORTS',
-    lines: [
-      'ENTER  TALK / DOCK (SLOW DOWN NEAR A STATION)',
-      'ENTER  LAND (SLOW, OVER A PLANET WITH A PORT)',
-      'IN PORT: CLICK A DOOR OR 1-6, ESC BACK / LAUNCH',
-      'TRADE GOODS, TAKE CONTRACTS, BUY BIGGER HULLS',
-      'J  JOURNAL: STORY, CONTRACTS, SIDE JOBS, TRACKING',
-    ],
+    tab: 'BOARD',
+    rows: [['W A S D', 'MOVE'], ['MOUSE', 'AIM'], ['LMB', 'FIRE'], ['E', 'USE: DOORS, CONSOLES'], ['', 'WRECK HER SYSTEMS, OR TAKE THE BRIDGE'], ['', 'LEAVE BY THE AIRLOCK YOU CAME IN BY']],
+  },
+  {
+    tab: 'PORT',
+    rows: [['ENTER', 'DOCK OR TALK (SLOW, NEAR A STATION)'], ['ENTER', 'LAND (SLOW, OVER A PLANET PORT)'], ['CLICK / 1-6', 'GO THROUGH A DOOR'], ['ESC', 'BACK / LAUNCH'], ['J', 'JOURNAL: STORY, CONTRACTS, JOBS']],
   },
   {
     tab: 'CO-OP',
-    lines: [
-      'ESC  THE SESSION CODE AND SHARE INVITE',
-      'T  PILOT CHAT    ENTER SENDS   ESC CANCELS',
-      "ENTER  JOIN A FRIEND'S WARSHIP AS A GUNNER / LAUNCH",
-      'GUNNER: A PORT, D STARBOARD, S POINT DEFENCE',
-      'THE HELM KEEPS THE FORWARD GUNS',
-      'FRIENDS CAN BOARD THE SAME SHIP TOGETHER',
-    ],
+    rows: [['ESC', 'SESSION CODE AND INVITE'], ['T', 'CHAT  (ENTER SENDS)'], ['ENTER', "JOIN A FRIEND'S CREW / LAUNCH"], ['A / D / S', 'GUNNER: PORT / STARBOARD / DEFENCE'], ['', "THE HELM KEEPS HER FORWARD GUNS"]],
   },
   {
-    tab: 'SETTINGS',
-    lines: [
-      'N  SOUND ON/OFF   B  MUSIC ON/OFF   - / =  VOLUME',
-      'U  MUTE EVERYTHING (ON A PHONE: THE MUTE BUTTON)',
-      'F2  SHARP OR PIXEL TEXT   O  OUTLINES',
-      'P  PAUSE (SINGLE PLAYER)   F3  DEBUG',
-      'ESC  MENU: OPTIONS, SAVE, LOAD',
-    ],
+    tab: 'OPTIONS',
+    rows: [['N', 'SOUND ON / OFF'], ['B', 'MUSIC ON / OFF'], ['- / =', 'VOLUME'], ['U', 'MUTE EVERYTHING'], ['F2', 'SHARP OR PIXEL TEXT'], ['P', 'PAUSE (SINGLE PLAYER)'], ['ESC', 'MENU: OPTIONS, SAVE, LOAD']],
   },
 ];
 
+const HELP_BG = hex(0x0b1024);
+const CAP_FACE = hex(0xe4e8f2), CAP_SHINE = hex(0xffffff), CAP_SKIRT = hex(0x8e94ac), CAP_RIM = hex(0x2a3048), CAP_INK = hex(0x1a2040);
+
 /**
- * The help screen (H): a row of tabs and one page of controls under it. The panel keeps the size of
- * its longest page so it does not jump between pages. TAB (or a click on a tab: `help:<n>`) turns
- * the page. Drawn after the frame's click regions are reset, so its tabs can be clicked.
+ * One key drawn as a physical keycap seen from a little above: a dark outline, the key's skirt (its
+ * darker sides and front), and the raised top face narrower than the skirt, with a shine along its top
+ * edge and the label on it. Returns its width.
  */
-export function drawHelp(fb: FrameBuffer, page: number): void {
+function keycap(fb: FrameBuffer, label: string, x: number, y: number): number {
+  const w = Math.max(11, textWidth(label) + 8);
+  fillRect(fb, x + 1, y, w - 2, 11, CAP_RIM);
+  fillRect(fb, x, y + 1, w, 9, CAP_RIM);
+  fillRect(fb, x + 1, y + 1, w - 2, 9, CAP_SKIRT);
+  fillRect(fb, x + 2, y + 1, w - 4, 7, CAP_FACE);
+  fillRect(fb, x + 2, y + 1, w - 4, 1, CAP_SHINE);
+  drawText(fb, label, x + Math.floor((w - textWidth(label)) / 2), y + 2, CAP_INK);
+  return w;
+}
+
+/**
+ * A control's keys, as keycaps in a row (drawn when `draw`), and the row's width: words are keys, a
+ * slash between them means either, and a double space parts two presses (A A  D D).
+ */
+function keys(fb: FrameBuffer, k: string, x: number, y: number, draw: boolean): number {
+  let w = 0;
+  for (const t of k.split(' ')) {
+    if (t === '') { w += 3; continue; }
+    if (t === '/') { if (draw) drawText(fb, '/', x + w + 1, y + 2, DIM); w += textWidth('/') + 3; continue; }
+    w += (draw ? keycap(fb, t, x + w, y) : Math.max(11, textWidth(t) + 8)) + 2;
+  }
+  return Math.max(0, w - 2);
+}
+
+/**
+ * The help screen (H): a row of tabs and one page under it, a key column (cyan) and what each does
+ * (white), on solid ground: `full` (single player, where help pauses the game) fills the whole screen
+ * dark blue; in a session, where space runs on, only the panel is solid. TAB or a click on a tab
+ * (`help:<n>`) turns the page. Drawn after the frame's click regions are reset, so its tabs take clicks.
+ */
+export function drawHelp(fb: FrameBuffer, page: number, full: boolean): void {
   const W = fb.width, H = fb.height;
-  const rows = Math.max(...HELP_PAGES.map((p) => p.lines.length));
-  const textW = Math.max(...HELP_PAGES.flatMap((p) => p.lines.map((l) => textWidth(l))));
-  const pw = Math.min(W - 4, Math.max(196, textW + 12)), ph = 34 + rows * 7;
+  const rows = Math.max(...HELP_PAGES.map((p) => p.rows.length));
+  const keyW = Math.max(...HELP_PAGES.flatMap((p) => p.rows.map((r) => keys(fb, r[0], 0, 0, false))));
+  const actW = Math.max(...HELP_PAGES.flatMap((p) => p.rows.map((r) => textWidth(r[1]))));
+  const tabsW = HELP_PAGES.reduce((n, p) => n + textWidth(p.tab) + 9, -3);
+  const pw = Math.min(W - 4, Math.max(tabsW, keyW + 10 + actW) + 16), ph = 40 + rows * 13;
   const px = Math.floor((W - pw) / 2), py = Math.max(2, Math.floor((H - ph) / 2));
-  shadeRect(fb, px, py, pw, ph, PANEL);
+  if (full) fillRect(fb, 0, 0, W, H, HELP_BG);
+  else fillRect(fb, px, py, pw, ph, HELP_BG);
   fillRect(fb, px, py, pw, 1, GOLD);
   fillRect(fb, px, py + ph - 1, pw, 1, GOLD);
   fillRect(fb, px, py, 1, ph, GOLD);
   fillRect(fb, px + pw - 1, py, 1, ph, GOLD);
-  // The tabs: the open page lit, the rest dim (lit while the pointer is over them).
-  let x = px + 6;
+  // The tabs: the open page lit gold, the rest dim (lit while the pointer is over them).
+  let x = px + 8;
   HELP_PAGES.forEach((p, i) => {
     const w = textWidth(p.tab) + 6, on = i === page;
-    const hot = region(x, py + 4, w, 9, `help:${i}`);
-    fillRect(fb, x, py + 4, w, 9, on ? GOLD : hot ? hex(0x3a4470) : hex(0x161a2c));
-    drawText(fb, p.tab, x + 3, py + 6, on ? hex(0x161a2c) : hot ? WHITE : DIM);
+    const hot = region(x, py + 6, w, 11, `help:${i}`);
+    fillRect(fb, x, py + 6, w, 11, on ? GOLD : hot ? hex(0x2a3460) : hex(0x161c38));
+    drawText(fb, p.tab, x + 3, py + 9, on ? HELP_BG : hot ? WHITE : DIM);
     x += w + 3;
   });
-  fillRect(fb, px + 6, py + 14, pw - 12, 1, mix(GOLD, PANEL, 0.6));
-  const lines = HELP_PAGES[page]?.lines ?? [];
-  for (let i = 0; i < lines.length; i++) textShadow(fb, lines[i], px + 6, py + 19 + i * 7, WHITE);
-  const foot = 'TAB OR CLICK A TAB - NEXT PAGE    H - CLOSE';
-  drawText(fb, foot, px + Math.floor((pw - textWidth(foot)) / 2), py + ph - 8, DIM);
+  fillRect(fb, px + 8, py + 19, pw - 16, 1, mix(GOLD, HELP_BG, 0.55));
+  // The page: keycaps right-aligned in their column, what they do beside them.
+  const kx = px + 8 + keyW, ax = kx + 10;
+  (HELP_PAGES[page]?.rows ?? []).forEach(([k, a], i) => {
+    const y = py + 25 + i * 13;
+    if (k) keys(fb, k, kx - keys(fb, k, 0, 0, false), y, true);
+    drawText(fb, a, k ? ax : px + 8, y + 2, k ? WHITE : DIM);
+  });
+  const foot = 'TAB / CLICK - NEXT PAGE     H - CLOSE';
+  drawText(fb, foot, px + Math.floor((pw - textWidth(foot)) / 2), py + ph - 9, DIM);
 }
