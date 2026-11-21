@@ -10,6 +10,9 @@
  * blended in by how grazing the view is, plus a solid halo just off the disc,
  * ocean worlds show city lights on the night side, lava worlds glow, and ringed
  * planets get a banded ring disc (brightness by band density) that the planet shadows.
+ * Planets with air carry one or two cloud layers (weather, haze, dust, ash, smog or
+ * band streaks by kind), each its own cube map turning about the axis at its own
+ * speed, faster than the ground, lit with the surface and banded in a few steps.
  * Results are depth-tested against the sprite stacks, so ships pass in front.
  * A planet of kind 'blackhole' is not drawn: The Maw's black hole is the sector's
  * star, drawn in the sky by sun.ts.
@@ -27,8 +30,36 @@ const VAL = 32;
 const LEVELS = 6;
 const LIGHT = [0.13, 0.3, 0.52, 0.74, 0.92, 1.06];
 
+/** A cloud layer: its density on the sphere, its colour and opacity, and how fast it turns (a multiple of the ground's spin). */
+interface CloudLayer {
+  tex: CubeMap;
+  color: number;
+  alpha: number;
+  speed: number;
+  angle: number;
+}
+
+/**
+ * Cloud recipes by kind: noise scale, how much faster it varies north-south than east-west (so the
+ * clouds stretch along the winds), coverage threshold (higher = clearer skies), colour, opacity, and
+ * speed relative to the ground. The second layer of a pair is finer, wispier and faster.
+ */
+type CloudRecipe = [scale: number, zs: number, cover: number, color: number, alpha: number, speed: number];
+const CLOUDS: Partial<Record<PlanetDef['kind'], CloudRecipe[]>> = {
+  inhabited: [[2.2, 1.7, 0.56, 0xffffff, 0.92, 1.6], [5, 2.6, 0.6, 0xeef4ff, 0.7, 2.7]],
+  ocean: [[2.2, 1.7, 0.53, 0xffffff, 0.92, 1.6], [5, 2.6, 0.58, 0xeef4ff, 0.7, 2.7]],
+  ice: [[3, 2, 0.56, 0xeef8ff, 0.55, 1.4]],
+  toxic: [[2.4, 1.5, 0.46, 0xd8e070, 0.72, 1.3], [5, 2.6, 0.55, 0xa8c040, 0.5, 2.2]],
+  desert: [[3.2, 2.2, 0.62, 0xe8c890, 0.55, 1.8]],
+  lava: [[2.8, 1.6, 0.55, 0x4a4044, 0.7, 1.2]],
+  industrial: [[2.6, 1.8, 0.5, 0x8a7a6a, 0.6, 1.5], [6, 2.4, 0.6, 0xb0905a, 0.42, 2.4]],
+  gas: [[1.6, 9, 0.6, 0xfff0d8, 0.35, 1.5]],
+  crystal: [[3, 2, 0.62, 0xd8c8ff, 0.32, 2]],
+};
+
 interface Planet {
   def: PlanetDef;
+  clouds: CloudLayer[];
   tex: CubeMap;
   /** [level][lat][val] -> color. */
   lut: Uint32Array;
@@ -236,8 +267,20 @@ export class PlanetRenderer {
       }
     }
 
+    // Cloud layers: soft coverage from warped noise, stretched along the winds.
+    const clouds: CloudLayer[] = (def.atmo >= 0 ? CLOUDS[def.kind] ?? [] : []).map(([sc, zs, cover, col, alpha, speed], k) => {
+      const cn = new Noise3D(def.seed * 31 + 7 + k * 101);
+      const field = (x: number, y: number, z: number): number => {
+        const w = cn.fbm(x * 1.3 + 5, y * 1.3, z * 1.3, 2) * 0.6;
+        const v = cn.fbm(x * sc + w, y * sc - w, z * sc * zs, 5) * 0.5 + 0.5;
+        const d = (v - cover) / 0.12;
+        return d <= 0 ? 0 : d >= 1 ? 1 : d * d * (3 - 2 * d);
+      };
+      return { tex: new CubeMap(def.r >= 500 ? 128 : 96, field), color: hex(col), alpha, speed, angle: (def.seed * (k + 3)) % 6.28 };
+    });
+
     return {
-      def, tex, lut, glow,
+      def, tex, lut, glow, clouds,
       angle: (def.seed % 7) * 0.7,
       ct: Math.cos(def.tilt),
       st: Math.sin(def.tilt),
@@ -247,7 +290,10 @@ export class PlanetRenderer {
   }
 
   update(dt: number): void {
-    for (const p of this.planets) p.angle += p.def.spin * dt;
+    for (const p of this.planets) {
+      p.angle += p.def.spin * dt;
+      for (const c of p.clouds) c.angle += p.def.spin * c.speed * dt;
+    }
   }
 
   /** Depth band for background bodies: behind every scene pixel, in front of the sky. */
@@ -302,6 +348,9 @@ export class PlanetRenderer {
     const lx = this.lx, ly = this.ly, lz = this.lz;
     const ct = p.ct, st = p.st, ca = Math.cos(p.angle), sa = Math.sin(p.angle);
     const tex = p.tex, lut = p.lut;
+    const clouds = p.clouds, nc = clouds.length;
+    const cc0 = nc > 0 ? Math.cos(clouds[0].angle) : 0, cs0 = nc > 0 ? Math.sin(clouds[0].angle) : 0;
+    const cc1 = nc > 1 ? Math.cos(clouds[1].angle) : 0, cs1 = nc > 1 ? Math.sin(clouds[1].angle) : 0;
     // The ray origin is the virtual eye, relative to the planet centre.
     const ox = ex - d.x, oy = ey - d.y, oz = ez - d.z;
     const C = ox * ox + oy * oy + oz * oz - R2;
@@ -374,6 +423,19 @@ export class PlanetRenderer {
               const c0 = lut[(lv * LAT + la) * VAL + va];
               c = k <= 0 ? c0 : mix(c0, lut[((lv + 1) * LAT + la) * VAL + va], k);
               if (k > 0.5) lv++;
+            }
+            if (nc > 0) {
+              // Cloud layers, each turned by its own angle about the axis, lit with the surface.
+              // Lit by the same bands as the ground, a little brighter (clouds are whiter than what is under them).
+              const lf2 = LIGHT[lv < 0 ? 0 : lv >= LEVELS ? LEVELS - 1 : lv] * 1.12;
+              for (let k = 0; k < nc; k++) {
+                const L = clouds[k], cc = k === 0 ? cc0 : cc1, cs = k === 0 ? cs0 : cs1;
+                const d = L.tex.sampleSmooth(nx * cc + ty * cs, -nx * cs + ty * cc, tz) * (1 / 255);
+                if (d < 0.04) continue;
+                // A few flat steps of density, like the light bands (no dithering).
+                const q = Math.round(d * 4) * 0.25;
+                if (q > 0) c = mix(c, shade(L.color, lf2), q * L.alpha);
+              }
             }
             if (atmo !== -1) {
               // Limb: how grazing the view ray is.
