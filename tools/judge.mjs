@@ -1,16 +1,22 @@
 /**
- * Art judge: shows each picture of a gallery to a local vision model (Ollama) and asks
- * for scores against a rubric, then writes the scores and a ranked report next to the
- * pictures. Nothing leaves the machine.
+ * Art judge: shows each picture of a gallery to a vision model and asks for scores
+ * against a rubric, then writes the scores and a ranked report next to the pictures.
+ * By default the model is local (Ollama) and nothing leaves the machine; with --gemini
+ * the pictures go to Google's Gemini API (a sharper eye, paid from the user's credit).
  *
  *   node tools/judge.mjs --dir gallery/scenes                 # judge every picture in the manifest
  *   node tools/judge.mjs --dir gallery/scenes --pairs type    # also: how different do pictures that differ only in `type` look?
  *   node tools/judge.mjs --dir <folder of PNGs> --what "The inside of a boarded warship"   # no manifest: one description for all
+ *   node tools/judge.mjs --dir gallery/stations --gemini      # judged by Gemini (gemini-flash-latest; --gemini <model> picks another)
  *
  * Options: --model <name> (default qwen3.8:27b, which can see images), --limit <n>,
  * --only <text> (file names containing it), --host <url> (default: the usage dashboard
- * on :4700 if it answers, else Ollama on :11434), --max-pairs <n> (default 40).
+ * on :4700 if it answers, else Ollama on :11434), --max-pairs <n> (default 40),
+ * --parallel <n> (Gemini only: pictures in flight at once, default 4).
+ * Gemini reads its key from GEMINI_API_KEY (on Windows, the user's environment if this
+ * process has not got it yet), and the report ends with the tokens spent.
  */
+import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -24,7 +30,28 @@ if (!dir) {
   console.error('usage: node tools/judge.mjs --dir <gallery folder> [--pairs <tag>] [--model <name>] [--limit <n>] [--only <text>]');
   process.exit(1);
 }
-const model = opt('model', 'qwen3.8:27b');
+/** --gemini [model]: judged by Google's Gemini API instead of the local model. */
+const gi = args.indexOf('--gemini');
+const gemini = gi >= 0;
+const model = gemini ? (args[gi + 1] && !args[gi + 1].startsWith('--') ? args[gi + 1] : 'gemini-flash-latest') : opt('model', 'qwen3.8:27b');
+const parallel = gemini ? Math.max(1, +opt('parallel', '4')) : 1;
+/** Tokens the Gemini calls used (the API reports them per call). */
+const spent = { in: 0, out: 0, calls: 0 };
+
+/** The API key: this process's environment, else (Windows) the user's, set since this shell started. */
+function geminiKey() {
+  if (process.env.GEMINI_API_KEY) return process.env.GEMINI_API_KEY;
+  if (process.platform === 'win32') {
+    try {
+      const out = execFileSync('reg', ['query', 'HKCU' + String.fromCharCode(92) + 'Environment', '/v', 'GEMINI_API_KEY'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+      const m = out.match(/GEMINI_API_KEY +REG_[A-Z_]+ +([^ ]+)/);
+      if (m) return m[1].trim();
+    } catch {
+      // not there
+    }
+  }
+  throw new Error('GEMINI_API_KEY is not set');
+}
 const limit = +opt('limit', '0');
 const only = opt('only', '');
 const pairTag = opt('pairs', '');
@@ -75,7 +102,31 @@ The two pictures are meant to be two DIFFERENT places. Compare their composition
 Then "same": what the two share that they should not (at most 14 words), or "nothing".
 Answer with JSON only: {"different":n,"same":"..."}`;
 
+/** One Gemini call: the rubric as the system instruction, the description and the pictures; JSON back. Retries when rate-limited. */
+async function askGemini(system, user, images) {
+  const body = {
+    systemInstruction: { parts: [{ text: system }] },
+    contents: [{ role: 'user', parts: [{ text: user }, ...images.map((data) => ({ inlineData: { mimeType: 'image/png', data } }))] }],
+    generationConfig: { temperature: 0.15, responseMimeType: 'application/json' },
+  };
+  for (let attempt = 0; ; attempt++) {
+    const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
+      method: 'POST', headers: { 'content-type': 'application/json', 'x-goog-api-key': KEY }, body: JSON.stringify(body), signal: AbortSignal.timeout(180000),
+    });
+    if ((r.status === 429 || r.status >= 500) && attempt < 5) { await new Promise((ok) => setTimeout(ok, 2000 * 2 ** attempt)); continue; }
+    if (!r.ok) throw new Error(`${r.status} ${(await r.text()).slice(0, 200)}`);
+    const j = await r.json();
+    spent.calls++;
+    spent.in += j.usageMetadata?.promptTokenCount ?? 0;
+    spent.out += (j.usageMetadata?.candidatesTokenCount ?? 0) + (j.usageMetadata?.thoughtsTokenCount ?? 0);
+    const text = (j.candidates?.[0]?.content?.parts ?? []).map((q) => q.text ?? '').join('');
+    const a = text.indexOf('{'), b = text.lastIndexOf('}');
+    return JSON.parse(a >= 0 && b > a ? text.slice(a, b + 1) : text);
+  }
+}
+
 async function ask(host, system, user, images) {
+  if (gemini) return askGemini(system, user, images);
   const body = { model, stream: false, think: false, format: 'json', options: { temperature: 0.15 }, messages: [{ role: 'system', content: system }, { role: 'user', content: user, images }] };
   const r = await fetch(`${host}/api/chat`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(300000) });
   if (!r.ok) throw new Error(`${r.status} ${(await r.text()).slice(0, 200)}`);
@@ -89,12 +140,20 @@ const b64 = (name) => readFileSync(join(dir, `${name}.png`)).toString('base64');
 const KEYS = ['clarity', 'detail', 'depth', 'identity', 'craft', 'overall'];
 const num = (v) => Math.max(1, Math.min(10, Number(v) || 0));
 
-const host = await pickHost();
+const KEY = gemini ? geminiKey() : '';
+const host = gemini ? 'the Gemini API' : await pickHost();
 const shots = loadShots();
 console.log(`judging ${shots.length} pictures in ${dir} with ${model} via ${host}`);
 const results = [];
 const t0 = Date.now();
-for (const [i, s] of shots.entries()) {
+/** Run `job` over `items`, `parallel` at a time (Gemini answers in seconds; the local model one at a time). */
+async function each(items, job) {
+  let next = 0;
+  await Promise.all(Array.from({ length: Math.min(parallel, items.length) }, async () => {
+    while (next < items.length) { const k = next++; await job(items[k], k); }
+  }));
+}
+await each(shots, async (s, i) => {
   try {
     const j = await ask(host, RUBRIC, `This picture is meant to show: ${s.what}`, [b64(s.name)]);
     const row = { name: s.name, what: s.what, tags: s.tags ?? {}, best: String(j.best ?? ''), worst: String(j.worst ?? '') };
@@ -105,7 +164,9 @@ for (const [i, s] of shots.entries()) {
     console.log(`${String(i + 1).padStart(3)}/${shots.length} ${s.name.padEnd(34)} FAILED: ${e.message}`);
   }
   writeFileSync(join(dir, 'judge.json'), JSON.stringify({ model, results }, null, 1));
-}
+});
+// (In parallel they finish out of order: keep the manifest's.)
+results.sort((a, b) => shots.findIndex((q) => q.name === a.name) - shots.findIndex((q) => q.name === b.name));
 
 // Variety: pictures that share every tag except one should still be different places.
 const pairs = [];
@@ -136,7 +197,7 @@ if (pairTag) {
 
 // The report: averages, by-tag averages, the weakest pictures first.
 const avg = (rows, k) => (rows.length ? rows.reduce((n, r) => n + r[k], 0) / rows.length : 0);
-const lines = [`# Art judge: ${dir}`, '', `Model: \`${model}\` (local). ${results.length} pictures, ${((Date.now() - t0) / 60000).toFixed(1)} minutes.`, ''];
+const lines = [`# Art judge: ${dir}`, '', `Model: \`${model}\` (${gemini ? `Gemini API, ${spent.calls} calls, ${spent.in} tokens in, ${spent.out} out` : 'local'}). ${results.length} pictures, ${((Date.now() - t0) / 60000).toFixed(1)} minutes.`, ''];
 lines.push('## Averages', '', `| ${KEYS.join(' | ')} |`, `|${KEYS.map(() => '---').join('|')}|`, `| ${KEYS.map((k) => avg(results, k).toFixed(1)).join(' | ')} |`, '');
 const tagNames = [...new Set(results.flatMap((r) => Object.keys(r.tags)))];
 for (const t of tagNames) {
@@ -157,3 +218,4 @@ if (pairs.length) {
 }
 writeFileSync(join(dir, 'judge.md'), lines.join('\n') + '\n');
 console.log(`report: ${join(dir, 'judge.md')}`);
+if (gemini) console.log(`gemini: ${spent.calls} calls, ${spent.in} tokens in, ${spent.out} out`);
