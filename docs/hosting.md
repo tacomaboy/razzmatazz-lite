@@ -103,8 +103,8 @@ one back.
 - razzmatazzgame.com > **Analytics & Logs**: visitors, requests and countries, counted at Cloudflare's
   edge (ad blockers cannot hide them).
 - Workers & Pages > razzmatazz-lite > **Metrics**: calls to the multiplayer service and its errors.
-  **Observability** there holds Workers Logs: the Worker's own failures and every crash players report,
-  kept 3 days, searchable (`npx wrangler tail` shows them live too).
+  **Observability** there holds Workers Logs: the Worker's own failures and every play report below
+  (crashes at the error level), kept 3 days, searchable (`npx wrangler tail` shows them live too).
 
 **The game reports how it is played** (`src/net/pulse.ts`, format and checks in
 `tools/signal/pulse.ts`) to `/signal/pulse` on its own address:
@@ -119,12 +119,23 @@ one back.
 Each carries a random id made when the page opens and never stored, so beats can be counted per page.
 There are no cookies and nothing is stored on the player's device. The Worker adds the country and
 the browser family from the request and keeps no address. Reports go to Workers Analytics Engine
-(dataset `razzmatazz_play`, kept 3 months, 100,000 a day free); crashes also go to Workers Logs.
+(dataset `razzmatazz_play`, kept 3 months, 100,000 a day free), and each is also written to Workers
+Logs as one structured line (kept 3 days, 200,000 lines a day free): `pulse` (start, beat or error),
+`page`, `build`, `scene`, `mode`, `controls`, `country`, `browser`, `os`, `screen`, `minutes`,
+`active`, `sector`, `pilots`, `fps`, and `load` for a start, `error` and `where` for a crash.
 Analytics Engine has to be switched on once for the account (dashboard > Workers & Pages >
 Analytics Engine > Enable; free) before the first deploy with this binding, or `npx wrangler deploy`
 fails with code 10089 and the live game stays as it was.
 Workers Logs keeps only what the Worker writes (`invocation_logs = false` in `wrangler.toml`), not a
 line for every request.
+
+**A dashboard inside Cloudflare.** Custom Dashboards (in the dashboard's Analytics section; every
+plan) chart the dataset *Workers Observability - Logs*: filter on `pulse` and chart by the fields
+above (playing now: distinct `page` among beats with `active` 1 and starts in the last 10 minutes;
+visits: starts over time; play time: beats with `active` 1, five minutes each; breakdowns by
+`controls`, `browser`, `country`; median `fps` and `load`; top `error` values). It needs no token or
+sign-in setup, but it only reaches back 3 days, as far as the logs are kept; the stats page below
+reads the 3 months in Analytics Engine.
 
 **The stats page**, https://razzmatazzgame.com/stats (`tools/signal/stats.ts`): playing now, visits
 and hours played a day for 30 days, controls, browsers, countries, where the time goes, frame rate

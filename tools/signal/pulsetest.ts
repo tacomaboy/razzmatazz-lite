@@ -3,7 +3,7 @@
  * a report is kept only when every field fits, the stats page escapes everything a report carries,
  * and only a genuine Cloudflare Access pass opens it.
  */
-import { clean, family, pulseLine, pulsePoint } from './pulse';
+import { clean, family, pulseLine, pulseLog, pulsePoint } from './pulse';
 import { QUERIES, accessAllows, renderStats } from './stats';
 
 export async function pulseTests(check: (cond: boolean, what: string) => void): Promise<void> {
@@ -27,6 +27,11 @@ export async function pulseTests(check: (cond: boolean, what: string) => void): 
   check(pulsePoint({ ...good, s: '0x0' }, {}) !== null, 'a tab opened in the background (a 0x0 window) still reports');
   check(pulsePoint({ ...good, k: 'start', load: 3.27 }, {})?.doubles[5] === 3.3 && bad({ k: 'start' }), 'a start carries its load time (and must)');
   check(pulseLine(p!).startsWith('pulse beat 0123456789abcdef build=MNnUn0Pc space/host touch 740x360 Chrome/Android US'), 'a report prints as one line');
+  const log = pulseLog(p!), errLog = pulseLog(e!);
+  check(log.pulse === 'beat' && log.page === good.id && log.controls === 'touch' && log.country === 'US' && log.fps === 59 && log.active === 1
+    && !('load' in log) && !('error' in log), 'and logs as one structured line, field by field');
+  check(errLog.pulse === 'error' && typeof errLog.error === 'string' && String(errLog.where).startsWith('assets/index-MNnUn0Pc.js:1:2345'),
+    'an error line carries its message and where it happened');
   const iphone = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1';
   check(family(iphone).os === 'iOS' && family(iphone).browser === 'Safari' && family('Mozilla/5.0 (Windows NT 10.0) Chrome/131.0 Safari/537.36 Edg/131.0').browser === 'Edge',
     'browser and system families');

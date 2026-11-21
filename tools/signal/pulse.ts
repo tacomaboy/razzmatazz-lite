@@ -125,7 +125,24 @@ export function pulsePoint(body: unknown, req: { country?: string | null; ua?: s
   };
 }
 
-/** One line for a log: the dev server's console, or Workers Logs for an error. */
+/**
+ * A report as one structured line for Workers Logs: each key becomes a field that the dashboard's
+ * Query Builder and Custom Dashboards can filter, group and chart (docs/hosting.md, "Watching the live
+ * game"). `pulse` is the kind (and marks the line as a report); `page` is the page's random id.
+ */
+export function pulseLog(pt: DataPoint): Record<string, string | number> {
+  const [kind, build, scene, mode, controls, country, browser, os, screen, message, at] = pt.blobs;
+  const [minutes, active, sector, pilots, fps, load] = pt.doubles;
+  const log: Record<string, string | number> = {
+    pulse: kind, page: pt.indexes[0], build, scene, mode, controls, country, browser, os, screen,
+    minutes, active, sector, pilots, fps,
+  };
+  if (kind === 'start') log.load = load;
+  if (kind === 'error') { log.error = message; log.where = at; }
+  return log;
+}
+
+/** One line for a log: the dev server's console. */
 export function pulseLine(pt: DataPoint): string {
   const [kind, build, scene, mode, controls, country, browser, os, screen, message, at] = pt.blobs;
   const [minutes, active, sector, pilots, fps, load] = pt.doubles;

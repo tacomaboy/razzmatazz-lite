@@ -14,7 +14,7 @@
  * See docs/hosting.md.
  */
 import { Rooms } from './rooms';
-import { PULSE_MAX, pulseLine, pulsePoint, type DataPoint } from './pulse';
+import { PULSE_MAX, pulseLog, pulsePoint, type DataPoint } from './pulse';
 import { statsResponse, type StatsEnv } from './stats';
 import { STATS_STYLE } from './statsStyle';
 
@@ -72,8 +72,11 @@ async function pulse(req: Request, env: Env): Promise<Response> {
   const point = pulsePoint(body, { country: cf?.country ?? null, ua: req.headers.get('user-agent') });
   if (!point) return reply(400, { error: 'bad report' });
   env.PLAY?.writeDataPoint(point);
-  // Crashes also go to Workers Logs (kept 3 days, searchable in the dashboard).
-  if (point.blobs[0] === 'error') console.error(pulseLine(point));
+  // Every report also goes to Workers Logs as one structured line (kept 3 days), for the Cloudflare
+  // dashboard's charts; crashes at the error level.
+  const log = pulseLog(point);
+  if (point.blobs[0] === 'error') console.error(log);
+  else console.log(log);
   return reply(204);
 }
 
