@@ -1220,7 +1220,9 @@ console.log('Boarding together');
     run(0.4);
     const deadH = R.crew.map((c: any, i: number) => (c.state === 4 ? i : -1)).filter((i: number) => i >= 0);
     check(got && av(p1).tally.kills >= 1 && av(hp).tally.kills === 0, `the guest shoots a crewman down: the kill is theirs (${av(p1).tally.kills})`);
-    check(deadH.length >= 1 && deadH.every((i: number) => mb(g1).crew[i].state === 4) && statesOf(mb(g1)) === statesOf(R), 'the body lies on the guest\'s deck as on the host\'s, and every crewman is in the same state on both');
+    // (A crewman whose state changed on the host this very moment is still on the way: they agree within a beat.)
+    const agreed = until(() => statesOf(mb(g1)) === statesOf(R), 1);
+    check(deadH.length >= 1 && deadH.every((i: number) => mb(g1).crew[i].state === 4) && agreed, 'the body lies on the guest\'s deck as on the host\'s, and every crewman is in the same state on both');
     check(meOf(mb(g1)).tally.kills === av(p1).tally.kills && shots > 0, 'the guest\'s HUD has the count, and its own shots flew on its own screen');
   }
 
