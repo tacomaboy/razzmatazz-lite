@@ -52,10 +52,13 @@ import type { Controls } from '../game/pilot';
 import type { ManeuverKind } from '../game/maneuvers';
 import { sfx, type SfxName } from '../audio/sound';
 import { wrapAngle } from '../core/math';
+import { cleanStored, pilotName, type StoredPilot } from '../game/keep';
 
 const NEUTRAL: Controls = { steer: 0, thrust: 0, boost: false, fire: false, missile: false, aimX: 0, aimY: 0, aimValid: false };
 /** Rocks to a message when a sector is described. */
 const ROCK_CHUNK = 150;
+/** A guest's own copy of their pilot is sent again, when it has changed, at most this often (ms). */
+const KEEP_MS = 3000;
 
 // --------------------------------------------------------------------------------------------
 // The host
@@ -100,6 +103,9 @@ interface Guest {
   mine: string;
   port: string;
   snap: number;
+  /** Their pilot as last sent for their machine to keep (without where they are), and when (host ms). */
+  kept: string;
+  keptAt: number;
   /** The interior this guest's mirror has (the boarded ship's they are aboard), and their newest controls on foot. */
   raid: Boarding | null;
   foot: FootControls;
@@ -151,6 +157,8 @@ export class HostSession implements WorldTap {
   }
 
   get code(): string { return this.host.code; }
+  /** The signaling service's secret for the code ('' if none), kept so a reloaded host can take the code back. */
+  get token(): string { return this.host.token ?? ''; }
 
   /** The pilots in the session, the host first. */
   names(): string[] {
@@ -222,7 +230,7 @@ export class HostSession implements WorldTap {
   private joined(link: Link): void {
     const g: Guest = {
       link, pilot: null, ctl: { ...NEUTRAL }, seq: -1, at: -1e9, fresh: false, ack: -1, held: 0, missile: false, special: false,
-      mseq: 0, mdone: 0, mkind: 0, mdir: 1, out: [], hp: new Map(), yaws: new Map(), own: '', mine: '', port: '', snap: 0,
+      mseq: 0, mdone: 0, mkind: 0, mdir: 1, out: [], hp: new Map(), yaws: new Map(), own: '', mine: '', port: '', snap: 0, kept: '', keptAt: -1e9,
       raid: null, foot: { ...FOOT_REST }, fseq: -1, fat: -1e9, ffresh: false, fheld: false,
     };
     this.guests.push(g);
@@ -269,13 +277,17 @@ export class HostSession implements WorldTap {
     };
     if (m[1] !== PROTOCOL) { refuse('THE HOST RUNS A DIFFERENT VERSION OF THE GAME'); return; }
     if (this.world.pilots.length >= MAX_PILOTS) { refuse(`THE SESSION IS FULL (${MAX_PILOTS} PILOTS)`); return; }
-    let name = String(m[2] ?? '').toUpperCase().replace(/[^A-Z0-9 -]/g, '').trim().slice(0, 12) || 'PILOT';
+    let name = pilotName(m[2]);
     // Two pilots of one name are told apart.
     const taken = (n: string): boolean => this.world.pilots.some((p) => p.name === n);
     for (let k = 2; taken(name); k++) name = `${name.replace(/ \d+$/, '')} ${k}`;
     const hull = this.opts.hulls[(m[3] as number) | 0] ?? this.opts.hulls[0];
     // The first guest: what they are about to be told is what guests know.
     if (!this.guests.some((o) => o.pilot)) this.learn();
+    // The pilot their machine kept (from a session before, this one's or another host's) comes in as
+    // it was, if this session has not seen them or has an older copy (World.welcome).
+    const kept = cleanStored(m[4]);
+    if (kept) this.world.welcome(name, kept.pilot, kept.at);
     // Someone who has flown in this session before (or in the save it was loaded from) gets their pilot back.
     g.pilot = this.world.rejoin(name) ?? this.world.addPilot({ name, race: hull.race, cls: hull.cls });
     this.sendLobby(g);
@@ -529,6 +541,14 @@ export class HostSession implements WorldTap {
     }
     const mine = JSON.stringify(w.missionsWire(p));
     if (mine !== g.mine) { g.mine = mine; g.out.push(['mi', JSON.parse(mine)]); }
+    // Their pilot as a save keeps it, for their own machine to hold should this session be lost (a
+    // deploy, the host's browser): when it changes, every few seconds at most. Flying about alone is
+    // not a change worth sending; where they are rides along with the next one.
+    const now = this.opts.now();
+    if (slow && now - g.keptAt >= KEEP_MS) {
+      const d = w.pilotState(p), sig = JSON.stringify({ ...d, x: 0, y: 0, heading: 0 });
+      if (sig !== g.kept) { g.kept = sig; g.keptAt = now; g.out.push(['pv', Date.now(), d]); }
+    }
   }
 
   /**
@@ -697,6 +717,10 @@ export interface GuestOptions {
   beat?: GuestBeat;
   /** The host's beat 0, on this machine's clock (ms): called as the clocks settle, to bring the music's grid onto it. */
   onEpoch?: (ms: number) => void;
+  /** The pilot this machine kept from a session before, offered to the host on joining. */
+  kept?: StoredPilot | null;
+  /** The host sent this pilot as a save keeps it: this machine keeps it (game/keep.ts). */
+  onKeep?: (s: StoredPilot) => void;
 }
 
 interface Sample { t: number; x: number; y: number; h: number }
@@ -751,7 +775,7 @@ export class GuestSession {
         this.link.send(['r', 'port', id, verb, ...args]);
       },
     };
-    link.send(['h', PROTOCOL, opts.name, opts.hull]);
+    link.send(['h', PROTOCOL, opts.name, opts.hull, opts.kept ?? 0]);
   }
 
   /** Leave the session. */
@@ -858,6 +882,7 @@ export class GuestSession {
       case 'P': w.mirrorPilots(e[1], w.local.id); break;
       case 'me': w.mirrorMe(e[1]); break;
       case 'mi': w.mirrorMissions(e[1]); break;
+      case 'pv': this.opts.onKeep?.({ at: e[1], pilot: e[2] }); break;
       case 'pt': w.mirrorPort(e[1]); break;
       case 'pr': {
         const then = this.asked.get(e[1]);

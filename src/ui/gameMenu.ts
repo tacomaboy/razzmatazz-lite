@@ -14,12 +14,17 @@
  *
  * A session is saved by its host (SAVE GAME in the host's pause menu, into session slots of their
  * own: save.ts), and HOST GAME offers LOAD SESSION beside NEW SESSION: the saved sessions with
- * where the party was, who was in it and when.
+ * where the party was, who was in it and when. With a saved session, HOST GAME leads with CONTINUE
+ * SESSION (the newest), and NEW SESSION asks first; and a host whose page closed or reloaded while
+ * hosting finds CONTINUE on the title hosting that session again (game/keep.ts).
+ *
+ * OPTIONS has EXPORT SAVES and IMPORT SAVES: every save in one file, and back (main.ts does the file).
  */
 import type { Input } from '../core/input';
 import type { MusicPos } from '../audio/music';
 import { sfx } from '../audio/sound';
-import { SLOTS, describe, describeSession, latestSave, readSave, readSession, type SlotId } from '../game/save';
+import { SESSION_SLOTS, SLOTS, describe, describeSession, latestSave, readSave, readSession, type SessionSave, type SessionSlot, type SlotId } from '../game/save';
+import { latestSession, readHosting } from '../game/keep';
 import { CODE_ALPHABET, CODE_LENGTH } from '../net/code';
 
 export type MenuAction =
@@ -29,11 +34,13 @@ export type MenuAction =
   | { type: 'crew-launch' }
   // Multiplayer: open a session as host, join one, launch it (host), or leave the lobby.
   // (`hull`: which of the starter ships the pilot flies; `load`: host this saved session again rather than a new one.)
-  | { type: 'host'; name: string; hull: number; load?: SlotId } | { type: 'join'; code: string; name: string; hull: number } | { type: 'launch' } | { type: 'leave' }
+  | { type: 'host'; name: string; hull: number; load?: SessionSlot } | { type: 'join'; code: string; name: string; hull: number } | { type: 'launch' } | { type: 'leave' }
   // The host's SHARE INVITE: a link that opens JOIN GAME with the code filled in.
   | { type: 'share' }
   // A new game's flight sim (game/tutorial.ts): out of it, and into the real game.
-  | { type: 'leave-sim' };
+  | { type: 'leave-sim' }
+  // OPTIONS: every save to a file, and a file of them back in.
+  | { type: 'export' } | { type: 'import' };
 
 /** How a session stands, for the lobby page (main.ts keeps it current). */
 export interface LobbyState {
@@ -76,7 +83,19 @@ export interface MenuOptions {
   leftyToggle(): void;
 }
 
-type Page = 'main' | 'load' | 'save' | 'options' | 'credits' | 'quit' | 'new' | 'mp' | 'host' | 'hostload' | 'join' | 'lobby';
+type Page = 'main' | 'load' | 'save' | 'options' | 'credits' | 'quit' | 'new' | 'mp' | 'host' | 'hostload' | 'hostnew' | 'join' | 'lobby';
+
+/** A saved session in one line: when, where the party was, who was in it. */
+function sessionLine(d: SessionSave): string {
+  const t = describeSession(d);
+  return `${t.when}  -  ${t.title}  -  ${t.detail}`;
+}
+
+/** The session this browser was hosting when its page closed, if its autosave is still here. */
+function wasHosting(): SessionSave | null {
+  const h = readHosting(), d = h ? readSession('auto') : null;
+  return h && d && d.code === h.code ? d : null;
+}
 interface Item { id: string; label: string; detail?: string; value?: string; off?: boolean }
 
 /** Whose game it is: on the title screen and the credits. */
@@ -158,9 +177,11 @@ export class GameMenu {
           { id: 'resume', label: 'RESUME' }, ...sim, { id: 'save', label: 'SAVE GAME' }, { id: 'load', label: 'LOAD GAME' },
           { id: 'options', label: 'OPTIONS' }, { id: 'quit', label: 'QUIT TO TITLE' },
         ];
-        const last = latestSave();
+        const last = latestSave(), hosted = wasHosting();
         const out: Item[] = [];
-        if (last) { const d = describe(last.data); out.push({ id: 'continue', label: 'CONTINUE', detail: `${d.title}  -  ${d.detail}` }); }
+        // The page closed (or reloaded) while this browser hosted a session: CONTINUE opens it again.
+        if (hosted) out.push({ id: 'continue-host', label: 'CONTINUE', detail: `HOST YOUR SESSION AGAIN  -  ${sessionLine(hosted)}` });
+        else if (last) { const d = describe(last.data); out.push({ id: 'continue', label: 'CONTINUE', detail: `${d.title}  -  ${d.detail}` }); }
         out.push({ id: 'new', label: 'NEW GAME' }, { id: 'load', label: 'LOAD GAME', off: !last }, { id: 'mp', label: 'MULTIPLAYER' }, { id: 'options', label: 'OPTIONS' });
         return out;
       }
@@ -169,20 +190,30 @@ export class GameMenu {
         { id: 'join', label: 'JOIN GAME', detail: "ENTER A FRIEND'S CODE" },
         { id: 'back', label: 'BACK' },
       ];
-      case 'host': return [
-        { id: 'name', label: 'PILOT', value: this.nameField() },
-        ...this.hullItem(),
-        { id: 'host-new', label: 'NEW SESSION', detail: 'A FRESH SECTOR FOR UP TO FOUR PILOTS', off: !this.nameText.trim() },
-        {
-          id: 'host-load', label: 'LOAD SESSION', off: !this.nameText.trim() || !SLOTS.some((s) => readSession(s)),
-          detail: SLOTS.some((s) => readSession(s)) ? 'HOST A SAVED SESSION AGAIN, UNDER A NEW CODE' : 'NO SAVED SESSIONS YET',
-        },
+      case 'host': {
+        // A saved session is what a host most likely wants: it comes first (a NEW one asks before it starts).
+        const last = latestSession();
+        return [
+          ...(last ? [{ id: 'host-continue', label: 'CONTINUE SESSION', detail: sessionLine(last.data) }] : []),
+          { id: 'name', label: 'PILOT', value: this.nameField() },
+          ...this.hullItem(),
+          { id: 'host-new', label: 'NEW SESSION', detail: 'A FRESH SECTOR FOR UP TO FOUR PILOTS', off: !this.nameText.trim() },
+          {
+            id: 'host-load', label: 'LOAD SESSION', off: !last,
+            detail: last ? 'HOST A SAVED SESSION AGAIN, UNDER ITS OLD CODE IF IT IS FREE' : 'NO SAVED SESSIONS YET',
+          },
+          { id: 'back', label: 'BACK' },
+        ];
+      }
+      case 'hostnew': return [
+        { id: 'host-new-yes', label: 'START A NEW SESSION?', detail: 'THE SAVED ONE STAYS IN LOAD SESSION' },
         { id: 'back', label: 'BACK' },
       ];
       case 'hostload': {
-        const out: Item[] = SLOTS.map((s) => {
+        // (The earlier autosave, put aside when a new session began, shows only while it holds one.)
+        const out: Item[] = SESSION_SLOTS.filter((s) => s !== 'prev' || readSession(s)).map((s) => {
           const d = readSession(s);
-          const name = s === 'auto' ? 'AUTOSAVE' : `SLOT ${s}`;
+          const name = s === 'auto' ? 'AUTOSAVE' : s === 'prev' ? 'EARLIER AUTOSAVE' : `SLOT ${s}`;
           if (!d) return { id: `slot:${s}`, label: name, detail: 'EMPTY', off: true };
           const t = describeSession(d);
           return { id: `slot:${s}`, label: name, detail: `${t.title}  -  ${t.detail}  -  ${t.when}` };
@@ -236,6 +267,8 @@ export class GameMenu {
         { id: 'outlines', label: 'SHIP OUTLINES', value: this.opts.outlines() ? 'ON' : 'OFF' },
         { id: 'controls', label: 'CONTROLS', value: this.opts.controls() },
         { id: 'hand', label: 'TOUCH STICK', value: this.opts.lefty() ? 'RIGHT HAND' : 'LEFT HAND' },
+        { id: 'export', label: 'EXPORT SAVES', detail: 'EVERY SAVE, SESSION AND PILOT IN ONE FILE' },
+        { id: 'import', label: 'IMPORT SAVES', detail: 'READ A SAVES FILE BACK IN (THE NEWER OF EACH IS KEPT)' },
         { id: 'credits', label: 'CREDITS' },
         { id: 'back', label: 'BACK' },
       ];
@@ -363,7 +396,7 @@ export class GameMenu {
       if (this.page === 'lobby') { sfx('uiBack'); this.go('main'); return { type: 'leave' }; }
       // Still looking for the host: Esc calls it off.
       if (this.page === 'join' && this.lobby.busy) { sfx('uiBack'); this.go('main'); return { type: 'leave' }; }
-      if (this.page === 'hostload') { sfx('uiBack'); this.go('host'); return null; }
+      if (this.page === 'hostload' || this.page === 'hostnew') { sfx('uiBack'); this.go('host'); return null; }
       if (this.page === 'credits') { sfx('uiBack'); this.go('options'); return null; }
       if (this.page !== 'main') { sfx('uiBack'); this.go('main'); return null; }
       if (this.mode === 'pause') { sfx('uiBack'); return { type: 'resume' }; }
@@ -395,7 +428,7 @@ export class GameMenu {
     if (!choose || !it || it.off) return null;
     sfx('uiSelect');
     if (it.id === 'back') {
-      if (this.page === 'hostload') { this.go('host'); return null; }
+      if (this.page === 'hostload' || this.page === 'hostnew') { this.go('host'); return null; }
       if (this.page === 'credits') { this.go('options'); return null; }
       const calledOff = this.page === 'join' && this.lobby.busy;
       this.go('main');
@@ -416,7 +449,12 @@ export class GameMenu {
       case 'mp': this.go('mp'); return null;
       case 'host': this.go('host'); return null;
       case 'join': this.lobby.status = ''; this.go('join'); return null;
-      case 'host-new': return { type: 'host', name: this.nameText.trim(), hull: this.hullSel };
+      case 'host-new': if (latestSession()) { this.go('hostnew'); return null; } return { type: 'host', name: this.nameText.trim(), hull: this.hullSel };
+      case 'host-new-yes': return { type: 'host', name: this.nameText.trim(), hull: this.hullSel };
+      case 'host-continue': { const l = latestSession(); return l ? { type: 'host', name: this.nameText.trim(), hull: this.hullSel, load: l.slot } : null; }
+      case 'continue-host': return wasHosting() ? { type: 'host', name: this.nameText.trim(), hull: this.hullSel, load: 'auto' } : null;
+      case 'export': return { type: 'export' };
+      case 'import': return { type: 'import' };
       case 'host-load': this.go('hostload'); return null;
       case 'connect': return { type: 'join', code: this.codeText, name: this.nameText.trim(), hull: this.hullSel };
       case 'launch': return { type: 'launch' };
@@ -427,7 +465,7 @@ export class GameMenu {
     if (it.id.startsWith('slot:')) {
       const slot = it.id.slice(5) as SlotId;
       if (this.page === 'load') return { type: 'load', slot };
-      if (this.page === 'hostload') return { type: 'host', name: this.nameText.trim(), hull: this.hullSel, load: slot };
+      if (this.page === 'hostload') return { type: 'host', name: this.nameText.trim(), hull: this.hullSel, load: slot as SessionSlot };
       this.flash = `${this.session === 'host' ? 'SESSION SAVED' : 'SAVED'} TO ${slot === 'auto' ? 'AUTOSAVE' : `SLOT ${slot}`}`;
       this.flashT = 1.6;
       return { type: 'save', slot };

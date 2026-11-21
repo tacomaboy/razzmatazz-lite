@@ -13,6 +13,12 @@
  * session, a new host loads it, and a guest who joins under the same name has their pilot back
  * while a new name starts fresh.
  *
+ * Saves that stick: a guest's machine keeps its own pilot as the host sends it (not on every move);
+ * a NEW session brings that guest back as they were; a host that knows the name keeps its own copy
+ * unless the guest's is newer; an offered pilot is checked; a saved session keeps its code, and
+ * hosting it again gets that code back after the signaling room vanished (a deploy) or with the
+ * token (a reload); a backup file restores the newer of each save.
+ *
  * Phase 4: a guest joins the crew of the host's frigate and fires her port battery (the gunner's
  * kill), the mirrors show the turret where the gunner aims, launching puts their ship back alongside,
  * two gunners on a dreadnought take and re-balance their seats, the crew ride a warp and the party's
@@ -42,6 +48,10 @@ import { fits, stockAt } from '../../src/game/outfit';
 import { jobPos, journalEntries } from '../../src/game/quests';
 import { describeSession, readSave, readSession, writeSession, type SessionSave } from '../../src/game/save';
 import { MemoryNet } from '../../src/net/memory';
+import { cleanPilot, exportSaves, importSaves, type StoredPilot } from '../../src/game/keep';
+import { hostRtc } from '../../src/net/transport';
+import { CodeInUse, type Signal } from '../../src/net/signal';
+import { Rooms } from '../signal/rooms';
 import { GuestSession, HostSession } from '../../src/net/session';
 import { BEAT_MS, INTERP_MS } from '../../src/net/protocol';
 import { Music } from '../../src/audio/music';
@@ -115,13 +125,13 @@ hostWorld.beatClock = () => (hostNow() - HOST_EPOCH) / BEAT_MS;
 const HULLS = [{ race: 0, cls: 1 }, { race: 6, cls: 0 }, { race: 2, cls: 2 }];
 let host = new HostSession(hostWorld, net.host('TESTAB'), { now: hostNow, epoch: () => HOST_EPOCH, hulls: HULLS });
 
-interface G { name: string; clock: number; world: World; session: GuestSession; link: ReturnType<MemoryNet['join']>; fly: () => Partial<Controls>; /** Aboard a boarded ship: the frame's command on foot. */ foot: (b: Boarding) => FootCommand; ended: string | null; launched: boolean; /** Frames to each of the host's (a faster display). */ rate: number }
+interface G { /** The pilot this machine keeps, as the host last sent it, and how many times it was sent. */ keep: StoredPilot | null; keeps: number; name: string; clock: number; world: World; session: GuestSession; link: ReturnType<MemoryNet['join']>; fly: () => Partial<Controls>; /** Aboard a boarded ship: the frame's command on foot. */ foot: (b: Boarding) => FootCommand; ended: string | null; launched: boolean; /** Frames to each of the host's (a faster display). */ rate: number }
 const guests: G[] = [];
-function addGuest(name: string, clock: number, hull = 0, rate = 1): G {
+function addGuest(name: string, clock: number, hull = 0, rate = 1, kept: StoredPilot | null = null): G {
   const world = new World(models, stacks, { mirror: true });
   const link = net.join();
-  const g: G = { name, clock, world, link, fly: () => ({}), foot: () => FOOT_REST, ended: null, launched: false, rate, session: null as unknown as GuestSession };
-  g.session = new GuestSession(world, link, { name, hull, now: () => T + clock });
+  const g: G = { keep: null, keeps: 0, name, clock, world, link, fly: () => ({}), foot: () => FOOT_REST, ended: null, launched: false, rate, session: null as unknown as GuestSession };
+  g.session = new GuestSession(world, link, { name, hull, now: () => T + clock, kept, onKeep: (s) => { g.keep = s; g.keeps++; } });
   g.session.onEnd = (why) => { g.ended = why; };
   g.session.onLaunch = () => { g.launched = true; };
   world.beatClock = () => { const b = g.session.hostBeatAt(T + clock); return Number.isFinite(b) ? b : null; };
@@ -1631,6 +1641,145 @@ console.log('Loading the session');
   check(pa.docked === hostWorld.stations[stI] && ada.world.local.docked !== null, 'in the loaded session the returning guest docks as before');
   host.close();
   run(0.5);
+}
+
+// ---- 14. saves that stick ---------------------------------------------------------------------------
+
+console.log('Keeping pilots through a lost session');
+{
+  // A fresh host and a guest who has never flown here; the guest's pilot gets a hull and a purse of its own.
+  const fresh = (): void => {
+    guests.length = 0;
+    net = new MemoryNet({ latency: 40, jitter: 15, loss: 0.05 });
+    hostWorld = new World(models, stacks, { multiplayer: true });
+    hostWorld.npcSpecials = NPC_SPECIALS;
+    hostWorld.host.name = 'HOSTESS';
+    hostWorld.beatClock = () => (hostNow() - HOST_EPOCH) / BEAT_MS;
+    host = new HostSession(hostWorld, net.host('KEEPS'), { now: hostNow, epoch: () => HOST_EPOCH, hulls: HULLS });
+    host.launch();
+    quiet();
+  };
+  fresh();
+  const kip = addGuest('KIP', 777.5, 0);
+  run(2);
+  const pk = pilotOf(kip);
+  pk.credits = 90000;
+  check(hostWorld.buyShip(pk, HULLS[2].race, HULLS[2].cls).startsWith('PURCHASED'), 'the guest buys a hull');
+  pk.credits = 7777;
+  pk.cargo[1] = 3;
+  pk.armory.push({ weapon: 1, tier: 2 });
+  run(4);
+  const k1 = kip.keep;
+  check(k1 !== null && k1.pilot.credits === 7777 && k1.pilot.cls === HULLS[2].cls && k1.pilot.race === HULLS[2].race && k1.pilot.cargo[1] === 3 && k1.pilot.armory?.length === 1,
+    `the guest's machine keeps its own pilot as the host sent it (${k1?.pilot.credits} cr, the hull it bought, its hold and armory)`);
+  const sent = kip.keeps;
+  kip.fly = () => ({ thrust: 1, steer: 0.3 });
+  run(6);
+  kip.fly = () => ({});
+  check(kip.keeps === sent, `flying about alone sends nothing new to keep (${kip.keeps - sent} sent in 6 s)`);
+  pk.credits = 7800;
+  run(4);
+  check(kip.keep!.pilot.credits === 7800 && kip.keeps === sent + 1, 'a change is sent once, a few seconds on');
+  const kept = kip.keep!;
+  host.close();
+  run(0.5);
+
+  // A deploy: the host's session is gone and they start a NEW one, which has never heard of KIP.
+  fresh();
+  const back = addGuest('KIP', 777.5, 1, 1, kept);
+  run(2);
+  const pb = pilotOf(back);
+  check(back.launched && pb.credits === 7800 && pb.ship.race === HULLS[2].race && pb.ship.cls === HULLS[2].cls && pb.cargo[1] === 3 && pb.armory.length === 1,
+    `a NEW session brings the guest back as they were (${pb.credits} cr, their hull, hold and armory; not the starter they picked)`);
+  check(dist(pb.ship, hostWorld.host.ship) < 700, `beside the host (${dist(pb.ship, hostWorld.host.ship).toFixed(0)} away)`);
+  check(back.world.local.credits === 7800 && back.world.local.ship.cls === HULLS[2].cls, 'and their mirror shows it');
+  const newbie = addGuest('NEWT', 31, 1, 1, null);
+  run(2);
+  check(pilotOf(newbie).credits === 1500 && pilotOf(newbie).ship.cls === HULLS[1].cls, 'a guest with nothing kept starts fresh, as before');
+  pb.credits = 5000;
+  run(4);
+  const store = new Map<string, string>();
+  (globalThis as unknown as { localStorage: unknown }).localStorage = {
+    getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => { store.set(k, v); }, removeItem: (k: string) => { store.delete(k); },
+    key: (i: number) => [...store.keys()][i] ?? null, get length() { return store.size; },
+  };
+  const saved = { ...hostWorld.sessionState(), code: 'KEEPS2' };
+  check(writeSession('3', saved) && readSession('3')?.code === 'KEEPS2', 'a saved session keeps the code it was hosted under');
+  host.close();
+  run(0.5);
+
+  // The host loads that session, which knows KIP: the host's copy stands against an older one of the guest's.
+  const loadIt = (): void => {
+    fresh();
+    host.close();
+    hostWorld = new World(models, stacks, { multiplayer: true });
+    hostWorld.npcSpecials = NPC_SPECIALS;
+    hostWorld.loadSession(readSession('3')!);
+    hostWorld.host.name = 'HOSTESS';
+    hostWorld.beatClock = () => (hostNow() - HOST_EPOCH) / BEAT_MS;
+    host = new HostSession(hostWorld, net.host('KEEPS2'), { now: hostNow, epoch: () => HOST_EPOCH, hulls: HULLS });
+    host.launch();
+    quiet();
+  };
+  loadIt();
+  const stale: StoredPilot = { at: saved.at - 60000, pilot: { ...kept.pilot, credits: 1 } };
+  const old = addGuest('KIP', 777.5, 0, 1, stale);
+  run(2);
+  check(pilotOf(old).credits === 5000, `the host's own copy wins when it knows the name (${pilotOf(old).credits} cr, not the guest's older 1)`);
+  host.close();
+  run(0.5);
+  loadIt();
+  const newer: StoredPilot = { at: saved.at + 60000, pilot: { ...kept.pilot, credits: 4242 } };
+  const nw = addGuest('KIP', 777.5, 0, 1, newer);
+  run(2);
+  check(pilotOf(nw).credits === 4242, `unless the guest's copy is newer (${pilotOf(nw).credits} cr)`);
+  host.close();
+  run(0.5);
+
+  // An offered pilot is checked before it is trusted.
+  const bad = cleanPilot({ ...kept.pilot, credits: -5, cargo: [999, 'x', 2, 2, 2, 2, 2], armory: [{ weapon: 99, tier: 1 }, { weapon: 2, tier: 9 }, { weapon: 0, tier: 1 }], missions: [{ kind: 'nope' }, 7] });
+  check(bad !== null && bad.credits === 0 && bad.cargo.length === 6 && bad.cargo[0] <= 50 && bad.cargo[1] === 0 && bad.armory?.length === 1 && bad.missions.length === 0,
+    'an offered pilot is clamped: purse, hold, unknown guns and broken jobs');
+  check(cleanPilot({ ...kept.pilot, race: 99 }) === null && cleanPilot('junk') === null, 'and one of no known hull is refused');
+
+  // Backups: every save in one file, and back in; the newer of each wins.
+  const file = JSON.stringify(exportSaves());
+  check(Object.keys(JSON.parse(file).saves).join() === 'razz.session.3', `a backup holds the saves (${Object.keys(JSON.parse(file).saves).join(', ')})`);
+  store.clear();
+  check(importSaves(file).line === 'RESTORED SESSION SLOT 3' && readSession('3')?.code === 'KEEPS2', 'read back into an empty browser, it restores them and says so');
+  writeSession('3', { ...saved, at: saved.at + 1000, credits: 1 });
+  const again = importSaves(file);
+  check(again.restored.length === 0 && readSession('3')?.credits === 1 && /NEWER/.test(again.line), `a newer save here is kept (${again.line})`);
+  check(!importSaves('{"not":"ours"}').ok, 'a file that is not a backup is refused');
+}
+
+console.log('Keeping the session code');
+{
+  // The signaling service as hostRtc sees it, over an in-memory Rooms (no offers come: nobody joins here).
+  const sig = (rooms: Rooms): Signal => ({
+    async open(code: string, token?: string) {
+      const r = rooms.handle('POST', 'open', new URLSearchParams({ code }), undefined, Date.now(), { token });
+      if (r.status === 409) throw new CodeInUse();
+      return (r.json as { token: string }).token;
+    },
+    async close(code: string, token: string) { rooms.handle('POST', 'close', new URLSearchParams({ code }), undefined, Date.now(), { token }); },
+    async offers() { return []; },
+  } as unknown as Signal);
+  const before = new Rooms();
+  const h1 = await hostRtc('KEEPME', sig(before));
+  const token = h1.token ?? '';
+  check(h1.code === 'KEEPME' && token.length === 32, 'a host opens its session under a code');
+  // A deploy: the service forgot every room. The saved session asks for its old code and gets it.
+  const after = new Rooms();
+  const h2 = await hostRtc('KEEPME', sig(after), [], token);
+  check(h2.code === 'KEEPME', 'hosting the saved session again after its room vanished keeps the code');
+  // A reload that never closed the room: the token takes it back.
+  const h3 = await hostRtc('KEEPME', sig(after), [], h2.token);
+  check(h3.code === 'KEEPME', 'a reload whose room is still open takes it back with its token');
+  // Somebody else's room under that code: another code.
+  const h4 = await hostRtc('KEEPME', sig(after), [], 'f'.repeat(32));
+  check(h4.code !== 'KEEPME', `a code that is someone else's gives another (${h4.code})`);
+  for (const h of [h1, h2, h3, h4]) h.close();
 }
 
 if (failures) { console.error(`\n${failures} FAILED`); process.exit(1); }
