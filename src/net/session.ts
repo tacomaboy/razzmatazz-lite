@@ -151,6 +151,9 @@ export class HostSession implements WorldTap {
   launch(): void {
     if (this.launched) return;
     this.launched = true;
+    // Friends still drop in, but nobody is waiting on the lobby screen now: look for them less often
+    // (the signaling service is called once per look, for as long as the session runs).
+    this.host.pace?.(3000);
     for (const g of this.guests) if (g.pilot) { g.out.push(['go']); this.sendLobby(g); }
     this.flush();
   }

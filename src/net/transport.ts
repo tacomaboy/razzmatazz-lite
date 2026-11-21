@@ -13,8 +13,8 @@
  *
  * Messages are JSON values; the protocol on top decides what they are.
  */
-import { makePeerId } from './code';
-import { Signal } from './signal';
+import { makeCode, makePeerId } from './code';
+import { CodeInUse, Signal } from './signal';
 
 export interface Link {
   /** The peer at the other end (a guest's id on the host; 'host' on a guest). */
@@ -27,9 +27,12 @@ export interface Link {
 }
 
 export interface Host {
+  /** The session's code (over WebRTC, possibly not the one asked for: that one was in use). */
   readonly code: string;
   /** A guest has connected; the protocol takes it from here. */
   onJoin: ((link: Link) => void) | null;
+  /** How often to look for guests knocking (ms): often in the lobby, less once the session is under way. */
+  pace?(ms: number): void;
   close(): void;
 }
 
@@ -183,18 +186,25 @@ function channelOpen(ch: RTCDataChannel, ms: number): Promise<void> {
 
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 
-/** Host a session over WebRTC: register the code, then answer every guest's offer. */
+/** Host a session over WebRTC: register the code (another, if that one is in use), then answer every guest's offer. */
 export async function hostRtc(code: string, signal: Signal, iceServers: RTCIceServer[] = []): Promise<Host> {
-  await signal.open(code);
-  let running = true, after = 0;
+  let token = '';
+  for (let tries = 0; ; tries++) {
+    try { token = await signal.open(code); break; } catch (e) {
+      if (!(e instanceof CodeInUse) || tries >= 4) throw e;
+      code = makeCode();
+    }
+  }
+  let running = true, after = 0, every = 700;
   const links = new Set<RtcLink>();
   const host: Host = {
     code,
     onJoin: null,
+    pace(ms: number) { every = Math.max(300, ms); },
     close() {
       running = false;
       for (const l of [...links]) l.close();
-      void signal.close(code).catch(() => undefined);
+      void signal.close(code, token).catch(() => undefined);
     },
   };
   const accept = async (id: string, sdp: string): Promise<void> => {
@@ -209,7 +219,7 @@ export async function hostRtc(code: string, signal: Signal, iceServers: RTCIceSe
     await pc.setRemoteDescription({ type: 'offer', sdp });
     await pc.setLocalDescription(await pc.createAnswer());
     await gathered(pc);
-    await signal.answer(code, id, pc.localDescription!.sdp);
+    await signal.answer(code, id, pc.localDescription!.sdp, token);
     await got;
     await Promise.all([channelOpen(chans.r, 15000), channelOpen(chans.u, 15000)]);
     const link = new RtcLink(id, pc, chans.r, chans.u);
@@ -222,13 +232,13 @@ export async function hostRtc(code: string, signal: Signal, iceServers: RTCIceSe
   void (async () => {
     while (running) {
       try {
-        const offers = await signal.offers(code, after);
+        const offers = await signal.offers(code, after, token);
         for (const o of offers) {
           after = Math.max(after, o.n);
           void accept(o.id, o.sdp).catch(() => undefined);
         }
       } catch { /* the signaling service blinked: try again */ }
-      await sleep(700);
+      await sleep(every);
     }
   })();
   return host;
@@ -259,10 +269,13 @@ export async function joinRtc(code: string, signal: Signal, iceServers: RTCIceSe
 // Either
 // --------------------------------------------------------------------------------------------
 
-/** Where the signaling service lives: the dev server's own (same origin) unless a URL is configured. */
+/**
+ * Where the signaling service lives: /signal on the game's own address (the dev server's, or the
+ * deployed Worker's), unless VITE_SIGNAL_URL names another at build time.
+ */
 export function defaultSignal(): Signal {
   const url = (import.meta as unknown as { env?: Record<string, string | undefined> }).env?.VITE_SIGNAL_URL;
-  return new Signal(url || '/__signal');
+  return new Signal(url || '/signal');
 }
 
 export async function host(kind: TransportKind, code: string): Promise<Host> {

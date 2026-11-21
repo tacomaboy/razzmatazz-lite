@@ -1,0 +1,22 @@
+# The hosted game: one Cloudflare Worker serving the built game (dist/) and the multiplayer
+# signaling API at /signal/*. Deploy with `npm run build` then `npx wrangler deploy` (docs/hosting.md).
+name = "razzmatazz-lite"
+main = "tools/signal/worker.ts"
+compatibility_date = "2026-11-01"
+
+[assets]
+directory = "./dist"
+binding = "ASSETS"
+# Only API calls reach the Worker's code first; every game file is served straight from the assets
+# (free, and with the headers in public/_headers).
+run_worker_first = ["/signal/*"]
+
+# The signaling rooms: one Durable Object, in memory. The free plan allows only SQLite-backed classes
+# (the rooms never touch storage; this only decides which kind of object it is).
+[[durable_objects.bindings]]
+name = "ROOMS"
+class_name = "SignalRooms"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["SignalRooms"]

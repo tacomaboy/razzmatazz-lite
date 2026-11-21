@@ -266,6 +266,8 @@ async function boot(): Promise<void> {
     titleMenu.showLobby();
     openHost(netKind, code).then((h) => {
       if (mine !== netTry) { h.close(); return; }
+      // (The code asked for may have been in use: the session has another.)
+      titleMenu.lobby.code = h.code;
       const s = new HostSession(w, h, { now: () => performance.now(), epoch: () => music.epochMs(), hulls: STARTERS });
       hostS = s;
       pauseMenu.session = 'host';
