@@ -12,7 +12,7 @@ import type { Input } from '../core/input';
 import type { Station, WarpTarget, World } from '../game/world';
 import { ROLE_MERCHANT, ROLE_PATROL } from '../game/world';
 import { SECTOR, type PlanetKind } from '../world/sector';
-import { buildSectorImage } from '../render/sectorImage';
+import { PLANET_MAP_COLOR, buildSectorImage } from '../render/sectorImage';
 import { STATION_TYPE_NAMES } from '../game/economy';
 import { RACES } from '../game/races';
 import { compass, jobPos } from '../game/quests';
@@ -24,7 +24,6 @@ import { border, button, region, text, wrap, type Pointer } from './menus';
 const INK = hex(PAL.ink), GOLD = hex(PAL.gold), WHITE = hex(PAL.white), CYAN = hex(PAL.cyan), ALERT = hex(PAL.alert);
 const DIM = hex(0x6b7288), BODY = hex(0xb8c0d8), SEL = hex(0x2a3150), HOVER = hex(0x222842), GREEN = hex(0x8fe08a), ORANGE = hex(0xff9a4a);
 const GATE = hex(0xc890ff), WRECK = hex(0x8a7ac8), PIRATE = hex(0xff4a4a), PATROL = hex(0x5aa0ff), TRADER = hex(0xc8ccd8), PANEL_BG = hex(0x0f111c);
-const GRID_TEXT = hex(0x8a94b4);
 /** The chart is a 4 x 4 grid of cells. */
 const CELLS = 4;
 const CELL = SECTOR / CELLS;
@@ -272,6 +271,8 @@ export class SectorMap {
   private cy = 0;
   private s = 1;
   private listRect: Rect = { x: 0, y: 0, w: 0, h: 0 };
+  /** The symbol key is showing over the side panel (K or the KEY button). */
+  private showKey = false;
 
   /** Keys and clicks while the map is open. `clicked` is the id of the click region under this frame's click, or null. */
   handle(input: Input, world: World, ptr: Pointer, clicked: string | null): void {
@@ -281,6 +282,8 @@ export class SectorMap {
       world.local.warp.menu = false;
       return;
     }
+    // The key to the symbols is on call (K), not always taking room.
+    if (input.pressed('KeyK') || clicked === 'map:key') { this.showKey = !this.showKey; sfx('uiMove'); }
     const list = world.warpTargets(world.local);
     const n = list.length;
     const selWas = world.local.warp.sel;
@@ -363,28 +366,30 @@ export class SectorMap {
     const wide = W >= 380;
     const ph = H - 6, top = 16;
     if (wide) {
-      let s = Math.min(ph - top - 5, 268, W - 6 - 190 - 14);
+      // The chart as big as the screen allows; a slim side panel (the symbol key is on call, not in it).
+      let s = Math.min(ph - top - 5, 380, W - 6 - 165 - 14);
       s = Math.max(40, s - (s % 4));
-      const side = Math.min(250, W - 6 - s - 14);
+      const side = Math.min(205, W - 6 - s - 14);
       const pw = s + side + 14, px = Math.floor((W - pw) / 2), py = Math.floor((H - ph) / 2);
       const sx = px + s + 12, sw = px + pw - 4 - sx, sh = ph - top - 4;
-      const lgH = Math.min(legend(null, { x: 0, y: 0, w: sw, h: 99 }), 40);
       const head = { x: sx, y: py + top, w: sw, h: 17 };
-      const detail = { x: sx, y: py + top + sh - lgH - 4 - 62, w: sw, h: 62 };
+      const detail = { x: sx, y: py + top + sh - 62, w: sw, h: 62 };
       const list = { x: sx, y: head.y + head.h + 3, w: sw, h: detail.y - 4 - (head.y + head.h + 3) };
-      return { px, py, pw, ph, cx: px + 5, cy: py + top, s, head, list, detail, legend: { x: sx, y: py + top + sh - lgH, w: sw, h: lgH }, wide };
+      return { px, py, pw, ph, cx: px + 5, cy: py + top, s, head, list, detail, legend: { x: sx, y: list.y, w: sw, h: py + top + sh - list.y }, wide };
     }
     const pw = W - 6, px = 3, py = Math.floor((H - ph) / 2);
     let s = Math.min(ph - top - 5 - 92 - 4, pw - 10 - 6 - 100);
     s = Math.max(40, s - (s % 4));
     const cx = px + 5, cy = py + top, rx = cx + s + 8, rw = px + pw - 4 - rx;
-    const y0 = cy + s + 6, uh = py + ph - 4 - y0, lw = Math.floor((pw - 18) / 2);
+    const y0 = cy + s + 6, uh = py + ph - 4 - y0;
+    // Beside the chart: where you are, then the destination picked; under it, the list across the
+    // whole width. The symbol key is on call (K), over the list.
     return {
       px, py, pw, ph, cx, cy, s, wide,
       head: { x: rx, y: cy, w: rw, h: 26 },
-      legend: { x: rx, y: cy + 29, w: rw, h: s - 29 },
-      list: { x: px + 5, y: y0, w: lw, h: uh },
-      detail: { x: px + 5 + lw + 8, y: y0, w: pw - 10 - lw - 8, h: uh },
+      detail: { x: rx, y: cy + 29, w: rw, h: s - 29 },
+      list: { x: px + 5, y: y0, w: pw - 10, h: uh },
+      legend: { x: px + 5, y: y0, w: pw - 10, h: uh },
     };
   }
 
@@ -393,25 +398,40 @@ export class SectorMap {
     const sector = world.sector;
     if (this.img && this.imgSector === sector && this.imgSize === s) return this.img;
     const img = buildSectorImage(sector, s);
-    const k = s / SECTOR, rock = hex(0xb4a68c);
+    const k = s / SECTOR, rock = hex(0xb4a68c), voidC = hex(0x070914);
+    // Calm ground: the nebulae softened (they still show where sensors jam), the planets redrawn flat.
+    for (let i = 0; i < img.length; i++) img[i] = mix(voidC, img[i], 0.55);
+    for (const p of sector.planets) {
+      const cx = p.x * k, cy = s - p.y * k, r = Math.max(2, p.r * k);
+      const c = hex(PLANET_MAP_COLOR[p.kind] ?? 0x8e877e), body = mix(c, voidC, 0.35), lit = mix(c, hex(0xffffff), 0.25);
+      for (let y = Math.floor(cy - r); y <= cy + r; y++)
+        for (let x = Math.floor(cx - r); x <= cx + r; x++) {
+          if (x < 0 || y < 0 || x >= s || y >= s) continue;
+          const dx = x + 0.5 - cx, dy = y + 0.5 - cy, d = Math.hypot(dx, dy);
+          if (d > r) continue;
+          // A rim, a body, and the side toward the light a shade brighter.
+          img[y * s + x] = p.kind === 'blackhole' ? (d > r - 1 ? c : hex(0x000000)) : d > r - 1 ? c : dx + dy < -r * 0.5 ? lit : body;
+        }
+    }
+    // Asteroid fields and belts: a faint dotted edge and a light scatter, not a speckled mass.
     for (const f of sector.def.fields) {
       const cx = f.x * k, cy = s - f.y * k, r = f.r * k;
-      stipple(img, s, cx, cy, 0, r, rock, 16, 0.5);
-      stipple(img, s, cx, cy, r * 0.8, r, rock, 22, 0.55);
-      dotRing(img, s, cx, cy, r, rock, 3);
+      stipple(img, s, cx, cy, 0, r, rock, 5, 0.35);
+      dotRing(img, s, cx, cy, r, mix(rock, voidC, 0.35), 4);
     }
     const belt = sector.def.belt;
     if (belt) {
       const pl = sector.planets[belt.planet];
       const r0 = Math.max(0, (belt.radius - belt.spread) * k), r1 = Math.max(r0 + 2, (belt.radius + belt.spread) * k);
-      stipple(img, s, pl.x * k, s - pl.y * k, r0, r1, rock, 38, 0.6);
+      stipple(img, s, pl.x * k, s - pl.y * k, r0, r1, rock, 12, 0.4);
     }
+    // A faint grid, for a sense of distance (each square is 4K across).
     const line = hex(0xb8c8e8);
     for (let c = 1; c < CELLS; c++) {
       const p = Math.round((c * s) / CELLS);
-      for (let i = 0; i < s; i += 2) {
-        img[i * s + p] = mix(img[i * s + p], line, 0.22);
-        img[p * s + i + 1] = mix(img[p * s + i + 1], line, 0.22);
+      for (let i = 0; i < s; i += 3) {
+        img[i * s + p] = mix(img[i * s + p], line, 0.1);
+        img[p * s + i + 1] = mix(img[p * s + i + 1], line, 0.1);
       }
     }
     this.img = img;
@@ -440,17 +460,17 @@ export class SectorMap {
   }
 
   /**
-   * Put a name (and optionally a second PORT line) beside an icon: right, left, above, below,
-   * then the diagonals (and on top of big discs as a last resort), shortening with ".." when
-   * nothing fits. Draws nothing if there is no room; the tooltip still names it.
+   * Put a name beside an icon (a port's pad mark after it): right, left, above, below, then the
+   * diagonals (and on top of big discs as a last resort). Whole or not at all: a name that does
+   * not fit clear of everything else is left off (the list and the tooltip still name it), so no
+   * label is ever cut short or laid over another.
    */
   private label(fb: FrameBuffer, name: string, color: number, sub: string, subColor: number, ax: number, ay: number, hw: number, own: number, order: number[]): void {
     const x0 = this.cx + 1, x1 = this.cx + this.s - 1, y0 = this.cy + 1, y1 = this.cy + this.s - 1;
-    const h = sub ? 13 : 6;
-    for (let cut = 0; ; cut += 2) {
-      if (cut > 0 && name.length - cut - 2 < 3) return;
-      const shown = cut === 0 ? name : `${name.slice(0, name.length - cut - 2)}..`;
-      const w = Math.max(textWidth(shown), sub ? 7 + textWidth(sub) : 0) + 1;
+    const h = 6;
+    {
+      const shown = name;
+      const w = textWidth(shown) + (sub ? 8 : 0) + 1;
       for (const k of order) {
         let x = 0, y = 0, clampX = false;
         if (k === 0) { x = ax + hw + 2; y = ay - 3; }
@@ -469,10 +489,7 @@ export class SectorMap {
         if (this.blocked(x, y, w, h, own)) continue;
         this.obstacle(x, y, w, h);
         text(fb, shown, x, y, color);
-        if (sub) {
-          glyph(fb, PAD_ICON, x + 2, y + 10, subColor, false);
-          text(fb, sub, x + 7, y + 7, subColor);
-        }
+        if (sub) glyph(fb, PAD_ICON, x + textWidth(shown) + 4, y + 2, subColor, false);
         return;
       }
     }
@@ -501,8 +518,11 @@ export class SectorMap {
     text(fb, world.sector.name, px + 6 + 44, py + 5, WHITE);
     const cl = 'CLOSE (M)';
     const cw = button(fb, cl, px + pw - 5 - (textWidth(cl) + 6), py + 2, 'map:close', GOLD);
+    // KEY (K): the symbols, on call.
+    const kl = this.showKey ? 'LIST (K)' : 'KEY (K)';
+    const kw = button(fb, kl, px + pw - 5 - cw - 4 - (textWidth(kl) + 6), py + 2, 'map:key', CYAN) + 4;
     const hint = 'W/S SELECT  ENTER WARP';
-    if (pw >= 340) text(fb, hint, px + pw - 10 - cw - textWidth(hint), py + 5, DIM);
+    if (pw >= 340) text(fb, hint, px + pw - 10 - cw - kw - textWidth(hint), py + 5, DIM);
     fillRect(fb, px + 4, py + 13, pw - 8, 1, DIM);
 
     // The chart: image, then everything that is on it.
@@ -515,15 +535,8 @@ export class SectorMap {
     this.nob = 0;
     this.marks.length = 0;
 
-    // Grid labels and the scale bar (also keep other labels off them).
+    // The scale bar (labels keep off it).
     const cell = s / CELLS;
-    for (let i = 0; i < CELLS; i++) {
-      const lx = Math.round(cx + (i + 0.5) * cell) - 1, ly = Math.round(cy + (i + 0.5) * cell) - 2;
-      text(fb, 'ABCD'[i], lx, cy + 2, GRID_TEXT);
-      text(fb, `${i + 1}`, cx + 3, ly, GRID_TEXT);
-      this.obstacle(lx, cy + 2, 4, 6);
-      this.obstacle(cx + 3, ly, 4, 6);
-    }
     const bar = Math.round(cell), bx = cx + 8, by = cy + s - 7;
     fillRect(fb, bx, by + 1, bar, 1, INK);
     fillRect(fb, bx, by, bar, 1, WHITE);
@@ -536,8 +549,11 @@ export class SectorMap {
       if (sh === pl || !sh.alive || sh.stowed || world.veiled(sh) === 2) continue;
       const c = sh.pilot ? hex(sh.pilot.color) : sh.tag ? GOLD : sh.mother === pl ? CYAN : sh.role === ROLE_MERCHANT ? TRADER : sh.role === ROLE_PATROL ? PATROL : PIRATE;
       const x = mx(sh.x), y = my(sh.y);
+      // Friends and marked ships as crosses, pirates as clear red blips; the busy traffic (traders,
+      // patrols) as faint single dots, so it does not crowd the chart.
       if (sh.tag || sh.mother === pl || sh.pilot) { put(fb, x, y - 1, c); put(fb, x - 1, y, c); put(fb, x, y, c); put(fb, x + 1, y, c); put(fb, x, y + 1, c); }
-      else { put(fb, x, y, c); put(fb, x + 1, y, c); put(fb, x, y + 1, c); put(fb, x + 1, y + 1, c); }
+      else if (c === PIRATE) { put(fb, x, y, c); put(fb, x + 1, y, c); put(fb, x, y + 1, c); put(fb, x + 1, y + 1, c); }
+      else put(fb, x, y, mix(PANEL_BG, c, 0.7));
     }
 
     // Lines to where you are going.
@@ -599,11 +615,13 @@ export class SectorMap {
       else if (m.icon) glyph(fb, m.icon, m.x, m.y, m.color);
     }
 
-    // Labels: the gate first (it is small and matters), then planets, then stations.
+    // Labels, most useful first, each only where it fits whole: the gate, the stations, planets with
+    // a port, then the other planets (dimmer: they are landmarks, not places to go).
     const away = [0, 1, 2, 3, 4, 5, 6, 7], round = [3, 2, 0, 1, 4, 5, 6, 7, 8];
     for (const m of this.marks) if (m.kind === 'gate') this.label(fb, m.name, GATE, '', 0, m.x, m.y, m.hw, -1, away);
-    for (const m of this.marks) if (m.kind === 'planet') this.label(fb, m.name, BODY, m.sub, m.subColor, m.x, m.y, m.hw, m.own, round);
     for (const m of this.marks) if (m.kind === 'station') this.label(fb, m.name, m.color, '', 0, m.x, m.y, m.hw, -1, away);
+    for (const m of this.marks) if (m.kind === 'planet' && m.sub) this.label(fb, m.name, BODY, m.sub, m.subColor, m.x, m.y, m.hw, m.own, round);
+    for (const m of this.marks) if (m.kind === 'planet' && !m.sub) this.label(fb, m.name, mix(PANEL_BG, BODY, 0.6), '', 0, m.x, m.y, m.hw, m.own, round);
 
     // Distance along the selected route.
     if (sel && tgt) {
@@ -632,9 +650,13 @@ export class SectorMap {
     // The side panel.
     setClip(0, 0, W, H);
     this.drawHead(fb, world, L.head, sel);
-    this.drawList(fb, world, list, L.list);
+    // The symbol key, on call (K): over the list (and, on a wide screen, the detail under it).
     this.drawDetail(fb, world, sel, L.detail);
-    legend(fb, L.legend);
+    if (this.showKey) {
+      fillRect(fb, L.legend.x - 2, L.legend.y - 2, L.legend.w + 4, L.legend.h + 4, PANEL_BG);
+      text(fb, 'KEY', L.legend.x, L.legend.y, GOLD);
+      legend(fb, { x: L.legend.x, y: L.legend.y + 10, w: L.legend.w, h: L.legend.h - 10 });
+    } else this.drawList(fb, world, list, L.list);
 
     // The tooltip, over everything.
     if (hover) {
@@ -644,7 +666,7 @@ export class SectorMap {
       const k2 = SECTOR / s;
       const wx = Math.max(0, Math.min(SECTOR, (this.ptr.x - cx) * k2)), wy = Math.max(0, Math.min(SECTOR, (cy + s - this.ptr.y) * k2));
       const t: WarpTarget = { label: 'OPEN SPACE', x: wx, y: wy, stop: 0, kind: 'planet' };
-      this.tooltip(fb, world, L, `${gridRef(wx, wy)}  ${kilo(wx)}, ${kilo(wy)}`, describe(world, t), t);
+      this.tooltip(fb, world, L, `${kilo(wx)}, ${kilo(wy)}`, describe(world, t), t);
     }
   }
 

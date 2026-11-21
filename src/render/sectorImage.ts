@@ -6,7 +6,8 @@
 import { NEBULA_PALETTES, NEB_W, SECTOR, type PlanetKind, type Sector } from '../world/sector';
 import { hex, mix } from './color';
 
-const PLANET_MAP_COLOR: Record<PlanetKind, number> = {
+/** Each kind of planet's colour on the charts (the sector map draws them flat from these). */
+export const PLANET_MAP_COLOR: Record<PlanetKind, number> = {
   gas: 0xc8925a, ocean: 0x3a8cc0, lava: 0xb03a24, ice: 0xd8eef6, rock: 0x8e877e,
   desert: 0xd8a860, toxic: 0x9ad040, crystal: 0xb0a0ff, industrial: 0x8a8a96, inhabited: 0x4aa070, blackhole: 0xff9a40,
 };
