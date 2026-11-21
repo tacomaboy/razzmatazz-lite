@@ -106,6 +106,14 @@ interface Guest {
 /** A pilot nowhere near a port, as a docking signature. */
 const NO_DOCK = '-1|0|-1';
 const dockSig = (p: Pilot): string => `${p.docked ? p.docked.index : -1}|${p.dockSeq.phase}|${p.dockSeq.st ? p.dockSeq.st.index : -1}`;
+const flightState = (p: Pilot): number => p.ship.alive ? p.warp.phase : -Math.max(0, Math.ceil(p.deadTimer));
+
+function lostContact(w: World, p: Pilot): void {
+  const prev = w.disconnected.findIndex((r) => r.pilot.name === p.name);
+  if (prev >= 0) w.disconnected.splice(prev, 1);
+  w.disconnected.push({ pilot: { name: p.name, color: p.color, ship: p.ship }, time: w.time });
+  if (w.disconnected.length >= MAX_PILOTS) w.disconnected.shift();
+}
 
 export class HostSession implements WorldTap {
   launched = false;
@@ -124,6 +132,7 @@ export class HostSession implements WorldTap {
   private worldSig = '';
   /** What the guests were last told of each pilot's docking, and of each ship's label and systems. */
   private docks = new Map<number, string>();
+  private flight = new WeakMap<Pilot, number>();
   private states = new Map<number, string>();
   /** The shots fired aboard each interior since the last snapshot. */
   private raidShots = new Map<Boarding, number[][]>();
@@ -185,6 +194,12 @@ export class HostSession implements WorldTap {
 
   killed(s: Ship): void {
     for (const g of this.guests) if (g.pilot) g.out.push(['x', s.inst.id]);
+  }
+
+  chatted(name: string, color: number, text: string): void {
+    // Send as soon as the host accepts it: a gate jump clears each guest's pending sector events.
+    const packet = ['e', Math.round(this.opts.now()), ['c', name, color, text]];
+    for (const g of this.guests) if (g.pilot && g.link.open) g.link.send(packet);
   }
 
   private guestOf(pilot: Pilot): Guest | null {
@@ -254,6 +269,10 @@ export class HostSession implements WorldTap {
     g.pilot = this.world.rejoin(name) ?? this.world.addPilot({ name, race: hull.race, cls: hull.cls });
     this.sendLobby(g);
     this.sendSector(g);
+    // Only a new connection needs the backlog. A sector change keeps the same chat.
+    for (const line of this.world.chatLog) g.out.push(['c', line.name, line.color, line.text, line.time]);
+    this.flushOne(g);
+    this.world.addChat('', g.pilot.color, `${name} JOINED`);
     for (const o of this.guests) if (o !== g && o.pilot) this.sendLobby(o);
     this.onLobby?.();
   }
@@ -265,6 +284,8 @@ export class HostSession implements WorldTap {
     const w = this.world;
     // Kept as they are, should they come back (and for the session's save).
     w.benched.set(g.pilot.name, w.benchState(g.pilot));
+    lostContact(w, g.pilot);
+    w.addChat('', g.pilot.color, `${g.pilot.name} LEFT`);
     // Their ship jumps out (unless it is stowed aboard a friend's).
     if (g.pilot.ship.alive && !g.pilot.crewOf) w.departFx(g.pilot.ship);
     w.removePilot(g.pilot);
@@ -346,6 +367,7 @@ export class HostSession implements WorldTap {
     // Ships that have changed since they were made, pilots in port, and what is this pilot's own.
     for (const s of w.ships) if ((s.alive || s.pilot) && w.shipState(s) !== s.label) g.out.push(['s~', s.inst.id, w.shipState(s)]);
     for (const q of w.pilots) if (dockSig(q) !== NO_DOCK) g.out.push(['d', w.dockWire(q)]);
+    for (const q of w.pilots) if (q !== p) g.out.push(['v', q.id, flightState(q)]);
     g.own = g.mine = g.port = '';
     this.diffOwn(g, true);
     this.flushOne(g);
@@ -535,6 +557,14 @@ export class HostSession implements WorldTap {
     this.diffPickups();
     this.diffDocks();
     this.diffRaids();
+    // Position and damage already ride with the ship. Other pilots only need the drive phase
+    // or remaining whole seconds of recovery when it changes.
+    for (const p of w.pilots) {
+      const state = flightState(p);
+      if (state === (this.flight.get(p) ?? 0)) continue;
+      this.flight.set(p, state);
+      for (const g of this.guests) if (g.pilot && g.pilot !== p) g.out.push(['v', p.id, state]);
+    }
     // Rocks, five times a second: broken ones and their pieces; twice a second, the ones something shoved.
     if (t % 4 === 0) {
       const shoved = t % 12 === 0;
@@ -781,7 +811,10 @@ export class GuestSession {
       }
       case 'R': for (let i = 1; i < m.length; i++) this.world.mirrorRock(m[i] as number[]); break;
       case 'l': {
-        this.names = (m[1] as string[]).map(String);
+        const names = (m[1] as string[]).map(String);
+        if (this.ready) for (const p of this.world.pilots)
+          if (this.names.includes(p.name) && !names.includes(p.name)) lostContact(this.world, p);
+        this.names = names;
         const launched = !!m[2];
         if (this.state === 'hello') this.state = 'lobby';
         this.onLobby?.();
@@ -801,6 +834,12 @@ export class GuestSession {
       case 'r+': w.mirrorRock(e[1]); break;
       case 'r~': w.mirrorMoveRock(e[1], e[2], e[3], e[4] / 10, e[5] / 10); break;
       case 'm': w.mirrorTell(e[1], e[2]); break;
+      case 'c': w.addChat(e[1], e[2], e[3], e[4]); break;
+      case 'v': {
+        const p = w.pilots.find((q) => q.id === e[1]);
+        if (p && p !== w.local) { p.warp.phase = Math.max(0, e[2]); p.deadTimer = Math.max(0, -e[2]); }
+        break;
+      }
       case 'a': sfx(e[1] as SfxName); break;
       case 'P': w.mirrorPilots(e[1], w.local.id); break;
       case 'me': w.mirrorMe(e[1]); break;

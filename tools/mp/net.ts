@@ -517,6 +517,7 @@ const adaBefore = { credits: 0, cargo: [] as number[] };
     if (me().docked && !p.docked) early = true;
   });
   check(p.docked === st, 'the guest asks, and the host docks their pilot');
+  check(g2.world.pilots.find((q) => q.id === p.id)?.docked === g2.world.stations[YARD], 'the other guest sees which station their teammate docked at');
   check(me().docked === mst && me().dockedEvent === mst, 'the mirror is docked too, and its base opens');
   me().dockedEvent = null;
   check(phases.has(1) && phases.has(2) && phases.has(3) && lowest < -5 && !early, `the docking sequence played on the mirror: approach, settle, clamps, down to the pad (z ${lowest.toFixed(0)})`);
@@ -677,17 +678,17 @@ console.log('Contracts and side jobs');
   } else {
     check(g1.world.wrecks.some((w) => w.job === offer), 'the wreck with the black box is marked on the mirror');
   }
-  // A line of chat, and a ship that changes under the guests' eyes.
+  // Two requests in one frame keep their order even on the jittery line.
   g1.world.chat(me(), 'form up on me!');
-  let heard = 0;
-  each = () => {
-    if (hostWorld.host.messages.some((m) => m.text === 'ADA: FORM UP ON ME!')) heard |= 1;
-    if (g2.world.local.messages.some((m) => m.text === 'ADA: FORM UP ON ME!')) heard |= 2;
-    if (me().messages.some((m) => m.text === 'ADA: FORM UP ON ME!')) heard |= 4;
-  };
+  g1.world.chat(me(), 'follow@ me');
   run(0.6);
-  each = null;
-  check(heard === 7, 'a line of chat from a guest reaches the host, the other guest and their own feed');
+  const expected = ['FORM UP ON ME!', 'FOLLOW ME'];
+  for (const w of [hostWorld, g1.world, g2.world]) {
+    const lines = w.chatLog.filter((m) => expected.includes(m.text));
+    check(lines.length === 2 && lines.every((m, i) => m.text === expected[i] && m.name === p.name && m.color === p.color && Number.isFinite(m.time))
+      && lines[0].time <= lines[1].time, `${w.local.name} got both chat lines once, in order, in the sender's colour`);
+    check(!w.local.messages.some((m) => expected.some((s) => m.text.includes(s))), `${w.local.name}'s game feed stays separate from chat`);
+  }
   const [prize] = hid(hostWorld).spawnPirates(1, p.ship.x + 900, p.ship.y, null, [4]);
   run(0.5);
   prize.down.push('weapons');
@@ -886,8 +887,12 @@ console.log('Crewing a friend\'s warship');
   // The owner warps with her crew aboard.
   hp.fuel = hp.fuelMax;
   w.startWarp(hp, { label: 'A POINT', x: cx + 3200, y: cy, stop: 200, kind: 'objective' });
+  let sawWarp = false;
+  each = () => { if (g2.world.host.warp.phase !== 0) sawWarp = true; };
   for (let i = 0; i < 40 && hp.warp.phase !== 0; i++) run(1);
   run(0.5);
+  each = null;
+  check(sawWarp && g2.world.host.warp.phase === 0, 'a guest sees their teammate enter warp and return to flight');
   check(hp.warp.phase === 0 && Math.hypot(dn.x - cx - 3200, dn.y - cy) < 900 && p1.crewOf === dn && p2.crewOf === dn, 'the owner warps: the crew ride along');
   check(dist(m1().ship, dn) < 30 && dist(m2().ship, dn) < 30 && m1().crewOf === on(g1, dn) && dist(on(g1, dn), dn) < 30, `and their mirrors arrive with her (${dist(m1().ship, dn).toFixed(1)} out)`);
 

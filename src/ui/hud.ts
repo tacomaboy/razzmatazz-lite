@@ -6,6 +6,7 @@
 import type { FrameBuffer } from '../render/framebuffer';
 import { hex, mix, PAL } from '../render/color';
 import { drawText, textWidth, fillRect, shadeRect } from './font';
+import { wrap } from './menus';
 
 const INK = hex(PAL.ink);
 const GOLD = hex(PAL.gold);
@@ -63,6 +64,9 @@ export interface HudState {
   lockProgress: number;
   /** Lowest line of the event feed (it moves up above the comms panel). */
   feedBottom: number;
+  /** While chat is visible, use the gap between the ship block and the minimap for game messages. */
+  feedInGap?: boolean;
+  multiplayer?: boolean;
   minimap: {
     img: Uint32Array; size: number;
     px: number; py: number; heading: number;
@@ -195,13 +199,18 @@ export function drawHud(fb: FrameBuffer, s: HudState): void {
   }
 
   // 5. Event feed (newest at the bottom).
-  let my = s.feedBottom;
+  const feedLeft = s.feedInGap ? 103 : 0;
+  const feedWidth = s.feedInGap ? W - s.minimap.size - 8 - feedLeft : W;
+  let my = s.feedInGap ? H - 16 : s.feedBottom;
   for (let i = s.messages.length - 1; i >= 0; i--) {
     const msg = s.messages[i];
     if (msg.age > 3.5) continue;
-    if (msg.age > 2.5 && !blink) { my -= 7; continue; }
-    textShadow(fb, msg.text, Math.floor((W - textWidth(msg.text)) / 2), my, msg.color);
-    my -= 7;
+    const lines = s.feedInGap ? wrap(msg.text, feedWidth) : [msg.text];
+    if (s.feedInGap && my - (lines.length - 1) * 7 < H - 52) break;
+    for (let k = lines.length - 1; k >= 0; k--) {
+      if (msg.age <= 2.5 || blink) textShadow(fb, lines[k], feedLeft + Math.floor((feedWidth - textWidth(lines[k])) / 2), my, msg.color);
+      my -= 7;
+    }
   }
 
   // 6. Docking / death banners.
@@ -256,6 +265,7 @@ export function drawHud(fb: FrameBuffer, s: HudState): void {
       'C  CYCLE VIEW   Q/E  ROTATE VIEW',
       'O  OUTLINES',
       'F3  DEBUG   P  PAUSE   H  HELP',
+      ...(s.multiplayer ? ['T  PILOT CHAT    ENTER SENDS   ESC CANCELS'] : []),
       'ENTER  TALK / DOCK (SLOW DOWN NEAR A STATION)',
       'ENTER  LAND (SLOW, OVER A PLANET WITH A PORT)',
       'ENTER  JUMP (CRUISE SLOWLY INTO A GATE RING)',

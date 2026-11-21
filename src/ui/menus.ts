@@ -21,7 +21,7 @@ import { hex, PAL } from '../render/color';
 import { drawText, drawTextScaled, textWidth, fillRect, shadeRect } from './font';
 import type { Input } from '../core/input';
 import { sfx } from '../audio/sound';
-import type { Station, World } from '../game/world';
+import type { Pilot, Ship, Station, World } from '../game/world';
 import { GOODS, STATION_TYPE_NAMES, ST_MILITARY } from '../game/economy';
 import { CLASSES, RACES, modelId, topSpeed } from '../game/races';
 import { ARMORY_MAX, MAX_TIER, SIZE_NAMES, W_RAIL, fits, gunLine, gunName, gunPrice, resale, stockAt, type Fit } from '../game/outfit';
@@ -35,7 +35,7 @@ import { BaseScene, type SceneContext, type ServiceId } from './baseScene';
 import { RoomScene, type RoomId } from './roomScene';
 import { BAR_VOICES, ROUND_COST, barLook, rumour, tradeTip, troubleReport } from './barTalk';
 import type { PortVerb } from '../game/port';
-import { BAYER4 } from '../core/math';
+import { BAYER4, clamp } from '../core/math';
 import { jobPos, jobRisk, jobStatus } from '../game/quests';
 import type { Mission } from '../game/economy';
 
@@ -1362,13 +1362,11 @@ export function drawObjective(fb: FrameBuffer, world: World, cam: Camera, time: 
   const W = fb.width;
   const b = story.current;
   let y = 44;
-  if (world.multiplayer && !story.active) {
-    // No story in a session: who is flying instead.
-    const t = `SESSION - ${world.pilots.length} PILOT${world.pilots.length > 1 ? 'S' : ''}: ${world.pilots.map((p) => p.name).join('  ')}`;
-    text(fb, t, Math.floor((W - textWidth(t)) / 2), 34, hex(0x9ad8ff));
-  } else if (!b) {
-    const t = `THE INHERITANCE - ${story.endingTitle || 'COMPLETE'}. THE SECTOR IS YOURS.`;
-    text(fb, t, Math.floor((W - textWidth(t)) / 2), 34, GOLD);
+  if (!b) {
+    if (story.active) {
+      const t = `THE INHERITANCE - ${story.endingTitle || 'COMPLETE'}. THE SECTOR IS YOURS.`;
+      text(fb, t, Math.floor((W - textWidth(t)) / 2), 34, GOLD);
+    }
   } else {
     const head = `CH ${b.chapter} ${b.chapterTitle}`;
     text(fb, head, Math.floor((W - textWidth(head)) / 2), 30, GOLD);
@@ -1440,14 +1438,120 @@ function waypoint(fb: FrameBuffer, cam: Camera, world: World, target: { x: numbe
   const cx = W / 2, cy = H / 2;
   const t = Math.min((W / 2 - 14) / Math.max(Math.abs(ax), 1e-3), (H / 2 - 14) / Math.max(Math.abs(ay), 1e-3));
   const ex = Math.round(cx + ax * t), ey = Math.round(cy + ay * t);
-  for (let s = 0; s < 7; s++) {
-    const w2 = Math.floor(s / 2);
-    for (let q = -w2; q <= w2; q++) fillRect(fb, Math.round(ex + ax * (3 - s) - ay * q), Math.round(ey + ay * (3 - s) + ax * q), 1, 1, color);
-  }
+  bearingArrow(fb, ex, ey, ax, ay, 3, color);
   if (blink) {
     const lab = `${dist}`;
     text(fb, lab, Math.round(ex - ax * 12 - textWidth(lab) / 2), Math.round(ey - ay * 12 - 2), color);
   }
+}
+
+function bearingArrow(fb: FrameBuffer, x: number, y: number, dx: number, dy: number, size: number, color: number): void {
+  const length = Math.hypot(dx, dy);
+  if (!length) return;
+  const ax = dx / length, ay = dy / length;
+  for (let i = 0; i <= size * 2; i++) {
+    const half = Math.floor(i / 2);
+    for (let j = -half; j <= half; j++)
+      fillRect(fb, Math.round(x + ax * (size - i) - ay * j), Math.round(y + ay * (size - i) + ax * j), 1, 1, color);
+  }
+}
+
+export function pilotActivity(world: World, q: Pilot): string {
+  if (q.boardSeq.phase > 0 && q.boardSeq.ship) return `BOARDING ${q.boardSeq.ship.label}`;
+  if (!q.ship.alive) return q.deadTimer > 0 ? `DOWN ${Math.ceil(q.deadTimer)}S` : 'DOWN';
+  if (world.jumping(q)) return 'JUMPING';
+  if (q.crewOf?.pilot) return `CREWING ${q.crewOf.pilot.name}'S SHIP`;
+  if (q.landed) return 'LANDED';
+  if (q.docked) return `DOCKED AT ${q.docked.def.name}`;
+  if (q.warp.phase) return 'IN WARP';
+  return 'FLYING';
+}
+
+interface EdgeTag {
+  pilot: Pilot; side: 'left' | 'right' | 'top' | 'bottom';
+  at: number; half: number; dx: number; dy: number;
+}
+
+function edgeTag(fb: FrameBuffer, cam: Camera, pilot: Pilot, ship: Ship, dx: number, dy: number): EdgeTag | null {
+  const W = fb.width, H = fb.height;
+  // A ship behind the eye has no projection. Use its compass bearing in the current view then,
+  // so a friend directly astern in the cockpit still gets an arrow pointing back.
+  if (projectPoint(cam, ship.x, ship.y, ship.z, projTmp)) {
+    const { sx, sy } = projTmp;
+    if (sx >= 0 && sx < W && sy >= 0 && sy < H) return null;
+    dx = sx - W / 2; dy = sy - H / 2;
+  }
+  if (!dx && !dy) return null;
+  const tx = (W / 2 - 4) / Math.abs(dx), ty = (H / 2 - 4) / Math.abs(dy);
+  if (tx < ty) return { pilot, side: dx < 0 ? 'left' : 'right', at: H / 2 + dy * tx, half: 4, dx, dy };
+  return { pilot, side: dy < 0 ? 'top' : 'bottom', at: W / 2 + dx * ty, half: Math.ceil(textWidth(pilot.name) / 2) + 2, dx, dy };
+}
+
+function drawEdgeTags(fb: FrameBuffer, tags: EdgeTag[]): void {
+  // Gunners on the same ship have the same bearing. Spread neighbouring labels along their edge.
+  for (const side of ['left', 'right', 'top', 'bottom'] as const) {
+    const group = tags.filter(t => t.side === side).sort((a, b) => a.at - b.at);
+    const vertical = side === 'left' || side === 'right';
+    let start = vertical ? 14 : 2, end = (vertical ? fb.height - 14 : fb.width - 2);
+    for (const t of group) { t.at = Math.max(t.at, start + t.half); start = t.at + t.half; }
+    for (let i = group.length - 1; i >= 0; i--) {
+      const t = group[i];
+      t.at = Math.min(t.at, end - t.half); end = t.at - t.half;
+      const x = vertical ? side === 'left' ? 3 : fb.width - 4 : t.at;
+      const y = vertical ? t.at : side === 'top' ? 3 : fb.height - 4;
+      const color = hex(t.pilot.color), w = textWidth(t.pilot.name);
+      bearingArrow(fb, x, y, t.dx, t.dy, 2, color);
+      text(fb, t.pilot.name, vertical ? side === 'left' ? x + 5 : x - w - 5 : x - w / 2,
+        vertical ? y - 2 : side === 'top' ? y + 4 : y - 9, color);
+    }
+  }
+}
+
+/** The other pilots' ships, their last reported activity and where to find them in this view. */
+export function drawTeammates(fb: FrameBuffer, world: World, cam: Camera): void {
+  if (!world.multiplayer) return;
+  const me = world.local, own = me.crewOf ?? me.ship, tags: EdgeTag[] = [];
+  const live = world.pilots.filter(q => q !== me);
+  const left = world.disconnected.filter(d => world.time - d.time < 15 && !world.pilots.some(q => q.name === d.pilot.name))
+    .reverse().slice(0, Math.max(0, 3 - live.length));
+  if (!live.length && !left.length) return;
+  // Narrow cockpits need the space below the header for chat and the target. Use the empty strip
+  // between the view tabs and credits there, and on warships whose crew already sits under the tabs.
+  const strip = fb.width >= 300 && (fb.width < 520 || fb.height < 240 || own.crew.length > 0 || !!me.tracked);
+  const x = strip ? 82 : 3, w = Math.min(176, fb.width - x - (strip ? 54 : 3));
+  let y = strip ? 2 : 32;
+  const row = (pilot: Pick<Pilot, 'name' | 'color' | 'ship'>, ship: Ship, activity: string, range: string, dx: number, dy: number): void => {
+    const col = hex(pilot.color), right = x + w - 3;
+    shadeRect(fb, x, y - 1, w, 12, PANEL);
+    text(fb, pilot.name, x + 2, y, col);
+    const shipX = x + textWidth(pilot.name) + 6;
+    const rangeX = right - textWidth(range);
+    const hull = `${RACES[ship.race].name} ${ship.def.name}`;
+    text(fb, hull.slice(0, Math.max(0, Math.floor((rangeX - shipX - 8) / 4))), shipX, y, WHITE);
+    if (range) {
+      bearingArrow(fb, rangeX - 5, y + 2, dx, dy, 2, col);
+      text(fb, range, rangeX, y, WHITE);
+    }
+    const bw = 24, bx = right - bw;
+    const chars = Math.max(1, Math.floor((bx - x - 4) / 4));
+    text(fb, activity.length > chars ? activity.slice(0, chars - 2) + '..' : activity, x + 2, y + 6, col);
+    fillRect(fb, bx, y + 6, bw, 5, INK);
+    fillRect(fb, bx, y + 6, Math.round(bw * clamp(ship.hull / Math.max(1, ship.hullMax), 0, 1)), 2, hex(0xff8a3a));
+    fillRect(fb, bx, y + 9, Math.round(bw * clamp(ship.shield / Math.max(1, ship.shieldMax), 0, 1)), 2, CYAN);
+    y += 12;
+  };
+  for (const q of live) {
+    const ship = q.crewOf ?? q.ship, at = !ship.alive && q.boardSeq.phase === 3 && q.boardSeq.ship ? q.boardSeq.ship : ship;
+    const dx = at.x - own.x, dy = at.y - own.y, dist = Math.hypot(dx, dy);
+    const ax = dx * cam.rx + dy * cam.ry, ay = dx * cam.ry - dy * cam.rx;
+    row(q, ship, pilotActivity(world, q), dist >= 1000 ? `${(dist / 1000).toFixed(1)}K` : `${Math.round(dist)}`, ax, ay);
+    if (at !== own) {
+      const tag = edgeTag(fb, cam, q, at, ax, ay);
+      if (tag) tags.push(tag);
+    }
+  }
+  for (const d of left) row(d.pilot, d.pilot.ship, 'DISCONNECTED', '', 0, 0);
+  drawEdgeTags(fb, tags);
 }
 
 /** One line of "what ENTER does here" (or what the autopilot is doing), above the comms panel. */

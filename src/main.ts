@@ -45,9 +45,10 @@ import { CLASSES, RACES, topSpeed } from './game/races';
 import { loadVoxelModels } from './game/shipModels';
 import { Input } from './core/input';
 import { drawHud, type HudState } from './ui/hud';
+import { chatVisible, drawChat } from './ui/chat';
 import {
   DockMenu, beginUi, drawComms, drawCursor, drawJumpCharge, drawJumpMenu, drawObjective, drawPrompt,
-  drawSectorTitle, drawShipBars, drawTarget, drawWarpStatus, hitAt, commsRect, type Pointer,
+  drawSectorTitle, drawShipBars, drawTarget, drawTeammates, drawWarpStatus, hitAt, commsRect, type Pointer,
 } from './ui/menus';
 import { PAL, hex, mix } from './render/color';
 import { BAYER4, lerp } from './core/math';
@@ -190,7 +191,7 @@ async function boot(): Promise<void> {
   /** Counts sessions asked for, so an answer that comes back after the player has moved on is dropped. */
   let netTry = 0;
   const REST: Controls = { steer: 0, thrust: 0, boost: false, fire: false, missile: false, aimX: 0, aimY: 0, aimValid: false };
-  /** The line of chat being typed (T in flight, in a session), or null. */
+  /** The line of pilot chat being typed, or null when the game has the keys. */
   let chat: string | null = null;
   /** The session this machine hosts, written to the sessions' autosave slot (the world and every pilot in it). */
   const autosaveSession = (): void => { if (hostS && hostS.launched) writeSession('auto', hostS.world.sessionState()); };
@@ -532,13 +533,17 @@ async function boot(): Promise<void> {
 
     // ---- input ---------------------------------------------------------------------------
     const journalWasOpen = journal.open;
-    const typing = chat !== null;
+    const startChat = world.multiplayer && input.pressed('KeyT') && !pausedMenu && !journal.open && !jump.menu && !warp.menu && !me.boarding?.busy;
+    const typing = chat !== null || startChat;
     if (chat !== null) {
-      // A line of chat: the keys type, Enter sends it to everyone's feed, Esc drops it.
+      // Keep Enter and Esc here even on the frame the editor closes.
       for (const ch of input.typed) if (chat.length < 48 && ch >= ' ') chat += ch.toUpperCase();
       if (input.pressed('Backspace')) chat = chat.slice(0, -1);
       if (input.pressed('Enter')) { world.chat(me, chat); chat = null; }
       else if (input.pressed('Escape')) chat = null;
+    } else if (startChat) {
+      chat = '';
+      sfx('uiSelect');
     } else if (pausedMenu) {
       // The pause menu has the keys and the pointer.
       const a = pauseMenu.handle(input, mx * pixelScale, my * pixelScale, ptr.click);
@@ -550,11 +555,8 @@ async function boot(): Promise<void> {
       // A game was loaded (or quit): this frame's pilot belongs to the world that is gone.
       if (world.local !== me) { input.endFrame(); return; }
     } else if (me.boarding) {
-      // Aboard a warship: the interior reads the controls itself (below). In a session a line of chat and the session's menu are still to hand.
-      if ((hostS || guestS) && !me.boarding.busy) {
-        if (input.pressed('KeyT')) { chat = ''; sfx('uiSelect'); }
-        else if (input.pressed('Escape')) { pauseMenu.reset(); pauseMenu.crewing = ''; pausedMenu = true; sfx('uiSelect'); }
-      }
+      // Aboard a warship the interior reads the other controls itself.
+      if (world.multiplayer && !me.boarding.busy && input.pressed('Escape')) { pauseMenu.reset(); pauseMenu.crewing = ''; pausedMenu = true; sfx('uiSelect'); }
     } else if (journal.open) {
       journal.handle(input, world, clicked);
     } else if (me.docked) {
@@ -607,8 +609,6 @@ async function boot(): Promise<void> {
         else if (me.dockPrompt && p.alive) world.beginDock(me, me.dockPrompt);
       }
       // With friends in the world it does not stop: the menu opens over it and the ship flies on, controls at rest.
-      // In a session, T opens a line of chat.
-      if ((hostS || guestS) && input.pressed('KeyT')) { chat = ''; sfx('uiSelect'); }
       if (input.pressed('Escape')) { pauseMenu.reset(); pauseMenu.crewing = me.crewOf ? `LEAVE ${me.crewOf.pilot ? `${me.crewOf.pilot.name}'S` : 'THE'} CREW IN YOUR ${me.ship.def.name}` : ''; pausedMenu = true; paused = !world.multiplayer; sfx('uiSelect'); }
     }
     // (While a line of chat is being typed the keys are letters, not commands.)
@@ -759,7 +759,7 @@ async function boot(): Promise<void> {
     wasAboard = me.boarding !== null;
     if (me.boarding) {
       me.boarding.draw(fb, stacks, performance.now() / 1000);
-      if (chat !== null) drawPrompt(fb, `SAY: ${chat}${Math.floor(performance.now() / 500) % 2 ? '_' : ' '}`, hex(me.color), fb.height - 52);
+      if (!me.boarding.busy && !pausedMenu) drawChat(fb, world, chat, Math.ceil(fb.height * 0.32) + 12);
       if (me.boarding.done) {
         world.endBoarding(me);
         cutFade = 1;
@@ -772,6 +772,7 @@ async function boot(): Promise<void> {
       beginUi(ptr);
       menu.draw(fb, world, me.docked, stacks, dtRaw, story.talking);
       drawComms(fb, world, performance.now() / 1000, dtRaw);
+      if (!journal.open && !pausedMenu) drawChat(fb, world, chat);
       if (journal.open) journal.draw(fb, world, dtRaw);
       drawCursor(fb, ptr);
       finish();
@@ -930,6 +931,8 @@ async function boot(): Promise<void> {
     const comms = commsRect(fb, world);
     // One prompt line sits just above the comms panel (or the bottom HUD); the feed stacks above it.
     const promptY = comms ? comms.y - 9 : fb.height - 54;
+    const flightPanels = !me.docked && !pausedMenu && !journal.open && !jump.menu && !warp.menu && (!showHelp || chat !== null);
+    const showChat = flightPanels && chatVisible(world, chat);
     const mm = MINI / SECTOR;
     const frustum: number[] = [];
     for (const [sx, sy] of [[0, 0], [fb.width, 0], [fb.width, fb.height], [0, fb.height]]) {
@@ -988,7 +991,7 @@ async function boot(): Promise<void> {
       speed: p.speed,
       shipLabel: p.label,
       hold: `${me.cargoUsed()}/${me.ship.def.cargo}`,
-      crew: crewPanel,
+      crew: chat !== null && fb.height < 220 ? null : crewPanel,
       messages: me.messages,
       docked: false,
       jammed: me.jammed && p.alive,
@@ -996,14 +999,16 @@ async function boot(): Promise<void> {
       sector: world.sector.name,
       threat: world.sector.def.threat,
       dead: !p.alive, respawnIn: me.deadTimer,
-      showHelp,
+      showHelp: showHelp && chat === null,
       time: t,
       mouseX: me.docked || jump.menu || warp.menu || story.choosing || journal.open ? -100 : mx,
       mouseY: me.docked || jump.menu || warp.menu || story.choosing || journal.open ? -100 : my,
       locked, lockX, lockY, lockProgress: me.lockT,
-      feedBottom: promptY - 8 - (chat !== null ? 9 : 0),
+      feedBottom: promptY - 8,
+      feedInGap: showChat,
+      multiplayer: world.multiplayer,
       minimap: { img: gfx.minimap, size: MINI, px: p.x * mm, py: MINI - p.y * mm, heading: p.heading, blips, frustum },
-      debug: debug
+      debug: debug && chat === null
         ? [
             `FPS ${fpsSmooth.toFixed(0)}  CPU ${msSmooth.toFixed(1)}MS  ${fb.width}X${fb.height} X${pixelScale}`,
             `STACKS ${stackStats.instances}  SPLATS ${stackStats.splats}  PLANET PX ${gfx.planets.stats}`,
@@ -1033,6 +1038,7 @@ async function boot(): Promise<void> {
     beginUi(ptr);
     if (!me.docked) {
       drawObjective(fb, world, cam, t);
+      if (world.multiplayer && flightPanels) drawTeammates(fb, world, cam);
       drawComms(fb, world, t, dtRaw);
       drawJumpMenu(fb, world);
       if (warp.menu) map.draw(fb, world, t);
@@ -1065,11 +1071,16 @@ async function boot(): Promise<void> {
           : dq.phase === -1 ? (onPlanet ? 'LIFTING OFF' : dq.mode === 'berth' ? 'CASTING OFF' : 'LIFTING OFF') : 'DEPARTING';
         drawPrompt(fb, `AUTOPILOT - ${what}`, undefined, promptY);
       }
-      // The line of chat being typed, in the pilot's colour, just above the prompt.
-      if (chat !== null) drawPrompt(fb, `SAY: ${chat}${Math.floor(t * 2) % 2 ? '_' : ' '}`, hex(me.color), promptY - 9);
+      if (showChat) {
+        // A gunner can have several reload bars below the view tabs.
+        const crewTop = hud.debug ? 34 + hud.debug.length * 7 : 32;
+        const belowCrew = hud.crew ? crewTop + 8 + hud.crew.lines.length * 7 : crewTop;
+        drawChat(fb, world, chat, Math.max(40, belowCrew));
+      }
     } else {
       menu.draw(fb, world, me.docked, stacks, dtRaw, story.talking);
       drawComms(fb, world, t, dtRaw);
+      if (!journal.open && !pausedMenu) drawChat(fb, world, chat);
     }
     if (journal.open) journal.draw(fb, world, dtRaw);
     if (me.docked || jump.menu || warp.menu || story.choosing || journal.open) drawCursor(fb, ptr);

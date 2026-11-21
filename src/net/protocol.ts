@@ -39,7 +39,7 @@ import type { ManeuverKind } from '../game/maneuvers';
 import type { BoardEvent, BoardWire } from '../game/boarding';
 import type { BoltWire, DockWire, MissionsWire, OwnWire, PickupWire, PilotWire, PortWire, RockWire, SectorWire, ShipWire } from '../game/world';
 
-export const PROTOCOL = 4;
+export const PROTOCOL = 5;
 export const MAX_PILOTS = 4;
 /** Snapshots a second. */
 export const SNAP_HZ = 20;
@@ -120,6 +120,8 @@ export type Event =
   | ['r+', RockWire] | ['r-', number]     // a rock (a piece of one that broke), a rock broken
   | ['r~', number, number, number, number, number] // a rock that was shoved: id, x, y, vx*10, vy*10
   | ['m', string, number]                 // a line for this pilot's feed
+  | ['c', string, number, string, number?] // chat: sender (empty for session news), RGB, text; original world time on joining
+  | ['v', number, number]                 // teammate id, warp phase or negative whole seconds until respawn
   | ['a', string]                         // a sound for this pilot (their own ship or interface)
   | ['P', PilotWire[]]                    // who is in the session
   | ['me', OwnWire]                       // this pilot's purse, hold, standing and guns

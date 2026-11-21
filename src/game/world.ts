@@ -484,6 +484,7 @@ const C = { gold: hex(0xf2d36b), cyan: hex(0x6ff3ff), red: hex(0xff5d5d), orange
 export interface WorldTap {
   /** A line went onto a pilot's feed. */
   told(pilot: Pilot, text: string, color: number): void;
+  chatted(name: string, color: number, text: string): void;
   /** A sound of a pilot's own ship or interface, for a pilot who is not at this machine. */
   heard(pilot: Pilot, name: SfxName, o?: SfxOpts): void;
   /** A ship was destroyed. */
@@ -551,6 +552,10 @@ export class World implements StoryHost {
    * one the story follows and the one who takes the party through a gate.
    */
   readonly pilots: Pilot[] = [];
+  /** A copy of the last contacts lost, so a reused pilot slot cannot rename an old contact. */
+  readonly disconnected: { pilot: Pick<Pilot, 'name' | 'color' | 'ship'>; time: number }[] = [];
+  /** Session chat, oldest first. Times are seconds on this world's clock. */
+  readonly chatLog: { name: string; color: number; text: string; time: number }[] = [];
   /** The pilot this machine shows (camera, HUD, menus, the sounds of their own ship): the host, unless told otherwise. */
   local!: Pilot;
   /**
@@ -1694,7 +1699,7 @@ export class World implements StoryHost {
     pilot.messages.push({ text, color, age: 0 });
     if (pilot.messages.length > 6) pilot.messages.shift();
     this.tap?.told(pilot, text, color);
-    // In a session the world's news and friends' chat reach a pilot aboard a boarded ship too.
+    // In a session the world's news reaches a pilot aboard a boarded ship too.
     if (this.multiplayer && pilot === this.local && pilot.boarding) pilot.boarding.note(text, color);
   }
 
@@ -3436,12 +3441,18 @@ export class World implements StoryHost {
     return { text, ok: pilot.credits !== credits || pilot.missions.length !== active };
   }
 
-  /** A line of chat from a pilot, on everyone's feed in their colour (a mirror asks the host to pass it on). */
+  /** A mirror waits for the host's echo, so two pilots speaking together see the same order. */
   chat(pilot: Pilot, text: string): void {
     const t = text.toUpperCase().replace(/[^A-Z0-9 .,:;!?'+()\/-]/g, '').trim().slice(0, 48);
     if (!t) return;
     if (this.mirror) { this.ask?.('chat', t); return; }
-    this.say(`${pilot.name}: ${t}`, hex(pilot.color));
+    this.addChat(pilot.name, pilot.color, t);
+  }
+
+  addChat(name: string, color: number, text: string, time = this.time): void {
+    this.chatLog.push({ name, color, text, time });
+    if (this.chatLog.length > 50) this.chatLog.shift();
+    this.tap?.chatted(name, color, text);
   }
 
   /** Put a side job's ships and cargo pods into the sector: when it is taken, and again on coming back to its sector. */
