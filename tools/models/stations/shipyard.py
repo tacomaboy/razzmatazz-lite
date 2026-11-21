@@ -124,3 +124,10 @@ def build(k, S):
             k.light(x, y, z, 'weld', 3)
     for x, y, z in ((-72, -7, 3), (-90, 6, -1)):
         k.fx('sparks', x, y, z, 0, 0, 1, rate=16)
+
+    # Docking: two pads on the deck at the open end, flown in from beyond it; a berth along each
+    # side of the frame, nose toward the deck.
+    k.pad('pad1', 104, 14, DECK, 0)
+    k.pad('pad2', 104, -14, DECK, 0)
+    k.berth('berth1', -28, 38.5, 25.5, 0)
+    k.berth('berth2', -28, -38.5, 25.5, 0)

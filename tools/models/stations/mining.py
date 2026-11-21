@@ -104,3 +104,9 @@ def build(k, S):
                 for x in (-6, 6):
                     k.light(x, s*(CR + 9.5), COL + 5, 'ore', 3)
     k.fx('dust', CR - 12, 0, COL, 1, 0, .4, rate=10)
+
+    # Docking: a pad each side of the deck, flown in along the long axis; berths off the collar ring.
+    k.pad('pad1', 20, 0, DECK, 0)
+    k.pad('pad2', -20, 0, DECK, pi)
+    k.berth('berth1', 0, 55, COL, 0)
+    k.berth('berth2', 0, -55, COL, pi)

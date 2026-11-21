@@ -57,9 +57,10 @@ def main():
             pid = f"{kit.name}_{p['name']}"
             export(kit.part_object(p), out / f'{pid}.glb')
             parts.append(dict(model=pid, at=p['at'], yaw=p['yaw'], motion=p['motion']))
-        (out / f'{kit.name}.parts.json').write_text(json.dumps(dict(parts=parts, fx=kit.emitters), indent=1))
+        pts = [dict(name=pt['name'], at=pt['at'][:], cap=pt['cap'], yaw=pt['yaw'], app=pt['app']) for pt in kit.points]
+        (out / f'{kit.name}.parts.json').write_text(json.dumps(dict(parts=parts, fx=kit.emitters, points=pts), indent=1))
         print(f'EXPORTED {kit.name}.glb {d.x:.0f}x{d.y:.0f}x{d.z:.0f} faces={len(obj.data.polygons)} '
-              f'parts={len(parts)} fx={len(kit.emitters)}', flush=True)
+              f'parts={len(parts)} fx={len(kit.emitters)} points={len(pts)}', flush=True)
 
 
 if __name__ == '__main__':

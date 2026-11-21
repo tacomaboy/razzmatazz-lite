@@ -42,7 +42,7 @@ import type { BoardEvent, BoardWire } from '../game/boarding';
 import type { PilotSave } from '../game/save';
 import type { BoltWire, DockWire, MissionsWire, OwnWire, PickupWire, PilotWire, PortWire, RockWire, SectorWire, ShipWire } from '../game/world';
 
-export const PROTOCOL = 9;
+export const PROTOCOL = 10;
 export const MAX_PILOTS = 4;
 /** Snapshots a second. */
 export const SNAP_HZ = 20;
@@ -85,7 +85,7 @@ export function unpackControls(m: ControlMsg, out: Controls): void {
 
 /**
  * One ship in a snapshot: [id, x*4, y*4, heading*100, flags], then hull and shield if SF_HP, then
- * the roll and pitch (x100) a maneuver adds if SF_ATT. About 24 bytes as JSON.
+ * the roll and pitch (x100) a maneuver adds if SF_ATT, then her height (x4) if SF_DOCK_Z. About 24 bytes as JSON.
  */
 export type ShipRec = number[];
 export const SF_ALIVE = 1, SF_BOOST = 2, SF_CAPTURED = 4;
@@ -98,6 +98,8 @@ export const SF_HP = 256, SF_ATT = 512;
 export const SF_SPECIAL = 1024, SF_CHARGE = 2048;
 /** Her finish (metal.ts: stock, gold, chrome) in two bits from here: a pilot may have their hull painted mid-session. */
 export const SF_FINISH = 12;
+/** A visiting ship's height (x4) while she docks, sits in port or lifts off: after the hull and attitude fields (bit 14: the finish has 12 and 13). */
+export const SF_DOCK_Z = 16384;
 
 /**
  * The guest's own ship in a snapshot: [ack, held ms, x*100, y*100, vx*10, vy*10, heading*10000,

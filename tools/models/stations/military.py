@@ -120,3 +120,10 @@ def build(k, S):
             k.light(-1, 0, 12, 'red', 2.4)
     with k.part('beacon', 0, 0, -98, beat=True, blink=0.6, duty=0.3):
         k.light(0, 0, -2, 'red', 4.4)
+
+    # Docking: four pads on the flight deck, flown in over its long sides, and a collar at the end of
+    # each arm along Y (the X arms' tips stand up into a berth's glide).
+    for i, (x, y) in enumerate([(17, 14), (-17, 14), (-17, -14), (17, -14)]):
+        k.pad(f'pad{i + 1}', x, y, DECK, pi/2 if y > 0 else -pi/2)
+    k.berth('berth1', 0, 123, 22, pi)
+    k.berth('berth2', 0, -123, 22, 0)

@@ -85,3 +85,9 @@ def build(k, S):
     with k.part('core', 0, 0, -28, spin=0.8, bob=2.5, period=4):
         k.cyl(1, -10, 0, 'core', r1=8, n=6)
         k.cyl(8, 0, 10, 'core', r1=1, n=6)
+
+    # Docking: two pads on the deck, flown in from either side; a berth outside the ring on each.
+    k.pad('pad1', 14, 0, DECK, 0)
+    k.pad('pad2', -14, 0, DECK, pi)
+    k.berth('berth1', 107, 0, 35.5, pi/2)
+    k.berth('berth2', -107, 0, 35.5, -pi/2)
