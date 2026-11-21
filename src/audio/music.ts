@@ -851,7 +851,7 @@ export interface MusicPos {
   bars: number;
 }
 
-class Music {
+export class Music {
   private ac: AudioContext | null = null;
   private out: GainNode | null = null;
   private master: BiquadFilterNode | null = null;
@@ -973,6 +973,66 @@ class Music {
   /** The audio-clock time of a transport position in beats. */
   timeOfBeat(beats: number): number {
     return this.t0 + beats * SPB;
+  }
+
+  /** The transport position, in beats, of an audio-clock time. */
+  beatOfTime(time: number): number {
+    return (time - this.t0) / SPB;
+  }
+
+  // ---- the shared beat (multiplayer): this transport against the machine's clock -----------------
+
+  /**
+   * One reading of the audio clock against performance.now(): the context time now sounding and the
+   * moment it does (the output timestamp where the browser gives one; else the clock as it stands).
+   */
+  private stamp(): [number, number] {
+    const ac = this.ac!;
+    const ts = typeof ac.getOutputTimestamp === 'function' ? ac.getOutputTimestamp() : null;
+    if (ts && ts.contextTime && ts.performanceTime) return [ts.contextTime, ts.performanceTime];
+    return [ac.currentTime, performance.now()];
+  }
+
+  /** When (performance.now() milliseconds) an audio-clock time sounds, and the reverse. */
+  perfOfTime(time: number): number {
+    if (!this.ac) return performance.now();
+    const [ct, pt] = this.stamp();
+    return pt + (time - ct) * 1000;
+  }
+  timeOfPerf(ms: number): number {
+    if (!this.ac) return 0;
+    const [ct, pt] = this.stamp();
+    return ct + (ms - pt) / 1000;
+  }
+
+  /** When beat 0 of this transport sounded, in performance.now() milliseconds (null before the music starts). */
+  epochMs(): number | null {
+    return this.ac ? this.perfOfTime(this.t0) : null;
+  }
+
+  /**
+   * Bring this transport's grid onto another's: `epochMs` is when a bar line of the other falls on
+   * this machine's clock (a host's beat 0, through the clock sync). Bar lines and sixteenths then
+   * coincide; which bar each player is in stays their own. A big difference is taken at once, by
+   * skipping ahead less than a bar; the small ones that follow (clocks drift) are eased in, a
+   * fraction of a millisecond at a time. Returns how far off the grids were, in milliseconds.
+   */
+  alignEpoch(epochMs: number): number {
+    const ac = this.ac, mine = this.epochMs();
+    if (!ac || mine === null) return 0;
+    const bar = BAR * 1000;
+    // How much later this transport's bar lines fall than the other's: -half a bar .. half a bar.
+    let err = (((mine - epochMs) % bar) + bar) % bar;
+    if (err > bar / 2) err -= bar;
+    if (Math.abs(err) < 25) {
+      this.t0 -= (err / 1000) * (Math.abs(err) < 2 ? 0.3 : 0.6);
+      return err;
+    }
+    // Skip ahead (never back: nothing built on the bar count sees it fall).
+    const skip = err > 0 ? err : err + bar;
+    this.t0 -= skip / 1000;
+    this.step = Math.ceil((ac.currentTime + AHEAD - this.t0) / STEP);
+    return err;
   }
 
   /** Where the music is now, as heard (corrected for the output latency). */

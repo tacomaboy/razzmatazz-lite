@@ -5,6 +5,8 @@ export class Input {
   mouseInside: boolean;
   mouseMoved: boolean;
   wheel: number;
+  /** Printable characters typed (or pasted) this frame, for text fields. */
+  typed = '';
 
   private target: HTMLElement;
   private keysDown = new Set<string>();
@@ -23,6 +25,9 @@ export class Input {
   private boundWheel: (e: WheelEvent) => void;
   private boundContextMenu: (e: MouseEvent) => void;
   private boundBlur: () => void;
+  private boundPaste = (e: ClipboardEvent): void => {
+    this.typed += e.clipboardData?.getData('text') ?? '';
+  };
 
   constructor(target: HTMLElement) {
     this.target = target;
@@ -60,6 +65,7 @@ export class Input {
     target.addEventListener('wheel', this.boundWheel, { passive: false });
     target.addEventListener('contextmenu', this.boundContextMenu);
     window.addEventListener('blur', this.boundBlur);
+    window.addEventListener('paste', this.boundPaste);
   }
 
   down(code: string): boolean {
@@ -93,6 +99,7 @@ export class Input {
     this.buttonsReleased.clear();
     this.wheel = 0;
     this.mouseMoved = false;
+    this.typed = '';
   }
 
   dispose(): void {
@@ -106,6 +113,7 @@ export class Input {
     this.target.removeEventListener('wheel', this.boundWheel);
     this.target.removeEventListener('contextmenu', this.boundContextMenu);
     window.removeEventListener('blur', this.boundBlur);
+    window.removeEventListener('paste', this.boundPaste);
   }
 
   private handleKeyDown(e: KeyboardEvent): void {
@@ -115,6 +123,7 @@ export class Input {
     }
     this.keysDown.add(e.code);
     this.keysPressed.add(e.code);
+    if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) this.typed += e.key;
     if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Tab'].includes(e.code)) {
       e.preventDefault();
     }

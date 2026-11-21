@@ -1343,7 +1343,11 @@ export function drawObjective(fb: FrameBuffer, world: World, cam: Camera, time: 
   const W = fb.width;
   const b = story.current;
   let y = 44;
-  if (!b) {
+  if (world.multiplayer && !story.active) {
+    // No story in a session: who is flying instead.
+    const t = `SESSION - ${world.pilots.length} PILOT${world.pilots.length > 1 ? 'S' : ''}: ${world.pilots.map((p) => p.name).join('  ')}`;
+    text(fb, t, Math.floor((W - textWidth(t)) / 2), 34, hex(0x9ad8ff));
+  } else if (!b) {
     const t = `THE INHERITANCE - ${story.endingTitle || 'COMPLETE'}. THE SECTOR IS YOURS.`;
     text(fb, t, Math.floor((W - textWidth(t)) / 2), 34, GOLD);
   } else {

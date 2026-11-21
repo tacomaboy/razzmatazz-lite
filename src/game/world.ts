@@ -151,6 +151,11 @@ export class Ship {
   job: Mission | null = null;
   /** The ship that job is about (the quarry, the ship calling for help). */
   lead = false;
+  /** On a guest's mirror world: the id this ship has on the host (0: a ship of this world's own). */
+  netId = 0;
+  /** On a mirror: the roll and pitch the host says a maneuver is adding to this ship's model. */
+  xRoll = 0;
+  xPitch = 0;
 
   constructor(public race: number, public cls: number, public role: number, model: StackModel, id: number) {
     this.def = CLASSES[cls];
@@ -349,6 +354,10 @@ interface Bolt {
   glow: number;
   missile: StackInstance | null;
   target: Ship | null;
+  /** What fired it: 0 a class gun, 1 a nose laser, 2 a nose cannon, 3 a turret, 4 a turret's further pellets (silent), 5 a missile. */
+  k: number;
+  /** A session's guests have been told of it (see takeBolts). */
+  sent?: boolean;
 }
 
 export interface Pickup {
@@ -411,6 +420,44 @@ const GRID = 128;
 const GN = SECTOR / GRID;
 const C = { gold: hex(0xf2d36b), cyan: hex(0x6ff3ff), red: hex(0xff5d5d), orange: hex(0xff7a3a), white: hex(0xeef2f6), green: hex(0x8fe08a) };
 
+// ---- what a host tells a guest's mirror world (see "The mirror" at the foot of the World) ------------
+
+/** What a hosted session hears from its world the moment it happens (the rest it reads off the world as it goes). */
+export interface WorldTap {
+  /** A line went onto a pilot's feed. */
+  told(pilot: Pilot, text: string, color: number): void;
+  /** A sound of a pilot's own ship or interface, for a pilot who is not at this machine. */
+  heard(pilot: Pilot, name: SfxName, o?: SfxOpts): void;
+  /** A ship was destroyed. */
+  killed(s: Ship): void;
+}
+/** Sounds a mirror works out for itself as its pilot flies, so the host does not send them. */
+export const PREDICTED_SFX: ReadonlySet<SfxName> = new Set<SfxName>(['boost', 'lockTick', 'lockOn', 'lockLost']);
+
+/** A ship: id, race, class, role, pilot id (-1), mother's id (0), hull, hull max, shield, shield max, x, y, heading x100, label. */
+export type ShipWire = [number, number, number, number, number, number, number, number, number, number, number, number, number, string];
+/** A rock: id, x, y, z, vx x10, vy x10, size, model, scale x1000. */
+export type RockWire = number[];
+/** A pickup: id, kind (0 crate, 1 ore, 2 weapon crate, 3 a job's pod), x, y, vx, vy. */
+export type PickupWire = number[];
+/** A shot: owner's id, what fired it (Bolt.k), x, y, z, vx, vy, vz, life x100, streak x1000, thick, core and glow (BOLT_COLORS), target's id. */
+export type BoltWire = number[];
+/** The sector as it stands: which, the world's clock and wave, how the stations and wrecks are turned, wrecks on sensors, the gate jump. */
+export interface SectorWire { i: number; t: number; wave: number; yaws: number[]; wrecks: number[]; found: string[]; jump: [number, number] }
+/** A pilot: id, name, colour, their ship's id. */
+export type PilotWire = [number, string, number, number];
+/** What is a pilot's own and changes now and then (their purse, hold, standing, guns). */
+export interface OwnWire { credits: number; kills: number; fuel: number; warpCool: number; cargo: number[]; standing: number[]; armory: Fit[]; fits: (Fit | null)[] }
+/** Where the host has a guest's ship, as of the last of their controls it had applied. */
+export interface OwnState { x: number; y: number; vx: number; vy: number; heading: number; angVel: number }
+/** Controls a guest has flown on that the host had not yet seen: they are flown again from the host's state. */
+export interface MirrorInput { seq: number; steer: number; thrust: number; boosting: boolean; dt: number }
+
+/** Every colour a shot can be, so one travels as a small number. */
+const BOLT_COLORS: number[] = [0];
+for (const c of [...LASER_PLAYER, ...LASER_LAWFUL, ...LASER_PIRATE, ...WEAPONS.flatMap((w) => [w.core, w.glow]).filter((v): v is number => v !== null).map(hex)])
+  if (!BOLT_COLORS.includes(c)) BOLT_COLORS.push(c);
+
 export class World implements StoryHost {
   readonly rnd = mulberry32(1234);
   readonly ships: Ship[] = [];
@@ -431,6 +478,15 @@ export class World implements StoryHost {
    * stops space for one pilot's pause, journal, map or boarding (see `stopped`).
    */
   readonly multiplayer: boolean;
+  /**
+   * A guest's picture of the host's world (see "The mirror" at the foot of this file): it is told
+   * what is in it and where, flies only its own pilot's ship ahead of the host's word, and decides
+   * nothing (no AI, damage, kills, traffic, economy or contracts). Every path that differs for a
+   * mirror is behind this one flag.
+   */
+  readonly mirror: boolean;
+  /** A hosted session listening in: told of what guests must hear about (see WorldTap). Null in single player. */
+  tap: WorldTap | null = null;
   readonly story: Story;
   wave = 1;
   waveKills = 0;
@@ -462,13 +518,18 @@ export class World implements StoryHost {
   private grid: number[][] = [];
   private trafficTimer = 2;
   private raidTimer = 35;
+  /** Mirror: its own guesses are in progress (control, lock, flight), so tell() and hear() keep quiet. */
+  private hush = false;
+  /** Mirror: flying the local ship forward again from the host's state (no effects, no sounds). */
+  private replaying = false;
 
   constructor(
     readonly models: Models,
     private stacks: StackRenderer,
-    opts: { multiplayer?: boolean } = {},
+    opts: { multiplayer?: boolean; mirror?: boolean } = {},
   ) {
-    this.multiplayer = !!opts.multiplayer;
+    this.mirror = !!opts.mirror;
+    this.multiplayer = !!opts.multiplayer || this.mirror;
     for (let i = 0; i < GN * GN; i++) this.grid.push([]);
     // Razz's courier: a Helios shuttle out of Kestrel Haven in Origin Reach (a new game's opening may pick another light hull: chooseStarter).
     const host = new Pilot(0, 'RAZZ', PILOT_COLORS[0], this.makeShip(R_HELIOS, C_SHUTTLE, ROLE_PLAYER));
@@ -913,7 +974,8 @@ export class World implements StoryHost {
     this.trafficTimer = 2;
     this.raidTimer = viaGate ? 30 - def.threat * 4 : 35;
     for (const st of this.stations) st.patrolTimer = 0.5 + this.rnd() * 3;
-    for (let k = 0; k < 5; k++) this.spawnMerchant(true);
+    // (A mirror is told what flies here.)
+    if (!this.mirror) for (let k = 0; k < 5; k++) this.spawnMerchant(true);
     // Side jobs in this sector get their ships and cargo pods back; a distress call does not wait.
     for (const pilot of this.pilots) {
       for (const m of pilot.missions) {
@@ -1028,6 +1090,8 @@ export class World implements StoryHost {
         this.say(`JUMP ROUTE OPEN: ${SECTORS[i].name}`, C.gold);
       }
     if (j.phase === 0) return;
+    // On a mirror the host says how the jump stands; only its clock runs here, for the picture.
+    if (this.mirror) { j.t += dt; return; }
     // Destroyed while the gate spun up: no jump.
     if (!p.alive && j.phase < 3) {
       j.phase = 0;
@@ -1107,6 +1171,8 @@ export class World implements StoryHost {
     const w = pilot.warp, p = pilot.ship;
     w.menu = false;
     if (!p.alive || pilot.berthed || this.jumping(pilot) || w.phase > 0) return;
+    // A guest asks the host, whose drive it is.
+    if (this.mirror) { w.target = t; this.ask?.('warp', t.label, Math.round(t.x), Math.round(t.y), Math.round(t.stop), t.kind); return; }
     const why = this.warpBlock(pilot, t);
     if (why) { this.hear(pilot, 'warpFail'); this.tell(pilot, why, C.orange); return; }
     w.target = t;
@@ -1327,7 +1393,7 @@ export class World implements StoryHost {
       this.bolts.push({
         x: x0, y: y0, z: mz, vx: Math.sin(a) * sp + s.vx, vy: Math.cos(a) * sp + s.vy, vz: -mz * 0.8,
         life: (spec.range * s.rangeMul) / spec.speed, dmg: spec.dmg * TIER_DMG[m.tier], pen: spec.pen, thick: spec.thick, len: spec.len,
-        owner: s, core, glow, missile: null, target: null,
+        owner: s, core, glow, missile: null, target: null, k: k === 0 ? 3 : 4,
       });
     }
     for (let i = 0; i < (spec.thick ? 6 : 3); i++)
@@ -1403,8 +1469,11 @@ export class World implements StoryHost {
 
   /** A line on one pilot's feed. */
   tell(pilot: Pilot, text: string, color: number): void {
+    // A mirror's own guesses say nothing: the host's line is on its way.
+    if (this.hush) return;
     pilot.messages.push({ text, color, age: 0 });
     if (pilot.messages.length > 6) pilot.messages.shift();
+    this.tap?.told(pilot, text, color);
   }
 
   /** A line on everyone's feed: news of the world rather than of one pilot. */
@@ -1417,7 +1486,10 @@ export class World implements StoryHost {
    * only that pilot hears it. Sounds out in space are placed there with sfx() for whoever is near.
    */
   private hear(pilot: Pilot, name: SfxName, o?: SfxOpts): void {
+    // A mirror plays only what it works out itself, ahead of the host (the boost, the lock tones); the rest arrives.
+    if (this.hush) { if (pilot === this.local && PREDICTED_SFX.has(name)) sfx(name, o); return; }
     if (pilot === this.local) sfx(name, o);
+    else this.tap?.heard(pilot, name, o);
   }
 
   // ------------------------------------------------------------------------------------------
@@ -1599,6 +1671,13 @@ export class World implements StoryHost {
   }
 
   private damageRock(r: Rock, dmg: number, byPlayer: boolean): void {
+    if (this.mirror) {
+      // The host breaks rocks; here a hit only shows.
+      if (this.replaying) return;
+      r.inst.flash = 0.5;
+      sfx('rockHit', { x: r.x, y: r.y, size: r.r });
+      return;
+    }
     r.hp -= dmg;
     r.inst.flash = 0.5;
     if (r.alive) sfx(r.hp > 0 ? 'rockHit' : 'rockBreak', { x: r.x, y: r.y, size: r.r });
@@ -2855,7 +2934,7 @@ export class World implements StoryHost {
         this.sparks(this.tmp.x, this.tmp.y, this.tmp.z, 3, SPARK);
       }
       // One pilot's sensors finding her puts her on everyone's chart.
-      if (this.wreckFound.has(s.wreckKey)) continue;
+      if (this.wreckFound.has(s.wreckKey) || this.mirror) continue;
       for (const pilot of this.pilots) {
         const p = pilot.ship;
         if (!p.alive || Math.hypot(p.x - s.x, p.y - s.y) >= (pilot.jammed ? 700 : 1700) + s.half) continue;
@@ -3235,6 +3314,7 @@ export class World implements StoryHost {
   update(dt: number): void {
     // The game reads the beat once a frame (beginFrame); headless runs without a clock read it here.
     if (!this.beatClock) this.tickBeat();
+    if (this.mirror) { this.updateMirror(dt); return; }
     if (this.autosaveSoon >= 0) {
       this.autosaveSoon -= dt;
       if (this.autosaveSoon < 0 && this.host.ship.alive && !this.host.boarding) this.onAutosave?.();
@@ -3333,7 +3413,7 @@ export class World implements StoryHost {
       pilot.boardPrompt = null;
       pilot.commandPrompt = null;
       pilot.deadTimer -= dt;
-      if (pilot.deadTimer <= 0) this.respawnPilot(pilot, true);
+      if (pilot.deadTimer <= 0 && !this.mirror) this.respawnPilot(pilot, true);
     }
   }
 
@@ -3528,7 +3608,7 @@ export class World implements StoryHost {
     if (s.y < pad) { s.y = pad; if (s.vy < 0) s.vy *= -0.3; }
     if (s.x > SECTOR - pad) { s.x = SECTOR - pad; if (s.vx > 0) s.vx *= -0.3; }
     if (s.y > SECTOR - pad) { s.y = SECTOR - pad; if (s.vy > 0) s.vy *= -0.3; }
-    if (pilot) this.edgeContact(pilot, s, m, into);
+    if (pilot && !this.replaying) this.edgeContact(pilot, s, m, into);
 
     if (s.length >= CAPITAL_LEN) {
       // A capital hull's capsule is longer than one grid cell: check along the keel.
@@ -3553,13 +3633,21 @@ export class World implements StoryHost {
       this.collideStatic(s, g.x + g.ny * GATE_POST, g.y - g.nx * GATE_POST, GATE_POST_R);
     }
 
+    // A mirror working out where its ship should be by now: the flight only, none of what shows.
+    if (this.replaying) return;
     s.throttle = damp(s.throttle, Math.max(0, thrust) * (s.boosting ? 1.5 : 1), 6, dt);
     const shieldWas = s.shield;
     if (s.shieldDelay > 0) s.shieldDelay -= dt;
-    else s.shield = Math.min(s.shieldMax, s.shield + Math.min(s.shieldMax * 0.12, 30) * dt);
+    else if (!this.mirror) s.shield = Math.min(s.shieldMax, s.shield + Math.min(s.shieldMax * 0.12, 30) * dt);
     if (pilot && shieldWas <= 0 && s.shield > 0) this.hear(pilot, 'shieldUp');
     s.hitT += dt;
+    this.shipFx(s, steer, thrust, dt);
+  }
 
+  /** What a flying ship shows: the model's place and attitude, thruster puffs and the engine trail. */
+  private shipFx(s: Ship, steer: number, thrust: number, dt: number): void {
+    const pilot = s.pilot, c = s.def;
+    const fx = Math.sin(s.heading), fy = Math.cos(s.heading);
     const inst = s.inst;
     inst.x = s.x; inst.y = s.y; inst.z = s.z + Math.sin(this.time * 1.7 + inst.id) * 0.8;
     inst.yaw = s.heading;
@@ -3625,6 +3713,7 @@ export class World implements StoryHost {
     const d = this.hullDist(s, r.x, r.y) - r.r;
     if (d >= 0) return false;
     if (s.length >= CAPITAL_LEN) {
+      if (this.mirror) return false;
       // A capital ship ploughs through: the rock is shoved aside and ground down.
       const fx = Math.sin(s.heading), fy = Math.cos(s.heading);
       const t = clamp((r.x - s.x) * fx + (r.y - s.y) * fy, -s.half, s.half);
@@ -3647,8 +3736,10 @@ export class World implements StoryHost {
     if (vn < 0) {
       s.vx -= 1.5 * vn * nx;
       s.vy -= 1.5 * vn * ny;
-      r.vx += vn * nx * 0.08 * (40 / Math.max(40, s.length));
-      r.vy += vn * ny * 0.08 * (40 / Math.max(40, s.length));
+      if (!this.mirror) {
+        r.vx += vn * nx * 0.08 * (40 / Math.max(40, s.length));
+        r.vy += vn * ny * 0.08 * (40 / Math.max(40, s.length));
+      }
       const hit = -vn - 28;
       if (hit > 0) {
         this.damage(s, hit * 0.35, s.x - nx * s.rad, s.y - ny * s.rad, s.z, null);
@@ -3938,7 +4029,7 @@ export class World implements StoryHost {
     const vx = Math.sin(a) * speed + s.vx * 0.5, vy = Math.cos(a) * speed + s.vy * 0.5;
     this.bolts.push({
       x: this.tmp.x, y: this.tmp.y, z: this.tmp.z, vx, vy, vz: -this.tmp.z * 2,
-      life: 0.95, dmg, pen: 0, thick: true, len: 0.028, owner: s, core: col[0], glow: col[1], missile: null, target: null,
+      life: 0.95, dmg, pen: 0, thick: true, len: 0.028, owner: s, core: col[0], glow: col[1], missile: null, target: null, k: 0,
     });
     for (let i = 0; i < 3; i++)
       this.particles.spawn(this.tmp.x, this.tmp.y, this.tmp.z, vx * 0.05 + (this.rnd() - 0.5) * 20, vy * 0.05 + (this.rnd() - 0.5) * 20, (this.rnd() - 0.5) * 10, 0.12, 1.6, SPARK, 0, 6);
@@ -3954,7 +4045,7 @@ export class World implements StoryHost {
     const core = spec.core === null ? LASER_PLAYER[0] : hex(spec.core), glow = spec.glow === null ? LASER_PLAYER[1] : hex(spec.glow);
     this.bolts.push({
       x: this.tmp.x, y: this.tmp.y, z: this.tmp.z, vx, vy, vz: -this.tmp.z * 2,
-      life: 0.95, dmg, pen: spec.pen, thick: f.weapon !== W_LASER || f.tier >= 3, len: f.weapon === W_LASER ? 0.028 : 0.02, owner: s, core, glow, missile: null, target: null,
+      life: 0.95, dmg, pen: spec.pen, thick: f.weapon !== W_LASER || f.tier >= 3, len: f.weapon === W_LASER ? 0.028 : 0.02, owner: s, core, glow, missile: null, target: null, k: f.weapon === W_LASER ? 1 : 2,
     });
     for (let k = 0; k < (f.weapon === W_LASER ? 3 : 6); k++)
       this.particles.spawn(this.tmp.x, this.tmp.y, this.tmp.z, vx * 0.05 + (this.rnd() - 0.5) * 20, vy * 0.05 + (this.rnd() - 0.5) * 20, (this.rnd() - 0.5) * 10, 0.12, 1.6, SPARK, 0, 6);
@@ -3972,7 +4063,7 @@ export class World implements StoryHost {
     this.bolts.push({
       x: this.tmp.x, y: this.tmp.y, z: this.tmp.z,
       vx: fx * 160 + s.vx, vy: fy * 160 + s.vy, vz: 0,
-      life: from ? 6 : 3.6, dmg: 45, pen: 0.04, thick: false, len: 0, owner: s, core: 0, glow: 0, missile: inst, target,
+      life: from ? 6 : 3.6, dmg: 45, pen: 0.04, thick: false, len: 0, owner: s, core: 0, glow: 0, missile: inst, target, k: 5,
     });
   }
 
@@ -4041,6 +4132,15 @@ export class World implements StoryHost {
   }
 
   private damage(s: Ship, dmg: number, x: number, y: number, z: number, attacker: Ship | null, pen = 0): void {
+    if (this.mirror) {
+      // The host keeps the score; a hit here only shows and sounds.
+      if (this.replaying) return;
+      s.inst.flash = s.length >= CAPITAL_LEN ? 0.35 : 1;
+      s.hitT = 0;
+      sfx(s.shield > 0 ? 'shieldHit' : 'hullHit', { x: s.x, y: s.y, size: s.length });
+      this.sparks(x, y, z, s.shield > 0 ? 4 : 8, SPARK);
+      return;
+    }
     s.inst.flash = s.length >= CAPITAL_LEN ? 0.35 : 1;
     s.shieldDelay = Math.max(s.shieldDelay, 2.5);
     s.hitT = 0;
@@ -4081,6 +4181,7 @@ export class World implements StoryHost {
 
   private kill(s: Ship, killer: Ship | null): void {
     s.alive = false;
+    this.tap?.killed(s);
     const size = clamp(0.7 + s.length / 70, 0.8, 8);
     this.explode(s.x, s.y, s.z, size, s);
     if (s.length >= CAPITAL_LEN) {
@@ -4289,5 +4390,474 @@ export class World implements StoryHost {
       this.particles.spawn(x, y, z, Math.cos(a) * sp, Math.sin(a) * sp, (r() - 0.5) * 14, 1.4 + r() * 1.4, (3 + r() * 3) * size, SMOKE, 0, 1.2);
     }
     if (ship) this.debris(ship.inst, x, y, z, Math.floor(60 * size), ship.vx, ship.vy);
+  }
+
+  // ------------------------------------------------------------------------------------------
+  // The mirror: a guest's picture of the host's world
+  // ------------------------------------------------------------------------------------------
+  //
+  // A session's host runs its World as ever, with a WorldTap listening and the session reading
+  // ships, rocks, pickups and new shots off it (the *Wire methods). Each guest runs a World made
+  // with { mirror: true }: the same sector, built from the same definitions, holding what the host
+  // says is in it (the mirror* methods). The session puts the ships where the host has them; the
+  // mirror flies only its own pilot's ship, on that pilot's controls, ahead of the host's word,
+  // and is put right as the word arrives. Shots fly here from where they were fired; what they hit
+  // only shows. Particles, sounds and the HUD are this machine's own.
+
+  /** Mirror: asks the host to act for the local pilot (set by the guest's session). */
+  ask: ((name: string, ...args: (number | string)[]) => void) | null = null;
+  /** Mirror: the local pilot's ship is in the host's hands (shot down, warping, in the gate): it follows the host's word, not the controls. */
+  mirrorAuto = false;
+  private mShips = new Map<number, Ship>();
+  private mRocks = new Map<number, Rock>();
+  private mPickups = new Map<number, Pickup>();
+  private mPilots = new Map<number, Pilot>();
+  /** Mirror: what is left of the host's last correction to the local ship, eased in over about 150 ms. */
+  private corr = { x: 0, y: 0, h: 0 };
+
+  /** The sixteenth line this frame's shots fire on (the beat grid's index), for stamping them. */
+  get beatLine(): number {
+    return Math.floor(this.beatNow * 4);
+  }
+
+  // ---- the host's side: what it tells
+
+  shipWire(s: Ship): ShipWire {
+    return [s.inst.id, s.race, s.cls, s.role, s.pilot ? s.pilot.id : -1, s.mother ? s.mother.inst.id : 0, Math.round(s.hull), s.hullMax, Math.round(s.shield), s.shieldMax, Math.round(s.x), Math.round(s.y), Math.round(s.heading * 100), s.label];
+  }
+
+  rockWire(r: Rock): RockWire {
+    return [r.inst.id, Math.round(r.x), Math.round(r.y), Math.round(r.z), Math.round(r.vx * 10), Math.round(r.vy * 10), r.size, this.models.rocks[r.size].indexOf(r.rm), Math.round(r.inst.scale * 1000)];
+  }
+
+  pickupWire(c: Pickup): PickupWire {
+    return [c.inst.id, c.job ? 3 : c.gun ? 2 : c.good === G_MINERALS ? 1 : 0, Math.round(c.x), Math.round(c.y), Math.round(c.vx), Math.round(c.vy)];
+  }
+
+  sectorWire(): SectorWire {
+    return {
+      i: this.sectorIndex, t: Math.round(this.time * 100) / 100, wave: this.wave,
+      yaws: this.stations.map((st) => Math.round(st.inst.yaw * 1000) / 1000),
+      wrecks: this.wrecks.map((w) => Math.round(w.heading * 1000) / 1000),
+      found: [...this.wreckFound],
+      jump: [this.jump.phase, this.jump.dest],
+    };
+  }
+
+  pilotWire(): PilotWire[] {
+    return this.pilots.map((q) => [q.id, q.name, q.color, q.ship.inst.id]);
+  }
+
+  ownWire(pilot: Pilot): OwnWire {
+    return {
+      credits: pilot.credits, kills: pilot.kills, fuel: pilot.fuel, warpCool: Math.ceil(pilot.warpCool),
+      cargo: [...pilot.cargo], standing: pilot.standing.map((v) => Math.round(v * 10) / 10),
+      armory: pilot.armory.map((g) => ({ ...g })), fits: pilot.fitsState(),
+    };
+  }
+
+  /** The shots fired since this was last asked, each once. */
+  takeBolts(out: BoltWire[]): void {
+    for (let i = this.bolts.length - 1; i >= 0; i--) {
+      const b = this.bolts[i];
+      // New shots are at the end of the list.
+      if (b.sent) break;
+      b.sent = true;
+      out.push([
+        b.owner.inst.id, b.k, Math.round(b.x), Math.round(b.y), Math.round(b.z), Math.round(b.vx), Math.round(b.vy), Math.round(b.vz),
+        Math.round(b.life * 100), Math.round(b.len * 1000), b.thick ? 1 : 0, Math.max(0, BOLT_COLORS.indexOf(b.core)), Math.max(0, BOLT_COLORS.indexOf(b.glow)),
+        b.target ? b.target.inst.id : 0,
+      ]);
+    }
+  }
+
+  /** A ship leaves without being destroyed (a pilot who has left the session): she jumps out in a flash. */
+  departFx(s: Ship): void {
+    for (let k = 0; k < 30; k++) {
+      const a = this.rnd() * TAU, v = 40 + this.rnd() * 160;
+      this.particles.spawn(s.x, s.y, s.z, Math.sin(a) * v, Math.cos(a) * v, (this.rnd() - 0.5) * 60, 0.5 + this.rnd() * 0.6, 3 + s.length / 40, SALVAGE, 0, 1.2);
+    }
+    sfx('warpJump', { x: s.x, y: s.y, size: s.length });
+  }
+
+  // ---- the mirror's side: what it is told
+
+  /** The sector as the host has it: everything in it is forgotten and told again (ships and pilots here, rocks and pickups after). */
+  mirrorSector(w: SectorWire, ships: ShipWire[], pilots: PilotWire[], localId: number): void {
+    if (w.i !== this.sectorIndex) this.loadSector(w.i, false);
+    this.time = w.t;
+    this.wave = w.wave;
+    w.yaws.forEach((y, i) => { if (this.stations[i]) this.stations[i].inst.yaw = y; });
+    w.wrecks.forEach((h, i) => { if (this.wrecks[i]) this.wrecks[i].heading = h; });
+    this.wreckFound = new Set(w.found);
+    this.jump.phase = w.jump[0];
+    this.jump.dest = w.jump[1];
+    this.jump.t = 0;
+    this.jump.menu = false;
+    this.ships.length = 0;
+    this.mShips.clear();
+    this.rocks.length = 0;
+    this.mRocks.clear();
+    this.pickups.length = 0;
+    this.mPickups.clear();
+    this.bolts.length = 0;
+    this.booms.length = 0;
+    this.corr.x = this.corr.y = this.corr.h = 0;
+    for (const sw of ships) this.mirrorShip(sw);
+    this.mirrorPilots(pilots, localId);
+    const me = this.local;
+    me.selected = me.lock = me.lockOn = null;
+    me.warp.phase = 0;
+    me.warp.menu = false;
+  }
+
+  /** The world's own news: the pirate wave, wrecks on sensors, how the gate jump stands. */
+  mirrorWorld(w: SectorWire): void {
+    this.wave = w.wave;
+    this.wreckFound = new Set(w.found);
+    if (this.jump.phase !== w.jump[0]) {
+      this.jump.phase = w.jump[0];
+      this.jump.t = 0;
+      if (w.jump[0] === 1) sfx('gateJump');
+    }
+    this.jump.dest = w.jump[1];
+  }
+
+  /** Who is in the session, the host first; `localId` is the pilot at this machine. */
+  mirrorPilots(list: PilotWire[], localId: number): void {
+    const next: Pilot[] = [];
+    for (const [id, name, color, shipId] of [...list].sort((a, b) => a[0] - b[0])) {
+      const ship = this.mShips.get(shipId);
+      let q = this.mPilots.get(id);
+      if (!q) {
+        if (!ship) continue;
+        q = new Pilot(id, name, color, ship);
+        q.lastDockSector = -1;
+        this.mPilots.set(id, q);
+      }
+      q.name = name;
+      q.color = color;
+      if (ship && q.ship !== ship) {
+        if (q.ship.pilot === q) q.ship.pilot = null;
+        q.ship = ship;
+        ship.pilot = q;
+      }
+      next.push(q);
+    }
+    for (const [id, q] of this.mPilots) if (!next.includes(q)) { this.mPilots.delete(id); if (q.ship.pilot === q) q.ship.pilot = null; }
+    if (!next.length) return;
+    this.pilots.length = 0;
+    for (const q of next) this.pilots.push(q);
+    this.local = this.mPilots.get(localId) ?? this.pilots[0];
+  }
+
+  mirrorShip(w: ShipWire): Ship {
+    const [id, race, cls, role, pid, mid, hull, hullMax, shield, shieldMax, x, y, h, label] = w;
+    const had = this.mShips.get(id);
+    if (had) return had;
+    const s = this.makeShip(race, cls, role);
+    s.netId = id;
+    s.label = label;
+    s.hullMax = hullMax;
+    s.hull = hull;
+    s.shieldMax = shieldMax;
+    s.shield = shield;
+    s.x = x;
+    s.y = y;
+    s.heading = h / 100;
+    s.alive = hull > 0;
+    s.inst.x = x; s.inst.y = y; s.inst.yaw = s.heading;
+    s.mother = this.mShips.get(mid) ?? null;
+    this.ships.push(s);
+    this.mShips.set(id, s);
+    // A pilot in a new hull.
+    const q = this.mPilots.get(pid);
+    if (q) {
+      if (q.ship.pilot === q) q.ship.pilot = null;
+      q.ship = s;
+      s.pilot = q;
+      if (q === this.local) this.corr.x = this.corr.y = this.corr.h = 0;
+    }
+    return s;
+  }
+
+  /** The ship the host knows by this id (null if this mirror has not been told of her). */
+  mirrorShipOf(id: number): Ship | null {
+    return this.mShips.get(id) ?? null;
+  }
+
+  /** A ship is gone: destroyed (she blows up here too; a pilot's stays, to come back in), or simply no longer there. */
+  mirrorDropShip(id: number, destroyed: boolean): void {
+    const s = this.mShips.get(id);
+    if (!s) return;
+    if (destroyed) {
+      if (!s.alive) return;
+      s.alive = false;
+      this.explode(s.x, s.y, s.z, clamp(0.7 + s.length / 70, 0.8, 8), s);
+      if (s.length >= CAPITAL_LEN) {
+        const m = s.inst.model;
+        for (let k = 0; k < 3 + s.cls; k++) {
+          const vi = Math.floor(this.rnd() * m.count);
+          this.stacks.localToWorld(s.inst, m.vx[vi], m.vy[vi], m.vz[vi], this.tmp);
+          this.booms.push({ x: this.tmp.x, y: this.tmp.y, z: this.tmp.z, t: 0.15 + this.rnd() * 1.6, size: 0.9 + this.rnd() * 1.2 });
+        }
+      }
+      if (s.pilot) { s.pilot.deadTimer = 3.5; return; }
+    } else if (s.pilot && s.alive) this.departFx(s);
+    this.mShips.delete(id);
+    if (s.pilot && s.pilot.ship === s) return;
+    s.alive = false;
+    this.forget(s);
+  }
+
+  mirrorRock(w: RockWire): void {
+    const [id, x, y, z, vx, vy, size, mi, scale] = w;
+    if (this.mRocks.has(id)) return;
+    const list = this.models.rocks[size] ?? this.models.rocks[0];
+    const rm = list[mi] ?? list[0];
+    const inst = makeInstance(rm.model, this.id());
+    inst.scale = scale / 1000;
+    // How she is turned is this machine's own business.
+    inst.yaw = Math.random() * TAU;
+    inst.pitch = Math.random() * TAU;
+    inst.roll = Math.random() * TAU;
+    inst.x = x; inst.y = y; inst.z = z;
+    const rock: Rock = {
+      inst, rm, x, y, z, vx: vx / 10, vy: vy / 10, r: rm.radius * inst.scale, hp: 1, size,
+      spinY: (Math.random() - 0.5) * 0.5, spinP: (Math.random() - 0.5) * 0.4, spinR: (Math.random() - 0.5) * 0.4, alive: true,
+    };
+    this.rocks.push(rock);
+    this.mRocks.set(id, rock);
+  }
+
+  /** A rock is gone; `broke`: shot or ground to pieces (the pieces are told of separately). */
+  mirrorDropRock(id: number, broke: boolean): void {
+    const r = this.mRocks.get(id);
+    if (!r) return;
+    this.mRocks.delete(id);
+    r.alive = false;
+    if (!broke) return;
+    sfx('rockBreak', { x: r.x, y: r.y, size: r.r });
+    this.debris(r.inst, r.x, r.y, r.z, 26 + r.size * 22, r.vx, r.vy);
+    for (let i = 0; i < 14 + r.size * 10; i++) {
+      const a = this.rnd() * TAU, sp = 10 + this.rnd() * 40;
+      this.particles.spawn(r.x, r.y, r.z, Math.cos(a) * sp, Math.sin(a) * sp, (this.rnd() - 0.5) * 20, 0.9 + this.rnd() * 1.2, 2 + r.size, DUST, 0, 1.4);
+    }
+  }
+
+  /** A rock something shoved: where the host has it, and how it drifts now. */
+  mirrorMoveRock(id: number, x: number, y: number, vx: number, vy: number): void {
+    const r = this.mRocks.get(id);
+    if (!r) return;
+    r.x = x; r.y = y; r.vx = vx; r.vy = vy;
+  }
+
+  mirrorPickup(w: PickupWire): void {
+    const [id, kind, x, y, vx, vy] = w;
+    if (this.mPickups.has(id)) return;
+    const inst = makeInstance(kind === 2 ? this.models.gunCrate : kind === 1 ? this.models.ore : this.models.crate, this.id());
+    if (kind === 3) inst.scale = 2;
+    inst.x = x; inst.y = y;
+    const c: Pickup = { x, y, z: 0, vx, vy, value: 0, good: -1, qty: 0, t: 0, inst };
+    if (kind === 2) c.gun = { weapon: W_LASER, tier: 1 };
+    this.pickups.push(c);
+    this.mPickups.set(id, c);
+  }
+
+  /** A pickup is gone: taken (a sparkle, if a pilot is on it) or drifted off. */
+  mirrorDropPickup(id: number): void {
+    const c = this.mPickups.get(id);
+    if (!c) return;
+    this.mPickups.delete(id);
+    const i = this.pickups.indexOf(c);
+    if (i >= 0) this.pickups.splice(i, 1);
+    if (!this.pilots.some((q) => q.ship.alive && Math.hypot(q.ship.x - c.x, q.ship.y - c.y) < 140 + q.ship.half)) return;
+    for (let k = 0; k < 14; k++)
+      this.particles.spawn(c.x, c.y, c.z, (this.rnd() - 0.5) * 60, (this.rnd() - 0.5) * 60, (this.rnd() - 0.5) * 40, 0.6, 1.4, SALVAGE, 0, 2);
+  }
+
+  /**
+   * A shot the host says was fired: it flies here from where it was, and sounds at audio time `at`
+   * (this machine's hi-hat for the line it was fired on). The local pilot's own shots are not taken:
+   * the mirror fired those itself, on its own controls.
+   */
+  mirrorBolt(w: BoltWire, at: number | undefined): void {
+    const [oid, k, x, y, z, vx, vy, vz, life, len, thick, ci, gi, tid] = w;
+    const s = this.mShips.get(oid);
+    if (!s || s === this.local.ship) return;
+    let missile: StackInstance | null = null;
+    if (k === 5) {
+      missile = makeInstance(this.models.missile, this.id());
+      missile.scale = s.mounts.length ? Math.min(3, 1 + s.scale * 0.6) : 1;
+      missile.x = x; missile.y = y; missile.z = z;
+      sfx('missile', { x: s.x, y: s.y, size: s.length, at });
+    } else {
+      if (k !== 4) sfx(k === 0 || k === 1 ? 'laser' : 'cannon', { x: s.x, y: s.y, size: k === 2 ? s.length * 6 : s.length, at });
+      if (k >= 3 && s.mounts.length) {
+        // The turret nearest the muzzle swings onto the shot.
+        let best: Mount | null = null, bd = Infinity;
+        for (const m of s.mounts) {
+          if (!m.inst) continue;
+          const d = Math.hypot(m.inst.x - x, m.inst.y - y);
+          if (d < bd) { bd = d; best = m; }
+        }
+        if (best) best.yaw = wrapAngle(Math.atan2(vx - s.vx, vy - s.vy) - s.heading);
+      }
+      for (let i = 0; i < 3; i++)
+        this.particles.spawn(x, y, z, vx * 0.05 + (this.rnd() - 0.5) * 20, vy * 0.05 + (this.rnd() - 0.5) * 20, (this.rnd() - 0.5) * 10, 0.12, 1.6, SPARK, 0, 6);
+    }
+    this.bolts.push({
+      x, y, z, vx, vy, vz, life: life / 100, dmg: 0, pen: 0, thick: thick === 1, len: len / 1000, owner: s,
+      core: BOLT_COLORS[ci] ?? 0, glow: BOLT_COLORS[gi] ?? 0, missile, target: this.mShips.get(tid) ?? null, k,
+    });
+  }
+
+  /** The local pilot's purse, hold, standing and guns, as the host has them. */
+  mirrorMe(d: OwnWire): void {
+    const me = this.local;
+    me.credits = d.credits;
+    me.kills = d.kills;
+    me.fuel = d.fuel;
+    me.warpCool = d.warpCool;
+    d.cargo.forEach((v, i) => { if (i < me.cargo.length) me.cargo[i] = v; });
+    d.standing.forEach((v, i) => { if (i < me.standing.length) me.standing[i] = v; });
+    me.armory = d.armory.map((g) => ({ ...g }));
+    const now = me.fitsState();
+    if (JSON.stringify(now) !== JSON.stringify(d.fits)) this.loadFits(me, d.fits);
+  }
+
+  /** A line from the host for the local pilot's feed. */
+  mirrorTell(text: string, color: number): void {
+    const me = this.local;
+    me.messages.push({ text, color, age: 0 });
+    if (me.messages.length > 6) me.messages.shift();
+  }
+
+  /** The local pilot's controls for this frame: the mirror flies and fires on them at once, ahead of the host. */
+  mirrorControl(c: Controls): void {
+    this.hush = true;
+    this.control(this.local, c);
+    this.hush = false;
+  }
+
+  /** The local pilot calls a maneuver: started here at once if it looks allowed (the host has the last word). */
+  mirrorManeuver(kind: ManeuverKind, dir: number): boolean {
+    this.hush = true;
+    const ok = this.startManeuver(this.local, kind, dir);
+    this.hush = false;
+    return ok;
+  }
+
+  /**
+   * The host's word on the local pilot's ship. `st` is where the host had her when it had flown
+   * the controls up to some point; `inputs` are the controls flown here since, which the host has
+   * yet to see. She is flown again from the host's state through those controls, and whatever that
+   * differs by from where she is shown is eased in over the next 150 ms or so (a big difference,
+   * a respawn or the end of a warp, at once). With `auto` the host is flying her: she goes where
+   * the host has her.
+   */
+  mirrorOwn(st: OwnState, inputs: MirrorInput[], auto: boolean): void {
+    const me = this.local, s = me.ship;
+    this.mirrorAuto = auto;
+    // A maneuver flies itself: it is put right when it is over.
+    if (!auto && me.maneuver) return;
+    const wx = s.x, wy = s.y, wh = s.heading;
+    s.x = st.x; s.y = st.y; s.vx = st.vx; s.vy = st.vy; s.heading = st.heading; s.angVel = st.angVel;
+    if (!auto && inputs.length) {
+      const keep = { cd1: s.cd1, cd2: s.cd2, provoked: s.provoked, boost: s.boost, boosting: s.boosting, line: me.boostPaidLine, pulse: me.boostPulse, mc: me.maneuverCool, fc: me.flareCool };
+      this.replaying = true;
+      for (const i of inputs) {
+        s.boosting = i.boosting;
+        const n = Math.max(1, Math.ceil(i.dt / (1 / 120)));
+        for (let k = 0; k < n; k++) this.fly(s, i.steer, i.thrust, i.dt / n);
+      }
+      this.replaying = false;
+      s.cd1 = keep.cd1; s.cd2 = keep.cd2; s.provoked = keep.provoked; s.boost = keep.boost; s.boosting = keep.boosting;
+      me.boostPaidLine = keep.line; me.boostPulse = keep.pulse; me.maneuverCool = keep.mc; me.flareCool = keep.fc;
+    }
+    const ex = s.x - wx, ey = s.y - wy, eh = wrapAngle(s.heading - wh);
+    if (Math.hypot(ex, ey) > 220) {
+      this.corr.x = this.corr.y = this.corr.h = 0;
+      return;
+    }
+    s.x = wx; s.y = wy; s.heading = wh;
+    this.corr.x = ex; this.corr.y = ey; this.corr.h = eh;
+  }
+
+  /** How far the local ship is shown from where the host's word puts her (what is still to ease in). */
+  get mirrorError(): number {
+    return Math.hypot(this.corr.x, this.corr.y);
+  }
+
+  /** One step of a mirror: the local ship flies, the rest is shown where the session has put it, shots and rocks carry on. */
+  private updateMirror(dt: number): void {
+    this.hush = true;
+    this.time += dt;
+    const me = this.local, own = me.ship;
+    for (const m of me.messages) m.age += dt;
+    while (me.messages.length && me.messages[0].age > 4) me.messages.shift();
+    for (const st of this.stations) st.inst.yaw += (st.def.type === ST_DEN ? 0.01 : 0.03) * dt;
+    this.rebuildGrid();
+    this.updatePrompts(me, dt);
+    this.updateJump(dt);
+    me.warpCool = Math.max(0, me.warpCool - dt);
+    if (me.warp.phase > 0) me.warp.t += dt;
+    this.updateLock(me, dt);
+    if (me.selected && !me.selected.alive) me.selected = null;
+    this.gate.inst.yaw = SECTORS[this.sectorIndex].gate.yaw;
+    // What is left of the host's last correction eases in.
+    const c = this.corr, k = 1 - Math.exp(-dt / 0.05);
+    own.x += c.x * k; own.y += c.y * k; own.heading = wrapAngle(own.heading + c.h * k);
+    c.x -= c.x * k; c.y -= c.y * k; c.h -= c.h * k;
+    for (const s of this.ships) {
+      if (s === own && s.alive && !this.mirrorAuto) {
+        this.fly(s, me.steerCmd.steer, me.steerCmd.thrust, dt);
+        if (s.mounts.length) this.updateMounts(s, dt);
+        continue;
+      }
+      if (!s.alive) continue;
+      // In the host's hands: she carries on as she was going until its next word.
+      if (s === own) { s.x += s.vx * dt; s.y += s.vy * dt; }
+      s.hitT += dt;
+      this.shipFx(s, clamp(s.angVel / s.def.turn, -1, 1), s.throttle > 0.1 ? 1 : 0, dt);
+      if (s.xRoll || s.xPitch || s.mRoll || s.mPitch) {
+        s.inst.roll += s.xRoll; s.inst.pitch += s.xPitch;
+        s.mRoll = s.xRoll; s.mPitch = s.xPitch;
+      }
+      for (const m of s.mounts) {
+        if (!m.inst) continue;
+        this.stacks.localToWorld(s.inst, m.lx, m.ly, m.lz, this.tmp);
+        m.inst.x = this.tmp.x; m.inst.y = this.tmp.y; m.inst.z = this.tmp.z;
+        m.inst.yaw = s.inst.yaw + m.yaw;
+        m.inst.roll = s.inst.roll;
+        m.inst.pitch = s.inst.pitch;
+        m.inst.flash = s.inst.flash;
+      }
+    }
+    this.updateBooms(dt);
+    this.updateWrecks(dt);
+    this.updateRocks(dt);
+    this.updateBolts(dt);
+    for (const p of this.pickups) {
+      p.t += dt;
+      p.vx *= Math.exp(-0.8 * dt);
+      p.vy *= Math.exp(-0.8 * dt);
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+      p.z = Math.sin(p.t * 2.2) * 2;
+      // Drawn in by a pilot's ship, as on the host (which says when it is taken).
+      for (const q of this.pilots) {
+        const s = q.ship;
+        if (!s.alive) continue;
+        const dx = s.x - p.x, dy = s.y - p.y, d = Math.hypot(dx, dy), reach = 90 + s.rad + s.half * 0.5;
+        if (d < reach && d > 0.1) { const pull = (1 - d / reach) * 240 * dt; p.x += (dx / d) * pull; p.y += (dy / d) * pull; }
+      }
+      p.inst.x = p.x; p.inst.y = p.y; p.inst.z = p.z;
+      p.inst.yaw = p.t * 1.4;
+      p.inst.roll = Math.sin(p.t * 0.9) * 0.4;
+    }
+    for (let i = this.rocks.length - 1; i >= 0; i--) if (!this.rocks[i].alive) this.rocks.splice(i, 1);
+    this.particles.update(dt, () => -1e9);
+    this.hush = false;
   }
 }

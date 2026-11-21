@@ -1,8 +1,8 @@
 # Multiplayer plan
 
-Status: **phase 1 (the multi-pilot world) is built**; see "As built" under it for where it differs from
-this plan. The session codes, transports and signaling for phase 2 exist in `src/net/`; nothing is
-wired into the game yet.
+Status: **phases 1 (the multi-pilot world) and 2 (lobby and connection) are built**; see "As built"
+under each for where they differ from this plan. Phase 2 has been tested headless (`npm run
+test:net`) and still needs playing in two browsers and on two machines.
 
 ## Goal
 
@@ -182,6 +182,105 @@ wingman, single-player saves and a save from before there were pilots), `npm run
 contracts, outfitting, fights, warp, boarding, a prize, a carrier, death, a gate, save and load,
 an escort) whose trace of the whole world was identical, line for line, before and after the move
 to pilots (sha1 `9b663ff3547d2c1ff301ac063cf0bd88e35557e1` at the time).
+
+## Lobby and connection (phase 2): as built
+
+Files: `src/net/protocol.ts` (the messages), `src/net/session.ts` (`HostSession`, `GuestSession`),
+`src/net/memory.ts` (an in-process transport for tests), the mirror in `src/game/world.ts` (the
+section at its foot, and the `mirror` flag), the shared beat in `src/audio/music.ts`
+(`epochMs`, `alignEpoch`), the menus in `src/ui/gameMenu.ts`, and the wiring in `src/main.ts`.
+
+- **Sessions.** HOST GAME makes a `{ multiplayer: true }` world, a code and a `HostSession`; a
+  guest's hello (name, starter hull) becomes `world.addPilot`. JOIN makes a `{ mirror: true }` world
+  and a `GuestSession`. WebRTC by default; `?net=local` uses the BroadcastChannel between tabs. Four
+  pilots; a fifth is refused with a reason, as is a different protocol version. Guests may join after
+  launch. A guest leaving (or their line dropping) removes their pilot, their ship jumping out; the
+  host closing (or closing its tab) sends everyone back to their title with the reason. Two pilots
+  of one name are told apart with a number.
+- **The guest's world is a mirror World**, not a narrower view: every screen reads it as it reads the
+  host's. `World.update` on a mirror runs `updateMirror` instead: prompts, the lock and the flight
+  of the local pilot's ship; every other ship posed where the session put it; rocks, shots and
+  pickups carried on; particles. `damage`, `damageRock`, the respawn, rock shoving, wreck sensors,
+  the gate jump's phases and the first traffic are skipped behind the same flag, and `tell`/`hear`
+  are hushed while the mirror guesses (the host's line is on its way), except the sounds a mirror
+  works out itself (`PREDICTED_SFX`: the boost and the lock tones). Single player and the host do
+  not take any of these paths (`npm run trace:sp` is unchanged: the same sha1 as before).
+- **What the host tells.** A `WorldTap` on the host's world reports lines for a pilot's feed, sounds
+  of a pilot's own ship, and kills, as they happen. Everything else the session reads off the world:
+  ships, pickups and rocks that came or went since the last look (by id), rocks whose drift changed,
+  shots fired since the last frame (`world.takeBolts`), the pilots, each pilot's own state when it
+  changes (credits, kills, fuel, cargo, standing, armory, fits), the wave, wrecks found and the gate
+  jump. No hooks were needed in the simulation beyond the tap's three.
+- **Rocks are told, not seeded.** The plan had guests build rocks from the sector's seed, but a rock's
+  model, size and drift come from the world's one random stream, whose state depends on everything
+  before; drawing them from a stream of their own would have moved single player. So the host sends
+  its rocks when a guest joins (about 18 KB for Origin Reach, in messages of 150), then only the
+  broken ones, their pieces, and the ones something shoved. Stations, planets, the gate, the nebula
+  and the wrecks do come from the definitions.
+- **Snapshots** go 20 times a second: the guest's own ship (with the last controls the host had
+  applied and how long it had flown on them), the ships within 3200 units of it and every pilot's,
+  the rest one snapshot in ten, and the shots fired near it. A ship is about 24 bytes: id, position
+  in quarter units, heading in hundredths, flags (alive, boosting, captured, angry at you, hunting
+  you, throttle); hull and shield only when they change (three times over, since a snapshot may be
+  lost) and once a second regardless; a maneuver's roll and pitch while one runs. Velocity is not
+  sent: the mirror takes it from two samples.
+- **Shots travel in the snapshot** (unreliable), not as reliable events: a lost one is a missing
+  streak, never a missed hit, and they are the bulk of what happens in a fight.
+- **Prediction.** Controls go every frame with a sequence number, the latest maneuver and its
+  count (so a lost frame does not lose a roll). The host flies each pilot on the newest it has, holds
+  them 250 ms if none arrive, then lets go; a missile press in a frame the host skipped is kept. The
+  mirror keeps the frames the host has not acknowledged and, at each snapshot, flies them again from
+  the host's state (what is left of the acknowledged frame first), then eases the difference in with
+  a 50 ms time constant; more than 220 units (a respawn, the end of a warp) is taken at once. While
+  the host flies the ship (shot down, warping, in the gate) or a maneuver runs, the mirror follows
+  the host's word instead.
+- **Everything else is shown 100 ms in the past**, between two snapshots; a far ship (two samples
+  a second) carries on along its last leg. Ships that go, kills, broken rocks and taken pickups
+  wait that 100 ms too, so they happen when the picture has caught up.
+- **The beat.** A guest pings the host (every 250 ms at first, then every 3 s) and each answer
+  carries the host's beat epoch (`music.epochMs()`: when its beat 0 sounded). The guest's music
+  moves its bar lines onto the host's (`music.alignEpoch`): a big difference by skipping ahead less
+  than a bar, once, and the drift after by fractions of a millisecond. Bar numbers stay each
+  player's own (the title's and the menus' timing hang on them); only the grid is shared. The host
+  stamps the shots in a snapshot with the time of the sixteenth they were fired on; the guest plays
+  them on its own next sixteenth (its hi-hat, if its song has one there), and puts the streak in
+  flight a frame before. A guest's own shots are fired by its mirror on its own beat at once, and
+  the host's copies of them are not drawn twice.
+- **Background tabs.** A worker ticks 30 times a second; while the tab is hidden and a session is
+  on, the world is stepped from those ticks (nothing drawn), with the local controls at rest.
+- **In the game.** Esc opens the menu over a running world (RESUME, OPTIONS, LEAVE or CLOSE
+  SESSION); P does nothing. A session never writes the single player's autosave. Guests can warp
+  (the nav map asks the host) and select targets; at a port, a prize or a ship to board they are
+  told it comes in a later update. The host can still dock, board and take the gate: when it jumps,
+  each guest is sent the new sector whole and their mirror changes with it.
+
+Measured by `npm run test:net` (a host, guests at 60 and 120 frames a second, a line of 40 to 55 ms
+each way with 5% of unreliable messages lost):
+- a guest's own ship is on average 2 units (4 at worst) from where the host will have it, weaving
+  under boost; snapshots ask for corrections of under 4 units; at rest the two agree to 0.3;
+- ships near a guest are drawn 0.07 units on average (0.9 at worst) from where the host had them
+  100 ms before;
+- a fight with 34 ships in the sector, 16 of them near the guest: 11.9 KB/s from host to guest (all
+  of it snapshots), 2.1 KB/s from guest to host; quiet space with 23 ships about: 4.1 KB/s;
+  describing the sector on joining: 17.7 KB;
+- the beat: the guest's count of the host's beat is within 4.2 ms on that line (the clock
+  estimate's error, at worst half the jitter; between two tabs the clock sync measured 0.05 ms), and
+  a guest's transport started at another time on another audio clock lands 0.3 ms from where that
+  estimate puts it, its bar count never going back.
+
+Not done in phase 2, for the phases after:
+- A guest's docking, ports, contracts, boarding and prizes (phase 3 and on). Their own state is
+  already sent; the requests are not there.
+- The gate for guests is the host's jump only; nobody is asked first (as phase 1 left it).
+- Saving a session, and rejoining as the same pilot.
+- Chat.
+- On a mirror: turrets on other ships swing only onto the shots they fire; shots do not pass
+  through a friend who is mid-roll; a ship's systems knocked out by boarders, and a label that
+  changes (a prize), are not sent.
+- A hidden guest tab keeps its link but does not catch up on what it missed drawing; it is right
+  again within a snapshot of coming back.
+- Not yet tried: two real browsers, two machines, a relay (TURN) for the NAT pairs that need one, a
+  soak with four pilots for the host's frame time.
 
 ## What changes in multiplayer
 

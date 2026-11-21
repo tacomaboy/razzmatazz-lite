@@ -1,0 +1,747 @@
+/**
+ * A multiplayer session, on top of a transport (transport.ts) and the protocol (protocol.ts).
+ *
+ * HostSession sits beside the host's World, which runs as it does in single player with one pilot
+ * for each player. Before each frame it hands every guest's newest controls to the world; after,
+ * it reads off what changed (ships, pickups and rocks that came and went, shots fired) and, twenty
+ * times a second, sends each guest the events and a snapshot of what is near them.
+ *
+ * GuestSession sits beside a guest's mirror World (World with { mirror: true }): it builds the
+ * sector the host describes, keeps the other ships where the host had them a tenth of a second ago
+ * (drawn between snapshots), sends the local pilot's controls and lets the mirror fly their ship on
+ * them at once, and puts that ship right against each snapshot. It also keeps this machine's clock
+ * against the host's, and with it the music's beat.
+ *
+ * Neither touches the browser: the clock and the beat are handed in, so both run headless in tests.
+ */
+import type { Host, Link } from './transport';
+import { ClockSync, answerPing, type Ping, type Pong } from './clock';
+import {
+  BEAT_MS, FAR_EVERY, HOLD_MS, INTERP_MS, MANEUVERS, MAX_PILOTS, NEAR, OF_ALIVE, OF_AUTO, OF_BOOST, OF_MANEUVER, PROTOCOL,
+  SF_ALIVE, SF_ANGRY, SF_ATT, SF_BOOST, SF_CAPTURED, SF_HP, SF_HUNTING, SF_THROTTLE, SHOT_RANGE, SNAP_HZ,
+  packControls, unpackControls, type ControlMsg, type Event, type FiredRec, type OwnRec, type SectorMsg, type ShipRec, type SnapshotMsg,
+} from './protocol';
+import { PREDICTED_SFX, type BoltWire, type MirrorInput, type Pilot, type Ship, type World, type WorldTap } from '../game/world';
+import type { Controls } from '../game/pilot';
+import type { ManeuverKind } from '../game/maneuvers';
+import { sfx, type SfxName } from '../audio/sound';
+import { wrapAngle } from '../core/math';
+
+const NEUTRAL: Controls = { steer: 0, thrust: 0, boost: false, fire: false, missile: false, aimX: 0, aimY: 0, aimValid: false };
+/** Rocks to a message when a sector is described. */
+const ROCK_CHUNK = 150;
+
+// --------------------------------------------------------------------------------------------
+// The host
+// --------------------------------------------------------------------------------------------
+
+export interface HostOptions {
+  /** This machine's clock, in milliseconds (performance.now()). */
+  now(): number;
+  /** When beat 0 of the host's music sounded on that clock (null: no music is running). */
+  epoch(): number | null;
+  /** The light hulls a guest may start in (the opening's starter ships); the first is the default. */
+  hulls: { race: number; cls: number }[];
+}
+
+interface Guest {
+  link: Link;
+  pilot: Pilot | null;
+  /** The newest controls received, their sequence number and when they came. */
+  ctl: Controls;
+  seq: number;
+  at: number;
+  fresh: boolean;
+  /** The controls the world is flying on, and for how long it has (seconds of flight). */
+  ack: number;
+  held: number;
+  /** A missile asked for in controls the world has not yet flown on. */
+  missile: boolean;
+  /** Maneuvers called and started. */
+  mseq: number;
+  mdone: number;
+  mkind: number;
+  mdir: number;
+  /** Events waiting for the next send. */
+  out: Event[];
+  /** What this guest was last told of each ship's hull and shield, and how many more snapshots repeat it. */
+  hp: Map<number, [number, number, number]>;
+  own: string;
+  snap: number;
+}
+
+export class HostSession implements WorldTap {
+  launched = false;
+  /** The lobby changed (someone joined or left). */
+  onLobby: (() => void) | null = null;
+  private guests: Guest[] = [];
+  private knownShips = new Map<number, Ship>();
+  private knownPickups = new Set<number>();
+  /** Rocks the guests know of, and the drift they were last told. */
+  private knownRocks = new Map<number, [number, number]>();
+  private sector = -1;
+  private fired: { line: number; w: BoltWire }[] = [];
+  private lastSnap = -1e9;
+  private tick = 0;
+  private pilotsSig = '';
+  private worldSig = '';
+  private closed = false;
+
+  constructor(readonly world: World, private host: Host, private opts: HostOptions) {
+    world.tap = this;
+    this.learn();
+    host.onJoin = (link) => this.joined(link);
+  }
+
+  get code(): string { return this.host.code; }
+
+  /** The pilots in the session, the host first. */
+  names(): string[] {
+    return this.world.pilots.map((p) => p.name);
+  }
+
+  /** How many guests are connected. */
+  get guestCount(): number {
+    return this.guests.filter((g) => g.pilot).length;
+  }
+
+  /** Into the game: guests in the lobby follow. */
+  launch(): void {
+    if (this.launched) return;
+    this.launched = true;
+    for (const g of this.guests) if (g.pilot) { g.out.push(['go']); this.sendLobby(g); }
+    this.flush();
+  }
+
+  /** The session is over: guests go back to their titles. */
+  close(reason = 'THE HOST CLOSED THE SESSION'): void {
+    if (this.closed) return;
+    this.closed = true;
+    for (const g of this.guests) if (g.link.open) g.link.send(['e', this.opts.now(), ['end', reason]]);
+    if (this.world.tap === this) this.world.tap = null;
+    const host = this.host;
+    host.onJoin = null;
+    // Let the last message out before the lines drop.
+    setTimeout(() => host.close(), 250);
+  }
+
+  // ---- WorldTap: what the world says as it happens
+
+  told(pilot: Pilot, text: string, color: number): void {
+    const g = this.guestOf(pilot);
+    if (g) g.out.push(['m', text, color]);
+  }
+
+  heard(pilot: Pilot, name: SfxName): void {
+    if (PREDICTED_SFX.has(name)) return;
+    const g = this.guestOf(pilot);
+    if (g) g.out.push(['a', name]);
+  }
+
+  killed(s: Ship): void {
+    for (const g of this.guests) if (g.pilot) g.out.push(['x', s.inst.id]);
+  }
+
+  private guestOf(pilot: Pilot): Guest | null {
+    for (const g of this.guests) if (g.pilot === pilot) return g;
+    return null;
+  }
+
+  // ---- guests arriving, talking and leaving
+
+  private joined(link: Link): void {
+    const g: Guest = {
+      link, pilot: null, ctl: { ...NEUTRAL }, seq: -1, at: -1e9, fresh: false, ack: -1, held: 0, missile: false,
+      mseq: 0, mdone: 0, mkind: 0, mdir: 1, out: [], hp: new Map(), own: '', snap: 0,
+    };
+    this.guests.push(g);
+    link.onMessage = (m) => this.receive(g, m);
+    link.onClose = () => this.left(g);
+  }
+
+  private receive(g: Guest, m: unknown): void {
+    if (this.closed) return;
+    if (!Array.isArray(m)) {
+      const p = m as Ping | null;
+      if (p && p.t === 'ping' && typeof p.c === 'number') g.link.send({ ...answerPing(p, this.opts.now()), e: this.opts.epoch() }, false);
+      return;
+    }
+    if (m[0] === 'c') {
+      const seq = m[1] as number;
+      if (!g.pilot || typeof seq !== 'number' || seq <= g.seq) return;
+      g.seq = seq;
+      g.at = this.opts.now();
+      g.fresh = true;
+      unpackControls(m as ControlMsg, g.ctl);
+      if (g.ctl.missile) g.missile = true;
+      const mseq = m[7] as number;
+      if (typeof mseq === 'number' && mseq > g.mseq) { g.mseq = mseq; g.mkind = (m[8] as number) | 0; g.mdir = (m[9] as number) < 0 ? -1 : 1; }
+    } else if (m[0] === 'h') this.hello(g, m);
+    else if (m[0] === 'r' && g.pilot) this.request(g, g.pilot, m);
+  }
+
+  private hello(g: Guest, m: unknown[]): void {
+    if (g.pilot) return;
+    const refuse = (why: string): void => {
+      g.link.send(['no', why]);
+      setTimeout(() => g.link.close(), 300);
+    };
+    if (m[1] !== PROTOCOL) { refuse('THE HOST RUNS A DIFFERENT VERSION OF THE GAME'); return; }
+    if (this.world.pilots.length >= MAX_PILOTS) { refuse(`THE SESSION IS FULL (${MAX_PILOTS} PILOTS)`); return; }
+    let name = String(m[2] ?? '').toUpperCase().replace(/[^A-Z0-9 -]/g, '').trim().slice(0, 12) || 'PILOT';
+    // Two pilots of one name are told apart.
+    const taken = (n: string): boolean => this.world.pilots.some((p) => p.name === n);
+    for (let k = 2; taken(name); k++) name = `${name.replace(/ \d+$/, '')} ${k}`;
+    const hull = this.opts.hulls[(m[3] as number) | 0] ?? this.opts.hulls[0];
+    // The first guest: what they are about to be told is what guests know.
+    if (!this.guests.some((o) => o.pilot)) this.learn();
+    g.pilot = this.world.addPilot({ name, race: hull.race, cls: hull.cls });
+    this.sendLobby(g);
+    this.sendSector(g);
+    for (const o of this.guests) if (o !== g && o.pilot) this.sendLobby(o);
+    this.onLobby?.();
+  }
+
+  private left(g: Guest): void {
+    const i = this.guests.indexOf(g);
+    if (i >= 0) this.guests.splice(i, 1);
+    if (!g.pilot || this.closed) return;
+    const w = this.world;
+    // Their ship jumps out.
+    if (g.pilot.ship.alive) w.departFx(g.pilot.ship);
+    w.removePilot(g.pilot);
+    for (const o of this.guests) if (o.pilot) this.sendLobby(o);
+    this.onLobby?.();
+  }
+
+  /** Something a guest asks the host to do for their pilot. */
+  private request(g: Guest, pilot: Pilot, m: unknown[]): void {
+    const w = this.world, num = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) ? v : 0);
+    if (m[1] === 'warp') {
+      const kind = m[6] === 'station' || m[6] === 'gate' || m[6] === 'planet' ? m[6] : 'objective';
+      w.startWarp(pilot, { label: String(m[2] ?? '').slice(0, 40), x: num(m[3]), y: num(m[4]), stop: Math.max(100, num(m[5])), kind });
+    } else if (m[1] === 'sel') {
+      const id = num(m[2]);
+      pilot.selected = id ? this.knownShips.get(id) ?? w.wrecks.find((s) => s.inst.id === id) ?? null : null;
+    }
+    void g;
+  }
+
+  private sendLobby(g: Guest): void {
+    g.link.send(['l', this.names(), this.launched]);
+  }
+
+  /** Describe the sector to one guest from scratch. */
+  private sendSector(g: Guest): void {
+    const w = this.world, p = g.pilot;
+    if (!p) return;
+    g.hp.clear();
+    g.out.length = 0;
+    const msg: SectorMsg = ['S', w.sectorWire(), w.ships.filter((s) => s.alive || s.pilot).map((s) => w.shipWire(s)), w.pilotWire(), p.id];
+    g.link.send(msg);
+    for (let i = 0; i < w.rocks.length; i += ROCK_CHUNK) g.link.send(['R', ...w.rocks.slice(i, i + ROCK_CHUNK).map((r) => w.rockWire(r))]);
+    for (const c of w.pickups) g.out.push(['p+', w.pickupWire(c)]);
+    g.own = JSON.stringify(w.ownWire(p));
+    g.out.push(['me', JSON.parse(g.own)]);
+    this.flushOne(g);
+  }
+
+  /** Take the world as it stands for what the guests know (they have just been told all of it). */
+  private learn(): void {
+    const w = this.world;
+    this.sector = w.sectorIndex;
+    this.knownShips.clear();
+    for (const s of w.ships) if (s.alive || s.pilot) this.knownShips.set(s.inst.id, s);
+    this.knownPickups.clear();
+    for (const c of w.pickups) this.knownPickups.add(c.inst.id);
+    this.knownRocks.clear();
+    for (const r of w.rocks) this.knownRocks.set(r.inst.id, [r.vx, r.vy]);
+    this.pilotsSig = JSON.stringify(w.pilotWire());
+    this.worldSig = JSON.stringify({ ...w.sectorWire(), t: 0, yaws: 0, wrecks: 0 });
+  }
+
+  // ---- every frame
+
+  /** Before the world's frame: each guest's newest controls go to their pilot (held a moment if none came, then let go). */
+  before(): void {
+    if (this.closed) return;
+    const now = this.opts.now(), w = this.world;
+    for (const g of this.guests) {
+      const p = g.pilot;
+      if (!p) continue;
+      if (g.fresh) {
+        g.fresh = false;
+        g.ack = g.seq;
+        g.held = 0;
+        if (g.mseq !== g.mdone) { g.mdone = g.mseq; w.startManeuver(p, MANEUVERS[g.mkind] ?? 'roll', g.mdir); }
+      }
+      const c = now - g.at > HOLD_MS ? NEUTRAL : g.ctl;
+      const missile = g.missile && c !== NEUTRAL;
+      g.missile = false;
+      w.control(p, missile === c.missile ? c : { ...c, missile });
+    }
+  }
+
+  /** After the world's frame (`dt` seconds of it): note the shots fired, and when a snapshot is due, tell every guest. */
+  after(dt: number): void {
+    if (this.closed) return;
+    const w = this.world;
+    for (const g of this.guests) g.held += dt;
+    const bolts: BoltWire[] = [];
+    w.takeBolts(bolts);
+    if (!this.guests.some((g) => g.pilot)) return;
+    for (const b of bolts) this.fired.push({ line: w.beatLine, w: b });
+    const now = this.opts.now();
+    if (now - this.lastSnap < 1000 / SNAP_HZ - 2) return;
+    this.lastSnap = now;
+    this.tick++;
+    if (w.sectorIndex !== this.sector) {
+      // The party jumped: everything is new.
+      this.learn();
+      for (const g of this.guests) this.sendSector(g);
+    }
+    this.diff();
+    this.flush();
+    for (const g of this.guests) if (g.pilot && g.link.open) g.link.send(this.snapshot(g, g.pilot, now), false);
+    this.fired.length = 0;
+  }
+
+  /** What came and went since the last look, as events for everyone. */
+  private diff(): void {
+    const w = this.world, t = this.tick;
+    const all = (e: Event): void => { for (const g of this.guests) if (g.pilot) g.out.push(e); };
+    // Ships.
+    const seen = new Set<number>();
+    for (const s of w.ships) {
+      if (!s.alive && !s.pilot) continue;
+      const id = s.inst.id;
+      seen.add(id);
+      if (!this.knownShips.has(id)) { this.knownShips.set(id, s); all(['+', w.shipWire(s)]); }
+    }
+    for (const id of this.knownShips.keys()) if (!seen.has(id)) {
+      this.knownShips.delete(id);
+      all(['-', id]);
+      for (const g of this.guests) g.hp.delete(id);
+    }
+    const ps = JSON.stringify(w.pilotWire());
+    if (ps !== this.pilotsSig) { this.pilotsSig = ps; all(['P', w.pilotWire()]); }
+    // Pickups.
+    const got = new Set<number>();
+    for (const c of w.pickups) {
+      got.add(c.inst.id);
+      if (!this.knownPickups.has(c.inst.id)) { this.knownPickups.add(c.inst.id); all(['p+', w.pickupWire(c)]); }
+    }
+    for (const id of this.knownPickups) if (!got.has(id)) { this.knownPickups.delete(id); all(['p-', id]); }
+    // Rocks, five times a second: broken ones and their pieces; twice a second, the ones something shoved.
+    if (t % 4 === 0) {
+      const shoved = t % 12 === 0;
+      const rocks = new Set<number>();
+      for (const r of w.rocks) {
+        if (!r.alive) continue;
+        const id = r.inst.id;
+        rocks.add(id);
+        const k = this.knownRocks.get(id);
+        if (!k) { this.knownRocks.set(id, [r.vx, r.vy]); all(['r+', w.rockWire(r)]); }
+        else if (shoved && (Math.abs(k[0] - r.vx) > 0.4 || Math.abs(k[1] - r.vy) > 0.4)) {
+          k[0] = r.vx; k[1] = r.vy;
+          all(['r~', id, Math.round(r.x), Math.round(r.y), Math.round(r.vx * 10), Math.round(r.vy * 10)]);
+        }
+      }
+      for (const id of this.knownRocks.keys()) if (!rocks.has(id)) { this.knownRocks.delete(id); all(['r-', id]); }
+    }
+    // The world's news and each pilot's own state, four times a second, when they have changed.
+    if (t % 5 === 0) {
+      const sw = w.sectorWire();
+      const sig = JSON.stringify({ ...sw, t: 0, yaws: 0, wrecks: 0 });
+      if (sig !== this.worldSig) { this.worldSig = sig; all(['W', { ...sw, yaws: [], wrecks: [] }]); }
+      for (const g of this.guests) {
+        if (!g.pilot) continue;
+        const own = JSON.stringify(w.ownWire(g.pilot));
+        if (own !== g.own) { g.own = own; g.out.push(['me', JSON.parse(own)]); }
+      }
+    }
+  }
+
+  private flush(): void {
+    for (const g of this.guests) this.flushOne(g);
+  }
+
+  private flushOne(g: Guest): void {
+    if (!g.out.length || !g.link.open) return;
+    g.link.send(['e', Math.round(this.opts.now()), ...g.out]);
+    g.out.length = 0;
+  }
+
+  private snapshot(g: Guest, pilot: Pilot, now: number): SnapshotMsg {
+    const w = this.world, me = pilot.ship, t = this.tick;
+    const auto = !me.alive || pilot.berthed || w.jumping(pilot) || (pilot.warp.phase > 0 && pilot.warp.phase < 4);
+    const own: OwnRec = [
+      g.ack, Math.round(g.held * 1000), Math.round(me.x * 100), Math.round(me.y * 100), Math.round(me.vx * 10), Math.round(me.vy * 10),
+      Math.round(me.heading * 10000), Math.round(me.angVel * 1000), Math.round(me.boost * 1000),
+      (me.alive ? OF_ALIVE : 0) | (me.boosting ? OF_BOOST : 0) | (auto ? OF_AUTO : 0) | (pilot.maneuver ? OF_MANEUVER : 0),
+      Math.max(0, Math.round(me.hull)), Math.round(me.shield),
+      pilot.warp.phase, Math.round(pilot.warp.t * 100), Math.round(pilot.warp.dur * 100),
+    ];
+    const ships: ShipRec[] = [];
+    for (const s of w.ships) {
+      if (s === me || (!s.alive && !s.pilot)) continue;
+      const id = s.inst.id;
+      const near = s.pilot !== null || (Math.abs(s.x - me.x) < NEAR + s.half && Math.abs(s.y - me.y) < NEAR + s.half);
+      if (!near && (id + t) % FAR_EVERY !== 0) continue;
+      let f = (s.alive ? SF_ALIVE : 0) | (s.boosting ? SF_BOOST : 0) | (s.captured ? SF_CAPTURED : 0)
+        | (s.provoked > 0 && (s.provokedBy === null || s.provokedBy === pilot) ? SF_ANGRY : 0) | (s.target === me ? SF_HUNTING : 0)
+        | (Math.min(7, Math.round(s.throttle * 4)) << SF_THROTTLE);
+      const rec: ShipRec = [id, Math.round(s.x * 4), Math.round(s.y * 4), Math.round(wrapAngle(s.heading) * 100), 0];
+      // Hull and shield when they change (said three times, since a snapshot may be lost), and now and then regardless.
+      const hull = Math.max(0, Math.round(s.hull)), shield = Math.round(s.shield);
+      let e = g.hp.get(id);
+      if (!e) { e = [hull, shield, 2]; g.hp.set(id, e); }
+      if (e[0] !== hull || e[1] !== shield) { e[0] = hull; e[1] = shield; e[2] = 3; }
+      if (e[2] > 0 || (id + t) % 20 === 0) { f |= SF_HP; rec.push(hull, shield); if (e[2] > 0) e[2]--; }
+      if (s.mRoll || s.mPitch) { f |= SF_ATT; rec.push(Math.round(s.mRoll * 100), Math.round(s.mPitch * 100)); }
+      rec[4] = f;
+      ships.push(rec);
+    }
+    // Shots near this guest, by the line of the beat they were fired on.
+    const fired: FiredRec[] = [];
+    const epoch = this.opts.epoch();
+    for (const b of this.fired) {
+      if (Math.abs(b.w[2] - me.x) > SHOT_RANGE || Math.abs(b.w[3] - me.y) > SHOT_RANGE) continue;
+      const at = Math.round(epoch === null ? now : epoch + (b.line / 4) * BEAT_MS);
+      let rec = fired[fired.length - 1];
+      if (!rec || rec[0] !== at) { rec = [at]; fired.push(rec); }
+      rec.push(b.w);
+    }
+    return ['s', ++g.snap, Math.round(now * 10) / 10, own, ships, fired];
+  }
+}
+
+// --------------------------------------------------------------------------------------------
+// A guest
+// --------------------------------------------------------------------------------------------
+
+/** This machine's music, as a guest's session needs it (without one, the beat is worked out from the host's clock alone). */
+export interface GuestBeat {
+  /** The transport, in beats, at a time on this machine's clock (ms). */
+  beatAt(ms: number): number;
+  /** When a beat of it sounds, on this machine's clock (ms). */
+  msOf(beat: number): number;
+  /** The audio time for a sound on that beat: the song's hi-hat there, if it has one. */
+  soundAt(beat: number): number | undefined;
+}
+
+export interface GuestOptions {
+  name: string;
+  /** Which of the host's starter hulls to fly. */
+  hull: number;
+  now(): number;
+  beat?: GuestBeat;
+  /** The host's beat 0, on this machine's clock (ms): called as the clocks settle, to bring the music's grid onto it. */
+  onEpoch?: (ms: number) => void;
+}
+
+interface Sample { t: number; x: number; y: number; h: number }
+type Pending = MirrorInput;
+
+export class GuestSession {
+  state: 'hello' | 'lobby' | 'playing' | 'ended' = 'hello';
+  /** Who is in the session (the host first). */
+  names: string[] = [];
+  /** Why the session ended or would not have us. */
+  reason = '';
+  readonly clock = new ClockSync();
+  onLobby: (() => void) | null = null;
+  /** The host launched (or we joined a session already under way). */
+  onLaunch: (() => void) | null = null;
+  onEnd: ((reason: string) => void) | null = null;
+  /** The sector was described afresh (on joining, and when the party jumps): the picture cuts. */
+  onSector: (() => void) | null = null;
+  /** The host's beat 0 on the host's clock (ms), once known. */
+  hostEpoch: number | null = null;
+  /** How far the local ship was from the host's word at the last snapshot (world units), for the debug line and tests. */
+  lastError = 0;
+
+  private seq = 0;
+  private pending: Pending[] = [];
+  private samples = new WeakMap<Ship, Sample[]>();
+  private lastSnap = 0;
+  /** Events that wait for the moment they show (the rest of the world is shown a little in the past). */
+  private later: { at: number; e: Event }[] = [];
+  private bolts: { due: number; at: number | undefined; w: BoltWire }[] = [];
+  private mseq = 0;
+  private mkind = 0;
+  private mdir = 1;
+  private selected: Ship | null = null;
+  private ready = false;
+
+  constructor(readonly world: World, private link: Link, private opts: GuestOptions) {
+    link.onMessage = (m) => this.receive(m);
+    link.onClose = () => this.end('THE CONNECTION TO THE HOST WAS LOST');
+    world.ask = (name, ...args) => { if (this.link.open) this.link.send(['r', name, ...args]); };
+    link.send(['h', PROTOCOL, opts.name, opts.hull]);
+  }
+
+  /** Leave the session. */
+  leave(): void {
+    if (this.state === 'ended') return;
+    this.state = 'ended';
+    this.world.ask = null;
+    this.link.onClose = null;
+    this.link.close();
+  }
+
+  private end(reason: string): void {
+    if (this.state === 'ended') return;
+    this.state = 'ended';
+    this.reason = reason;
+    this.world.ask = null;
+    this.link.onClose = null;
+    if (this.link.open) this.link.close();
+    this.onEnd?.(reason);
+  }
+
+  /** Host time now, by this machine's clock. */
+  hostNow(): number {
+    return this.clock.hostNow(this.opts.now());
+  }
+
+  /** The shared beat at a time on this machine's clock, counted from the host's beat 0 (NaN until the clocks have met). */
+  hostBeatAt(ms: number): number {
+    return this.hostEpoch === null ? NaN : (ms + this.clock.offset - this.hostEpoch) / BEAT_MS;
+  }
+
+  /** This machine's transport: its music if it has one, else the host's beat by the clock. */
+  private beatAt(ms: number): number {
+    return this.opts.beat ? this.opts.beat.beatAt(ms) : this.hostBeatAt(ms);
+  }
+  private msOf(beat: number): number {
+    if (this.opts.beat) return this.opts.beat.msOf(beat);
+    return this.hostEpoch === null ? this.opts.now() : this.hostEpoch + beat * BEAT_MS - this.clock.offset;
+  }
+
+  // ---- what the host says
+
+  private receive(m: unknown): void {
+    if (this.state === 'ended') return;
+    if (!Array.isArray(m)) {
+      const p = m as (Pong & { e?: number | null }) | null;
+      if (p && p.t === 'pong') {
+        this.clock.pong(p, this.opts.now());
+        if (typeof p.e === 'number') this.hostEpoch = p.e;
+        if (this.clock.synced && this.hostEpoch !== null) this.opts.onEpoch?.(this.hostEpoch - this.clock.offset);
+      }
+      return;
+    }
+    switch (m[0]) {
+      case 's': if (this.ready) this.snapshot(m as SnapshotMsg); break;
+      case 'e': {
+        const at = m[1] as number;
+        for (let i = 2; i < m.length; i++) this.event(m[i] as Event, at);
+        break;
+      }
+      case 'S': {
+        const [, sector, ships, pilots, id] = m as SectorMsg;
+        this.world.mirrorSector(sector, ships, pilots, id);
+        this.pending.length = 0;
+        this.later.length = 0;
+        this.bolts.length = 0;
+        this.selected = null;
+        this.ready = true;
+        this.onSector?.();
+        break;
+      }
+      case 'R': for (let i = 1; i < m.length; i++) this.world.mirrorRock(m[i] as number[]); break;
+      case 'l': {
+        this.names = (m[1] as string[]).map(String);
+        const launched = !!m[2];
+        if (this.state === 'hello') this.state = 'lobby';
+        this.onLobby?.();
+        if (launched && this.state === 'lobby') { this.state = 'playing'; this.onLaunch?.(); }
+        break;
+      }
+      case 'no': this.end(String(m[1] ?? 'THE HOST REFUSED')); break;
+    }
+  }
+
+  private event(e: Event, at: number): void {
+    const w = this.world;
+    switch (e[0]) {
+      // What appears, and what is this pilot's own, is taken at once.
+      case '+': w.mirrorShip(e[1]); break;
+      case 'p+': w.mirrorPickup(e[1]); break;
+      case 'r+': w.mirrorRock(e[1]); break;
+      case 'r~': w.mirrorMoveRock(e[1], e[2], e[3], e[4] / 10, e[5] / 10); break;
+      case 'm': w.mirrorTell(e[1], e[2]); break;
+      case 'a': sfx(e[1] as SfxName); break;
+      case 'P': w.mirrorPilots(e[1], w.local.id); break;
+      case 'me': w.mirrorMe(e[1]); break;
+      case 'W': w.mirrorWorld(e[1]); break;
+      case 'go': if (this.state !== 'playing') { this.state = 'playing'; this.onLaunch?.(); } break;
+      case 'end': this.end(e[1]); break;
+      // What goes away waits until the picture, a tenth of a second behind, has caught up with it.
+      default: this.later.push({ at: at + INTERP_MS, e });
+    }
+  }
+
+  private gone(e: Event): void {
+    const w = this.world;
+    if (e[0] === '-') w.mirrorDropShip(e[1], false);
+    else if (e[0] === 'x') w.mirrorDropShip(e[1], true);
+    else if (e[0] === 'p-') w.mirrorDropPickup(e[1]);
+    else if (e[0] === 'r-') w.mirrorDropRock(e[1], true);
+  }
+
+  private snapshot(m: SnapshotMsg): void {
+    const [, seq, at, own, ships, fired] = m;
+    if (seq <= this.lastSnap && this.lastSnap - seq < 1000) return;
+    this.lastSnap = seq;
+    const w = this.world, me = w.local, mine = me.ship;
+    // The local pilot's ship: the host's word, and our own controls since flown again on top of it.
+    const [ack, held, x, y, vx, vy, h, av, boost, f, hull, shield, wp, wt, wd] = own;
+    const auto = (f & OF_AUTO) !== 0, alive = (f & OF_ALIVE) !== 0;
+    // (Shot down, she blows up when that event's moment comes; here she only comes back.)
+    if (alive && !mine.alive && !this.later.some((l) => l.e[0] === 'x' && l.e[1] === mine.netId)) { mine.alive = true; mine.inst.scale = mine.scale; }
+    if (hull < mine.hull - 0.5 || shield < mine.shield - 0.5) { mine.hitT = 0; mine.inst.flash = 1; }
+    mine.hull = hull;
+    mine.shield = shield;
+    me.warp.phase = wp;
+    if (wp > 0) {
+      me.warp.t = wt / 100;
+      me.warp.dur = wd / 100;
+      me.warp.target ??= { label: 'WARP', x: mine.x, y: mine.y, stop: 0, kind: 'objective' };
+    }
+    while (this.pending.length && this.pending[0].seq < ack) this.pending.shift();
+    const inputs: MirrorInput[] = [];
+    for (const p of this.pending) {
+      // The host had flown the controls it acknowledges for `held`: what is left of that frame, then the frames after.
+      const dt = p.seq === ack ? p.dt - held / 1000 : p.dt;
+      if (dt > 0.0005) inputs.push(dt === p.dt ? p : { ...p, dt });
+    }
+    if (auto || !(f & OF_MANEUVER)) {
+      w.mirrorOwn({ x: x / 100, y: y / 100, vx: vx / 10, vy: vy / 10, heading: h / 10000, angVel: av / 1000 }, inputs, auto);
+      this.lastError = w.mirrorError;
+    }
+    if (auto) mine.boosting = (f & OF_BOOST) !== 0;
+    if (auto || Math.abs(mine.boost - boost / 1000) > 0.2) mine.boost = boost / 1000;
+
+    // Everyone else: a sample for each, to be drawn between.
+    for (const r of ships) {
+      const s = w.mirrorShipOf(r[0]);
+      if (!s || s === mine) continue;
+      const fl = r[4];
+      let i = 5;
+      if (fl & SF_HP) {
+        const hu = r[i++], sh = r[i++];
+        if (hu < s.hull - 0.5 || sh < s.shield - 0.5) s.hitT = 0;
+        s.hull = hu;
+        s.shield = sh;
+      }
+      if (fl & SF_ATT) { s.xRoll = r[i++] / 100; s.xPitch = r[i++] / 100; } else s.xRoll = s.xPitch = 0;
+      const live = (fl & SF_ALIVE) !== 0;
+      let list = this.samples.get(s);
+      if (!list) { list = []; this.samples.set(s, list); }
+      // A pilot back from the dead is somewhere else: nothing to draw between.
+      if (live && !s.alive && s.pilot && !this.later.some((l) => l.e[0] === 'x' && l.e[1] === s.netId)) { list.length = 0; s.alive = true; }
+      s.boosting = (fl & SF_BOOST) !== 0;
+      s.captured = (fl & SF_CAPTURED) !== 0;
+      s.provoked = fl & SF_ANGRY ? 5 : 0;
+      s.provokedBy = null;
+      if (fl & SF_HUNTING) s.target = mine;
+      else if (s.target === mine) s.target = null;
+      s.throttle = ((fl >> SF_THROTTLE) & 7) / 4;
+      const smp: Sample = { t: at, x: r[1] / 4, y: r[2] / 4, h: r[3] / 100 };
+      const last = list[list.length - 1];
+      if (last) {
+        if (smp.t <= last.t) continue;
+        // Faster than anything flies: she warped or was put somewhere. Start again from there.
+        if (Math.hypot(smp.x - last.x, smp.y - last.y) / (smp.t - last.t) > 3) list.length = 0;
+      }
+      list.push(smp);
+      if (list.length > 6) list.shift();
+    }
+
+    // Shots: each sounds on this machine's own sixteenth (its hi-hat, if the song has one there), the first still to come.
+    const now = this.opts.now();
+    for (const rec of fired) {
+      const lineMs = (rec[0] as number) - this.clock.offset;
+      let line = Math.round(this.beatAt(lineMs) * 4) + 1;
+      if (!Number.isFinite(line)) line = 0;
+      let due = this.msOf(line / 4);
+      for (let k = 0; k < 4 && due < now; k++) due = this.msOf(++line / 4);
+      if (due < now || due > now + 1000) due = now;
+      const snd = due >= now ? this.opts.beat?.soundAt(line / 4) : undefined;
+      for (let i = 1; i < rec.length; i++) this.bolts.push({ due, at: snd, w: rec[i] as BoltWire });
+    }
+  }
+
+  // ---- every frame
+
+  /** Before the mirror's frame: pings, what was waiting to show, and every other ship put where the host had it a moment ago. */
+  before(): void {
+    if (this.state === 'ended') return;
+    const now = this.opts.now(), w = this.world;
+    const ping = this.clock.ping(now);
+    if (ping && this.link.open) this.link.send(ping, false);
+    if (!this.ready) return;
+    const hostNow = this.clock.hostNow(now);
+    // Events whose moment has come.
+    let n = 0;
+    while (n < this.later.length && this.later[n].at <= hostNow) this.gone(this.later[n++].e);
+    if (n) this.later.splice(0, n);
+    // Shots, a frame before their line so they are in flight as it sounds.
+    for (let i = 0; i < this.bolts.length;) {
+      const b = this.bolts[i];
+      if (b.due > now + 17) { i++; continue; }
+      w.mirrorBolt(b.w, b.at);
+      this.bolts.splice(i, 1);
+    }
+    // Ships, between the two snapshots either side of a tenth of a second ago.
+    const t = hostNow - INTERP_MS, mine = w.local.ship;
+    for (const s of w.ships) {
+      if (s === mine) continue;
+      const list = this.samples.get(s);
+      if (!list || !list.length) continue;
+      let b = list.length - 1;
+      while (b > 0 && list[b - 1].t >= t) b--;
+      const B = list[b], A = b > 0 ? list[b - 1] : null;
+      if (!A) { s.x = B.x; s.y = B.y; s.heading = B.h; s.vx = s.vy = 0; s.angVel = 0; continue; }
+      const span = B.t - A.t;
+      // Past the newest sample (a far ship, or a late snapshot): carry on along the last leg, for a second at most.
+      const k = Math.min((t - A.t) / span, 1 + 1000 / span);
+      const dh = wrapAngle(B.h - A.h);
+      s.x = A.x + (B.x - A.x) * k;
+      s.y = A.y + (B.y - A.y) * k;
+      s.heading = wrapAngle(A.h + dh * Math.min(k, 1.5));
+      s.vx = ((B.x - A.x) / span) * 1000;
+      s.vy = ((B.y - A.y) / span) * 1000;
+      s.angVel = (dh / span) * 1000;
+    }
+    // The ship the pilot has picked out.
+    const sel = w.local.selected;
+    if (sel !== this.selected) {
+      this.selected = sel;
+      if (this.link.open) this.link.send(['r', 'sel', sel ? sel.netId : 0]);
+    }
+  }
+
+  /** The local pilot's controls for a frame of `dt` seconds: sent to the host, and flown here at once. */
+  control(c: Controls, dt: number): void {
+    if (this.state === 'ended' || !this.ready) return;
+    const w = this.world, s = w.local.ship;
+    const seq = ++this.seq;
+    if (this.link.open) this.link.send(packControls(seq, c, this.mseq, this.mkind, this.mdir), false);
+    w.mirrorControl(c);
+    // What the mirror flies this frame on, to fly again from the host's next word (thrust and steer as the wire carries them).
+    this.pending.push({ seq, steer: Math.round(c.steer * 100) / 100, thrust: Math.round(c.thrust * 10) / 10, boosting: s.boosting, dt });
+    if (this.pending.length > 120) this.pending.shift();
+  }
+
+  /** The local pilot calls a maneuver: it goes out with the controls (again and again, so one lost frame does not lose it). */
+  maneuver(kind: ManeuverKind, dir: number): void {
+    if (this.state === 'ended' || !this.ready) return;
+    if (!this.world.mirrorManeuver(kind, dir)) return;
+    this.mseq++;
+    this.mkind = Math.max(0, MANEUVERS.indexOf(kind));
+    this.mdir = dir < 0 ? -1 : 1;
+  }
+}

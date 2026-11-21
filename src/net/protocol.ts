@@ -1,0 +1,115 @@
+/**
+ * What a host and its guests say to each other. Every message is a JSON array whose first element
+ * names it; per-ship and per-shot records are arrays of numbers, rounded or scaled to whole numbers,
+ * so a snapshot stays small.
+ *
+ * Guest to host
+ *   ['h', PROTOCOL, name, hull]                reliable    hello: the pilot's name and the light hull picked
+ *   ['c', seq, steer, thrust, flags, aimX, aimY, mseq, mkind, mdir]
+ *                                              unreliable  the frame's controls (about 35 bytes, every frame)
+ *   ['r', name, ...args]                       reliable    a request: 'warp' (a nav target), 'sel' (a ship id)
+ *   {t:'ping', c}                              unreliable  clock sync (clock.ts)
+ *
+ * Host to guest
+ *   ['no', reason]                             reliable    refused (full, or a different version)
+ *   ['l', names, launched]                     reliable    the lobby: who is in, and whether the host has launched
+ *   ['S', sector, ships, pilots, yourId]       reliable    the sector as it stands (on joining, and when the party jumps)
+ *   ['R', ...rocks]                            reliable    its rocks, some 150 to a message
+ *   ['e', hostMs, ...events]                   reliable    what happened since the last (see Event), about 20 a second at most
+ *   ['s', seq, hostMs, own, ships, fired]      unreliable  a snapshot, 20 a second: the guest's own ship, the ships near
+ *                                                          them (the far ones in turn, twice a second), and shots fired
+ *   {t:'pong', c, h, e}                        unreliable  clock sync, with the host's beat epoch
+ *
+ * Reliable messages arrive in order; a snapshot or a frame of controls that is lost is simply
+ * replaced by the next.
+ */
+import type { Controls } from '../game/pilot';
+import type { ManeuverKind } from '../game/maneuvers';
+import type { BoltWire, OwnWire, PickupWire, PilotWire, RockWire, SectorWire, ShipWire } from '../game/world';
+
+export const PROTOCOL = 1;
+export const MAX_PILOTS = 4;
+/** Snapshots a second. */
+export const SNAP_HZ = 20;
+/** How far in the past a guest shows everything but its own ship, so there are two snapshots to draw between. */
+export const INTERP_MS = 100;
+/** A guest's last controls are held this long after they stop arriving, then let go. */
+export const HOLD_MS = 250;
+/** Ships within this of a guest (on either axis) are in every snapshot; the rest take turns. */
+export const NEAR = 3200;
+/** A far ship is in one snapshot in this many (twice a second). */
+export const FAR_EVERY = 10;
+/** Shots further than this from a guest are not sent to them. */
+export const SHOT_RANGE = 3000;
+/** The music's beat, in milliseconds (116 BPM: music.ts). */
+export const BEAT_MS = 60000 / 116;
+
+export const MANEUVERS: ManeuverKind[] = ['roll', 'flip', 'kick', 'jink'];
+
+/** A frame of controls on the wire. */
+export type ControlMsg = ['c', number, number, number, number, number, number, number, number, number];
+
+export function packControls(seq: number, c: Controls, mseq: number, mkind: number, mdir: number): ControlMsg {
+  const flags = (c.boost ? 1 : 0) | (c.fire ? 2 : 0) | (c.missile ? 4 : 0) | (c.aimValid ? 8 : 0);
+  return ['c', seq, Math.round(c.steer * 100), Math.round(c.thrust * 10), flags, Math.round(c.aimX), Math.round(c.aimY), mseq, mkind, mdir];
+}
+
+export function unpackControls(m: ControlMsg, out: Controls): void {
+  const clampN = (v: unknown, lo: number, hi: number): number => (typeof v === 'number' && Number.isFinite(v) ? Math.max(lo, Math.min(hi, v)) : 0);
+  const f = clampN(m[4], 0, 15);
+  out.steer = clampN(m[2], -100, 100) / 100;
+  out.thrust = clampN(m[3], -10, 10) / 10;
+  out.boost = (f & 1) !== 0;
+  out.fire = (f & 2) !== 0;
+  out.missile = (f & 4) !== 0;
+  out.aimValid = (f & 8) !== 0;
+  out.aimX = clampN(m[5], -1e6, 1e6);
+  out.aimY = clampN(m[6], -1e6, 1e6);
+}
+
+/**
+ * One ship in a snapshot: [id, x*4, y*4, heading*100, flags], then hull and shield if SF_HP, then
+ * the roll and pitch (x100) a maneuver adds if SF_ATT. About 24 bytes as JSON.
+ */
+export type ShipRec = number[];
+export const SF_ALIVE = 1, SF_BOOST = 2, SF_CAPTURED = 4;
+/** Angry at the guest this snapshot is for (they shot at her), and hunting them. */
+export const SF_ANGRY = 8, SF_HUNTING = 16;
+/** The throttle, 0..7 in quarters, in three bits. */
+export const SF_THROTTLE = 5;
+export const SF_HP = 256, SF_ATT = 512;
+
+/**
+ * The guest's own ship in a snapshot: [ack, held ms, x*100, y*100, vx*10, vy*10, heading*10000,
+ * angVel*1000, boost*1000, flags, hull, shield, warp phase, warp t*100, warp dur*100]. `ack` is
+ * the last frame of controls the host had applied and `held` how long it had flown on them, so the
+ * guest can fly the rest again from here.
+ */
+export type OwnRec = number[];
+export const OF_ALIVE = 1, OF_BOOST = 2;
+/** The host is flying her (shot down, warping, in the gate): the guest's controls are not in it. */
+export const OF_AUTO = 4;
+export const OF_MANEUVER = 8;
+
+/** Shots fired on one line of the beat grid: when that line sounds on the host's clock (ms), then the shots. */
+export type FiredRec = [number, ...BoltWire[]];
+
+export type SnapshotMsg = ['s', number, number, OwnRec, ShipRec[], FiredRec[]];
+
+/** Something that happened, in an 'e' message. */
+export type Event =
+  | ['+', ShipWire]                       // a ship is here
+  | ['-', number]                         // a ship is gone (made port, left)
+  | ['x', number]                         // a ship was destroyed
+  | ['p+', PickupWire] | ['p-', number]   // a pickup appeared, was taken or drifted off
+  | ['r+', RockWire] | ['r-', number]     // a rock (a piece of one that broke), a rock broken
+  | ['r~', number, number, number, number, number] // a rock that was shoved: id, x, y, vx*10, vy*10
+  | ['m', string, number]                 // a line for this pilot's feed
+  | ['a', string]                         // a sound for this pilot (their own ship or interface)
+  | ['P', PilotWire[]]                    // who is in the session
+  | ['me', OwnWire]                       // this pilot's purse, hold, standing and guns
+  | ['W', SectorWire]                     // the world's news: wave, wrecks found, the gate jump
+  | ['go']                                // the host launched
+  | ['end', string];                      // the session is over
+
+export type SectorMsg = ['S', SectorWire, ShipWire[], PilotWire[], number];

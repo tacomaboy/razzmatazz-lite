@@ -18,6 +18,7 @@
     "gallery:opening": "rolldown tools/gallery/opening.ts --file .gallery/opening.mjs --platform node && node .gallery/opening.mjs",
     "test:story": "rolldown tools/story/routes.ts --file .gallery/routes.mjs --platform node && node .gallery/routes.mjs && rolldown tools/story/world.ts --file .gallery/storyworld.mjs --platform node && node .gallery/storyworld.mjs",
     "test:mp": "rolldown tools/mp/pilots.ts --file .gallery/pilots.mjs --platform node && node .gallery/pilots.mjs",
+    "test:net": "rolldown tools/mp/net.ts --file .gallery/net.mjs --platform node && node .gallery/net.mjs",
     "trace:sp": "rolldown tools/mp/trace.ts --file .gallery/trace.mjs --platform node && node .gallery/trace.mjs",
     "judge": "node tools/judge.mjs"
   },

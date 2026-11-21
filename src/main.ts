@@ -28,7 +28,7 @@ import { sfx, sound } from './audio/sound';
 import { music, type Song } from './audio/music';
 import { Intro } from './ui/intro';
 import { GameMenu, type MenuAction } from './ui/gameMenu';
-import { Opening } from './ui/opening';
+import { Opening, STARTERS } from './ui/opening';
 import { ComboReader } from './game/maneuvers';
 import { latestSave, readSave, writeSave, type SaveData } from './game/save';
 import { sharpTextBegin, sharpTextDraw, sharpTextOn, sharpTextResolve, sharpTextToggle } from './ui/font';
@@ -51,6 +51,13 @@ import { BAYER4, lerp } from './core/math';
 import { Journal } from './ui/journal';
 import { SectorMap } from './ui/map';
 import { jobPos } from './game/quests';
+import type { Controls } from './game/pilot';
+import { makeCode, normaliseCode } from './net/code';
+import { host as openHost, join as joinHost, type TransportKind } from './net/transport';
+import { GuestSession, HostSession } from './net/session';
+
+/** What a guest is told at a port, a prize or a ship to board, until the next phase of multiplayer. */
+const LATER = 'PORTS, BOARDING AND PRIZES FOR GUESTS: COMING IN A LATER UPDATE';
 
 const canvas = document.getElementById('screen') as HTMLCanvasElement;
 const ctx = canvas.getContext('2d', { alpha: false })!;
@@ -157,6 +164,11 @@ async function boot(): Promise<void> {
     sharp: sharpTextOn, sharpToggle: () => { sharpTextToggle(); },
     outlines: () => outlines, outlinesToggle: () => { outlines = !outlines; },
   };
+  let showHelp = false, outlines = true, debug = false, paused = false;
+  let last = performance.now(), fpsSmooth = 60, msSmooth = 16;
+  let shownSector = world.sectorIndex, titleLeft = 0;
+  /** 1 -> 0 after launching from a station: the dissolve back to space. */
+  let cutFade = 0;
   const titleMenu = new GameMenu('title', menuOpts);
   const pauseMenu = new GameMenu('pause', menuOpts);
   /** The pause menu is open (Esc in flight). */
@@ -165,6 +177,17 @@ async function boot(): Promise<void> {
   let opening: Opening | null = null;
   /** Reads the key rhythms that call evasive maneuvers. */
   const combos = new ComboReader();
+  // ---- multiplayer: a session this machine hosts, or one it has joined (net/session.ts)
+  /** ?net=local joins tabs of one browser with no network at all (for testing); otherwise WebRTC through the signaling service. */
+  const netKind: TransportKind = new URLSearchParams(location.search).get('net') === 'local' ? 'local' : 'rtc';
+  let hostS: HostSession | null = null;
+  let guestS: GuestSession | null = null;
+  /** The host launched while this guest sat in the lobby: into the game. */
+  let launchNow = false;
+  /** Counts sessions asked for, so an answer that comes back after the player has moved on is dropped. */
+  let netTry = 0;
+  const REST: Controls = { steer: 0, thrust: 0, boost: false, fire: false, missile: false, aimX: 0, aimY: 0, aimValid: false };
+  const hullName = (i: number): string => `${RACES[STARTERS[i].race].name} ${CLASSES[STARTERS[i].cls].name}`;
   /** Every new or loaded world autosaves when the pilot docks or arrives in a sector. */
   const adopt = (w: typeof world): void => {
     world = w;
@@ -173,7 +196,8 @@ async function boot(): Promise<void> {
     world.beatTime = (b: number) => music.timeOfBeat(b);
     world.hatAt = (t: number) => music.hatNear(t);
     world.hatsActive = (t: number) => music.hatsLately(t);
-    world.onAutosave = () => { writeSave('auto', world.saveState()); };
+    // (A session is not a saved game yet: it must not write over the single player's autosave.)
+    world.onAutosave = () => { if (!world.multiplayer) writeSave('auto', world.saveState()); };
     journal.open = false;
     (window as unknown as Record<string, unknown>).razz = { ...((window as unknown as Record<string, Record<string, unknown>>).razz ?? {}), world };
   };
@@ -182,27 +206,127 @@ async function boot(): Promise<void> {
     if (d) w.loadState(d);
     adopt(w);
   };
+  /** Out of any session (closing it, if this machine hosts), and the menus back to single player. */
+  const dropSession = (): void => {
+    netTry++;
+    hostS?.close();
+    guestS?.leave();
+    hostS = null;
+    guestS = null;
+    launchNow = false;
+    titleMenu.lobby = { role: null, code: '', pilots: [], status: '', busy: false };
+    pauseMenu.session = null;
+  };
+  /** Back to the title (from the pause menu, or because a session ended: `why` then shows under the menu). */
+  const toTitle = (why = ''): void => {
+    dropSession();
+    fresh(null);
+    opening = null;
+    pausedMenu = false;
+    paused = false;
+    const bar = Math.floor(music.pos().bars) + 1;
+    music.want('title');
+    if (!intro.active || intro.stage === 'leave') intro.restart(bar);
+    titleMenu.reset();
+    if (why) titleMenu.notice(why);
+  };
+  /** HOST GAME: a sandbox world of this machine's, a code for it, and the lobby while friends join. */
+  const hostGame = (name: string, hull: number): void => {
+    dropSession();
+    const mine = ++netTry, code = makeCode();
+    const w = new World(models, stacks, { multiplayer: true });
+    w.host.name = name || 'HOST';
+    const st = STARTERS[hull] ?? STARTERS[1];
+    w.chooseStarter(w.host, st.race, st.cls);
+    adopt(w);
+    opening = null;
+    titleMenu.lobby = { role: 'host', code, pilots: [w.host.name], status: 'OPENING THE SESSION...', busy: true };
+    titleMenu.showLobby();
+    openHost(netKind, code).then((h) => {
+      if (mine !== netTry) { h.close(); return; }
+      const s = new HostSession(w, h, { now: () => performance.now(), epoch: () => music.epochMs(), hulls: STARTERS });
+      hostS = s;
+      pauseMenu.session = 'host';
+      titleMenu.lobby.busy = false;
+      titleMenu.lobby.status = '';
+      s.onLobby = () => {
+        titleMenu.lobby.pilots = s.names();
+        titleMenu.lobby.status = '';
+        sfx('comm');
+      };
+    }).catch((e: unknown) => {
+      if (mine !== netTry) return;
+      dropSession();
+      titleMenu.showMain();
+      titleMenu.notice(e instanceof Error ? e.message.toUpperCase() : 'COULD NOT OPEN A SESSION');
+    });
+  };
+  /** JOIN GAME: find the host by its code, say hello, and wait in the lobby (or drop straight in, if they have launched). */
+  const joinGame = (typed: string, name: string, hull: number): void => {
+    const code = normaliseCode(typed);
+    if (!code) { titleMenu.lobby.status = 'THAT IS NOT A SESSION CODE'; return; }
+    dropSession();
+    const mine = ++netTry;
+    titleMenu.lobby = { role: 'guest', code, pilots: [], status: 'LOOKING FOR THE HOST...', busy: true };
+    joinHost(netKind, code).then((link) => {
+      if (mine !== netTry) { link.close(); return; }
+      // The guest's world is a mirror of the host's: the session fills it in.
+      const w = new World(models, stacks, { mirror: true });
+      adopt(w);
+      opening = null;
+      const s = new GuestSession(w, link, {
+        name: name || 'PILOT', hull, now: () => performance.now(),
+        beat: {
+          beatAt: (ms) => music.beatOfTime(music.timeOfPerf(ms)),
+          msOf: (b) => music.perfOfTime(music.timeOfBeat(b)),
+          soundAt: (b) => { if (!music.started) return undefined; const t = music.timeOfBeat(b); return music.hatNear(t) ?? t; },
+        },
+        // The host's bar lines, on this machine's clock: the music moves onto them.
+        onEpoch: (ms) => { music.alignEpoch(ms); },
+      });
+      guestS = s;
+      pauseMenu.session = 'guest';
+      titleMenu.lobby.status = 'SAYING HELLO...';
+      s.onLobby = () => {
+        titleMenu.lobby.pilots = s.names;
+        titleMenu.lobby.busy = false;
+        titleMenu.lobby.status = '';
+        if (titleMenu.page !== 'lobby') titleMenu.showLobby();
+      };
+      s.onLaunch = () => { launchNow = true; };
+      s.onSector = () => { cutFade = 1; };
+      s.onEnd = (why) => {
+        if (guestS !== s) return;
+        guestS = null;
+        toTitle(why || 'THE SESSION ENDED');
+      };
+    }).catch((e: unknown) => {
+      if (mine !== netTry) return;
+      dropSession();
+      titleMenu.lobby.status = e instanceof Error ? e.message.toUpperCase() : 'COULD NOT CONNECT';
+    });
+  };
   /** What a menu chose. Returns true when the game should start (from the title). */
   const act = (a: MenuAction | null): boolean => {
     if (!a) return false;
+    if (a.type === 'host') { hostGame(a.name, a.hull); return false; }
+    if (a.type === 'join') { joinGame(a.code, a.name, a.hull); return false; }
+    if (a.type === 'launch') { if (!hostS) return false; hostS.launch(); return true; }
+    if (a.type === 'leave') { if (hostS || guestS || titleMenu.lobby.role) { dropSession(); fresh(null); } return false; }
+    // Any single-player game leaves a session behind.
+    if (a.type === 'new' || a.type === 'continue' || a.type === 'load') dropSession();
     // A new game opens in Razz's cabin; a saved one goes straight back to where it was.
     if (a.type === 'new') { fresh(null); opening = new Opening(); return true; }
     if (a.type === 'continue') { const l = latestSave(); if (l) { fresh(l.data); opening = null; return true; } return false; }
     if (a.type === 'load') { const d = readSave(a.slot); if (d) { fresh(d); opening = null; return true; } return false; }
     if (a.type === 'save') { writeSave(a.slot, world.saveState()); return false; }
     if (a.type === 'resume') return true;
-    if (a.type === 'quit') {
-      fresh(null);
-      opening = null;
-      const bar = Math.floor(music.pos().bars) + 1;
-      music.want('title');
-      intro.restart(bar);
-      titleMenu.reset();
-      return false;
-    }
+    if (a.type === 'quit') { toTitle(); return false; }
     return false;
   };
   adopt(world);
+  titleMenu.hulls = STARTERS.map((_, i) => hullName(i));
+  titleMenu.hullSel = 1;
   /** What the sound side last saw, for the things it announces on a change. */
   const heard = { journal: false, map: false, alarm: 0 };
   const bootMs = performance.now() - t0;
@@ -211,11 +335,6 @@ async function boot(): Promise<void> {
   canvas.focus();
   window.addEventListener('resize', resize);
 
-  let showHelp = false, outlines = true, debug = false, paused = false;
-  let last = performance.now(), fpsSmooth = 60, msSmooth = 16;
-  let shownSector = world.sectorIndex, titleLeft = 0;
-  /** 1 -> 0 after launching from a station: the dissolve back to space. */
-  let cutFade = 0;
   /** How strongly the shields-down red border shows (eases in and out). */
   let shieldAlarm = 0;
   const ray: Ray = { ox: 0, oy: 0, oz: 0, dx: 0, dy: 0, dz: 0 };
@@ -232,6 +351,8 @@ async function boot(): Promise<void> {
     world, rig, cam, fb, menu, journal, input, sound, sfx, gfx: gfxCache, pace: () => ({ every, vsync, cost: costS, frameNo }),
     // A second pilot in the world, flown by the world itself as a wingman (the multi-pilot world at work, before there is a network).
     addPilot: (o: Parameters<World['addPilot']>[0] = {}) => world.addPilot({ auto: 'wingman', ...o }),
+    // The session this machine hosts or has joined, if any.
+    net: () => ({ kind: netKind, host: hostS, guest: guestS }),
   };
 
   /** What the cockpit or bridge instruments show this frame. */
@@ -276,6 +397,8 @@ async function boot(): Promise<void> {
     last = now;
     const tFrame = performance.now();
     resize(); // cheap no-op unless the window (or its DPR) changed
+    // A guest: the host's news first (in the lobby too: the clocks are meeting).
+    guestS?.before();
     // The pilot this machine flies and shows: the camera, HUD, menus, music and sounds are theirs.
     const me = world.local;
     const p = me.ship;
@@ -311,7 +434,9 @@ async function boot(): Promise<void> {
       }
       if (intro.menuShown(mp)) {
         const k = pixelScale;
-        if (act(titleMenu.handle(input, mx * k, my * k, ptr.click))) {
+        const go = act(titleMenu.handle(input, mx * k, my * k, ptr.click)) || launchNow;
+        launchNow = false;
+        if (go) {
           // Into the game on the next bar line, as the music crosses into flight (or, for a new game, the opening's lounge song).
           music.want(opening ? 'bar' : 'flight');
           intro.leave(mp);
@@ -375,8 +500,10 @@ async function boot(): Promise<void> {
     if (pausedMenu) {
       // The pause menu has the keys and the pointer.
       const a = pauseMenu.handle(input, mx * pixelScale, my * pixelScale, ptr.click);
+      const was = world;
       if (a && act(a)) { pausedMenu = false; paused = false; }
       if (a && a.type === 'quit') { pausedMenu = false; paused = false; }
+      if (world !== was) { input.endFrame(); return; }
       if (a && a.type === 'load') { pausedMenu = false; paused = false; }
       // A game was loaded (or quit): this frame's pilot belongs to the world that is gone.
       if (world.local !== me) { input.endFrame(); return; }
@@ -425,17 +552,20 @@ async function boot(): Promise<void> {
       if (input.pressed('Enter') || clicked === 'comms') {
         if (world.story.talking) world.story.advance();
         else if (me.gatePrompt) world.requestJump(me);
+        // A guest's ports, boarding parties and prizes wait for the next phase of multiplayer.
+        else if (guestS) { if ((me.commandPrompt || me.boardPrompt || me.dockPrompt) && p.alive) world.tell(me, LATER, hex(0x9aa4c8)); }
         else if (me.commandPrompt && p.alive) world.takeCommand(me, me.commandPrompt);
         else if (me.boardPrompt && p.alive) world.beginBoard(me, me.boardPrompt);
         else if (me.dockPrompt && p.alive) world.beginDock(me, me.dockPrompt);
       }
-      if (input.pressed('Escape')) { pauseMenu.reset(); pausedMenu = true; paused = true; sfx('uiSelect'); }
+      // With friends in the world it does not stop: the menu opens over it and the ship flies on, controls at rest.
+      if (input.pressed('Escape')) { pauseMenu.reset(); pausedMenu = true; paused = !world.multiplayer; sfx('uiSelect'); }
     }
     if (!journalWasOpen && !me.boarding && !story.choosing && input.pressed('KeyJ')) journal.open = true;
     if (input.pressed('KeyH')) showHelp = !showHelp;
     if (input.pressed('KeyO')) outlines = !outlines;
     if (input.pressed('F3')) debug = !debug;
-    if (input.pressed('KeyP') && !pausedMenu) paused = !paused;
+    if (input.pressed('KeyP') && !pausedMenu && !world.multiplayer) paused = !paused;
     if (input.pressed('F2')) world.tell(me, sharpTextToggle() ? 'SHARP TEXT' : 'PIXEL TEXT', hex(0x9aa4c8));
     if (input.pressed('KeyB')) world.tell(me, music.toggle() ? 'MUSIC ON' : 'MUSIC OFF', hex(0x9aa4c8));
     if (input.pressed('KeyN')) world.tell(me, sound.toggle() ? 'SOUND ON' : 'SOUND OFF', hex(0x9aa4c8));
@@ -462,7 +592,7 @@ async function boot(): Promise<void> {
     // Space stands still while the game is paused or the journal or the sector map is open, and
     // while the pilot is aboard a boarded ship. World.stopped decides: with several pilots nothing
     // stops, and the pilot's ship just flies on untouched under the overlay.
-    const overlay = paused || journal.open || warp.menu;
+    const overlay = paused || pausedMenu || journal.open || warp.menu;
     const held = world.stopped(overlay);
     const dt = held ? 0 : dtRaw;
     if (me.boarding && !paused) me.boarding.update(dtRaw, input, mx, my);
@@ -478,12 +608,22 @@ async function boot(): Promise<void> {
       if (flying && input.mousePressed(2) && aimValid) world.selectAt(me, aimX, aimY);
       // Quick rhythms on the flight keys call evasive maneuvers (maneuvers.ts).
       const call = combos.read(input, now / 1000, flying);
-      if (call) world.startManeuver(me, call.kind, call.dir);
-      world.control(me, { steer, thrust, boost: input.down('ShiftLeft') || input.down('ShiftRight'), fire, missile, aimX, aimY, aimValid });
+      const ctl: Controls = { steer, thrust, boost: input.down('ShiftLeft') || input.down('ShiftRight'), fire, missile, aimX, aimY, aimValid };
+      if (guestS) {
+        // A guest's controls go to the host, and fly the mirror's ship at once.
+        if (call) guestS.maneuver(call.kind, call.dir);
+        guestS.control(ctl, dt);
+      } else {
+        // The host hands its guests' controls to their pilots, then its own.
+        hostS?.before();
+        if (call) world.startManeuver(me, call.kind, call.dir);
+        world.control(me, ctl);
+      }
       // Build the destination's sky and planets while the screen is white (one-off per sector).
       if (jump.phase === 2 && jump.t > 0.48) sectorGfx(jump.dest);
       const steps = Math.max(1, Math.ceil(dt / (1 / 120)));
       for (let i = 0; i < steps; i++) world.update(dt / steps);
+      hostS?.after(dt);
       // The docking or landing autopilot has finished: open the base.
       if (me.dockedEvent) {
         menu.open(world, me.dockedEvent);
@@ -763,6 +903,8 @@ async function boot(): Promise<void> {
             `SHIPS ${world.ships.length}  PARTICLES ${world.particles.count}  ROCKS ${world.rocks.length}  BOOT ${bootMs.toFixed(0)}MS`,
             `YAW ${(params.yaw * 57.3).toFixed(0)} PITCH ${(params.pitch * 57.3).toFixed(0)} FOV ${(params.fov * 57.3).toFixed(0)} ZOOM ${params.zoom.toFixed(2)}`,
             `SECTOR ${world.sectorIndex} ${world.sector.name}  JUMP ${jump.phase} ${jump.t.toFixed(2)}  WARP ${warp.phase} ${warp.t.toFixed(2)}`,
+            ...(hostS ? [`HOSTING ${hostS.code} (${netKind.toUpperCase()})  ${hostS.guestCount} GUESTS`]
+              : guestS ? [`GUEST (${netKind.toUpperCase()})  RTT ${guestS.clock.rtt.toFixed(1)}MS  CLOCK ${guestS.clock.offset.toFixed(1)}MS  CORRECTION ${guestS.lastError.toFixed(2)}`] : []),
           ]
         : null,
     };
@@ -796,6 +938,7 @@ async function boot(): Promise<void> {
           // The host takes the party through; a guest waits in the ring.
           drawPrompt(fb, me !== world.host ? `${world.host.name} TAKES THE PARTY THROUGH` : links.length > 1 ? 'ENTER - OPEN JUMP ROUTES' : `ENTER - JUMP TO ${SECTORS[links[0]].name}`, hex(0xc890ff), promptY);
         } else if (me.gateTooFast) drawPrompt(fb, 'SLOW DOWN TO JUMP', hex(0xc890ff), promptY);
+        else if (guestS && (me.commandPrompt || me.boardPrompt || (me.dockPrompt && me.scanning <= 0))) drawPrompt(fb, LATER, hex(0x7a84a8), promptY);
         else if (me.commandPrompt) drawPrompt(fb, `ENTER - TAKE COMMAND  (YOUR ${me.ship.def.name} SELLS FOR ${me.hullSale()} CR)`, hex(0xffd166), promptY);
         else if (me.boardPrompt) drawPrompt(fb, me.boardPrompt.derelict ? `ENTER - BOARD THE ${me.boardPrompt.label}` : `ENTER - BOARD ${me.boardPrompt.label}`, hex(0xff9a4a), promptY);
         else if (me.scanning > 0) drawPrompt(fb, `SCANNING ${Math.round(me.scanning * 100)}% - HOLD STILL`, hex(0x6ff3ff), promptY);
@@ -821,6 +964,37 @@ async function boot(): Promise<void> {
     if (me.docked || jump.menu || warp.menu || story.choosing || journal.open) drawCursor(fb, ptr);
     finish();
   }
+
+  // A session goes on while this tab is hidden. Browsers stop requestAnimationFrame there (and slow
+  // timers), so a worker keeps time and the world is stepped from its ticks, with nothing drawn: a
+  // host's world keeps running for its guests, and a guest stays in touch with its controls at rest.
+  function hiddenTick(): void {
+    if (!document.hidden || (!hostS && !guestS)) return;
+    const now = performance.now();
+    let left = Math.min(0.5, Math.max(0, (now - last) / 1000));
+    last = now;
+    guestS?.before();
+    // Still at the title (the lobby): nothing to step.
+    if (opening || (intro.active && intro.stage !== 'leave')) return;
+    while (left > 0.001) {
+      const dt = Math.min(left, 1 / 30);
+      left -= dt;
+      world.beginFrame();
+      if (guestS) guestS.control(REST, dt);
+      else { hostS?.before(); world.control(world.local, REST); }
+      const steps = Math.max(1, Math.ceil(dt / (1 / 120)));
+      for (let i = 0; i < steps; i++) world.update(dt / steps);
+      hostS?.after(dt);
+    }
+  }
+  try {
+    const ticker = new Worker(URL.createObjectURL(new Blob(['setInterval(() => postMessage(0), 33);'], { type: 'text/javascript' })));
+    ticker.onmessage = hiddenTick;
+  } catch {
+    window.setInterval(hiddenTick, 33);
+  }
+  // Closing the tab closes the session (guests are told) or leaves it.
+  window.addEventListener('pagehide', () => { hostS?.close('THE HOST LEFT'); guestS?.leave(); });
 
   // Frame pacing. A frame that takes 12 ms on a 240 Hz display lands on a different refresh
   // each time (8, 13, 17 ms apart), and uneven steps read as judder however high the average
