@@ -20,6 +20,7 @@ import { buildSensor } from './scenes/sets/sensor';
 import { buildMining } from './scenes/sets/mining';
 import { buildPirate } from './scenes/sets/pirate';
 import { buildPlanet } from './scenes/sets/planet';
+import { standRazz, type Floor } from './scenes/razz';
 
 export type { ServiceId, SceneContext, Hotspot };
 
@@ -39,6 +40,11 @@ export class BaseScene {
   private H = 0;
   private rep!: Replay;
 
+  /** Where Razz stands (null if the set had no free walkway for Razz). */
+  get razz(): Rect | null {
+    return this.rep.st.razz;
+  }
+
   constructor(private readonly ctx: SceneContext, W: number, H: number) {
     this.build(Math.max(64, W | 0), Math.max(64, H | 0));
   }
@@ -49,6 +55,7 @@ export class BaseScene {
     const st = new Stage(this.ctx, W, H);
     if (this.ctx.kind === 'planet') buildPlanet(st);
     else (SETS[this.ctx.type] ?? SETS[0])(st);
+    placeRazz(st);
     this.rep = new Replay(st);
     this.hotspots.length = 0;
     const hs = st.hot.slice().sort((a, b) => (a.x + a.w / 2) - (b.x + b.w / 2) || a.y - b.y);
@@ -58,10 +65,22 @@ export class BaseScene {
 
   draw(fb: FrameBuffer, time: number, _dt: number, hover: ServiceId | null): void {
     if (fb.width !== this.W || fb.height !== this.H) this.build(fb.width, fb.height);
+    this.rep.st.focus = hover ? this.hotspots.find((q) => q.id === hover) ?? null : null;
     this.rep.frame(fb, time);
     if (hover) {
       const h = this.hotspots.find((q) => q.id === hover);
       if (h) hoverBox(fb, h, h.label, time);
     }
   }
+}
+
+/**
+ * Razz on the concourse, at the crowd's size: just in from the gate to the ship (or the pad the
+ * ship is parked on), on a walkway, looking out over the port.
+ */
+function placeRazz(st: Stage): void {
+  const gate = st.hot.find((h) => h.id === 'launch') ?? st.ship;
+  const want = gate ? { x: gate.x + gate.w / 2, y: gate.y + gate.h } : { x: st.W / 2, y: st.bot };
+  const floors: Floor[] = st.lanes.map((l) => ({ y0: l.y, y1: l.y, x0: l.x0 + 3, x1: l.x1 - 3, h: l.t ? 9 : 7 }));
+  standRazz(st, floors, want, st.W / 2, st.ship ? [st.ship] : [], 1);
 }

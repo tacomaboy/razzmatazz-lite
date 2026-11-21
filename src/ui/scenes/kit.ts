@@ -332,6 +332,8 @@ export type BlinkFn = (x: number, y: number, c: number, rate: number, ph: number
  */
 export class Kit {
   readonly p: Pal;
+  /** Every sign plate put up with this kit, so figures can be kept from standing over them. */
+  readonly signs: Rect[] = [];
   constructor(readonly race: number) {
     this.p = PALS[race] ?? PALS[0];
   }
@@ -1008,6 +1010,7 @@ export class Kit {
     const w = tw + 6 + iw, h = 9;
     const x = Math.round(cx - w / 2);
     y = Math.round(y);
+    this.signs.push({ x: x - 4, y: y - 4, w: w + 8, h: h + 6 });
     const bg = mix(INK, c, 0.08);
     switch (this.race) {
       case 0: // gold frame with a pediment
