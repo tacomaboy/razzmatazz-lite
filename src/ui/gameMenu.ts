@@ -67,8 +67,20 @@ export interface MenuOptions {
   outlinesToggle(): void;
 }
 
-type Page = 'main' | 'load' | 'save' | 'options' | 'quit' | 'new' | 'mp' | 'host' | 'hostload' | 'join' | 'lobby';
+type Page = 'main' | 'load' | 'save' | 'options' | 'credits' | 'quit' | 'new' | 'mp' | 'host' | 'hostload' | 'join' | 'lobby';
 interface Item { id: string; label: string; detail?: string; value?: string; off?: boolean }
+
+/** Whose game it is: on the title screen and the credits. */
+export const COPYRIGHT = '© 2026 JASON DIAZ. ALL RIGHTS RESERVED.';
+
+/** The credits (OPTIONS > CREDITS), one line each: who made the game, and what was made with which tools. */
+const CREDITS: [string, string][] = [
+  ['RAZZMATAZZ LITE', COPYRIGHT],
+  ['CREATED BY', 'JASON DIAZ - GAME DESIGN, STORY AND DIRECTION'],
+  ['SHIPS AND STATIONS', 'MODELLED IN BLENDER, AND GENERATED WITH MESHY (MESHY.AI)'],
+  ['SOUND EFFECTS', 'GENERATED WITH ELEVENLABS (ELEVENLABS.IO)'],
+  ['ABOUT AI', 'SOME 3D MODELS AND SOUND EFFECTS IN THIS GAME ARE AI-GENERATED'],
+];
 
 export class GameMenu {
   page: Page = 'main';
@@ -201,8 +213,11 @@ export class GameMenu {
         { id: 'music', label: 'MUSIC', value: pct(this.opts.music()) },
         { id: 'sharp', label: 'TEXT', value: this.opts.sharp() ? 'SHARP' : 'PIXEL' },
         { id: 'outlines', label: 'SHIP OUTLINES', value: this.opts.outlines() ? 'ON' : 'OFF' },
+        { id: 'credits', label: 'CREDITS' },
         { id: 'back', label: 'BACK' },
       ];
+      // (The credits themselves are text over the menu: see `draw`.)
+      case 'credits': return [{ id: 'back', label: 'BACK' }];
       case 'quit': return [
         this.session === 'host' ? { id: 'quit-yes', label: 'CLOSE SESSION', detail: 'THE SESSION ENDS FOR EVERYONE IN IT' }
           : this.session === 'guest' ? { id: 'quit-yes', label: 'LEAVE SESSION', detail: 'YOUR PILOT LEAVES; THE OTHERS PLAY ON' }
@@ -308,6 +323,7 @@ export class GameMenu {
       // Still looking for the host: Esc calls it off.
       if (this.page === 'join' && this.lobby.busy) { sfx('uiBack'); this.go('main'); return { type: 'leave' }; }
       if (this.page === 'hostload') { sfx('uiBack'); this.go('host'); return null; }
+      if (this.page === 'credits') { sfx('uiBack'); this.go('options'); return null; }
       if (this.page !== 'main') { sfx('uiBack'); this.go('main'); return null; }
       if (this.mode === 'pause') { sfx('uiBack'); return { type: 'resume' }; }
       return null;
@@ -337,6 +353,7 @@ export class GameMenu {
     sfx('uiSelect');
     if (it.id === 'back') {
       if (this.page === 'hostload') { this.go('host'); return null; }
+      if (this.page === 'credits') { this.go('options'); return null; }
       const calledOff = this.page === 'join' && this.lobby.busy;
       this.go('main');
       return calledOff ? { type: 'leave' } : null;
@@ -348,6 +365,7 @@ export class GameMenu {
       case 'load': this.go('load'); return null;
       case 'save': this.go('save'); return null;
       case 'options': this.go('options'); return null;
+      case 'credits': this.go('credits'); return null;
       case 'resume': return { type: 'resume' };
       case 'crew-launch': return { type: 'crew-launch' };
       case 'quit': this.go('quit'); return null;
@@ -388,14 +406,34 @@ export class GameMenu {
       // A dark glass panel over the paused game.
       ctx.fillStyle = 'rgba(8,4,20,0.72)';
       ctx.fillRect(0, 0, W, H);
-      this.chrome(ctx, this.page === 'options' ? 'OPTIONS' : this.page === 'save' ? (this.session ? 'SAVE THE SESSION' : 'SAVE GAME') : this.page === 'load' ? 'LOAD GAME' : this.session ? (this.page === 'quit' ? (this.session === 'host' ? 'CLOSE THE SESSION?' : 'LEAVE THE SESSION?') : 'IN SESSION') : 'PAUSED', cx, H * 0.2, H * 0.075);
+      this.chrome(ctx, this.page === 'options' ? 'OPTIONS' : this.page === 'credits' ? 'CREDITS' : this.page === 'save' ? (this.session ? 'SAVE THE SESSION' : 'SAVE GAME') : this.page === 'load' ? 'LOAD GAME' : this.session ? (this.page === 'quit' ? (this.session === 'host' ? 'CLOSE THE SESSION?' : 'LEAVE THE SESSION?') : 'IN SESSION') : 'PAUSED', cx, H * 0.2, H * 0.075);
     } else if (this.page === 'lobby') {
       // The code the host reads out, large, under the logo and over the list of pilots (which moves down for it).
       this.chrome(ctx, this.lobby.role === 'host' ? 'SESSION CODE' : 'JOINED SESSION', cx, H * (top - 0.03), H * 0.03);
       this.chrome(ctx, this.lobby.code.split('').join(' '), cx, H * (top + 0.04), H * 0.07);
       top += 0.13;
     } else if (this.page !== 'main') {
-      this.chrome(ctx, this.page === 'options' ? 'OPTIONS' : this.page === 'load' ? 'LOAD GAME' : this.page === 'host' ? 'HOST A SESSION' : this.page === 'hostload' ? 'LOAD A SESSION' : this.page === 'join' ? 'JOIN A SESSION' : this.page === 'mp' ? 'MULTIPLAYER' : '', cx, H * (top - 0.06), H * 0.05);
+      this.chrome(ctx, this.page === 'options' ? 'OPTIONS' : this.page === 'credits' ? 'CREDITS' : this.page === 'load' ? 'LOAD GAME' : this.page === 'host' ? 'HOST A SESSION' : this.page === 'hostload' ? 'LOAD A SESSION' : this.page === 'join' ? 'JOIN A SESSION' : this.page === 'mp' ? 'MULTIPLAYER' : '', cx, H * (top - 0.06), H * 0.05);
+    }
+    if (this.page === 'credits') {
+      // One line each, the subject bright and the rest quieter, small enough to fit any window; BACK below.
+      let fs = Math.max(9, size * 0.5);
+      ctx.font = `bold ${fs.toFixed(0)}px Consolas, "Cascadia Mono", ui-monospace, monospace`;
+      const widest = Math.max(...CREDITS.map(([a, b]) => ctx.measureText(`${a}   ${b}`).width));
+      if (widest > W * 0.94) fs *= (W * 0.94) / widest;
+      ctx.font = `bold ${fs.toFixed(0)}px Consolas, "Cascadia Mono", ui-monospace, monospace`;
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      const lh = fs * 1.9;
+      CREDITS.forEach(([a, b], i) => {
+        const y = H * top + i * lh, wa = ctx.measureText(`${a}   `).width, wb = ctx.measureText(b).width;
+        const x = cx - (wa + wb) / 2;
+        ctx.fillStyle = '#ffd9f4';
+        ctx.fillText(`${a}   `, x, y);
+        ctx.fillStyle = 'rgba(190,220,255,0.85)';
+        ctx.fillText(b, x + wa, y);
+      });
+      top += (CREDITS.length * lh + size * 0.8) / H;
     }
     this.caretT += dt;
     this.rects.length = 0;
@@ -463,6 +501,13 @@ export class GameMenu {
       : this.page === 'join' || this.page === 'host' ? 'TYPE IN A FIELD   ARROWS / TAB / ENTER MOVE   A/D PICK A SHIP   CTRL+V PASTES A CODE   ESC BACK'
       : this.page === 'main' && this.mode === 'title' ? 'W/S CHOOSE   ENTER SELECT' : 'W/S CHOOSE   ENTER SELECT   ESC BACK';
     ctx.fillText(hint, cx, H * 0.965);
+    // Whose game it is, in the title screen's corner.
+    if (this.mode === 'title' && this.page === 'main') {
+      ctx.font = `bold ${(H * 0.018).toFixed(0)}px Consolas, ui-monospace, monospace`;
+      ctx.textAlign = 'right';
+      ctx.fillStyle = 'rgba(200,190,240,0.4)';
+      ctx.fillText(COPYRIGHT, W - H * 0.02, H * 0.965);
+    }
     ctx.restore();
   }
 
