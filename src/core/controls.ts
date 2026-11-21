@@ -1,0 +1,132 @@
+/**
+ * The pieces the touch and gamepad flight controls share (docs/mobile-plan.md, phases 0 and 2):
+ * "point to fly" steering, flick gestures to maneuvers, aim assist, the controls setting, and the
+ * screen rules (when to ask for the phone to be turned, how big the game's pixels are).
+ *
+ * Nothing here touches the page, so the headless test (tools/mp/touch.ts) can run it in node.
+ */
+import type { ManeuverCall } from '../game/maneuvers';
+
+export const wrapAngle = (a: number): number => Math.atan2(Math.sin(a), Math.cos(a));
+const clamp1 = (v: number): number => Math.max(-1, Math.min(1, v));
+
+/** Pointing the stick further than this from the nose (radians, about 137 degrees) brakes instead of turning. */
+export const BRAKE_ANGLE = 2.4;
+
+/**
+ * Point to fly: turn toward the heading the stick points at, with the throttle at how far it is pushed.
+ * Pulling it back, well behind the nose, brakes (it does not swing the ship round: a flick back does that).
+ * `err`: the heading wanted minus the ship's, in the world's sense (a positive steer raises the heading).
+ */
+export function pointToFly(err: number, push: number): { steer: number; thrust: number } {
+  err = wrapAngle(err);
+  const a = Math.abs(err);
+  if (a > BRAKE_ANGLE) return { steer: 0, thrust: -0.6 * push };
+  // Hard over, it mostly turns; near the nose it flies at the throttle asked for.
+  return { steer: clamp1(err * 3), thrust: push * (a < 1.2 ? 1 : 0.4) };
+}
+
+/**
+ * A quick flick of the stick, in the world's sense relative to the nose: sideways rolls that way,
+ * back flips 180. A flick forward does nothing.
+ */
+export function flickManeuver(err: number): ManeuverCall | null {
+  const a = Math.abs(wrapAngle(err));
+  if (a < 0.8) return null;
+  if (a > 2.3) return { kind: 'flip', dir: 0 };
+  return { kind: 'roll', dir: wrapAngle(err) > 0 ? 1 : -1 };
+}
+
+/** Aim assist (touch only): the aim pulls onto the nearest target within `radius` screen pixels of it. */
+export function assistAim(x: number, y: number, targets: readonly { x: number; y: number }[], radius: number, pull = 0.85): { x: number; y: number; on: boolean } {
+  let best = radius * radius, bx = 0, by = 0, on = false;
+  for (const t of targets) {
+    const d = (t.x - x) ** 2 + (t.y - y) ** 2;
+    if (d < best) { best = d; bx = t.x; by = t.y; on = true; }
+  }
+  return on ? { x: x + (bx - x) * pull, y: y + (by - y) * pull, on } : { x, y, on };
+}
+
+/**
+ * A stick's quick moves, read frame by frame: a flick (out to the edge and back to rest within
+ * FLICK_TIME) gives its screen angle; a double tap (two short touches close together) is the jink.
+ */
+export const FLICK_TIME = 0.25, TAP_TIME = 0.2, DOUBLE_GAP = 0.35;
+export class Flick {
+  private t0 = -1;
+  private maxPush = 0;
+  private angle = 0;
+  private lastTap = -Infinity;
+
+  /** `active`: the stick is held (a touch is down, or a pad's stick is off centre). Returns what a release meant. */
+  update(active: boolean, x: number, y: number, push: number, t: number): { flick: number | null; double: boolean } {
+    if (active) {
+      if (this.t0 < 0) { this.t0 = t; this.maxPush = 0; }
+      if (push >= this.maxPush) { this.maxPush = push; this.angle = Math.atan2(y, x); }
+      return { flick: null, double: false };
+    }
+    if (this.t0 < 0) return { flick: null, double: false };
+    const dur = t - this.t0;
+    this.t0 = -1;
+    if (dur <= FLICK_TIME && this.maxPush >= 0.7) return { flick: this.angle, double: false };
+    if (dur <= TAP_TIME && this.maxPush < 0.35) {
+      if (t - this.lastTap <= DOUBLE_GAP) { this.lastTap = -Infinity; return { flick: null, double: true }; }
+      this.lastTap = t;
+    }
+    return { flick: null, double: false };
+  }
+}
+
+// ---- the controls setting ------------------------------------------------------------------
+
+export type ControlsPref = 'auto' | 'touch' | 'keyboard';
+export interface ControlPrefs { controls: ControlsPref; lefty: boolean }
+const PREFS_KEY = 'razz.controls';
+
+export function loadPrefs(): ControlPrefs {
+  try {
+    const p = JSON.parse(localStorage.getItem(PREFS_KEY) ?? '{}') as Partial<ControlPrefs>;
+    return { controls: p.controls === 'touch' || p.controls === 'keyboard' ? p.controls : 'auto', lefty: p.lefty === true };
+  } catch { return { controls: 'auto', lefty: false }; }
+}
+export function savePrefs(p: ControlPrefs): void {
+  try { localStorage.setItem(PREFS_KEY, JSON.stringify(p)); } catch { /* private window: forget it */ }
+}
+export const PREF_NAMES: Record<ControlsPref, string> = { auto: 'AUTO', touch: 'TOUCH', keyboard: 'KEYBOARD' };
+export const PREF_ORDER: ControlsPref[] = ['auto', 'touch', 'keyboard'];
+
+// ---- the screen ------------------------------------------------------------------------------
+
+/**
+ * Ask for the phone to be turned only when the screen is clearly portrait: a near-square screen
+ * (a foldable's inner screen, about 2184 x 1968) plays either way up.
+ */
+export const TURN_RATIO = 1.15;
+export function askToTurn(w: number, h: number): boolean {
+  return h > w * TURN_RATIO;
+}
+
+/**
+ * How many device pixels each game pixel covers. With a mouse: about 270 rows, as always. On a touch
+ * screen the rows follow the screen's physical height (CSS pixels track inches on phones), so text
+ * stays readable on a phone held sideways (216 rows) and a tablet or an unfolded foldable keeps 270;
+ * and a narrow screen keeps at least 280 columns for the HUD.
+ */
+export function fitScale(devW: number, devH: number, cssH: number, touch: boolean): number {
+  if (!touch) return Math.max(2, Math.round(devH / 270));
+  const rows = Math.max(216, Math.min(270, cssH / 2));
+  let s = Math.max(2, Math.round(devH / rows));
+  while (s > 2 && devW / s < 280) s--;
+  return s;
+}
+
+/**
+ * A direction on screen (x, y; y down) against the ship's nose, as a turn in the world's sense
+ * (+: to starboard, the way a positive steer turns). `a0`: the nose's angle on screen; `a1`: where it
+ * would point after turning a little to starboard (which tells the screen's handedness). Without them
+ * (the cockpit, where up is ahead), up is the nose and right is starboard.
+ */
+export function noseError(x: number, y: number, a0: number | null, a1: number | null): number {
+  if (a0 === null || a1 === null) return wrapAngle(Math.atan2(x, -y));
+  return wrapAngle(Math.atan2(y, x) - a0) * (wrapAngle(a1 - a0) >= 0 ? 1 : -1);
+}

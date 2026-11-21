@@ -89,13 +89,26 @@ export function region(x: number, y: number, w: number, h: number, id: string): 
   return over(x, y, w, h);
 }
 
-/** The click region under (x, y) from the last drawn frame (topmost wins), or null. */
+/** By touch a fingertip may land a little off a button: this many pixels round each region still count. */
+let slop = 0;
+export function setHitSlop(px: number): void {
+  slop = px;
+}
+
+/** The click region under (x, y) from the last drawn frame (topmost wins), or null; by touch, else the nearest within the slop. */
 export function hitAt(x: number, y: number): string | null {
   for (let i = hits.length - 1; i >= 0; i--) {
     const h = hits[i];
     if (x >= h.x && x < h.x + h.w && y >= h.y && y < h.y + h.h) return h.id;
   }
-  return null;
+  let best: string | null = null, bestD = slop + 1e-9;
+  if (slop > 0)
+    for (let i = hits.length - 1; i >= 0; i--) {
+      const h = hits[i];
+      const d = Math.max(h.x - x, 0, x - (h.x + h.w - 1)) + Math.max(h.y - y, 0, y - (h.y + h.h - 1));
+      if (d < bestD) { bestD = d; best = h.id; }
+    }
+  return best;
 }
 
 /** A small framed text button; returns its width. */

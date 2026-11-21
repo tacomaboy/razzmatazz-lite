@@ -46,11 +46,17 @@ import { drawCockpit, type CockpitView } from './ui/cockpit';
 import { CLASSES, RACES, topSpeed } from './game/races';
 import { loadVoxelModels } from './game/shipModels';
 import { Input } from './core/input';
+import { TouchPad, touchKeys, type TouchButton, type TouchFrame } from './core/touch';
+import { PadReader } from './core/gamepad';
+import { PREF_NAMES, PREF_ORDER, askToTurn, assistAim, fitScale, flickManeuver, loadPrefs, noseError, pointToFly, savePrefs } from './core/controls';
+import { fullscreenOnce, lockLandscape, safeInsets } from './core/screen';
+import { drawTouchHud } from './ui/touchHud';
+import type { ManeuverCall } from './game/maneuvers';
 import { drawHud, type HudState } from './ui/hud';
 import { chatVisible, drawChat } from './ui/chat';
 import {
   DockMenu, beginUi, drawComms, drawCursor, drawJumpCharge, drawJumpMenu, drawObjective, drawPrompt,
-  drawSectorTitle, drawShipBars, drawTarget, drawTeammates, drawWarpStatus, hitAt, commsRect, type Pointer,
+  drawSectorTitle, drawShipBars, drawTarget, drawTeammates, drawWarpStatus, hitAt, commsRect, setHitSlop, type Pointer,
 } from './ui/menus';
 import { PAL, hex, mix } from './render/color';
 import { BAYER4, lerp } from './core/math';
@@ -84,17 +90,28 @@ function showPointer(on: boolean): void {
 const fb = new FrameBuffer();
 const cam = new Camera();
 let pixelScale = 4;
+/** Touch mode: the touch controls are on screen (OPTIONS > CONTROLS; AUTO follows the last input). */
+let touchUi = false;
 
 let sizeKey = '';
+/**
+ * Fit the game to the window. Checked every frame, so a phone turned, a foldable folded or unfolded
+ * (the page jumps to the other screen) or the window resized re-lays everything out at once.
+ */
 function resize(): void {
   const dpr = window.devicePixelRatio || 1;
-  const key = `${window.innerWidth}x${window.innerHeight}@${dpr}`;
+  const key = `${window.innerWidth}x${window.innerHeight}@${dpr}:${touchUi}`;
   if (key === sizeKey && fb.width > 0) return;
   sizeKey = key;
-  const devW = Math.max(64, Math.round(window.innerWidth * dpr)), devH = Math.max(64, Math.round(window.innerHeight * dpr));
-  // Integer upscale targeting ~270 rows of game pixels.
-  pixelScale = Math.max(2, Math.round(devH / 270));
+  // By touch, inside the safe area (notches, rounded corners, the home bar); on a desktop, the whole window.
+  const ins = touchUi ? safeInsets() : { l: 0, t: 0, r: 0, b: 0 };
+  const cssW = Math.max(32, window.innerWidth - ins.l - ins.r), cssH = Math.max(32, window.innerHeight - ins.t - ins.b);
+  const devW = Math.max(64, Math.round(cssW * dpr)), devH = Math.max(64, Math.round(cssH * dpr));
+  // Integer upscale targeting ~270 rows of game pixels (fewer on a small touch screen, so text stays readable).
+  pixelScale = fitScale(devW, devH, cssH, touchUi);
   const W = Math.ceil(devW / pixelScale), H = Math.ceil(devH / pixelScale);
+  canvas.style.left = textCanvas.style.left = `${ins.l}px`;
+  canvas.style.top = textCanvas.style.top = `${ins.t}px`;
   canvas.width = W;
   canvas.height = H;
   canvas.style.width = `${(W * pixelScale) / dpr}px`;
@@ -104,7 +121,10 @@ function resize(): void {
   textCanvas.style.width = canvas.style.width;
   textCanvas.style.height = canvas.style.height;
   fb.resize(W, H);
+  // The screen changed shape: the landscape lock may now apply, or no longer (core/screen.ts).
+  if (touchUi) lockLandscape();
 }
+
 
 /** Render resources that belong to one sector. */
 interface SectorGfx {
@@ -160,6 +180,24 @@ async function boot(): Promise<void> {
   const dust = new SpaceDust(77, 84);
   const rig = new CameraRig(world.local.ship);
   const input = new Input(canvas);
+  // Touch and game controllers (docs/mobile-plan.md): the touch flight controls, a pad's reader, the settings.
+  const touch = new TouchPad();
+  const pads = new PadReader();
+  const prefs = loadPrefs();
+  const coarse = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
+  if (coarse) input.source = 'touch';
+  /** Last frame the ship was being flown: a pad then flies rather than working the menus. */
+  let padFlight = false;
+  /** Keys a touch button holds down. */
+  const touchHeld = new Set<string>();
+  /** The flight prompt's action, for the touch controls' context button ('' for none), and where it sits. */
+  let contextLabel = '', contextY = 0;
+  /** The screen is clearly portrait: the game asks for the phone to be turned. */
+  let turnAsk = false;
+  /** Counts frames, and the last one the touch controls were live in (fingers are dropped when they come back). */
+  let tickNo = 0, touchLiveAt = -2;
+  /** A double tap's jink leads with alternate sides. */
+  let jinkSide = 1;
   const menu = new DockMenu();
   const journal = new Journal();
   const map = new SectorMap();
@@ -167,6 +205,8 @@ async function boot(): Promise<void> {
   let anyKey = false;
   window.addEventListener('keydown', () => { sound.unlock(); anyKey = true; });
   window.addEventListener('mousedown', () => { sound.unlock(); anyKey = true; });
+  // A tap counts too; on a touch screen it is also the gesture that goes fullscreen.
+  input.onGesture = () => { sound.unlock(); anyKey = true; if (input.source === 'touch' && prefs.controls !== 'keyboard') fullscreenOnce(); };
   /** The opening titles, in front of everything until the logo leaves. */
   const intro = new Intro();
   /** How far ahead the world looks for the music's grid lines: about a frame, so it catches each one just before it sounds. */
@@ -179,6 +219,9 @@ async function boot(): Promise<void> {
     music: () => music.level, musicStep: (d: number) => { music.volume(d); },
     sharp: sharpTextOn, sharpToggle: () => { sharpTextToggle(); },
     outlines: () => outlines, outlinesToggle: () => { outlines = !outlines; },
+    controls: () => PREF_NAMES[prefs.controls],
+    controlsStep: (d: number) => { const i = PREF_ORDER.indexOf(prefs.controls); prefs.controls = PREF_ORDER[(i + d + PREF_ORDER.length) % PREF_ORDER.length]; savePrefs(prefs); },
+    lefty: () => prefs.lefty, leftyToggle: () => { prefs.lefty = !prefs.lefty; savePrefs(prefs); },
   };
   let showHelp = false, outlines = true, debug = false, paused = false;
   let last = performance.now(), fpsSmooth = 60, msSmooth = 16;
@@ -278,6 +321,7 @@ async function boot(): Promise<void> {
     adopt(w);
     opening = null;
     titleMenu.lobby = { role: 'host', code, pilots: [w.host.name], status: 'OPENING THE SESSION...', busy: true };
+    titleMenu.shareNote = '';
     titleMenu.showLobby();
     openHost(netKind, code).then((h) => {
       if (mine !== netTry) { h.close(); return; }
@@ -345,11 +389,32 @@ async function boot(): Promise<void> {
       titleMenu.lobby.status = e instanceof Error ? e.message.toUpperCase() : 'COULD NOT CONNECT';
     });
   };
+  /** SHARE INVITE: the phone's share sheet (messages, WhatsApp...), else the link copied, else shown. */
+  const shareInvite = (): void => {
+    const code = titleMenu.lobby.code;
+    if (!code) return;
+    const u = new URL(location.href);
+    u.search = '';
+    u.hash = '';
+    u.searchParams.set('join', code);
+    if (netKind === 'local') u.searchParams.set('net', 'local');
+    const link = u.toString();
+    const note = (t: string): void => { titleMenu.shareNote = t; };
+    const copy = (): void => {
+      if (navigator.clipboard?.writeText) navigator.clipboard.writeText(link).then(() => note('LINK COPIED - PASTE IT TO A FRIEND'), () => note(link));
+      else note(link);
+    };
+    if (typeof navigator.share === 'function') {
+      navigator.share({ title: 'Razzmatazz', text: `Join my Razzmatazz session: ${code}`, url: link })
+        .then(() => note('INVITE SENT'), (e: unknown) => { if (!(e instanceof DOMException && e.name === 'AbortError')) copy(); });
+    } else copy();
+  };
   /** What a menu chose. Returns true when the game should start (from the title). */
   const act = (a: MenuAction | null): boolean => {
     if (!a) return false;
     if (a.type === 'host') { hostGame(a.name, a.hull, a.load); return false; }
     if (a.type === 'join') { joinGame(a.code, a.name, a.hull); return false; }
+    if (a.type === 'share') { shareInvite(); return false; }
     if (a.type === 'launch') { if (!hostS) return false; hostS.launch(); return true; }
     if (a.type === 'leave') { if (hostS || guestS || titleMenu.lobby.role) { dropSession(); fresh(null); } return false; }
     // Any single-player game leaves a session behind.
@@ -373,6 +438,9 @@ async function boot(): Promise<void> {
   adopt(world);
   titleMenu.hulls = STARTERS.map((_, i) => hullName(i));
   titleMenu.hullSel = 1;
+  // An invite link (?join=CODE, from SHARE INVITE): JOIN GAME opens with the code filled in.
+  const invited = normaliseCode(new URLSearchParams(location.search).get('join') ?? '');
+  if (invited) titleMenu.openJoin(invited);
   /** What the sound side last saw, for the things it announces on a change. */
   const heard = { journal: false, map: false, alarm: 0 };
   const bootMs = performance.now() - t0;
@@ -380,6 +448,10 @@ async function boot(): Promise<void> {
   bootEl?.remove();
   canvas.focus();
   window.addEventListener('resize', resize);
+  // (A fold or unfold, a turn, fullscreen coming and going: all re-lay out at once, not just on the next frame.)
+  window.visualViewport?.addEventListener('resize', resize);
+  window.screen?.orientation?.addEventListener?.('change', resize);
+  document.addEventListener('fullscreenchange', resize);
 
   /** How strongly the shields-down red border shows (eases in and out). */
   let shieldAlarm = 0;
@@ -446,7 +518,24 @@ async function boot(): Promise<void> {
     if (dtRaw > 0) frameAhead = Math.min(0.04, frameAhead * 0.9 + dtRaw * 0.1);
     last = now;
     const tFrame = performance.now();
+    tickNo++;
+    // ---- touch, pads and the screen (docs/mobile-plan.md) -------------------------------------
+    // A pad's buttons arrive as keys (menus) or as flight controls (merged below).
+    const padF = pads.poll(typeof navigator.getGamepads === 'function' ? navigator.getGamepads() : null, now / 1000, padFlight, input);
+    if (padF.active) input.source = 'pad';
+    padFlight = false;
+    touchUi = prefs.controls === 'touch' || (prefs.controls === 'auto' && input.source === 'touch');
+    input.tapLeaves = touchUi;
+    titleMenu.touch = pauseMenu.touch = touchUi;
+    // (By touch the port, map and journal buttons take a fingertip that lands just off them.)
+    setHitSlop(touchUi ? 4 : 0);
+    turnAsk = (coarse || touchUi) && askToTurn(window.innerWidth, window.innerHeight);
+    // Fingers go to the flight controls only where the flight section below says so.
+    input.touch = null;
+    // The phone's keyboard, while a line of chat or a name or code field is being typed.
+    input.softKeyboard(touchUi && (chat !== null || (intro.active && intro.menuShown(music.pos()) && titleMenu.typingField() !== null)));
     resize(); // cheap no-op unless the window (or its DPR) changed
+    input.fbScale = (window.devicePixelRatio || 1) / pixelScale;
     // A guest: the host's news first (in the lobby too: the clocks are meeting).
     guestS?.before();
     // The pilot this machine flies and shows: the camera, HUD, menus, music and sounds are theirs.
@@ -462,7 +551,8 @@ async function boot(): Promise<void> {
     const mouseOn = input.mouseInside;
     const mx = mouseOn ? (input.mouseX * dpr) / pixelScale : -100;
     const my = mouseOn ? (input.mouseY * dpr) / pixelScale : -100;
-    const ptr: Pointer = { x: mx, y: my, click: mouseOn && input.mousePressed(0) };
+    // (Not while the screen asks to be turned: the menus under it are hidden.)
+    const ptr: Pointer = { x: mx, y: my, click: mouseOn && input.mousePressed(0) && !turnAsk };
     const clicked = ptr.click ? hitAt(mx, my) : null;
     /** List navigation shared by the route menu, nav menu and dialogue choices. */
     const pickFrom = (count: number, sel: number, prefix: string): { sel: number; go: boolean } => {
@@ -505,6 +595,7 @@ async function boot(): Promise<void> {
         sharpTextDraw(textCtx, pixelScale);
         intro.drawOverlay(textCtx, mp, now / 1000);
         if (intro.menuShown(mp)) titleMenu.draw(textCtx, mp, dtRaw, 0.6);
+        drawTurn();
         showPointer(intro.menuShown(mp));
         input.endFrame();
         anyKey = false;
@@ -534,6 +625,7 @@ async function boot(): Promise<void> {
       sharpTextDraw(textCtx, pixelScale);
       // The logo zooming away over the first moments.
       if (intro.active) intro.drawOverlay(textCtx, mp, now / 1000);
+      drawTurn();
       input.endFrame();
       if (opening.done) {
         // Razz is in the cockpit of the ship picked: into flight, and Mara's first call.
@@ -548,6 +640,19 @@ async function boot(): Promise<void> {
     // The beat grid for this frame (guns and the boost keep time with the music).
     world.beginFrame();
 
+    // ---- touch: the flight controls, in flight with nothing open over it (elsewhere a finger is a tap)
+    const touchLive = touchUi && !turnAsk && chat === null && !paused && !pausedMenu && !journal.open && !me.docked && !me.boarding
+      && !jump.menu && !warp.menu && !story.choosing;
+    if (touchLive && touchLiveAt !== tickNo - 1) touch.cancel();
+    if (touchLive) touchLiveAt = tickNo;
+    touch.live = touchLive;
+    input.touch = touchLive ? touch : null;
+    touch.hit = (x, y) => hitAt(x, y) !== null;
+    touch.layout(fb.width, fb.height, { lefty: prefs.lefty, chat: world.multiplayer, context: contextLabel, contextY });
+    const tf: TouchFrame = touch.frame();
+    // Its buttons stand for the keys the game already reads (MAP is M, PAUSE is Esc...).
+    touchKeys(touchLive ? tf : null, input, touchHeld);
+
     // ---- input ---------------------------------------------------------------------------
     const journalWasOpen = journal.open;
     const startChat = world.multiplayer && input.pressed('KeyT') && !pausedMenu && !journal.open && !jump.menu && !warp.menu && !me.boarding?.busy;
@@ -557,7 +662,8 @@ async function boot(): Promise<void> {
       for (const ch of input.typed) if (chat.length < 48 && ch >= ' ') chat += ch.toUpperCase();
       if (input.pressed('Backspace')) chat = chat.slice(0, -1);
       if (input.pressed('Enter')) { world.chat(me, chat); chat = null; }
-      else if (input.pressed('Escape')) chat = null;
+      // (By touch, a tap on the game puts the line away: the phone's keyboard has no Esc.)
+      else if (input.pressed('Escape') || (touchUi && input.mousePressed(0))) chat = null;
     } else if (startChat) {
       chat = '';
       sfx('uiSelect');
@@ -641,28 +747,60 @@ async function boot(): Promise<void> {
       if (input.pressed('Minus') || input.pressed('Equal')) world.tell(me, `VOLUME ${Math.round(sound.volume(input.pressed('Equal') ? 0.1 : -0.1) * 10)}/10`, hex(0x9aa4c8));
     }
     if (input.wheel !== 0 && !me.boarding) rig.zoomBy(Math.exp(-input.wheel * 0.0012));
+    // Two fingers: pinch to zoom, twist to turn the camera.
+    if (touchLive && tf.zoom !== 1) rig.zoomBy(tf.zoom);
+    if (touchLive && tf.rotate) rig.rotate(tf.rotate);
 
     // Aim: cast the cursor ray onto the flight plane (one function for HUD + weapons).
     // Without a cursor over the game, guns fire straight ahead.
-    cam.rayAt(mx, my, ray);
-    let aimX = 0, aimY = 0, aimValid = false;
     const fpw = rig.weight[VIEW_FIRST];
-    if (mouseOn && fpw > 0.5) {
-      const l = Math.hypot(ray.dx, ray.dy);
-      if (l > 1e-6) { aimX = p.x + (ray.dx / l) * 900; aimY = p.y + (ray.dy / l) * 900; aimValid = true; }
-    } else if (mouseOn && Math.abs(ray.dz) > 1e-6) {
-      const t = (p.z - ray.oz) / ray.dz;
-      if (1 + cam.k * t > cam.nearW) {
-        aimX = ray.ox + ray.dx * t;
-        aimY = ray.oy + ray.dy * t;
-        aimValid = Math.hypot(aimX - p.x, aimY - p.y) < 1400;
+    /** A screen point cast onto the flight plane (from the cockpit: a direction out from the ship). */
+    const castAim = (sx: number, sy: number): { x: number; y: number; ok: boolean } => {
+      cam.rayAt(sx, sy, ray);
+      if (fpw > 0.5) {
+        const l = Math.hypot(ray.dx, ray.dy);
+        return l > 1e-6 ? { x: p.x + (ray.dx / l) * 900, y: p.y + (ray.dy / l) * 900, ok: true } : { x: 0, y: 0, ok: false };
       }
+      if (Math.abs(ray.dz) > 1e-6) {
+        const t = (p.z - ray.oz) / ray.dz;
+        if (1 + cam.k * t > cam.nearW) {
+          const x = ray.ox + ray.dx * t, y = ray.oy + ray.dy * t;
+          return { x, y, ok: Math.hypot(x - p.x, y - p.y) < 1400 };
+        }
+      }
+      return { x: 0, y: 0, ok: false };
+    };
+    // The ship on screen, and which way her nose points there (touch and pads steer by it).
+    const shipAt = p.alive && projectPoint(cam, p.x, p.y, p.z, proj) ? { x: proj.sx, y: proj.sy } : { x: fb.width / 2, y: fb.height / 2 };
+    const screenAngle = (h: number): number | null =>
+      projectPoint(cam, p.x + Math.sin(h) * 200, p.y + Math.cos(h) * 200, p.z, proj) ? Math.atan2(proj.sy - shipAt.y, proj.sx - shipAt.x) : null;
+    /** A direction on screen against the nose, as a turn in the world's sense (+: to starboard). From the cockpit, up is ahead. */
+    const noseErr = (sx: number, sy: number): number => {
+      const a0 = fpw > 0.5 ? null : screenAngle(p.heading);
+      return noseError(sx, sy, a0, a0 === null ? null : screenAngle(p.heading + 0.3));
+    };
+    // Where the guns point, on screen and on the flight plane: the mouse; the right thumb (pulled
+    // onto a hostile near it); a pad's right stick, out from the ship. Without any, straight ahead.
+    let aimSx = mx, aimSy = my, aimOn = mouseOn;
+    if (touchLive && tf.aim) {
+      const foes: { x: number; y: number }[] = [];
+      for (const s of world.ships) {
+        if (!s.alive || s === p || s.stowed || world.veiled(s) === 2 || !world.hostile(s, p)) continue;
+        if (projectPoint(cam, s.x, s.y, s.z, proj)) foes.push({ x: proj.sx, y: proj.sy });
+      }
+      const a = assistAim(tf.aim.x, tf.aim.y, foes, Math.max(10, fb.height * 0.08));
+      aimSx = a.x; aimSy = a.y; aimOn = true;
+    } else if (padF.aim) {
+      const r = Math.min(fb.width, fb.height) * 0.35;
+      aimSx = shipAt.x + padF.aim.x * r; aimSy = shipAt.y + padF.aim.y * r; aimOn = true;
     }
+    let aimX = 0, aimY = 0, aimValid = false;
+    if (aimOn) { const a = castAim(aimSx, aimSy); aimX = a.x; aimY = a.y; aimValid = a.ok; }
 
     // Space stands still while the game is paused or the journal or the sector map is open, and
     // while the pilot is aboard a boarded ship. World.stopped decides: with several pilots nothing
     // stops, and the pilot's ship just flies on untouched under the overlay.
-    const overlay = paused || pausedMenu || journal.open || warp.menu;
+    const overlay = paused || pausedMenu || journal.open || warp.menu || turnAsk;
     const held = world.stopped(overlay);
     const dt = held ? 0 : dtRaw;
     if (me.boarding && world.multiplayer) {
@@ -674,19 +812,34 @@ async function boot(): Promise<void> {
     if (!held && !world.stopped(me.boarding !== null)) {
       const menuOpen = jump.menu || warp.menu || story.choosing;
       const flying = !me.berthed && !menuOpen && !overlay && !typing;
-      const steer = flying ? (input.down('KeyD') || input.down('ArrowRight') ? 1 : 0) - (input.down('KeyA') || input.down('ArrowLeft') ? 1 : 0) : 0;
-      const thrust = flying ? (input.down('KeyW') || input.down('ArrowUp') ? 1 : 0) - (input.down('KeyS') || input.down('ArrowDown') ? 0.6 : 0) : 0;
+      let steer = flying ? (input.down('KeyD') || input.down('ArrowRight') ? 1 : 0) - (input.down('KeyA') || input.down('ArrowLeft') ? 1 : 0) : 0;
+      let thrust = flying ? (input.down('KeyW') || input.down('ArrowUp') ? 1 : 0) - (input.down('KeyS') || input.down('ArrowDown') ? 0.6 : 0) : 0;
       // A click that landed on a menu or the comms panel is not a trigger pull.
       // (A gunner aboard a friend's warship has the aim, the trigger, the missile key and the target pick, not the helm.)
       const gunning = me.crewOf !== null && !menuOpen && !overlay && !typing;
-      const fire = (flying || gunning) && ((input.mouseDown(0) && !hitAt(mx, my)) || input.down('Space'));
+      // Point to fly: a touch stick or a pad's left stick takes the helm from the keys (core/controls.ts).
+      const stick = (touchLive ? tf.stick : null) ?? padF.stick;
+      if (flying && stick) ({ steer, thrust } = pointToFly(noseErr(stick.x, stick.y), stick.push));
+      padFlight = flying || gunning;
+      const fire = (flying || gunning) && ((input.mouseDown(0) && !hitAt(mx, my)) || input.down('Space') || (touchLive && tf.fire) || padF.fire);
       // Middle mouse (or F) fires missiles at a completed lock; the right button selects a target.
-      const missile = (flying || gunning) && (input.mousePressed(1) || input.pressed('KeyF'));
+      const missile = (flying || gunning) && (input.mousePressed(1) || input.pressed('KeyF') || padF.missile);
       if ((flying || gunning) && input.mousePressed(2) && aimValid) world.selectAt(me, aimX, aimY);
-      // Quick rhythms on the flight keys call evasive maneuvers (maneuvers.ts).
-      const call = combos.read(input, now / 1000, flying);
+      // By touch, a quick tap on the right side picks the ship there.
+      if ((flying || gunning) && touchLive && tf.select) { const a = castAim(tf.select.x, tf.select.y); if (a.ok) world.selectAt(me, a.x, a.y); }
+      // Quick rhythms on the flight keys call evasive maneuvers (maneuvers.ts); by touch or pad, a flick of the stick.
+      let call: ManeuverCall | null = combos.read(input, now / 1000, flying);
+      if (flying && !call) {
+        const fl = (touchLive ? tf.flick : null) ?? padF.flick;
+        if (fl !== null) call = flickManeuver(noseErr(Math.cos(fl), Math.sin(fl)));
+        else if (touchLive && tf.double) { call = { kind: 'jink', dir: jinkSide }; jinkSide = -jinkSide; }
+        else call = padF.call;
+      }
       // Z: the ship's special (held to charge the Ossar mass driver).
-      const ctl: Controls = { steer, thrust, boost: !typing && (input.down('ShiftLeft') || input.down('ShiftRight')), fire, missile, aimX, aimY, aimValid, special: flying && (input.down('KeyZ') || input.pressed('KeyZ')) };
+      const ctl: Controls = {
+        steer, thrust, boost: !typing && (input.down('ShiftLeft') || input.down('ShiftRight') || (flying && padF.boost)), fire, missile, aimX, aimY, aimValid,
+        special: flying && (input.down('KeyZ') || input.pressed('KeyZ') || padF.special),
+      };
       if (guestS) {
         // A guest's controls go to the host, and fly the mirror's ship at once.
         if (call) guestS.maneuver(call.kind, call.dir);
@@ -762,6 +915,7 @@ async function boot(): Promise<void> {
       // The logo zooming away over the first moments of the game.
       if (intro.active) intro.drawOverlay(textCtx, music.pos(), performance.now() / 1000);
       if (pausedMenu) pauseMenu.draw(textCtx, music.pos(), dtRaw, 0.36);
+      drawTurn();
       showPointer(pausedMenu);
       input.endFrame();
       const ms = performance.now() - tFrame;
@@ -874,7 +1028,7 @@ async function boot(): Promise<void> {
     // The arcs the pilot's fixed guns can bear on: a dotted line either side of the nose, out where the
     // shots go (the widest bright, a narrower gun's sparser and dimmer).
     const arcs = me.gunArcs;
-    if (arcs.length && pl.alive && !me.berthed && fpw < 0.5 && mouseOn) {
+    if (arcs.length && pl.alive && !me.berthed && fpw < 0.5 && aimOn) {
       arcs.forEach((arc, k) => {
         const c = hex(k > 0 ? 0x2c4a5e : me.aimInArc ? 0x3a6a8a : 0xff7a3a);
         for (const side of [-1, 1]) {
@@ -964,6 +1118,8 @@ async function boot(): Promise<void> {
       lockX = proj.sx; lockY = proj.sy; locked = true;
     }
     const comms = commsRect(fb, world);
+    /** By touch the context button does the prompt: its line names the action without the key. */
+    const say = (line: string): string => (touchLive ? line.replace(/^ENTER - /, '') : line);
     // One prompt line sits just above the comms panel (or the bottom HUD); the feed stacks above it.
     const promptY = comms ? comms.y - 9 : fb.height - 62;
     const flightPanels = !me.docked && !pausedMenu && !journal.open && !jump.menu && !warp.menu && (!showHelp || chat !== null);
@@ -1050,8 +1206,8 @@ async function boot(): Promise<void> {
       dead: !p.alive, respawnIn: me.deadTimer,
       showHelp: showHelp && chat === null,
       time: t,
-      mouseX: me.docked || jump.menu || warp.menu || story.choosing || journal.open ? -100 : mx,
-      mouseY: me.docked || jump.menu || warp.menu || story.choosing || journal.open ? -100 : my,
+      mouseX: me.docked || jump.menu || warp.menu || story.choosing || journal.open || !aimOn ? -100 : aimSx,
+      mouseY: me.docked || jump.menu || warp.menu || story.choosing || journal.open || !aimOn ? -100 : aimSy,
       locked, lockX, lockY, lockProgress: me.lockT,
       feedBottom: promptY - 8,
       feedInGap: showChat,
@@ -1098,16 +1254,16 @@ async function boot(): Promise<void> {
         if (me.gatePrompt) {
           const links = world.gate.links;
           // The host takes the party through; a guest waits in the ring.
-          drawPrompt(fb, me !== world.host ? `${world.host.name} TAKES THE PARTY THROUGH` : links.length > 1 ? 'ENTER - OPEN JUMP ROUTES' : `ENTER - JUMP TO ${SECTORS[links[0]].name}`, hex(0xc890ff), promptY);
+          drawPrompt(fb, say(me !== world.host ? `${world.host.name} TAKES THE PARTY THROUGH` : links.length > 1 ? 'ENTER - OPEN JUMP ROUTES' : `ENTER - JUMP TO ${SECTORS[links[0]].name}`), hex(0xc890ff), promptY);
         } else if (me.gateTooFast) drawPrompt(fb, 'SLOW DOWN TO JUMP', hex(0xc890ff), promptY);
-        else if (me.crewPrompt && me.crewPrompt.pilot) drawPrompt(fb, `ENTER - JOIN ${me.crewPrompt.pilot.name}'S CREW`, hex(0x6ff3ff), promptY);
-        else if (me.commandPrompt) drawPrompt(fb, `ENTER - TAKE COMMAND  (YOUR ${me.ship.def.name} SELLS FOR ${me.hullSale()} CR)`, hex(0xffd166), promptY);
-        else if (me.boardPrompt) drawPrompt(fb, me.boardPrompt.derelict ? `ENTER - BOARD THE ${me.boardPrompt.label}` : `ENTER - BOARD ${me.boardPrompt.label}`, hex(0xff9a4a), promptY);
+        else if (me.crewPrompt && me.crewPrompt.pilot) drawPrompt(fb, say(`ENTER - JOIN ${me.crewPrompt.pilot.name}'S CREW`), hex(0x6ff3ff), promptY);
+        else if (me.commandPrompt) drawPrompt(fb, say(`ENTER - TAKE COMMAND  (YOUR ${me.ship.def.name} SELLS FOR ${me.hullSale()} CR)`), hex(0xffd166), promptY);
+        else if (me.boardPrompt) drawPrompt(fb, say(me.boardPrompt.derelict ? `ENTER - BOARD THE ${me.boardPrompt.label}` : `ENTER - BOARD ${me.boardPrompt.label}`), hex(0xff9a4a), promptY);
         else if (me.scanning > 0) drawPrompt(fb, `SCANNING ${Math.round(me.scanning * 100)}% - HOLD STILL`, hex(0x6ff3ff), promptY);
-        else if (me.dockPrompt) drawPrompt(fb, me.dockPrompt.planet ? `ENTER - LAND ON ${me.dockPrompt.def.name}` : `ENTER - DOCK AT ${me.dockPrompt.def.name}`, undefined, promptY);
+        else if (me.dockPrompt) drawPrompt(fb, say(me.dockPrompt.planet ? `ENTER - LAND ON ${me.dockPrompt.def.name}` : `ENTER - DOCK AT ${me.dockPrompt.def.name}`), undefined, promptY);
       }
       // A gunner can always go back to their own ship.
-      if (me.crewOf && p.alive && !world.story.talking && !jump.menu && !warp.menu && jump.phase === 0) drawPrompt(fb, `ENTER - LAUNCH YOUR ${me.ship.def.name}`, hex(0x4a8aa0), promptY);
+      if (me.crewOf && p.alive && !world.story.talking && !jump.menu && !warp.menu && jump.phase === 0) drawPrompt(fb, say(`ENTER - LAUNCH YOUR ${me.ship.def.name}`), hex(0x4a8aa0), promptY);
       const bq = me.boardSeq;
       if (bq.phase !== 0 && p.alive) drawPrompt(fb, `AUTOPILOT - ${bq.phase === 1 ? 'COMING ALONGSIDE' : bq.phase === 2 ? 'CUTTING IN' : 'CASTING OFF'}`, hex(0xff9a4a), promptY);
       // The docking autopilot says what it is doing.
@@ -1133,7 +1289,45 @@ async function boot(): Promise<void> {
     }
     if (journal.open) journal.draw(fb, world, dtRaw);
     if ((me.docked || jump.menu || warp.menu || story.choosing || journal.open) && !pausedMenu) drawCursor(fb, ptr);
+    // The touch controls' context button: the prompt's action (what Enter would do), under the prompt line.
+    contextLabel = '';
+    if (!me.docked && p.alive && !jump.menu && !warp.menu && jump.phase === 0 && warp.phase === 0) {
+      if (story.talking) contextLabel = 'NEXT';
+      else if (me.gatePrompt) contextLabel = me === world.host ? (world.gate.links.length > 1 ? 'JUMP ROUTES' : 'JUMP') : '';
+      else if (me.crewOf) contextLabel = 'LAUNCH';
+      else if (me.crewPrompt && me.crewPrompt.pilot) contextLabel = 'JOIN CREW';
+      else if (me.commandPrompt) contextLabel = 'TAKE COMMAND';
+      else if (me.boardPrompt) contextLabel = 'BOARD';
+      else if (me.dockPrompt) contextLabel = me.dockPrompt.planet ? 'LAND' : 'DOCK';
+    }
+    contextY = comms ? Math.max(30, promptY - 14) : promptY + 10;
+    if (touchLive) {
+      const lit = new Set<TouchButton>();
+      if (special?.state === 'ready') lit.add('special');
+      if (me.lock && me.lock.alive) lit.add('missile');
+      drawTouchHud(fb, touch, tf, { now: now / 1000, lit, topOnly: false });
+    }
     finish();
+  }
+
+  /** In portrait (by touch): a screen over everything asking for the phone to be turned. */
+  function drawTurn(): void {
+    if (!turnAsk) return;
+    const c = textCtx, W = c.canvas.width, H = c.canvas.height;
+    const size = Math.round(Math.min(W * 0.075, H * 0.05));
+    c.save();
+    c.fillStyle = '#0b0d14';
+    c.fillRect(0, 0, W, H);
+    c.textAlign = 'center';
+    c.textBaseline = 'middle';
+    c.fillStyle = '#f2d36b';
+    c.font = `italic 900 ${size}px "Arial Black", "Segoe UI Black", Impact, sans-serif`;
+    c.fillText('TURN YOUR PHONE', W / 2, H * 0.44);
+    c.fillText('SIDEWAYS', W / 2, H * 0.44 + size * 1.3);
+    c.fillStyle = 'rgba(200,190,240,0.7)';
+    c.font = `bold ${Math.round(size * 0.45)}px Consolas, ui-monospace, monospace`;
+    c.fillText('RAZZMATAZZ IS PLAYED IN LANDSCAPE', W / 2, H * 0.44 + size * 2.8);
+    c.restore();
   }
 
   // A session goes on while this tab is hidden. Browsers stop requestAnimationFrame there (and slow

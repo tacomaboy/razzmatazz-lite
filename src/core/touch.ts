@@ -1,0 +1,302 @@
+/**
+ * Flying by touch, "point to fly" (docs/mobile-plan.md, phase 2). It reads fingers and says, once a
+ * frame, what they ask for; main.ts turns that into the frame's Controls and actions, and
+ * ui/touchHud.ts draws it.
+ *
+ * - Left thumb: a floating stick that appears where the thumb lands. Its direction on screen is the
+ *   heading wanted, how far it is pushed the throttle; pulled back behind the nose it brakes. A quick
+ *   flick sideways rolls, a flick back flips 180, a double tap jinks and drops flares.
+ * - Right thumb: touch and hold to aim there and fire; dragging sweeps the aim further than the thumb
+ *   moves, so the whole screen is in reach. A quick tap picks the ship under it as the target.
+ * - Buttons by the right thumb: BOOST and SPECIAL (held), MISSILE; a context button that shows and
+ *   does the current prompt (DOCK, LAND, BOARD, JUMP...); along the top VIEW, MAP, JOURNAL, CHAT (in
+ *   sessions) and PAUSE.
+ * - Two fingers on one side: pinch to zoom, twist to turn the camera.
+ * - Left-handed: the stick and the buttons swap sides.
+ *
+ * Coordinates are framebuffer pixels. A touch on one of the game's own click regions (the comms
+ * panel, a menu) is not taken: it goes on as a tap (core/input.ts).
+ */
+import { DOUBLE_GAP, FLICK_TIME, TAP_TIME } from './controls';
+import type { KeySink } from './gamepad';
+
+export type TouchButton = 'boost' | 'missile' | 'special' | 'context' | 'view' | 'map' | 'journal' | 'chat' | 'pause';
+export interface Btn { id: TouchButton; x: number; y: number; w: number; h: number; round: boolean; label: string; hold: boolean }
+
+type Role = 'stick' | 'aim' | 'button' | 'pinch' | 'spent';
+interface Finger { id: number; role: Role; x0: number; y0: number; x: number; y: number; t0: number; moved: number; btn: TouchButton | null; ox: number; oy: number }
+
+export interface TouchFrame {
+  /** The stick: its direction on screen (a unit vector, y down) and how far it is pushed (0..1); null at rest. */
+  stick: { x: number; y: number; push: number } | null;
+  /** Where a held stick is (for drawing): its base and the thumb. */
+  stickBase: { x: number; y: number; tx: number; ty: number } | null;
+  /** Where the guns are pointed while the right thumb is down. */
+  aim: { x: number; y: number } | null;
+  fire: boolean;
+  held: ReadonlySet<TouchButton>;
+  /** Buttons pressed this frame. */
+  taps: TouchButton[];
+  /** A flick of the stick this frame: its angle on screen (atan2, y down). */
+  flick: number | null;
+  /** A double tap on the stick this frame. */
+  double: boolean;
+  /** Pinch: the zoom factor since last frame (1: none). */
+  zoom: number;
+  /** Twist: camera turns asked for since last frame (whole steps, + clockwise on screen). */
+  rotate: number;
+  /** A quick tap on the right side: pick the ship there as the target. */
+  select: { x: number; y: number } | null;
+}
+
+/** The right thumb's drag moves the aim this many times as far. */
+export const AIM_GAIN = 2.5;
+/** Each this many radians of two-finger twist turns the camera one step. */
+export const TWIST_STEP = 0.5;
+/** A second finger landing this soon after the first on the same side, before it moved: a camera gesture. */
+const PINCH_WINDOW = 0.3;
+/** The minimap's corner and the ship panel's (ui/hud.ts), which the buttons sit around. */
+const MAP_BOX = 80, PANEL_W = 102, PANEL_H = 63;
+
+export interface TouchLayout { lefty: boolean; chat: boolean; context: string; contextY: number }
+
+export class TouchPad {
+  W = 320;
+  H = 180;
+  lefty = false;
+  /** The flight controls are on screen and take touches (in flight, with no menu open). */
+  live = false;
+  /** One of the game's own click regions is under this point: the touch goes there as a tap. */
+  hit: (x: number, y: number) => boolean = () => false;
+  buttons: Btn[] = [];
+  stickR = 18;
+  /** When a finger last touched the controls (seconds): they fade when left alone. */
+  lastTouch = -Infinity;
+  private fingers = new Map<number, Finger>();
+  private taps: TouchButton[] = [];
+  private flick: number | null = null;
+  private dbl = false;
+  private lastStickTap = -Infinity;
+  private zoom = 1;
+  private rot = 0;
+  private twist = 0;
+  private pinchD = 0;
+  private pinchA = 0;
+  private select: { x: number; y: number } | null = null;
+  private stickMax = 0;
+  private stickAngle = 0;
+  private layoutKey = '';
+
+  /** Place the controls for a W x H framebuffer. Fingers already down keep their place (a fold or unfold rescales them). */
+  layout(W: number, H: number, o: TouchLayout): void {
+    if (W !== this.W || H !== this.H) {
+      const kx = W / this.W, ky = H / this.H;
+      for (const f of this.fingers.values()) { f.x *= kx; f.x0 *= kx; f.ox *= kx; f.y *= ky; f.y0 *= ky; f.oy *= ky; }
+    }
+    const key = `${W}x${H}:${o.lefty}:${o.chat}:${o.context}:${o.contextY}`;
+    this.W = W;
+    this.H = H;
+    this.lefty = o.lefty;
+    if (key === this.layoutKey) return;
+    this.layoutKey = key;
+    this.stickR = Math.max(16, Math.round(H * 0.09));
+    const r = Math.max(10, Math.round(H * 0.06));
+    const b: Btn[] = [];
+    const round = (id: TouchButton, label: string, x: number, y: number, hold: boolean): void => {
+      b.push({ id, label, x: x - r, y: y - r, w: r * 2, h: r * 2, round: true, hold });
+    };
+    if (!o.lefty) {
+      // Around the minimap's corner: BOOST beside it, SPECIAL above that, MISSILE above the map.
+      round('boost', 'BOOST', W - MAP_BOX - 4 - r, H - 6 - r, true);
+      round('special', 'SPEC', W - MAP_BOX - 4 - r, H - 6 - 3 * r - 6, true);
+      round('missile', 'MSL', W - 6 - r, H - MAP_BOX - 4 - r, false);
+    } else {
+      // Mirrored, around the ship panel at the bottom left.
+      round('boost', 'BOOST', PANEL_W + 4 + r, H - 6 - r, true);
+      round('special', 'SPEC', PANEL_W + 4 + r, H - 6 - 3 * r - 6, true);
+      round('missile', 'MSL', 6 + r, H - PANEL_H - 4 - r, false);
+    }
+    // Along the top, between the view tabs and the stats.
+    const wide: [TouchButton, string, string][] = [['view', 'VIEW', 'VIEW'], ['map', 'MAP', 'MAP'], ['journal', 'JOURNAL', 'LOG'], ...(o.chat ? [['chat', 'CHAT', 'CHAT'] as [TouchButton, string, string]] : []), ['pause', 'PAUSE', 'II']];
+    const width = (labels: string[]): number => labels.reduce((s, l) => s + l.length * 4 + 7, 0) + (labels.length - 1) * 3;
+    const short = width(wide.map((q) => q[1])) > W - 170;
+    const labels = wide.map((q) => (short ? q[2] : q[1]));
+    let x = Math.round((W - width(labels)) / 2);
+    wide.forEach(([id], i) => {
+      const w = labels[i].length * 4 + 7;
+      b.push({ id, label: labels[i], x, y: 2, w, h: 11, round: false, hold: false });
+      x += w + 3;
+    });
+    if (o.context) {
+      const w = o.context.length * 4 + 9, x = Math.round((W - w) / 2);
+      // On a narrow (near-square) screen the thumb buttons come in under it: it moves up above them.
+      let y = o.contextY;
+      for (const q of b) if (q.round && x < q.x + q.w && x + w > q.x && y < q.y + q.h && y + 11 > q.y) y = Math.min(y, q.y - 14);
+      b.push({ id: 'context', label: o.context, x, y, w, h: 11, round: false, hold: false });
+    }
+    this.buttons = b;
+  }
+
+  /** Where the stick's resting hint sits (the thumb's natural spot). */
+  home(): { x: number; y: number } {
+    return { x: this.lefty ? this.W * 0.83 : this.W * 0.17, y: this.H * 0.62 };
+  }
+
+  buttonAt(x: number, y: number): Btn | null {
+    for (const b of this.buttons) {
+      if (b.round) {
+        const r = b.w / 2 + 4;
+        if ((x - b.x - b.w / 2) ** 2 + (y - b.y - b.h / 2) ** 2 <= r * r) return b;
+      } else if (x >= b.x - 2 && x < b.x + b.w + 2 && y >= b.y - 2 && y < b.y + b.h + 6) return b;
+    }
+    return null;
+  }
+
+  /** The stick's half of the screen. */
+  private stickSide(x: number): boolean {
+    return this.lefty ? x > this.W * 0.58 : x < this.W * 0.42;
+  }
+
+  private find(role: Role): Finger | null {
+    for (const f of this.fingers.values()) if (f.role === role) return f;
+    return null;
+  }
+
+  /** A finger down. Returns false when it is not the controls' (it then works as a tap on the game). */
+  down(id: number, x: number, y: number, t: number): boolean {
+    if (!this.live || this.hit(x, y)) return false;
+    this.lastTouch = t;
+    const f: Finger = { id, role: 'spent', x0: x, y0: y, x, y, t0: t, moved: 0, btn: null, ox: x, oy: y };
+    this.fingers.set(id, f);
+    const b = this.buttonAt(x, y);
+    if (b) {
+      f.role = 'button';
+      f.btn = b.id;
+      if (!b.hold) this.taps.push(b.id);
+      return true;
+    }
+    // A second finger just after a first on the same side, before it moved: pinch and twist.
+    const side = this.stickSide(x);
+    for (const g of this.fingers.values()) {
+      if (g === f || (g.role !== 'stick' && g.role !== 'aim') || t - g.t0 > PINCH_WINDOW || g.moved > 6 || this.stickSide(g.x) !== side) continue;
+      g.role = 'pinch';
+      f.role = 'pinch';
+      this.pinchD = Math.max(1, Math.hypot(x - g.x, y - g.y));
+      this.pinchA = Math.atan2(y - g.y, x - g.x);
+      this.twist = 0;
+      return true;
+    }
+    if (side && !this.find('stick')) {
+      f.role = 'stick';
+      this.stickMax = 0;
+    } else if (!side && !this.find('aim')) f.role = 'aim';
+    return true;
+  }
+
+  move(id: number, x: number, y: number, t: number): void {
+    const f = this.fingers.get(id);
+    if (!f) return;
+    this.lastTouch = t;
+    f.x = x;
+    f.y = y;
+    f.moved = Math.max(f.moved, Math.hypot(x - f.x0, y - f.y0));
+    if (f.role === 'stick') {
+      // The base trails a thumb that runs past the rim, so turning back answers at once.
+      const dx = x - f.ox, dy = y - f.oy, d = Math.hypot(dx, dy), far = this.stickR * 1.4;
+      if (d > far) { f.ox = x - (dx / d) * far; f.oy = y - (dy / d) * far; }
+      const push = Math.min(1, d / this.stickR);
+      if (push >= this.stickMax) { this.stickMax = push; this.stickAngle = Math.atan2(dy, dx); }
+    } else if (f.role === 'pinch') {
+      let other: Finger | null = null;
+      for (const g of this.fingers.values()) if (g !== f && g.role === 'pinch') other = g;
+      if (!other) return;
+      const d = Math.max(1, Math.hypot(f.x - other.x, f.y - other.y));
+      const a = f.id < other.id ? Math.atan2(other.y - f.y, other.x - f.x) : Math.atan2(f.y - other.y, f.x - other.x);
+      const a0 = this.pinchA;
+      this.zoom *= d / this.pinchD;
+      let da = a - a0;
+      da = Math.atan2(Math.sin(da), Math.cos(da));
+      this.twist += da;
+      while (this.twist >= TWIST_STEP) { this.rot++; this.twist -= TWIST_STEP; }
+      while (this.twist <= -TWIST_STEP) { this.rot--; this.twist += TWIST_STEP; }
+      this.pinchD = d;
+      this.pinchA = a;
+    }
+  }
+
+  up(id: number, x: number, y: number, t: number): void {
+    const f = this.fingers.get(id);
+    if (!f) return;
+    this.move(id, x, y, t);
+    this.fingers.delete(id);
+    const dur = t - f.t0;
+    if (f.role === 'stick') {
+      if (dur <= FLICK_TIME && this.stickMax >= 0.7) this.flick = this.stickAngle;
+      else if (dur <= TAP_TIME && f.moved < this.stickR * 0.35) {
+        if (t - this.lastStickTap <= DOUBLE_GAP) { this.dbl = true; this.lastStickTap = -Infinity; }
+        else this.lastStickTap = t;
+      }
+    } else if (f.role === 'aim') {
+      if (dur <= TAP_TIME && f.moved < 4) this.select = this.aimOf(f);
+    } else if (f.role === 'pinch') {
+      // The other finger of the pair is done too, until it lifts.
+      for (const g of this.fingers.values()) if (g.role === 'pinch') g.role = 'spent';
+    }
+  }
+
+  /** Let go of everything (the controls left the screen, or the page lost focus). */
+  cancel(): void {
+    this.fingers.clear();
+    this.taps.length = 0;
+  }
+
+  private aimOf(f: Finger): { x: number; y: number } {
+    const x = f.x0 + (f.x - f.x0) * AIM_GAIN, y = f.y0 + (f.y - f.y0) * AIM_GAIN;
+    return { x: Math.max(0, Math.min(this.W - 1, x)), y: Math.max(0, Math.min(this.H - 1, y)) };
+  }
+
+  /** What the fingers ask for this frame (the one-off parts are used up). */
+  frame(): TouchFrame {
+    let stick: TouchFrame['stick'] = null, stickBase: TouchFrame['stickBase'] = null, aim: TouchFrame['aim'] = null;
+    const held = new Set<TouchButton>();
+    for (const f of this.fingers.values()) {
+      if (f.role === 'stick') {
+        const dx = f.x - f.ox, dy = f.y - f.oy, d = Math.hypot(dx, dy), push = Math.min(1, d / this.stickR);
+        // A small dead zone: a resting thumb is not a command.
+        if (push > 0.15) stick = { x: dx / d, y: dy / d, push: (push - 0.15) / 0.85 };
+        stickBase = { x: f.ox, y: f.oy, tx: f.x, ty: f.y };
+      } else if (f.role === 'aim') aim = this.aimOf(f);
+      else if (f.role === 'button' && f.btn) {
+        const b = this.buttons.find((q) => q.id === f.btn);
+        if (b && b.hold) held.add(f.btn);
+      }
+    }
+    const out: TouchFrame = {
+      stick, stickBase, aim, fire: aim !== null, held, taps: this.taps.slice(), flick: this.flick, double: this.dbl,
+      zoom: this.zoom, rotate: this.rot, select: this.select,
+    };
+    this.taps.length = 0;
+    this.flick = null;
+    this.dbl = false;
+    this.zoom = 1;
+    this.rot = 0;
+    this.select = null;
+    return out;
+  }
+}
+
+/** The touch buttons and the keys they stand for (the game already reads those keys everywhere). */
+export const TOUCH_KEYS: Record<TouchButton, string> = {
+  boost: 'ShiftLeft', missile: 'KeyF', special: 'KeyZ', context: 'Enter', view: 'KeyC', map: 'KeyM', journal: 'KeyJ', chat: 'KeyT', pause: 'Escape',
+};
+
+/** Press the keys a frame's buttons stand for (null: none). `held` keeps the keys held down from frame to frame. */
+export function touchKeys(f: TouchFrame | null, keys: KeySink, held: Set<string>): void {
+  const want = new Set<string>();
+  if (f) {
+    for (const b of f.taps) keys.tapKey(TOUCH_KEYS[b]);
+    for (const b of f.held) want.add(TOUCH_KEYS[b]);
+  }
+  for (const c of held) if (!want.has(c)) { keys.holdKey(c, false); held.delete(c); }
+  for (const c of want) if (!held.has(c)) { keys.holdKey(c, true); held.add(c); }
+}

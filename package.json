@@ -27,7 +27,9 @@
     "trace:board": "rolldown tools/mp/boardtrace.ts --file .gallery/boardtrace.mjs --platform node && node .gallery/boardtrace.mjs",
     "judge": "node tools/judge.mjs",
     "test:signal": "rolldown tools/signal/test.ts --file .gallery/signaltest.mjs --platform node && node .gallery/signaltest.mjs",
-    "gallery:gate": "rolldown tools/gallery/gate.ts --file .gallery/gate.mjs --platform node && node .gallery/gate.mjs"
+    "gallery:gate": "rolldown tools/gallery/gate.ts --file .gallery/gate.mjs --platform node && node .gallery/gate.mjs",
+    "dev:lan": "vite --host",
+    "test:touch": "rolldown tools/mp/touch.ts --file .gallery/touch.mjs --platform node && node .gallery/touch.mjs"
   },
   "devDependencies": {
     "jpeg-js": "^0.4.4",

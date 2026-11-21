@@ -29,7 +29,9 @@ export type MenuAction =
   | { type: 'crew-launch' }
   // Multiplayer: open a session as host, join one, launch it (host), or leave the lobby.
   // (`hull`: which of the starter ships the pilot flies; `load`: host this saved session again rather than a new one.)
-  | { type: 'host'; name: string; hull: number; load?: SlotId } | { type: 'join'; code: string; name: string; hull: number } | { type: 'launch' } | { type: 'leave' };
+  | { type: 'host'; name: string; hull: number; load?: SlotId } | { type: 'join'; code: string; name: string; hull: number } | { type: 'launch' } | { type: 'leave' }
+  // The host's SHARE INVITE: a link that opens JOIN GAME with the code filled in.
+  | { type: 'share' };
 
 /** How a session stands, for the lobby page (main.ts keeps it current). */
 export interface LobbyState {
@@ -65,6 +67,11 @@ export interface MenuOptions {
   sharpToggle(): void;
   outlines(): boolean;
   outlinesToggle(): void;
+  /** CONTROLS: AUTO / TOUCH / KEYBOARD, and which hand the touch stick is for. */
+  controls(): string;
+  controlsStep(d: number): void;
+  lefty(): boolean;
+  leftyToggle(): void;
 }
 
 type Page = 'main' | 'load' | 'save' | 'options' | 'credits' | 'quit' | 'new' | 'mp' | 'host' | 'hostload' | 'join' | 'lobby';
@@ -106,6 +113,10 @@ export class GameMenu {
   session: 'host' | 'guest' | null = null;
   /** Crewing a friend's warship (the pause menu then offers LAUNCH, with this line under it); '' if not. */
   crewing = '';
+  /** Touch mode: rows are bigger to tap, and the hints speak of tapping. */
+  touch = false;
+  /** A line under SHARE INVITE once it has been used (shared, or copied). */
+  shareNote = '';
 
   constructor(readonly mode: 'title' | 'pause', private opts: MenuOptions) {}
 
@@ -186,6 +197,7 @@ export class GameMenu {
           host
             ? { id: 'launch', label: 'LAUNCH', detail: L.status || 'FRIENDS JOIN WITH THE CODE ABOVE', off: L.busy }
             : { id: 'waiting', label: 'WAITING FOR THE HOST', detail: L.status || 'THE HOST LAUNCHES THE SESSION', off: true },
+          ...(host ? [{ id: 'share', label: 'SHARE INVITE', detail: this.shareNote || 'A LINK THAT JOINS THIS SESSION', off: !L.code || L.busy }] : []),
           { id: 'leave', label: host ? 'CLOSE SESSION' : 'LEAVE' },
         ];
       }
@@ -214,6 +226,8 @@ export class GameMenu {
         { id: 'music', label: 'MUSIC', value: pct(this.opts.music()) },
         { id: 'sharp', label: 'TEXT', value: this.opts.sharp() ? 'SHARP' : 'PIXEL' },
         { id: 'outlines', label: 'SHIP OUTLINES', value: this.opts.outlines() ? 'ON' : 'OFF' },
+        { id: 'controls', label: 'CONTROLS', value: this.opts.controls() },
+        { id: 'hand', label: 'TOUCH STICK', value: this.opts.lefty() ? 'RIGHT HAND' : 'LEFT HAND' },
         { id: 'credits', label: 'CREDITS' },
         { id: 'back', label: 'BACK' },
       ];
@@ -240,6 +254,24 @@ export class GameMenu {
    * LAUNCH is held while the session opens, and Enter must not land on CLOSE SESSION meanwhile.
    */
   private lobbyAuto = false;
+
+  /** The text field chosen, if any (main.ts opens the phone's keyboard for it). */
+  typingField(): 'code' | 'name' | null {
+    if (this.page !== 'join' && this.page !== 'host') return null;
+    const id = this.items()[this.sel]?.id;
+    return id === 'code' || id === 'name' ? id : null;
+  }
+
+  /** An invite link was opened (?join=CODE): JOIN GAME, with the code filled in and the pilot's name next. */
+  openJoin(code: string): void {
+    this.codeText = code.slice(0, CODE_LENGTH);
+    this.lobby.status = '';
+    this.go('join');
+    const items = this.items();
+    const next = items.findIndex((q) => (q.id === 'name' && !this.nameText.trim()) || (q.id === 'connect' && !q.off));
+    if (next >= 0) this.sel = next;
+    else this.sel = items.findIndex((q) => q.id === 'name');
+  }
 
   /** Back to the title's first page (the session ended or failed). */
   showMain(): void {
@@ -346,6 +378,8 @@ export class GameMenu {
         else if (it.id === 'music') this.opts.musicStep(d * 0.1);
         else if (it.id === 'sharp') this.opts.sharpToggle();
         else if (it.id === 'outlines') this.opts.outlinesToggle();
+        else if (it.id === 'controls') this.opts.controlsStep(d);
+        else if (it.id === 'hand') this.opts.leftyToggle();
         sfx('uiTab');
         return null;
       }
@@ -379,6 +413,7 @@ export class GameMenu {
       case 'connect': return { type: 'join', code: this.codeText, name: this.nameText.trim(), hull: this.hullSel };
       case 'launch': return { type: 'launch' };
       case 'leave': this.go('main'); return { type: 'leave' };
+      case 'share': return { type: 'share' };
     }
     if (it.id.startsWith('slot:')) {
       const slot = it.id.slice(5) as SlotId;
@@ -458,7 +493,9 @@ export class GameMenu {
       const text = it.value === undefined ? it.label : it.id === 'code' || it.id === 'name' ? `${it.label}   ${it.value}` : `${it.label}   <  ${it.value}  >`;
       const tw = ctx.measureText(text).width;
       const bw = Math.max(tw + size * 2.2, W * 0.28), bh = size * 1.45;
-      this.rects.push({ x: x - bw / 2, y: y - bh / 2, w: bw, h: bh + (it.detail ? size * 0.6 : 0) });
+      // By touch the whole row is the target: wide, and as tall as the gap to the next.
+      if (this.touch) { const tw2 = Math.max(bw, W * 0.6), th = Math.max(bh, step * 0.96); this.rects.push({ x: x - tw2 / 2, y: y - th / 2 + (it.detail ? size * 0.3 : 0), w: tw2, h: th }); }
+      else this.rects.push({ x: x - bw / 2, y: y - bh / 2, w: bw, h: bh + (it.detail ? size * 0.6 : 0) });
       if (on) {
         // The neon bar: a slanted plate, brighter on the kick.
         ctx.save();
@@ -498,7 +535,8 @@ export class GameMenu {
     ctx.font = `bold ${(H * 0.022).toFixed(0)}px Consolas, ui-monospace, monospace`;
     ctx.textAlign = 'center';
     ctx.fillStyle = 'rgba(200,190,240,0.55)';
-    const hint = this.page === 'options' ? 'W/S CHOOSE   A/D CHANGE   ESC BACK'
+    const hint = this.touch ? (this.page === 'options' ? 'TAP A SIDE OF A SETTING TO CHANGE IT' : this.page === 'join' || this.page === 'host' ? 'TAP A FIELD TO TYPE   TAP THE SHIP TO CHANGE IT' : 'TAP TO CHOOSE')
+      : this.page === 'options' ? 'W/S CHOOSE   A/D CHANGE   ESC BACK'
       : this.page === 'join' || this.page === 'host' ? 'TYPE IN A FIELD   ARROWS / TAB / ENTER MOVE   A/D PICK A SHIP   CTRL+V PASTES A CODE   ESC BACK'
       : this.page === 'main' && this.mode === 'title' ? 'W/S CHOOSE   ENTER SELECT' : 'W/S CHOOSE   ENTER SELECT   ESC BACK';
     ctx.fillText(hint, cx, H * 0.965);

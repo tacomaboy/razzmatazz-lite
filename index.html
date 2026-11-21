@@ -2,7 +2,17 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <!-- Phones: no page zoom (pinch is the game's camera), drawn under notches (the game keeps to the safe area itself). -->
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+    <meta name="theme-color" content="#0b0d14" />
+    <!-- Added to the home screen it runs full screen (the only way an iPhone gets it). -->
+    <link rel="manifest" href="./manifest.webmanifest" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="Razzmatazz" />
+    <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png" />
+    <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png" />
     <title>Razzmatazz</title>
     <meta name="description" content="Razzmatazz: a pixel-art space opera in the browser. Fly, trade, fight and board ships, alone or with friends." />
     <meta name="author" content="Jason Diaz" />
@@ -14,6 +24,13 @@
         height: 100%;
         overflow: hidden;
         background: #0b0d14;
+        /* The game, not the browser, has the fingers: no pull to refresh, page zoom, text selection or long-press menus. */
+        overscroll-behavior: none;
+        touch-action: none;
+        user-select: none;
+        -webkit-user-select: none;
+        -webkit-touch-callout: none;
+        -webkit-tap-highlight-color: transparent;
       }
       #screen {
         position: absolute;
@@ -23,6 +40,7 @@
         image-rendering: crisp-edges;
         cursor: none;
         outline: none;
+        touch-action: none;
       }
       #boot {
         position: absolute;
