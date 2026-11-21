@@ -442,6 +442,8 @@ export class World implements StoryHost {
   dockedEvent: Station | null = null;
   /** A hostile warship with her shields down, close enough to board. */
   boardPrompt: Ship | null = null;
+  /** A captured ship close alongside: Enter takes her helm. */
+  commandPrompt: Ship | null = null;
   /**
    * Boarding: 1 come alongside, 2 cut in, 3 aboard (the interior has the controls), -1 cast off.
    * `side` is the flank of the target the pilot's ship latches on to, `along` where on her keel.
@@ -1954,6 +1956,75 @@ export class World implements StoryHost {
     return s.alive && s !== this.player && s.cls >= C_FRIGATE && !s.captured && s.shield <= 0 && s.overloadT < 0 && this.hostile(this.player, s);
   }
 
+  /** A prize the pilot can take the helm of: captured, still whole, her reactor not counting down. */
+  commandable(s: Ship): boolean {
+    return s.alive && s !== this.player && s.captured && !s.derelict && s.overloadT < 0;
+  }
+
+  /** What the pilot's own hull fetches when she moves to a prize: the hull at trade-in, and the guns the armory has no room for. */
+  hullSale(): number {
+    let room = ARMORY_MAX - this.armory.length, paid = Math.round(this.player.def.price * 0.6);
+    for (const h of this.hardpoints()) if (h.fit) { if (room > 0) room--; else paid += resale(h.fit.weapon, h.fit.tier); }
+    return paid;
+  }
+
+  /**
+   * Take the helm of a captured ship. The prize crew patches her systems and restarts her shields;
+   * her hull stays as the fight left it, her battery as she carried it. The pilot's own ship is towed
+   * off and sold at trade-in, her guns going into the armory where there is room, and whatever cargo
+   * the prize's hold cannot take is sold at what it cost.
+   */
+  takeCommand(s: Ship): void {
+    const p = this.player;
+    if (!this.commandable(s) || this.berthed || !p.alive) return;
+    const oldName = `${RACES[p.race].name} ${p.def.name}`, oldFuel = this.fuel;
+    let paid = Math.round(p.def.price * 0.6);
+    for (const h of this.hardpoints()) {
+      if (!h.fit) continue;
+      if (this.armory.length < ARMORY_MAX) this.armory.push(h.fit);
+      else paid += resale(h.fit.weapon, h.fit.tier);
+    }
+    const battery = s.mounts.map((m) => (m.weapon >= 0 ? { weapon: m.weapon, tier: m.tier } : null));
+    const hullFrac = s.hullMax > 0 ? s.hull / s.hullMax : 1;
+    const { x, y, heading, vx, vy } = s;
+    const name = s.label.replace(/ \(PRIZE\)$/, '');
+    // Out of the world first: nothing should go on chasing or locking her.
+    const idx = this.ships.indexOf(s);
+    if (idx >= 0) this.ships.splice(idx, 1);
+    for (const o of this.ships) {
+      if (o.target === s) o.target = null;
+      if (o.mother === s) o.mother = null;
+      for (const m of o.mounts) if (m.target === s) m.target = null;
+    }
+    for (const b of this.bolts) if (b.target === s) b.target = null;
+    if (this.lock === s) this.lock = null;
+    if (this.lockOn === s) { this.lockOn = null; this.lockT = 0; }
+    // Aboard her.
+    this.setPlayerShip(s.race, s.cls);
+    const n = this.player;
+    n.x = x; n.y = y; n.heading = heading; n.vx = vx; n.vy = vy;
+    n.hull = Math.max(1, Math.round(n.hullMax * hullFrac));
+    n.shield = 0;
+    if (battery.length === n.mounts.length) battery.forEach((f, i) => this.setFit(i, f));
+    this.fuel = Math.min(this.fuelMax, Math.max(oldFuel, Math.ceil(this.fuelMax / 2)));
+    // A smaller hold: the overflow goes with the old hull, at what it cost.
+    let over = this.cargoUsed() - n.def.cargo;
+    for (let g = GOODS.length - 1; g >= 0 && over > 0; g--) {
+      const k = Math.min(this.cargo[g], over);
+      if (k <= 0) continue;
+      paid += Math.round(this.paidFor(g) * k);
+      this.cargoCost[g] -= this.paidFor(g) * k;
+      this.cargo[g] -= k;
+      over -= k;
+    }
+    this.credits += paid;
+    sfx('castOff');
+    sfx('credits');
+    this.say(`YOU HAVE THE HELM OF THE ${name}`, C.gold);
+    this.say(`YOUR ${oldName} IS TOWED OFF AND SOLD  +${paid} CR`, C.gold);
+    this.autosaveSoon = 1;
+  }
+
   /** Come alongside a warship whose shields are down and cut a way in. */
   beginBoard(s: Ship): void {
     const p = this.player, q = this.boardSeq;
@@ -2968,8 +3039,16 @@ export class World implements StoryHost {
         }
         for (const s of this.wrecks) if (this.hullDist(s, p.x, p.y) < p.half + 90 && p.speed < 90) this.boardPrompt = s;
       }
+      this.commandPrompt = null;
+      if (!this.berthed && this.jump.phase === 0 && this.warp.phase === 0 && this.boardSeq.phase === 0) {
+        for (const s of this.ships) {
+          if (!this.commandable(s)) continue;
+          if (this.hullDist(s, p.x, p.y) < p.half + 90 && Math.hypot(p.vx - s.vx, p.vy - s.vy) < 90) this.commandPrompt = s;
+        }
+      }
     } else {
       this.boardPrompt = null;
+      this.commandPrompt = null;
       this.deadTimer -= dt;
       if (this.deadTimer <= 0) this.respawnPlayer(true);
     }

@@ -377,6 +377,7 @@ async function boot(): Promise<void> {
       if (input.pressed('Enter') || clicked === 'comms') {
         if (world.story.talking) world.story.advance();
         else if (world.gatePrompt) world.requestJump();
+        else if (world.commandPrompt && p.alive) world.takeCommand(world.commandPrompt);
         else if (world.boardPrompt && p.alive) world.beginBoard(world.boardPrompt);
         else if (world.dockPrompt && p.alive) world.beginDock(world.dockPrompt);
       }
@@ -741,6 +742,7 @@ async function boot(): Promise<void> {
           const links = world.gate.links;
           drawPrompt(fb, links.length > 1 ? 'ENTER - OPEN JUMP ROUTES' : `ENTER - JUMP TO ${SECTORS[links[0]].name}`, hex(0xc890ff), promptY);
         } else if (world.gateTooFast) drawPrompt(fb, 'SLOW DOWN TO JUMP', hex(0xc890ff), promptY);
+        else if (world.commandPrompt) drawPrompt(fb, `ENTER - TAKE COMMAND  (YOUR ${world.player.def.name} SELLS FOR ${world.hullSale()} CR)`, hex(0xffd166), promptY);
         else if (world.boardPrompt) drawPrompt(fb, world.boardPrompt.derelict ? `ENTER - BOARD THE ${world.boardPrompt.label}` : `ENTER - BOARD ${world.boardPrompt.label}`, hex(0xff9a4a), promptY);
         else if (world.scanning > 0) drawPrompt(fb, `SCANNING ${Math.round(world.scanning * 100)}% - HOLD STILL`, hex(0x6ff3ff), promptY);
         else if (world.dockPrompt) drawPrompt(fb, world.dockPrompt.planet ? `ENTER - LAND ON ${world.dockPrompt.def.name}` : `ENTER - DOCK AT ${world.dockPrompt.def.name}`, undefined, promptY);

@@ -182,6 +182,7 @@ The view is a fixed two screen pixels per voxel on every ship; past her hull you
 - Shoot a system's machinery to destroy it. ENGINES leave her dead in space, SHIELDS never come back, WEAPONS silence her turrets and her fighter bays.
 - Destroying the REACTOR starts a countdown: reach the airlock before it ends. She blows up a few seconds after you cast off.
 - Clear the BRIDGE and hack the command console to capture her: she strikes her colours, the prize money is a fifth of her hull price, and it counts as a kill for bounties and the story.
+- A captured ship is yours to fly. Back in your own ship, pull alongside her (within about 90 units, at a matching speed) and press Enter to take command. The prompt shows what your old hull fetches. Her prize crew patches her systems and restarts her shields, but her hull stays as the fight left it, and she keeps the guns she carried. Your old ship is towed off and sold at trade-in (60%), her guns going into the armory where there is room and sold otherwise; cargo her hold cannot take is sold at what you paid for it. A prize whose reactor is counting down cannot be taken.
 - Lockers spill credit chips (and sometimes a medkit) onto the floor, downed crew drop credits and now and then a medkit, and some rooms have medkits lying about. Walk over credits to pick them up (they drift to you once they land); a medkit heals only if you are hurt, otherwise it stays where it is.
 - E at the airlock leaves at any time; what you did stays done, and you can board her again.
 
