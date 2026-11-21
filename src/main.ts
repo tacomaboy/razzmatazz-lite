@@ -31,6 +31,9 @@ import { music, type Song } from './audio/music';
 import { Intro } from './ui/intro';
 import { GameMenu, type MenuAction } from './ui/gameMenu';
 import { Opening, STARTERS } from './ui/opening';
+import { Arcade } from './ui/arcade';
+import { drawSimCard, drawSimHud, drawSimView } from './ui/simHud';
+import { beginReal, promptMode } from './game/tutorial';
 import { ComboReader } from './game/maneuvers';
 import { latestSave, readSave, readSession, writeSave, writeSession, type SaveData, type SlotId } from './game/save';
 import { sharpTextBegin, sharpTextDraw, sharpTextOn, sharpTextResolve, sharpTextToggle } from './ui/font';
@@ -235,6 +238,8 @@ async function boot(): Promise<void> {
   let pausedMenu = false;
   /** A new game's opening scenes (Razz's cabin, the attorney's call, the starter ship); null once Razz launches. */
   let opening: Opening | null = null;
+  /** Then the arcade by the flight deck, where Razz sits down at the flight sim (ui/arcade.ts); null once the sim begins. */
+  let arcade: Arcade | null = null;
   /** Reads the key rhythms that call evasive maneuvers. */
   const combos = new ComboReader();
   // ---- multiplayer: a session this machine hosts, or one it has joined (net/session.ts)
@@ -267,12 +272,21 @@ async function boot(): Promise<void> {
     };
     journal.open = false;
     chat = null;
+    arcade = null;
     (window as unknown as Record<string, unknown>).razz = { ...((window as unknown as Record<string, Record<string, unknown>>).razz ?? {}), world };
   };
   const fresh = (d: SaveData | null): void => {
     const w = new World(models, stacks);
     if (d) w.loadState(d);
     adopt(w);
+  };
+  /** Out of a new game's flight sim: its world is dropped, and the real game begins as a new game always has, with Mara's call. */
+  const endSim = (): void => {
+    const sim = world.tutorial;
+    if (!sim) return;
+    fresh(null);
+    beginReal(world, sim.ship, sim.flags, sim.log);
+    cutFade = 1;
   };
   /** Out of any session (closing it, if this machine hosts), and the menus back to single player. */
   const dropSession = (): void => {
@@ -433,6 +447,8 @@ async function boot(): Promise<void> {
       return false;
     }
     if (a.type === 'resume') return true;
+    // The pause menu's LEAVE THE SIMULATOR: the end card, then the real game.
+    if (a.type === 'leave-sim') { world.tutorial?.leave(); return true; }
     // Out of a friend's crew, back in one's own ship (a guest asks the host).
     if (a.type === 'crew-launch') { world.leaveCrew(world.local); return true; }
     if (a.type === 'quit') { toTitle(); return false; }
@@ -607,20 +623,21 @@ async function boot(): Promise<void> {
     }
     anyKey = false;
 
-    // ---- a new game's opening scenes: space waits until Razz is in the cockpit -----------------
-    if (opening) {
+    // ---- a new game's opening scenes and the arcade: space waits until Razz is in the cockpit ------
+    const scene = opening ?? arcade;
+    if (scene) {
       const mp = music.pos();
       if (music.started && intro.stage !== 'leave') music.want('bar');
       music.muffle(false);
       sound.engine(-1, p.length);
-      sound.ambience('ship');
+      sound.ambience(arcade ? 'bar' : 'ship');
       sound.update(dtRaw);
-      opening.handle(input, clicked);
-      opening.update(dtRaw);
+      scene.handle(input, clicked);
+      scene.update(dtRaw);
       fb.beginFrame();
       sharpTextBegin(fb);
       beginUi(ptr);
-      opening.draw(fb, stacks, dtRaw);
+      scene.draw(fb, stacks, dtRaw);
       drawCursor(fb, ptr);
       showPointer(false);
       sharpTextResolve(fb);
@@ -630,15 +647,40 @@ async function boot(): Promise<void> {
       if (intro.active) intro.drawOverlay(textCtx, mp, now / 1000);
       drawTurn();
       input.endFrame();
-      if (opening.done) {
-        // Razz is in the cockpit of the ship picked: into flight, and Mara's first call.
-        world.chooseStarter(me, opening.ship.race, opening.ship.cls);
-        world.story.begin(opening.flags, opening.log);
+      if (opening?.done) {
+        // The ship is picked: first, a practice run at the arcade's flight sim.
+        arcade = new Arcade(opening.ship, opening.flags, opening.log);
         opening = null;
+      } else if (arcade?.done) {
+        // Into the sim, in flight, in that ship (game/tutorial.ts); Mara's first call waits until it is over.
+        world.startSim(arcade.ship.race, arcade.ship.cls, arcade.flags, arcade.log);
+        arcade = null;
         cutFade = 1;
       }
       return;
     }
+
+    // ---- the flight sim's end card, until the real game begins ---------------------------------
+    const sim = world.tutorial;
+    if (sim && sim.phase === 'card') {
+      sim.cardT += dtRaw;
+      sound.engine(-1, p.length);
+      sound.update(dtRaw);
+      fb.beginFrame();
+      sharpTextBegin(fb);
+      beginUi(ptr);
+      drawSimCard(fb, sim, now / 1000, touchUi);
+      sharpTextResolve(fb);
+      ctx.putImageData(fb.image, 0, 0);
+      sharpTextDraw(textCtx, pixelScale);
+      drawTurn();
+      showPointer(false);
+      const go = sim.cardT > 0.8 && (input.pressed('Enter') || input.pressed('Space') || input.pressed('Escape') || ptr.click);
+      input.endFrame();
+      if (go || sim.cardT > 12) endSim();
+      return;
+    }
+    pauseMenu.sim = sim !== null;
 
     // The beat grid for this frame (guns and the boost keep time with the music).
     world.beginFrame();
@@ -657,6 +699,8 @@ async function boot(): Promise<void> {
     touchKeys(touchLive ? tf : null, input, touchHeld);
 
     // ---- input ---------------------------------------------------------------------------
+    // (The sim's hints follow the controls last used.)
+    if (sim) sim.mode = promptMode(input.source, touchUi);
     const journalWasOpen = journal.open;
     const startChat = world.multiplayer && input.pressed('KeyT') && !pausedMenu && !journal.open && !jump.menu && !warp.menu && !me.boarding?.busy;
     const typing = chat !== null || startChat;
@@ -749,6 +793,8 @@ async function boot(): Promise<void> {
       if (input.pressed('KeyN')) world.tell(me, sound.toggle() ? 'SOUND ON' : 'SOUND OFF', hex(0x9aa4c8));
       if (input.pressed('Minus') || input.pressed('Equal')) world.tell(me, `VOLUME ${Math.round(sound.volume(input.pressed('Equal') ? 0.1 : -0.1) * 10)}/10`, hex(0x9aa4c8));
     }
+    // The sim's instruments step sees the map and the journal open and close (they stop the world).
+    sim?.seen(warp.menu, journal.open);
     if (input.wheel !== 0 && !me.boarding) rig.zoomBy(Math.exp(-input.wheel * 0.0012));
     // Two fingers: pinch to zoom, twist to turn the camera.
     if (touchLive && tf.zoom !== 1) rig.zoomBy(tf.zoom);
@@ -979,6 +1025,8 @@ async function boot(): Promise<void> {
         if (!pl0.alive || gap > SPECIALS.veil.shimmer) continue;
         ghost = 0.015 + 0.075 * (1 - Math.max(0, gap) / SPECIALS.veil.shimmer);
       }
+      // The sim's practice drone is a hologram.
+      if (s === sim?.drone) ghost = 0.55;
       s.inst.ghost = ghost;
       instances.push(s.inst);
       for (const m of s.mounts) if (m.inst) { m.inst.ghost = ghost; instances.push(m.inst); }
@@ -1243,6 +1291,7 @@ async function boot(): Promise<void> {
       const beats = world.beatClock?.() ?? t * (116 / 60);
       drawShieldAlarm(fb, shieldAlarm * (0.72 + 0.28 * Math.exp(-3 * (((beats % 2) + 2) % 2))));
     }
+    if (sim) drawSimView(fb, sim, cam, t);
     drawHud(fb, hud);
     drawTarget(fb, world);
     beginUi(ptr);
@@ -1250,6 +1299,7 @@ async function boot(): Promise<void> {
       drawObjective(fb, world, cam, t);
       if (world.multiplayer && flightPanels) drawTeammates(fb, world, cam);
       drawComms(fb, world, t, dtRaw);
+      if (sim) drawSimHud(fb, sim, t, !pausedMenu);
       drawJumpMenu(fb, world);
       if (warp.menu) map.draw(fb, world, t);
       drawJumpCharge(fb, world, t);
@@ -1348,7 +1398,7 @@ async function boot(): Promise<void> {
     last = now;
     guestS?.before();
     // Still at the title (the lobby): nothing to step.
-    if (opening || (intro.active && intro.stage !== 'leave')) return;
+    if (opening || arcade || (intro.active && intro.stage !== 'leave')) return;
     while (left > 0.001) {
       const dt = Math.min(left, 1 / 30);
       left -= dt;

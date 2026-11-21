@@ -20,6 +20,8 @@
     "gallery:rooms": "rolldown tools/gallery/rooms.ts --file .gallery/rooms.mjs --platform node && node .gallery/rooms.mjs",
     "gallery:opening": "rolldown tools/gallery/opening.ts --file .gallery/opening.mjs --platform node && node .gallery/opening.mjs",
     "test:story": "rolldown tools/story/routes.ts --file .gallery/routes.mjs --platform node && node .gallery/routes.mjs && rolldown tools/story/world.ts --file .gallery/storyworld.mjs --platform node && node .gallery/storyworld.mjs",
+    "test:tutorial": "rolldown tools/story/tutorial.ts --file .gallery/tutorial.mjs --platform node && node .gallery/tutorial.mjs",
+    "gallery:tutorial": "rolldown tools/gallery/tutorial.ts --file .gallery/gallerytutorial.mjs --platform node && node .gallery/gallerytutorial.mjs",
     "test:aggro": "rolldown tools/mp/aggro.ts --file .gallery/aggro.mjs --platform node && node .gallery/aggro.mjs",
     "test:specials": "rolldown tools/mp/specials.ts --file .gallery/specials.mjs --platform node && node .gallery/specials.mjs",
     "test:mp": "rolldown tools/mp/pilots.ts --file .gallery/pilots.mjs --platform node && node .gallery/pilots.mjs",
