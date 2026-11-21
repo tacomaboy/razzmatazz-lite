@@ -1373,7 +1373,9 @@ console.log('Boarding together');
     note(`aboard a destroyer with ${R2.crew.length} crew (${(moving / (secs * 60)).toFixed(1)} of them walking at a time), two boarders fighting, ${(near / (secs * 60)).toFixed(0)} ships outside: ${down.toFixed(1)} KB/s from host to a guest aboard (${((s1.unreliable - s0.unreliable) / 1024 / secs).toFixed(1)} of it snapshots), ${up.toFixed(1)} KB/s from that guest to the host`);
     check(down < 16 && up < 4, 'a guest aboard costs no more than one in a fight in space');
     check(ct.n > 0 && ct.avg() < 1.5, `with the crew in a fight they are drawn ${ct.avg().toFixed(2)} units on average (${ct.max.toFixed(2)} at worst) from where the host had them`);
-    check(statesOf(mb(g1)) === statesOf(R2) && statesOf(mb(g2)) === statesOf(R2), `after ten seconds of it (${av(p1).tally.kills} and ${av(p2).tally.kills} kills) both mirrors agree with the host on every crewman`);
+    // (A crewman whose state changed on the host this very moment is still on the way to the mirrors: they agree within a beat.)
+    const agree = until(() => statesOf(mb(g1)) === statesOf(R2) && statesOf(mb(g2)) === statesOf(R2), 1);
+    check(agree, `after ten seconds of it (${av(p1).tally.kills} and ${av(p2).tally.kills} kills) both mirrors agree with the host on every crewman`);
   }
   // The reactor is breached: one makes the airlock, one does not.
   {
@@ -1475,12 +1477,18 @@ console.log('Boarding together');
   }
 
   // ---- dying aboard: that pilot comes back at their dock; the other carries on
+  // (Her guns may have shot a ship down outside during the last scene: both are back, and kept whole
+  // until they are latched on, as in the first scene.)
+  until(() => p1.ship.alive && p2.ship.alive, 8);
+  run(0.5);
+  guard = [p1.ship, p2.ship];
   beside(p1, C, 1);
   beside(p2, C, -1);
   run(1.2);
   g1.world.beginBoard(m1(), m1().boardPrompt!);
   g2.world.beginBoard(m2(), m2().boardPrompt!);
   until(() => !!mb(g1) && !!mb(g2) && !!p1.boarding && !!p2.boarding, 10);
+  guard = [];
   run(0.4);
   {
     const raid4 = C.raid!, R4: any = raid4;
