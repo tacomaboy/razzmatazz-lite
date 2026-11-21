@@ -58,6 +58,7 @@ import { fullscreenOnce, lockLandscape, safeInsets } from './core/screen';
 import { drawTouchHud } from './ui/touchHud';
 import type { ManeuverCall } from './game/maneuvers';
 import { HELP_PAGES, drawHelp, drawHud, type HudState } from './ui/hud';
+import { openFeedback } from './ui/feedback';
 import { chatVisible, drawChat } from './ui/chat';
 import {
   DockMenu, beginUi, drawComms, drawCursor, drawJumpCharge, drawJumpMenu, drawObjective, drawPrompt,
@@ -567,6 +568,11 @@ async function boot(): Promise<void> {
     if (a.type === 'share') { shareInvite(); return false; }
     if (a.type === 'export') { exportFile(); return false; }
     if (a.type === 'import') { importFile(); return false; }
+    // FEEDBACK: the form over the game, sent with where in the game it was opened.
+    if (a.type === 'feedback') {
+      openFeedback({ scene: world.local.docked ? 'docked' : intro.active ? 'title' : 'space', mode: hostS ? 'host' : guestS ? 'guest' : 'single', sector: world.sectorIndex, controls: input.source });
+      return false;
+    }
     if (a.type === 'launch') { if (!hostS) return false; hostS.launch(); autosaveSession(); return true; }
     if (a.type === 'leave') { if (hostS || guestS || titleMenu.lobby.role) { dropSession(); fresh(null); } return false; }
     // Any single-player game leaves a session behind.

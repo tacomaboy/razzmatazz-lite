@@ -1,0 +1,145 @@
+/**
+ * FEEDBACK (the title menu and OPTIONS): a small form laid over the game, in plain HTML rather than
+ * drawn on the canvas, so a phone brings up its own keyboard (with autocorrect and paste) and a note
+ * of a few paragraphs is easy to write. It goes to the game's own server (POST /signal/feedback),
+ * which mails it on; no address is in the game. Sent with it: what kind of note, the text, a way to
+ * reply if the player gives one, and a little context (the build, where in the game, the screen and
+ * the browser) so a bug can be found.
+ */
+
+export interface FeedbackCtx { scene: string; mode: string; sector: number; controls: string }
+
+/** The build: the hash Vite puts in the game script's name. */
+const build = /index-([A-Za-z0-9_-]{4,16})\.js/.exec(import.meta.url)?.[1] ?? 'dev';
+
+/** A short browser name, enough to place a bug (not the whole user-agent string). */
+function browser(): string {
+  const ua = navigator.userAgent;
+  const os = /Android/.test(ua) ? 'ANDROID' : /iPhone|iPad|iPod/.test(ua) ? 'IOS' : /Mac OS X/.test(ua) ? 'MAC' : /Windows/.test(ua) ? 'WINDOWS' : /Linux/.test(ua) ? 'LINUX' : 'OTHER';
+  const br = /SamsungBrowser/.test(ua) ? 'SAMSUNG' : /Edg\//.test(ua) ? 'EDGE' : /Firefox\//.test(ua) ? 'FIREFOX' : /Chrome\//.test(ua) ? 'CHROME' : /Safari\//.test(ua) ? 'SAFARI' : 'OTHER';
+  return `${br} ${os}`;
+}
+
+const CSS = `
+.fb-veil{position:fixed;inset:0;z-index:50;display:flex;align-items:center;justify-content:center;background:rgba(5,7,18,.88);padding:12px;box-sizing:border-box}
+.fb{width:min(560px,100%);max-height:100%;overflow:auto;box-sizing:border-box;background:#0b1024;border:2px solid #f2d36b;color:#eef2f6;
+  font:14px/1.35 ui-monospace,Consolas,'Courier New',monospace;text-transform:uppercase;letter-spacing:.04em;padding:14px 16px}
+.fb h2{margin:0 0 4px;font-size:18px;color:#f2d36b;letter-spacing:.12em}
+.fb p{margin:0 0 10px;color:#9aa4c8;font-size:12px}
+.fb .kinds{display:flex;gap:6px;margin:0 0 10px;flex-wrap:wrap}
+.fb button{font:inherit;text-transform:inherit;letter-spacing:inherit;cursor:pointer;background:#161c38;color:#cfd6f0;border:1px solid #3a4470;padding:7px 12px;min-height:36px}
+.fb button.on{background:#f2d36b;color:#0b1024;border-color:#f2d36b}
+.fb textarea,.fb input{display:block;width:100%;box-sizing:border-box;font:16px/1.35 ui-monospace,Consolas,'Courier New',monospace;
+  background:#05081a;color:#eef2f6;border:1px solid #3a4470;padding:8px;margin:0 0 8px;text-transform:none}
+.fb textarea{min-height:120px;resize:vertical}
+.fb textarea:focus,.fb input:focus{outline:none;border-color:#6ff3ff}
+.fb .row{display:flex;gap:8px;justify-content:flex-end;align-items:center;margin-top:4px;flex-wrap:wrap}
+.fb .status{flex:1;min-width:140px;font-size:12px;color:#9aa4c8}
+.fb .status.ok{color:#8fe08a}.fb .status.bad{color:#ff7a5a}
+.fb button.send{background:#2a8a5a;border-color:#8fe08a;color:#eef2f6}
+.fb button:disabled{opacity:.5;cursor:default}
+.fb .count{font-size:11px;color:#6b7288;text-align:right;margin:-6px 0 6px}
+@media (max-height:460px){.fb{padding:8px 12px}.fb h2{font-size:15px;margin:0 0 6px}.fb p{display:none}.fb .kinds{margin:0 0 6px}
+  .fb button{min-height:30px;padding:4px 10px}.fb textarea{min-height:56px;height:64px}.fb .count{display:none}}
+`;
+
+let openNow = false;
+
+/** Whether the form is up (the game leaves the keyboard to it meanwhile). */
+export function feedbackOpen(): boolean {
+  return openNow;
+}
+
+/** Open the form. `ctx` says where in the game it was opened; `done` runs when it closes. */
+export function openFeedback(ctx: FeedbackCtx, done: () => void = () => undefined): void {
+  if (openNow) return;
+  openNow = true;
+  const style = document.createElement('style');
+  style.textContent = CSS;
+  const veil = document.createElement('div');
+  veil.className = 'fb-veil';
+  veil.innerHTML = `
+    <form class="fb" novalidate>
+      <h2>FEEDBACK</h2>
+      <p>A BUG, AN IDEA, ANYTHING. IT GOES STRAIGHT TO THE MAKER OF RAZZMATAZZ.</p>
+      <div class="kinds" role="radiogroup" aria-label="Kind">
+        <button type="button" data-kind="BUG">BUG</button>
+        <button type="button" data-kind="IDEA" class="on">IDEA</button>
+        <button type="button" data-kind="OTHER">OTHER</button>
+      </div>
+      <textarea maxlength="2000" placeholder="What happened, or what would make the game better?" aria-label="Your feedback"></textarea>
+      <div class="count">0 / 2000</div>
+      <input type="text" maxlength="120" autocomplete="email" placeholder="Your email or name, if you'd like a reply (optional)" aria-label="Reply to (optional)">
+      <p>SENT WITH IT: THE GAME VERSION, WHERE YOU ARE IN IT, YOUR SCREEN SIZE AND BROWSER.</p>
+      <div class="row">
+        <span class="status" role="status"></span>
+        <button type="button" class="cancel">CANCEL</button>
+        <button type="submit" class="send" disabled>SEND</button>
+      </div>
+    </form>`;
+  document.body.append(style, veil);
+  const form = veil.querySelector('form')!, text = veil.querySelector('textarea')!, contact = veil.querySelector('input')!;
+  const send = veil.querySelector<HTMLButtonElement>('button.send')!, cancel = veil.querySelector<HTMLButtonElement>('button.cancel')!;
+  const status = veil.querySelector<HTMLElement>('.status')!, count = veil.querySelector<HTMLElement>('.count')!;
+  let kind = 'IDEA', busy = false, sent = false;
+
+  const close = (): void => {
+    if (!openNow) return;
+    openNow = false;
+    veil.remove();
+    style.remove();
+    window.removeEventListener('keydown', onKey, true);
+    done();
+  };
+  const say = (msg: string, tone: '' | 'ok' | 'bad' = ''): void => {
+    status.textContent = msg;
+    status.className = `status ${tone}`;
+  };
+  const ready = (): void => {
+    count.textContent = `${text.value.length} / 2000`;
+    send.disabled = busy || sent || text.value.trim().length === 0;
+  };
+  // Esc closes; every other key stays in the form (the game does not see them).
+  const onKey = (e: KeyboardEvent): void => {
+    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); }
+  };
+  window.addEventListener('keydown', onKey, true);
+  for (const b of veil.querySelectorAll<HTMLButtonElement>('[data-kind]'))
+    b.addEventListener('click', () => {
+      kind = b.dataset.kind ?? 'OTHER';
+      for (const o of veil.querySelectorAll('[data-kind]')) o.classList.toggle('on', o === b);
+    });
+  text.addEventListener('input', ready);
+  cancel.addEventListener('click', close);
+  veil.addEventListener('click', (e) => { if (e.target === veil && !busy) close(); });
+  form.addEventListener('submit', (e) => {
+    e.preventDefault();
+    if (busy || sent || !text.value.trim()) return;
+    busy = true;
+    ready();
+    say('SENDING...');
+    const body = {
+      kind, text: text.value.trim().slice(0, 2000), contact: contact.value.trim().slice(0, 120),
+      ctx: { v: build, scene: ctx.scene, mode: ctx.mode, sector: ctx.sector, controls: ctx.controls, screen: `${Math.round(innerWidth)}x${Math.round(innerHeight)}`, ua: browser() },
+    };
+    fetch('/signal/feedback', { method: 'POST', headers: { 'content-type': 'text/plain' }, body: JSON.stringify(body) })
+      .then((r) => {
+        busy = false;
+        if (r.ok) {
+          sent = true;
+          say('THANK YOU! IT IS ON ITS WAY.', 'ok');
+          cancel.textContent = 'CLOSE';
+          setTimeout(close, 1800);
+        } else say(r.status === 429 ? 'THAT IS A LOT OF NOTES: TRY AGAIN IN A WHILE.' : r.status === 413 ? 'A LITTLE TOO LONG: TRIM IT AND TRY AGAIN.' : 'IT DID NOT SEND. TRY AGAIN IN A MOMENT.', 'bad');
+        ready();
+      })
+      .catch(() => {
+        busy = false;
+        say('NO CONNECTION: IT DID NOT SEND. TRY AGAIN WHEN ONLINE.', 'bad');
+        ready();
+      });
+  });
+  ready();
+  // (On a phone the keyboard comes up with the field: focus only where a pointer is fine.)
+  if (!matchMedia('(pointer: coarse)').matches) text.focus();
+}

@@ -71,9 +71,17 @@ export class Input implements KeySink {
   private boundBlur: () => void;
   private boundPaste = (e: ClipboardEvent): void => {
     // (A paste into the phone keyboard's field arrives as typing there instead.)
-    if (e.target === this.field) return;
+    if (e.target === this.field || this.otherField(e.target)) return;
     this.typed += e.clipboardData?.getData('text') ?? '';
   };
+
+  /** A text field of the page's own (the feedback form), not the game's: what is typed there is not the game's. */
+  private otherField(t: EventTarget | null): boolean {
+    // (By its shape, not `instanceof HTMLElement`: the headless tests have no DOM.)
+    const el = t as { tagName?: unknown; isContentEditable?: boolean; closest?: (sel: string) => unknown } | null;
+    if (!el || typeof el.tagName !== 'string' || t === this.field) return false;
+    return el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable === true || (typeof el.closest === 'function' && el.closest('form') !== null);
+  }
   private boundPointerDown = (e: PointerEvent): void => this.pointer('down', e);
   private boundPointerMove = (e: PointerEvent): void => this.pointer('move', e);
   private boundPointerUp = (e: PointerEvent): void => this.pointer('up', e);
@@ -309,6 +317,7 @@ export class Input implements KeySink {
   }
 
   private handleKeyDown(e: KeyboardEvent): void {
+    if (this.otherField(e.target)) return;
     const inField = this.field !== null && e.target === this.field;
     if (!inField) this.source = 'keys';
     if (e.repeat) {

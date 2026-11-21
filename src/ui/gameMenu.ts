@@ -40,7 +40,9 @@ export type MenuAction =
   // A new game's flight sim (game/tutorial.ts): out of it, and into the real game.
   | { type: 'leave-sim' }
   // OPTIONS: every save to a file, and a file of them back in.
-  | { type: 'export' } | { type: 'import' };
+  | { type: 'export' } | { type: 'import' }
+  // FEEDBACK: the form that mails a note to the game's maker (ui/feedback.ts).
+  | { type: 'feedback' };
 
 /** How a session stands, for the lobby page (main.ts keeps it current). */
 export interface LobbyState {
@@ -187,7 +189,7 @@ export class GameMenu {
         // The page closed (or reloaded) while this browser hosted a session: CONTINUE opens it again.
         if (hosted) out.push({ id: 'continue-host', label: 'CONTINUE', detail: `HOST YOUR SESSION AGAIN  -  ${sessionLine(hosted)}` });
         else if (last) { const d = describe(last.data); out.push({ id: 'continue', label: 'CONTINUE', detail: `${d.title}  -  ${d.detail}` }); }
-        out.push({ id: 'new', label: 'NEW GAME' }, { id: 'load', label: 'LOAD GAME', off: !last }, { id: 'mp', label: 'MULTIPLAYER' }, { id: 'options', label: 'OPTIONS' });
+        out.push({ id: 'new', label: 'NEW GAME' }, { id: 'load', label: 'LOAD GAME', off: !last }, { id: 'mp', label: 'MULTIPLAYER' }, { id: 'options', label: 'OPTIONS' }, { id: 'feedback', label: 'FEEDBACK' });
         return out;
       }
       case 'mp': return [
@@ -271,6 +273,7 @@ export class GameMenu {
         { id: 'opt:display', label: 'DISPLAY' },
         { id: 'opt:input', label: 'CONTROLS' },
         { id: 'opt:saves', label: 'SAVES' },
+        { id: 'feedback', label: 'FEEDBACK' },
         { id: 'credits', label: 'CREDITS' },
         { id: 'back', label: 'BACK' },
       ];
@@ -481,6 +484,7 @@ export class GameMenu {
       case 'continue-host': return wasHosting() ? { type: 'host', name: this.nameText.trim(), hull: this.hullSel, load: 'auto' } : null;
       case 'export': return { type: 'export' };
       case 'import': return { type: 'import' };
+      case 'feedback': return { type: 'feedback' };
       case 'host-load': this.go('hostload'); return null;
       case 'connect': return { type: 'join', code: this.codeText, name: this.nameText.trim(), hull: this.hullSel };
       case 'launch': return { type: 'launch' };
