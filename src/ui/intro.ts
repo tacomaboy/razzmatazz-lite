@@ -21,7 +21,7 @@ import { voxelModel } from '../game/shipModels';
 import { modelId } from '../game/races';
 
 /** Title ships: one per two-bar SLOT (8 beats), appearing on a beat and flying FLIGHT beats into the sun. */
-const SLOT = 8, FLIGHT = 5.5;
+const SLOT = 8, FLIGHT = 6.5;
 /** Classes the title ships are drawn from (mostly small craft, now and then a frigate or destroyer). */
 const TITLE_CLASSES = [0, 0, 1, 1, 2, 3, 4, 5];
 
@@ -84,10 +84,10 @@ export class Intro {
   // ---- the backdrop (framebuffer, pixel art) --------------------------------------------------------
 
   /**
-   * One ship at a time sweeping away from the viewer into the sunset. Ships appear on the beat (on
-   * the first or third beat of every other bar, from the drop on), then move smoothly: a swoosh in,
-   * big, from the edge of the screen, arcing as it veers into the sun, banking into the turn and
-   * levelling out as it shrinks into the distance. Each leaves a glowing trail, brightest just behind
+   * One ship at a time sweeping away from the viewer into the sunset. Ships appear on the beat (the
+   * downbeat of every other bar, from the drop on), then move smoothly: a swoosh in, big, from above,
+   * diving down one side of the sun and curling in, nose angled into the distance along its path,
+   * shrinking on and on until it is a pinpoint far away in the sun. Each leaves a glowing trail, brightest just behind
    * it, that fades slowly and is gone as the next ship appears. Real hull models through a fixed
    * camera behind them; the distance is laid on by hand (position and size by 1 / depth).
    */
@@ -98,8 +98,8 @@ export class Intro {
     if (beats < first) return;
     const horizon = Math.round(H * 0.62), sr = H * 0.24;
     const vx = W / 2, vy = horizon - sr * 0.3;
-    // Two-bar slots; the ship appears on beat 1 or 3 of its slot and is gone before the next one.
-    const launchOf = (m: number): number => first + m * SLOT + (hashN(m, 7) < 0.5 ? 0 : 2);
+    // Two-bar slots: the ship appears on the downbeat and is a speck in the sun before the next one.
+    const launchOf = (m: number): number => first + m * SLOT;
     const classOf = (m: number): number => TITLE_CLASSES[Math.floor(hashN(m, 2) * TITLE_CLASSES.length)];
     const lengthOf = (m: number): number => {
       const cls = classOf(m);
@@ -109,12 +109,13 @@ export class Intro {
     const P = { x: 0, y: 0, L: 0, z: 1 };
     const at = (m: number, t: number): void => {
       const side = m % 2 ? 1 : -1;
-      // Depth grows geometrically: a fast swoosh up close, slowing as it recedes into the sun.
-      const z = 0.32 * Math.pow(45, t);
+      // Depth grows geometrically: a fast swoosh up close, then on and on, far into the sun (a pinpoint).
+      const z = 0.32 * Math.pow(420, t);
       // Round the sun: it comes in from above (off the top of the screen), sweeps down its side and
       // curls in toward the sun, the angle swinging from overhead to the side as it closes.
       const r0 = (0.24 + hashN(m, 4) * 0.08) * W, e = 1 - (1 - t) * (1 - t);
-      const a0 = -Math.PI / 2 + side * (0.2 + hashN(m, 5) * 0.15), a1 = side < 0 ? -Math.PI + 0.5 : -0.5;
+      // A gentle arc: from above and to its side, swinging a little further out as it comes in.
+      const a0 = -Math.PI / 2 + side * (0.35 + hashN(m, 5) * 0.2), a1 = a0 + side * 0.45;
       const ang = a0 + (a1 - a0) * e;
       P.x = vx + (r0 * Math.cos(ang)) / z;
       P.y = vy + (r0 * Math.sin(ang)) / z;
@@ -198,7 +199,7 @@ export class Intro {
     const ax = P.x, ay = P.y;
     at(n, t);
     const sx = P.x, sy = P.y, L = P.L, z = P.z, side = n % 2 ? 1 : -1;
-    if (L < 1.2) return;
+    if (L < 0.6) return;
     let hx = ax - sx, hy = ay - sy;
     const hl = Math.hypot(hx, hy) || 1;
     hx /= hl; hy /= hl;
@@ -219,13 +220,13 @@ export class Intro {
     // The nose points the way it is going: along its path across the screen while it swoops (turning
     // as the path arcs), more and more into the distance as it closes on the sun. In camera terms the
     // nose is (right, up, forward) = (sin a * hx, sin a * -hy, cos a); then into world yaw and pitch.
-    const al = (0.12 + 0.95 * Math.pow(1 - t, 0.8)) * (Math.PI / 2) * 0.82;
+    const al = 0.16 + 0.72 * Math.pow(1 - t, 1.2);
     const nR = Math.sin(al) * hx, nU = -Math.sin(al) * hy, nF = Math.cos(al);
     const dx = nR, dy = nU * sp + nF * cp, dz = nU * cp - nF * sp;
     inst.yaw = Math.atan2(dx, dy);
     inst.pitch = Math.asin(Math.max(-1, Math.min(1, dz)));
     // Banked into the turn, levelling out as it straightens.
-    inst.roll = side * 0.6 * (1 - t) * (1 - t);
+    inst.roll = side * 0.35 * (1 - t) * (1 - t);
     const Y = z * 200;
     inst.x = sx;
     inst.y = Y;
