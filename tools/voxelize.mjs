@@ -3,8 +3,8 @@
 // Usage:
 //   node tools/voxelize.mjs [--assets <Razzmatazz/Assets dir>] [--only <substring>] [--preview <dir>]
 //
-// For every ship (9 races x 10 classes) and station model in the original Unity
-// project, this parses the GLB, applies the node hierarchy, scales the hull to a
+// For each project-built ship, legacy ship or station, this parses the GLB,
+// applies the node hierarchy, scales the hull to a
 // class length (in sprite-stack texels), surface-samples every triangle into a
 // voxel grid using the real base-color texture / material colors (sRGB-correct),
 // fills the enclosed interior, quantizes to a small pixel-art palette, and writes
@@ -40,9 +40,15 @@ const LENGTH = { fighter: 20, shuttle: 22, transport: 30, freighter: 52, frigate
 
 const cap = (s) => s[0].toUpperCase() + s.slice(1);
 const JOBS = [];
-for (const race of RACES)
-  for (const cls of CLASSES)
-    JOBS.push({ id: `${race}_${cls}`, file: `Razzmatazz/Art/Ships3D/FullSet/${cap(race)}/Ships/${race}_${cls}.glb`, length: LENGTH[cls], kind: 'ship' });
+for (const race of RACES) {
+  for (const cls of CLASSES) {
+    const id = `${race}_${cls}`;
+    const src = join(here, 'models/out/ships', id + '.glb');
+    const source = existsSync(src) ? { src, noseMinusX: true }
+      : { file: `Razzmatazz/Art/Ships3D/FullSet/${cap(race)}/Ships/${id}.glb` };
+    JOBS.push({ id, ...source, length: LENGTH[cls], kind: 'ship' });
+  }
+}
 // Stations: one model per station TYPE, as the original loads them (Resources/Stations/
 // "Station_" + type). The FullSet "starbase" GLBs are capital-ship-like hulls and are not
 // used. Refinery and mining platform have no model in the original either; the game builds
@@ -228,7 +234,7 @@ function voxelize(job) {
   // Orientation: glTF is +Y up. The fore-aft axis is the longer horizontal one; for ships
   // the nose is the end with the smaller cross-section (engines make sterns fat), refined below.
   const ex = maxX - minX, ez = maxZ - minZ, ey = maxY - minY;
-  const alongX = ex >= ez;
+  const alongX = job.noseMinusX || ex >= ez;
   const len = alongX ? ex : ez;
   // Texels per source unit: fixed for a model made to measure (`texel`), else from the class length.
   const scale = job.texel ?? job.length / Math.max(len, 1e-6);
@@ -302,7 +308,7 @@ function voxelize(job) {
   }
 
   // Ships: nose = the end with the smaller occupied cross-section; flip y (and x) if needed.
-  if (job.kind === 'ship') {
+  if (job.kind === 'ship' && !job.noseMinusX) {
     const band = Math.max(2, Math.floor(sy * 0.14));
     let front = 0, back = 0, emFront = 0, emBack = 0;
     for (let z = 0; z < sz; z++)
@@ -360,7 +366,7 @@ function voxelize(job) {
   if (!surf.length && !emis.length) return { skipped: 'empty' };
   // Textured (Meshy) hulls paint their engine glow into the albedo instead of using an
   // emissive material: treat bright, saturated cyan/blue/orange texels near the stern as glow.
-  if (job.kind === 'ship') {
+  if (job.kind === 'ship' && !job.noseMinusX) {
     for (let i = surf.length - 1; i >= 0; i--) {
       const [vi, r, gg, b] = surf[i];
       const x = vi % sx, y = ((vi - x) / sx) % sy;
@@ -374,7 +380,10 @@ function voxelize(job) {
       surf.splice(i, 1);
     }
   }
-  const palette = medianCut(surf.map((s) => [s[1], s[2], s[3]]), job.kind === 'ship' ? 32 : 40);
+  // Snap mixed boundary texels to the yard's paint swatches. Median cut on flat
+  // geometry would spend most entries on blends at grazing edges.
+  const palette = job.noseMinusX ? authoredPaint(tris)
+    : medianCut(surf.map((s) => [s[1], s[2], s[3]]), job.kind === 'ship' ? 32 : 40);
   const emPal = medianCut(emis.map((s) => [s[1], s[2], s[3]]), 6).map(boostGlow);
   const grid = new Uint8Array(N);
   for (const [vi, r, gg, b] of surf) grid[vi] = 1 + nearest(palette, r, gg, b);
@@ -387,8 +396,8 @@ function voxelize(job) {
   for (let vi = 0; vi < N; vi++) if (!grid[vi] && !state[vi]) grid[vi] = common;
 
   // Engines: emissive clusters in the rear third (ships only).
-  const engines = [];
-  if (job.kind === 'ship' && emis.length) {
+  const engines = job.noseMinusX ? exhaustCenters(emis, sx, sy, sz) : [];
+  if (job.kind === 'ship' && !job.noseMinusX && emis.length) {
     const buckets = new Map();
     for (const [vi] of emis) {
       const x = vi % sx, t2 = (vi - x) / sx, y = t2 % sy, z = (t2 - y) / sy;
@@ -412,6 +421,45 @@ function voxelize(job) {
     },
     grid, sx, sy, sz, palette: [...palette, ...emPal],
   };
+}
+
+function authoredPaint(tris) {
+  const swatches = new Map();
+  for (const { mat } of tris) {
+    if (mat.emissiveFactor?.some(v => v > 0)) continue;
+    const rgba = mat.pbrMetallicRoughness?.baseColorFactor ?? [1, 1, 1, 1];
+    const rgb = rgba.slice(0, 3).map(v => Math.round(linToSrgb(v) * 255));
+    swatches.set(rgb.join(','), rgb);
+  }
+  return [...swatches.values()];
+}
+
+// Each contiguous luminous outlet gets one exhaust, centred on its rearmost face.
+function exhaustCenters(emis, sx, sy, sz) {
+  const plane = sx * sy, live = new Set();
+  for (const [v] of emis) if (Math.floor(v / sx) % sy < sy * 0.35) live.add(v);
+  const clusters = [];
+  for (const seed of live) {
+    live.delete(seed);
+    const queue = [seed];
+    let minY = sy, sumX = 0, sumZ = 0, count = 0;
+    for (let i = 0; i < queue.length; i++) {
+      const v = queue[i], x = v % sx, y = Math.floor(v / sx) % sy, z = Math.floor(v / plane);
+      if (y < minY) { minY = y; sumX = 0; sumZ = 0; count = 0; }
+      if (y === minY) { sumX += x; sumZ += z; count++; }
+      // Padding around the raster keeps neighbours of occupied cells in bounds.
+      for (let dz = -1; dz <= 1; dz++)
+        for (let dy = -1; dy <= 1; dy++)
+          for (let dx = -1; dx <= 1; dx++) {
+            const n = v + dz * plane + dy * sx + dx;
+            if (live.delete(n)) queue.push(n);
+          }
+    }
+    if (queue.length >= 2) clusters.push({ area: queue.length, center: [
+      sumX / count + .5 - sx / 2, minY + .5 - sy / 2, sumZ / count + .5 - sz / 2,
+    ].map(v => +v.toFixed(1)) });
+  }
+  return clusters.sort((a, b) => b.area - a.area || a.center[0] - b.center[0]).slice(0, 4).map(c => c.center);
 }
 
 /** Make emissive colors read as light sources. */
@@ -504,27 +552,33 @@ function previewTiles(r) {
   return [top, side];
 }
 
-function writeSheet(file, tiles, S = 2) {
+function writeSheet(file, tiles, wrapShips) {
   const pad = 6;
-  let W = pad, H = 0;
-  for (const t of tiles) { W += t.w * S + pad; H = Math.max(H, t.h * S); }
-  H += pad * 2;
+  let W = 0, ox = pad, oy = pad, rowHeight = 0;
+  const positions = [];
+  for (const [i, t] of tiles.entries()) {
+    // Keep both views of a ship together. One output pixel is one voxel.
+    if (wrapShips && i % 2 === 0 && ox + t.w + tiles[i+1].w + 2*pad > 760) {
+      ox = pad; oy += rowHeight + pad; rowHeight = 0;
+    }
+    positions.push([ox, oy]);
+    ox += t.w + pad;
+    W = Math.max(W, ox);
+    rowHeight = Math.max(rowHeight, t.h);
+  }
+  const H = oy + rowHeight + pad;
   const png = new PNG({ width: W, height: H });
   png.data.fill(0);
   for (let i = 0; i < W * H; i++) { png.data[i * 4] = 18; png.data[i * 4 + 1] = 20; png.data[i * 4 + 2] = 32; png.data[i * 4 + 3] = 255; }
-  let ox = pad;
-  for (const t of tiles) {
+  for (const [i, t] of tiles.entries()) {
+    const [left, top] = positions[i];
     for (let y = 0; y < t.h; y++)
       for (let x = 0; x < t.w; x++) {
         const o = y * t.w + x;
         if (!t.on[o]) continue;
-        for (let dy = 0; dy < S; dy++)
-          for (let dx = 0; dx < S; dx++) {
-            const p = ((pad + y * S + dy) * W + ox + x * S + dx) * 4;
-            png.data[p] = t.px[o * 3]; png.data[p + 1] = t.px[o * 3 + 1]; png.data[p + 2] = t.px[o * 3 + 2];
-          }
+        const p = ((top + y) * W + left + x) * 4;
+        png.data[p] = t.px[o * 3]; png.data[p + 1] = t.px[o * 3 + 1]; png.data[p + 2] = t.px[o * 3 + 2];
       }
-    ox += t.w * S + pad;
   }
   writeFileSync(file, PNG.sync.write(png));
 }
@@ -551,4 +605,4 @@ for (const job of JOBS) {
     console.log(`${job.id}: FAILED ${e.message}`);
   }
 }
-if (PREVIEW) for (const [group, tiles] of sheets) writeSheet(join(PREVIEW, `${group}.png`), tiles, group === 'stations' ? 1 : 2);
+if (PREVIEW) for (const [group, tiles] of sheets) writeSheet(join(PREVIEW, `${group}.png`), tiles, group !== 'stations');
