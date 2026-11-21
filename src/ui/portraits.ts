@@ -9,6 +9,7 @@
  * the comms feed gets scanlines, signal tears and a burst of static on each new
  * line. Story contacts are human; station traders take their race's alien look.
  */
+import { sound } from '../audio/sound';
 import type { FrameBuffer } from '../render/framebuffer';
 import { hex, mix, shade } from '../render/color';
 import { BAYER4 } from '../core/math';
@@ -267,6 +268,9 @@ export const RACE_LOOKS: Look[] = [
 
 const VOWELS = new Set('AEIOUY'.split(''));
 
+/** Voice pitch by species (1 = a human middle voice): small and quick species higher, big ones lower. */
+const VOICE: Record<string, number> = { human: 1, nadir: 0.86, vex: 1.45, ossar: 0.68, thyren: 0.9, kaelos: 1.28, morvak: 0.95, dreyne: 1.08, ixara: 1.18 };
+
 /** One animated character: frames are rendered once, then blink / lip-sync / bob at runtime. */
 export class Portrait {
   private frames: Uint32Array[] = [];
@@ -274,8 +278,12 @@ export class Portrait {
   private blinkT = -1;
   private staticT = 0;
   private lastLine = '';
+  /** This character's voice: the species' pitch, nudged by their colouring so no two sound quite alike. */
+  private readonly voice: number;
 
   constructor(look: Look) {
+    const h = ((look.skin * 31 + look.hair * 17 + look.coat * 7 + look.trim) >>> 0) % 1000;
+    this.voice = (VOICE[look.species] ?? 1) * (0.9 + (h / 1000) * 0.2);
     for (let e = 0; e < 3; e++) for (let m = 0; m < 3; m++) this.frames.push(paint(look, e, m).px);
   }
 
@@ -299,6 +307,8 @@ export class Portrait {
       const ch = line[Math.max(0, Math.floor(chars) - 1)]?.toUpperCase() ?? ' ';
       const flap = Math.floor(time * 14) % 3;
       mouth = VOWELS.has(ch) ? (flap === 0 ? 1 : 2) : /[A-Z0-9]/.test(ch) ? (flap === 2 ? 0 : 1) : 0;
+      // Chatter while the mouth moves (quiet between words).
+      sound.chatter(this, this.voice, /[A-Z0-9]/.test(ch));
     }
     if (line !== this.lastLine) { this.staticT = 0.3; this.lastLine = line; }
     this.staticT = Math.max(0, this.staticT - dt);

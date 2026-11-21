@@ -23,6 +23,9 @@ import { Noise3D, mulberry32 } from '../core/noise';
 import { BAYER4, DEG } from '../core/math';
 import { hex, mix } from './color';
 
+/** Steps of sky hue and of sky brightness in the colour table. */
+const HUES = 16, LEVELS = 64;
+
 const MIN_FOV = 40 * DEG;
 
 /**
@@ -50,7 +53,14 @@ export class Backdrop {
   private dens: CubeMap;
   private hue: CubeMap;
   /** [hue palette 0..3][density level 0..15] -> packed color. */
-  private lut = new Uint32Array(4 * 16);
+  /**
+   * Sky colours: HUES steps of hue (blended between the sector's palettes, not dithered between
+   * them) by LEVELS steps of brightness, fine enough that the dither only has to hide small steps.
+   */
+  private lut = new Uint32Array(HUES * LEVELS);
+  /** One row's cloud density and hue, read every few pixels (drawSky). */
+  private rowD = new Float32Array(0);
+  private rowH = new Float32Array(0);
   private starDir: Float32Array;
   private starCol: Uint32Array;
   private starMag: Uint8Array;
@@ -82,13 +92,15 @@ export class Backdrop {
     this.hue = new CubeMap(48, (x, y, z) => n2.fbm(x * 1.4 + 20, y * 1.4, z * 1.4, 3) * 0.75 + 0.5);
 
     const voidC = hex(0x05060f);
-    for (let p = 0; p < 4; p++) {
+    const ramp = (p: number, i: number): number => {
       const stops = [voidC, ...hues[p % hues.length].map(hex)];
-      for (let i = 0; i < 16; i++) {
-        const t = (i / 15) * (stops.length - 1);
-        const s = Math.min(stops.length - 2, Math.floor(t));
-        this.lut[p * 16 + i] = mix(stops[s], stops[s + 1], t - s);
-      }
+      const t = (i / (LEVELS - 1)) * (stops.length - 1);
+      const s = Math.min(stops.length - 2, Math.floor(t));
+      return mix(stops[s], stops[s + 1], t - s);
+    };
+    for (let h = 0; h < HUES; h++) {
+      const q = (h / (HUES - 1)) * 3, p = Math.min(2, Math.floor(q));
+      for (let i = 0; i < LEVELS; i++) this.lut[h * LEVELS + i] = mix(ramp(p, i), ramp(p + 1, i), q - p);
     }
 
     // The far field: evenly over the whole sphere, mostly faint.
@@ -142,22 +154,42 @@ export class Backdrop {
     const kb = this.kbg, zoom = cam.zoom;
     const dens = this.dens, hue = this.hue, lut = this.lut;
     const sx = (kb * cam.rx) / zoom, sy = (kb * cam.ry) / zoom;
+    // The clouds change slowly across the screen: read them every STEP pixels along a row and
+    // interpolate between (a quarter of the lookups, and no visible difference).
+    const STEP = 4, nk = Math.ceil(W / STEP) + 1;
+    if (this.rowD.length < nk) { this.rowD = new Float32Array(nk); this.rowH = new Float32Array(nk); }
+    const rowD = this.rowD, rowH = this.rowH;
+    const dScale = (LEVELS - 1) / 255, hScale = (HUES - 1) / 255;
     for (let py = 0; py < H; py++) {
       const b = -(py + 0.5 - cam.cy) / zoom;
       const a0 = (0.5 - cam.cx) / zoom;
-      let dx = cam.fx + kb * (a0 * cam.rx + b * cam.ux);
-      let dy = cam.fy + kb * (a0 * cam.ry + b * cam.uy);
+      const dx0 = cam.fx + kb * (a0 * cam.rx + b * cam.ux);
+      const dy0 = cam.fy + kb * (a0 * cam.ry + b * cam.uy);
       const dz = cam.fz + kb * b * cam.uz;
       const brow = (py & 3) << 2;
-      let idx = py * W;
-      for (let px = 0; px < W; px++, idx++, dx += sx, dy += sy) {
+      const row = py * W;
+      // Skip the lookups for rows the scene covers completely.
+      let open = false;
+      for (let px = 0; px < W; px += 3) if (depth[row + px] === Infinity) { open = true; break; }
+      if (!open) for (let px = 1; px < W; px += 3) if (depth[row + px] === Infinity) { open = true; break; }
+      if (!open) for (let px = 2; px < W; px += 3) if (depth[row + px] === Infinity) { open = true; break; }
+      if (!open) continue;
+      for (let k = 0; k < nk; k++) {
+        const t = Math.min(k * STEP, W - 1);
+        const ddx = dx0 + t * sx, ddy = dy0 + t * sy;
+        rowD[k] = dens.sampleSmooth(ddx, ddy, dz) * dScale;
+        rowH[k] = hue.sample(ddx, ddy, dz) * hScale;
+      }
+      let idx = row;
+      for (let px = 0; px < W; px++, idx++) {
         if (depth[idx] !== Infinity) continue;
+        const k = (px / STEP) | 0, f = (px - k * STEP) / STEP;
         const th = BAYER4[brow | (px & 3)];
-        const hv = hue.sample(dx, dy, dz) * (3 / 255) + th - 0.5;
-        const hp = hv < 0 ? 0 : hv > 3 ? 3 : hv | 0;
-        let lv = dens.sample(dx, dy, dz) * (15 / 255) + th - 0.5;
-        lv = lv < 0 ? 0 : lv > 15 ? 15 : lv | 0;
-        color[idx] = lut[hp * 16 + lv];
+        const hv = rowH[k] + (rowH[k + 1] - rowH[k]) * f + (th - 0.5) * 0.5;
+        const hp = hv < 0 ? 0 : hv > HUES - 1 ? HUES - 1 : hv | 0;
+        let lv = rowD[k] + (rowD[k + 1] - rowD[k]) * f + th - 0.5;
+        lv = lv < 0 ? 0 : lv > LEVELS - 1 ? LEVELS - 1 : lv | 0;
+        color[idx] = lut[hp * LEVELS + lv];
       }
     }
   }
@@ -169,11 +201,11 @@ export class Backdrop {
    */
   sample(dx: number, dy: number, dz: number, px: number, py: number): number {
     const th = BAYER4[((py & 3) << 2) | (px & 3)];
-    const hv = this.hue.sample(dx, dy, dz) * (3 / 255) + th - 0.5;
-    const hp = hv < 0 ? 0 : hv > 3 ? 3 : hv | 0;
-    let lv = this.dens.sample(dx, dy, dz) * (15 / 255) + th - 0.5;
-    lv = lv < 0 ? 0 : lv > 15 ? 15 : lv | 0;
-    return this.lut[hp * 16 + lv];
+    const hv = this.hue.sample(dx, dy, dz) * ((HUES - 1) / 255) + (th - 0.5) * 0.5;
+    const hp = hv < 0 ? 0 : hv > HUES - 1 ? HUES - 1 : hv | 0;
+    let lv = this.dens.sampleSmooth(dx, dy, dz) * ((LEVELS - 1) / 255) + th - 0.5;
+    lv = lv < 0 ? 0 : lv > LEVELS - 1 ? LEVELS - 1 : lv | 0;
+    return this.lut[hp * LEVELS + lv];
   }
 
   /** The far stars and the drifting layers, on sky pixels only. */

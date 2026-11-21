@@ -41,23 +41,37 @@ export function textWidth(text: string): number {
  * down-right first for legibility over busy terrain.
  */
 export function drawText(fb: FrameBuffer, text: string, x: number, y: number, color: number, shadow?: number): void {
-  if (shadow !== undefined) drawRaw(fb, text, x + 1, y + 1, shadow, 1);
+  if (shadow !== undefined) drawRaw(fb, text, x + 1, y + 1, shadow, 1, true);
   drawRaw(fb, text, x, y, color, 1);
 }
 
 /** Text with every font pixel drawn as a `scale` x `scale` block (title cards). */
 export function drawTextScaled(fb: FrameBuffer, text: string, x: number, y: number, color: number, scale: number, shadow?: number): void {
-  if (shadow !== undefined) drawRaw(fb, text, x + scale, y + scale, shadow, scale);
+  if (shadow !== undefined) drawRaw(fb, text, x + scale, y + scale, shadow, scale, true);
   drawRaw(fb, text, x, y, color, scale);
 }
 
-function drawRaw(fb: FrameBuffer, text: string, x: number, y: number, color: number, s: number): void {
+function drawRaw(fb: FrameBuffer, text: string, x: number, y: number, color: number, s: number, isShadow = false): void {
   const W = fb.width, H = fb.height, px = fb.color;
   x = Math.round(x);
   y = Math.round(y);
+  const rec = fb === sharp.fb && sharp.on;
   for (let n = 0; n < text.length; n++) {
-    const bits = GLYPH.get(text[n].toUpperCase()) ?? GLYPH.get('?')!;
+    const ch = text[n].toUpperCase();
+    const bits = GLYPH.get(ch) ?? GLYPH.get('?')!;
     const gx = x + n * ADVANCE * s;
+    // The sharp layer: one record per letter, with its shadow folded into the same record.
+    let g: SharpGlyph | null = null;
+    if (rec && ch !== ' ') {
+      if (isShadow) {
+        g = newGlyph(ch, gx - s, y - s, s, -1, color);
+        sharp.open.set((gx - s) + ',' + (y - s), sharp.count - 1);
+      } else {
+        const key = gx + ',' + y, k = sharp.open.get(key);
+        if (k !== undefined && sharp.glyphs[k].ch === ch) { g = sharp.glyphs[k]; g.color = color; sharp.open.delete(key); }
+        else g = newGlyph(ch, gx, y, s, color, -1);
+      }
+    }
     for (let r = 0; r < 5; r++)
       for (let c = 0; c < 3; c++) {
         if (!((bits >> (14 - r * 3 - c)) & 1)) continue;
@@ -66,10 +80,132 @@ function drawRaw(fb: FrameBuffer, text: string, x: number, y: number, color: num
           if (yy < 0 || yy >= H) continue;
           for (let dx = 0; dx < s; dx++) {
             const xx = gx + c * s + dx;
-            if (xx >= 0 && xx < W) px[yy * W + xx] = color;
+            if (xx < 0 || xx >= W) continue;
+            const i = yy * W + xx;
+            if (g) { g.idx.push(i); g.prev.push(px[i]); g.put.push(color); }
+            px[i] = color;
           }
         }
       }
+  }
+}
+
+// ---- the sharp text layer ------------------------------------------------------------------------
+//
+// Letters drawn into the screen's framebuffer are also recorded. Before the frame is shown,
+// every letter that nothing has drawn over since is taken back out of the low-resolution picture
+// (its pixels restored to what was under them) and drawn instead at the display's full
+// resolution on a transparent layer over the game, in the same cell. Letters that something
+// covered (a panel, a fade, the pause veil) stay as pixels, so layering can never go wrong.
+
+interface SharpGlyph { ch: string; x: number; y: number; s: number; color: number; shadow: number; idx: number[]; prev: number[]; put: number[] }
+
+const sharp = {
+  fb: null as FrameBuffer | null,
+  on: true,
+  glyphs: [] as SharpGlyph[],
+  count: 0,
+  open: new Map<string, number>(),
+  shown: [] as SharpGlyph[],
+};
+try { sharp.on = localStorage.getItem('razz.sharpText') !== '0'; } catch { /* default on */ }
+
+function newGlyph(ch: string, x: number, y: number, s: number, color: number, shadow: number): SharpGlyph {
+  let g = sharp.glyphs[sharp.count];
+  if (!g) { g = { ch, x, y, s, color, shadow, idx: [], prev: [], put: [] }; sharp.glyphs.push(g); }
+  else { g.ch = ch; g.x = x; g.y = y; g.s = s; g.color = color; g.shadow = shadow; g.idx.length = 0; g.prev.length = 0; g.put.length = 0; }
+  sharp.count++;
+  return g;
+}
+
+/** Start recording the letters drawn into `fb` this frame (the screen's framebuffer). */
+export function sharpTextBegin(fb: FrameBuffer): void {
+  sharp.fb = fb;
+  sharp.count = 0;
+  sharp.open.clear();
+}
+
+/** Is sharp text on? */
+export function sharpTextOn(): boolean {
+  return sharp.on;
+}
+
+/** Sharp text on or off (F2); returns the new state. */
+export function sharpTextToggle(): boolean {
+  sharp.on = !sharp.on;
+  try { localStorage.setItem('razz.sharpText', sharp.on ? '1' : '0'); } catch { /* ignore */ }
+  return sharp.on;
+}
+
+/**
+ * Just before the frame is shown: take every letter still intact back out of the framebuffer.
+ * Returns how many letters will be drawn sharp (by `sharpTextDraw`, after the frame is shown).
+ */
+export function sharpTextResolve(fb: FrameBuffer): number {
+  sharp.shown.length = 0;
+  if (!sharp.on || sharp.fb !== fb) return 0;
+  const px = fb.color;
+  // Latest letters first, so restoring one never uncovers another's stale pixels.
+  for (let k = sharp.count - 1; k >= 0; k--) {
+    const g = sharp.glyphs[k];
+    if (g.color < 0 || !g.idx.length) continue;
+    let intact = true;
+    for (let i = 0; i < g.idx.length && intact; i++) {
+      // Only the last write to a pixel within the letter has to have survived.
+      let later = false;
+      for (let j = i + 1; j < g.idx.length; j++) if (g.idx[j] === g.idx[i]) { later = true; break; }
+      if (!later && px[g.idx[i]] !== g.put[i]) intact = false;
+    }
+    if (!intact) continue;
+    for (let i = g.idx.length - 1; i >= 0; i--) px[g.idx[i]] = g.prev[i];
+    sharp.shown.push(g);
+  }
+  return sharp.shown.length;
+}
+
+const atlas = new Map<string, HTMLCanvasElement>();
+
+function css(c: number): string {
+  return 'rgb(' + (c & 255) + ',' + ((c >>> 8) & 255) + ',' + ((c >>> 16) & 255) + ')';
+}
+
+/** One letter at full resolution, `k` display pixels per game pixel, with its shadow if it has one. Cached. */
+function letter(ch: string, color: number, shadow: number, s: number, k: number): HTMLCanvasElement {
+  const key = ch + '|' + color + '|' + shadow + '|' + s + '|' + k;
+  let c = atlas.get(key);
+  if (c) return c;
+  if (atlas.size > 4000) atlas.clear();
+  const u = s * k;                               // display pixels per pixel of the 3x5 cell
+  c = document.createElement('canvas');
+  c.width = Math.ceil(5 * u);
+  c.height = Math.ceil(7 * u);
+  const g = c.getContext('2d')!;
+  // The capital height fills the 5-pixel cell; a bold monospace face keeps the letters in their columns.
+  const size = (5 * u) / 0.71;
+  g.font = 'bold ' + size.toFixed(1) + "px Consolas, 'Cascadia Mono', 'DejaVu Sans Mono', ui-monospace, monospace";
+  g.textAlign = 'center';
+  g.textBaseline = 'alphabetic';
+  const fit = Math.min(1, (3.8 * u) / Math.max(1, g.measureText(ch).width));
+  const draw = (d: number, col: number): void => {
+    g.save();
+    g.translate(1.5 * u + d, 5 * u + d);
+    g.scale(fit, 1);
+    g.fillStyle = css(col);
+    g.fillText(ch, 0, 0);
+    g.restore();
+  };
+  if (shadow >= 0) draw(u, shadow);
+  draw(0, color);
+  atlas.set(key, c);
+  return c;
+}
+
+/** Draw the sharp letters on the overlay canvas `ctx` (`k` display pixels per game pixel). */
+export function sharpTextDraw(ctx: CanvasRenderingContext2D, k: number): void {
+  ctx.clearRect(0, 0, ctx.canvas.width, ctx.canvas.height);
+  for (let i = sharp.shown.length - 1; i >= 0; i--) {
+    const g = sharp.shown[i];
+    ctx.drawImage(letter(g.ch, g.color, g.shadow, g.s, k), g.x * k, g.y * k);
   }
 }
 

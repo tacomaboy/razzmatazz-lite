@@ -1,14 +1,15 @@
 /**
- * Sound: every effect is synthesized with the Web Audio API (oscillators, filtered noise,
- * envelopes), so the game ships no audio files. Game code calls `sfx(name, opts)` and never
+ * Sound, through the Web Audio API. Game code calls `sfx(name, opts)` and never
  * touches the audio graph; the call is a no-op until the browser has allowed audio (the
  * first key or click) and in the headless tools.
  *
- * One-shots are built from two bricks, a swept oscillator and a swept band of noise, mixed
- * per effect in RECIPES. Positional effects are panned across the camera's right vector and
- * fade with distance from the pilot. Three things run continuously: the pilot's engine,
- * a bed of ambience for wherever the pilot is, and (through `sound.update`) the odd
- * background event in a port.
+ * The effects themselves are recorded samples (public/sfx, made by tools/audio/make_sfx.py:
+ * ElevenLabs takes chosen by a local CLAP judge), with a synthesized recipe for each in
+ * RECIPES as a stand-in until the samples have loaded. Effects out in space go through the
+ * browser's HRTF 3D panner, placed around the pilot in the frame of the view (left of the
+ * screen is heard on the left, ahead in front), fade and lose their top end with distance,
+ * and send some of themselves to a reverb. The pilot's engine and the ambience of ports, bars
+ * and boarded ships are recorded loops.
  */
 
 /** Every one-shot effect the game can ask for. */
@@ -218,31 +219,60 @@ const RECIPES: Record<SfxName, (v: Voice) => void> = {
 
 /** The shortest gap allowed between two plays of the same effect, in seconds (default 0.04). */
 const GAP: Partial<Record<SfxName, number>> = {
-  laser: 0.045, cannon: 0.06, shieldHit: 0.05, hullHit: 0.05, explode: 0.07, rockHit: 0.07, mine: 0.08, uiMove: 0.025,
-  comm: 0.25, lockTick: 0.12, hullAlarm: 1, bCountdown: 0.5, bGunEnemy: 0.05, credits: 0.15, pickup: 0.06,
+  laser: 0.05, cannon: 0.07, shieldHit: 0.06, hullHit: 0.06, explode: 0.08, rockHit: 0.08, mine: 0.1, uiMove: 0.03,
+  comm: 0.3, lockTick: 0.12, hullAlarm: 1.2, bCountdown: 0.5, bGun: 0.05, bGunEnemy: 0.06, credits: 0.2, pickup: 0.08, bHurt: 0.12,
 };
-/** How loud each family sits in the mix. */
-const POSITIONAL = new Set<SfxName>(['laser', 'cannon', 'missile', 'shieldHit', 'hullHit', 'explode', 'rockHit', 'rockBreak', 'pickup', 'mine']);
+/** Where each effect sits in the mix (the samples are all levelled to the same loudness). */
+const MIX: Partial<Record<SfxName, number>> = {
+  laser: 0.42, cannon: 0.6, missile: 0.6, shieldHit: 0.55, hullHit: 0.65, explode: 1, rockHit: 0.45, rockBreak: 0.7, pickup: 0.55, mine: 0.45,
+  lockTick: 0.28, lockOn: 0.4, lockLost: 0.35, boost: 0.45, shieldDown: 0.6, shieldUp: 0.5, hullAlarm: 0.42,
+  warpCharge: 0.6, warpJump: 0.8, warpArrive: 0.75, warpFail: 0.55, gateJump: 0.8, dockStart: 0.4, dockClamp: 0.7, launch: 0.6, reentry: 0.65,
+  boardCut: 0.7, castOff: 0.6, comm: 0.4, objective: 0.55, missionAccept: 0.5, missionDone: 0.55, missionFail: 0.5, credits: 0.45, scan: 0.45, distress: 0.45,
+  uiMove: 0.22, uiSelect: 0.32, uiBack: 0.3, uiError: 0.38, uiTab: 0.28, buy: 0.42, sell: 0.42, repair: 0.5, refuel: 0.5, door: 0.45, mapOpen: 0.35, journalOpen: 0.35,
+  bGun: 0.5, bGunEnemy: 0.48, bHurt: 0.55, bKill: 0.55, bDoor: 0.5, hackKey: 0.3, hackFail: 0.45, hackOk: 0.45, bAlarm: 0.45, bLoot: 0.5, bMedkit: 0.45, bBreak: 0.8, bCountdown: 0.4,
+};
+/** How much of each effect goes to the reverb (big events and the inside of a warship ring on). */
+const WET: Partial<Record<SfxName, number>> = {
+  explode: 0.35, cannon: 0.2, rockBreak: 0.2, warpJump: 0.3, warpArrive: 0.3, gateJump: 0.35, dockClamp: 0.15, boardCut: 0.25,
+  bGun: 0.22, bGunEnemy: 0.3, bKill: 0.2, bDoor: 0.25, bAlarm: 0.3, bBreak: 0.35, missile: 0.12, hullHit: 0.12,
+};
+/** Effects that wander a little in pitch on every play, so repeats are not identical. */
+const VARY = new Set<SfxName>(['laser', 'cannon', 'missile', 'shieldHit', 'hullHit', 'explode', 'rockHit', 'rockBreak', 'mine', 'bGun', 'bGunEnemy', 'bHurt', 'bKill', 'pickup']);
+/** Effects pitched by the size of what makes them: bigger hulls and rocks sound deeper. */
+const SIZED = new Set<SfxName>(['laser', 'cannon', 'explode', 'rockHit', 'rockBreak', 'shieldHit', 'hullHit']);
 /** Past this distance (world units) a positional effect is not played at all. */
-const EARSHOT = 3600;
+const EARSHOT = 4200;
+/** World units per metre of audio space (the panner's distance model works in these). */
+const METRE = 120;
+
+type Loop = 'engineLoop' | 'ambPort' | 'ambBar' | 'ambShip';
+interface Manifest { [name: string]: { files: string[]; loop: boolean; score: number } }
 
 class Engine {
   private ac: AudioContext | null = null;
   private master: GainNode | null = null;
+  private dry: GainNode | null = null;
+  private wet: ConvolverNode | null = null;
   private noise: AudioBuffer | null = null;
+  private buffers = new Map<string, AudioBuffer[]>();
+  private turn = new Map<string, number>();
   private lastAt = new Map<SfxName, number>();
   private voices = 0;
   private lx = 0;
   private ly = 0;
   private rx = 1;
   private ry = 0;
+  private fx = 0;
+  private fy = 1;
   private vol = 0.7;
   private off = false;
-  // continuous layers
-  private eng: { osc: OscillatorNode; sub: OscillatorNode; lp: BiquadFilterNode; g: GainNode; ng: GainNode; nf: BiquadFilterNode } | null = null;
-  private amb: { g: GainNode; f: BiquadFilterNode; hum: OscillatorNode; hg: GainNode; lfo: OscillatorNode; lg: GainNode } | null = null;
+  private engineSrc: { src: AudioBufferSourceNode; g: GainNode; lp: BiquadFilterNode } | null = null;
+  private amb = new Map<Loop, { src: AudioBufferSourceNode; g: GainNode }>();
   private ambMode: Ambience = 'none';
-  private ambClock = 0;
+  /** Talking heads: when each may say its next syllable. */
+  private talkers = new WeakMap<object, number>();
+  /** Where the babble recordings are loud (seconds), so a syllable never lands in a gap. */
+  private syllables = new Map<AudioBuffer, number[]>();
 
   constructor() {
     try {
@@ -255,24 +285,66 @@ class Engine {
   get on(): boolean { return !this.off; }
   get level(): number { return this.vol; }
   get ready(): boolean { return !!this.ac && this.ac.state === 'running'; }
+  /** How many effects have their recorded samples loaded. */
+  get loaded(): number { return this.buffers.size; }
 
   /** Browsers only allow sound after a key or a click: call this from one. */
   unlock(): void {
     if (typeof AudioContext === 'undefined') return;
     if (!this.ac) {
-      const ac = this.ac = new AudioContext();
+      const ac = this.ac = new AudioContext({ latencyHint: 'interactive' });
+      // Master: a gentle limiter keeps a pile-up of explosions from clipping.
       const comp = ac.createDynamicsCompressor();
-      comp.threshold.value = -16; comp.knee.value = 18; comp.ratio.value = 5; comp.attack.value = 0.004; comp.release.value = 0.2;
+      comp.threshold.value = -10; comp.knee.value = 8; comp.ratio.value = 6; comp.attack.value = 0.003; comp.release.value = 0.18;
       this.master = ac.createGain();
       this.master.gain.value = this.off ? 0 : this.vol;
       this.master.connect(comp).connect(ac.destination);
-      // Two seconds of white noise, shared by everything that hisses.
+      this.dry = ac.createGain();
+      this.dry.connect(this.master);
+      // A reverb tail from a made impulse: a short bright early part and a long dark decay, wide in stereo.
+      this.wet = ac.createConvolver();
+      this.wet.buffer = this.impulse(ac, 2.4);
+      const wg = ac.createGain();
+      wg.gain.value = 0.55;
+      this.wet.connect(wg).connect(this.master);
       const n = ac.sampleRate * 2, buf = ac.createBuffer(1, n, ac.sampleRate), d = buf.getChannelData(0);
       for (let i = 0; i < n; i++) d[i] = Math.random() * 2 - 1;
       this.noise = buf;
-      this.startLayers();
+      void this.load();
     }
     if (this.ac.state === 'suspended') void this.ac.resume();
+  }
+
+  private impulse(ac: AudioContext, seconds: number): AudioBuffer {
+    const n = Math.floor(ac.sampleRate * seconds), b = ac.createBuffer(2, n, ac.sampleRate);
+    for (let c = 0; c < 2; c++) {
+      const d = b.getChannelData(c);
+      let lp = 0;
+      for (let i = 0; i < n; i++) {
+        const t = i / ac.sampleRate;
+        // The tail darkens as it decays: a one-pole low-pass whose cut-off falls with time.
+        const k = 0.15 + 0.8 * Math.exp(-t * 3);
+        lp += k * ((Math.random() * 2 - 1) - lp);
+        d[i] = lp * Math.exp(-t * 2.6) * (i < ac.sampleRate * 0.012 ? i / (ac.sampleRate * 0.012) : 1);
+      }
+    }
+    return b;
+  }
+
+  /** Fetch the judged samples (public/sfx) and decode them; effects play synthesized until theirs arrive. */
+  private async load(): Promise<void> {
+    const ac = this.ac!;
+    const base = `${import.meta.env.BASE_URL}sfx/`;
+    let man: Manifest;
+    try { man = (await (await fetch(`${base}manifest.json`)).json()) as Manifest; } catch { return; }
+    await Promise.all(Object.entries(man).map(async ([name, m]) => {
+      try {
+        const bufs = await Promise.all(m.files.map(async (f) => ac.decodeAudioData(await (await fetch(base + f)).arrayBuffer())));
+        this.buffers.set(name, bufs);
+      } catch { /* that one stays synthesized */ }
+    }));
+    this.startLoops();
+    this.applyAmbience();
   }
 
   private save(): void {
@@ -285,73 +357,121 @@ class Engine {
   /** Step the volume; returns the new level 0..1. */
   volume(delta: number): number { this.vol = clamp(Math.round((this.vol + delta) * 10) / 10, 0, 1); this.off = false; this.save(); return this.vol; }
 
-  /** Where the pilot is and which way the screen's right-hand side points (for panning). */
-  listener(x: number, y: number, rx: number, ry: number): void {
+  /**
+   * Where the pilot is, and how the view is turned: (rx, ry) is the screen's right-hand side and
+   * (fx, fy) the way "up the screen" points, both in the sector's plane. Sounds are placed around
+   * the pilot in that frame, so what is on the left of the screen is heard on the left and what
+   * is ahead is heard in front.
+   */
+  listener(x: number, y: number, rx: number, ry: number, fx = -ry, fy = rx): void {
     this.lx = x; this.ly = y;
-    const l = Math.hypot(rx, ry) || 1;
-    this.rx = rx / l; this.ry = ry / l;
+    const l = Math.hypot(rx, ry) || 1, m = Math.hypot(fx, fy) || 1;
+    this.rx = rx / l; this.ry = ry / l; this.fx = fx / m; this.fy = fy / m;
   }
 
   play(name: SfxName, o: SfxOpts = {}): void {
-    const ac = this.ac, master = this.master;
-    if (!ac || !master || !this.noise || this.off || ac.state !== 'running') return;
+    const ac = this.ac, dry = this.dry, wet = this.wet;
+    if (!ac || !dry || !wet || this.off || ac.state !== 'running') return;
     const now = ac.currentTime;
     if (now - (this.lastAt.get(name) ?? -1) < (GAP[name] ?? 0.04)) return;
-    let gain = o.gain ?? 1, pan = 0;
-    if (o.x !== undefined && o.y !== undefined) {
-      const dx = o.x - this.lx, dy = o.y - this.ly, d = Math.hypot(dx, dy);
+    let gain = (o.gain ?? 1) * (MIX[name] ?? 0.5), d = 0, side = 0, ahead = 0;
+    const placed = o.x !== undefined && o.y !== undefined;
+    if (placed) {
+      const dx = o.x! - this.lx, dy = o.y! - this.ly;
+      d = Math.hypot(dx, dy);
       if (d > EARSHOT) return;
-      gain *= 1 / (1 + (d / 520) ** 2);
-      if (gain < 0.012) return;
-      pan = clamp((dx * this.rx + dy * this.ry) / 700, -0.85, 0.85);
-    } else if (POSITIONAL.has(name)) gain *= 0.9;
-    // Under a pile-up, the quiet ones go first.
-    if (this.voices > 26 && gain < 0.3) return;
-    if (this.voices > 44) return;
+      side = dx * this.rx + dy * this.ry;
+      ahead = dx * this.fx + dy * this.fy;
+    }
+    // Under a pile-up, distant ones go first.
+    if (this.voices > 28 && d > 900) return;
+    if (this.voices > 48) return;
     this.lastAt.set(name, now);
+
+    // The chain: source -> (distance low-pass) -> gain -> 3D panner -> dry, with a send to the reverb.
     const g = ac.createGain();
     g.gain.value = gain;
-    let out: AudioNode = g;
-    if (pan !== 0 && ac.createStereoPanner) {
-      const p = ac.createStereoPanner();
-      p.pan.value = pan;
-      g.connect(p);
-      out = p;
+    let head: AudioNode = g, tail: AudioNode = g;
+    if (placed) {
+      const p = ac.createPanner();
+      p.panningModel = 'HRTF';
+      p.distanceModel = 'inverse';
+      p.refDistance = 3;
+      p.rolloffFactor = 1.1;
+      p.maxDistance = EARSHOT / METRE;
+      // A little height so things right ahead or behind still resolve front from back.
+      p.positionX.value = side / METRE;
+      p.positionY.value = 0.6;
+      p.positionZ.value = -ahead / METRE;
+      tail.connect(p);
+      tail = p;
+      if (d > 500) {
+        // Far away the top end goes first.
+        const lp = ac.createBiquadFilter();
+        lp.type = 'lowpass';
+        lp.frequency.value = clamp(20000 * Math.exp(-(d - 500) / 1500), 900, 20000);
+        lp.connect(g);
+        head = lp;
+      }
     }
-    out.connect(master);
+    tail.connect(dry);
+    const send = WET[name] ?? 0.06;
+    if (send > 0) {
+      const s = ac.createGain();
+      s.gain.value = send;
+      tail.connect(s).connect(wet);
+    }
     this.voices++;
-    const v: Voice = { ac, out: g, t: now + 0.002, p: o.pitch ?? 1, size: o.size ?? 20, noise: this.noise };
-    RECIPES[name](v);
-    // Free the voice's bus once its longest part has rung out.
-    window.setTimeout(() => { this.voices--; try { out.disconnect(); if (out !== g) g.disconnect(); } catch { /* gone */ } }, 3200);
+    let rate = o.pitch ?? 1;
+    if (SIZED.has(name) && o.size) rate *= clamp(1.12 - Math.log2(Math.max(8, o.size) / 20) * 0.07, 0.68, 1.15);
+    if (VARY.has(name)) rate *= 0.95 + Math.random() * 0.1;
+    let life = 3.2;
+    const bufs = this.buffers.get(name);
+    if (bufs && bufs.length) {
+      // Several judged takes of the busy sounds: play them in turn, never the same one twice running.
+      const k = ((this.turn.get(name) ?? Math.floor(Math.random() * bufs.length)) + 1) % bufs.length;
+      this.turn.set(name, k);
+      const src = ac.createBufferSource();
+      src.buffer = bufs[k];
+      src.playbackRate.value = rate;
+      src.connect(head);
+      src.start(now + 0.002);
+      life = bufs[k].duration / rate + 0.3;
+    } else if (this.noise) {
+      RECIPES[name]({ ac, out: head, t: now + 0.002, p: rate, size: o.size ?? 20, noise: this.noise });
+    }
+    // Free the voice once it has rung out (and its reverb with it).
+    window.setTimeout(() => { this.voices--; try { g.disconnect(); if (tail !== g) tail.disconnect(); if (head !== g) head.disconnect(); } catch { /* gone */ } }, (life + 2.6) * 1000);
   }
 
-  // ---- continuous layers ---------------------------------------------------------------
+  // ---- loops ---------------------------------------------------------------------------------
 
-  private startLayers(): void {
-    const ac = this.ac!, master = this.master!, noise = this.noise!;
-    // The pilot's engine: a low saw and its sub through a filter, with a band of exhaust noise.
-    const osc = ac.createOscillator(), sub = ac.createOscillator(), lp = ac.createBiquadFilter(), g = ac.createGain();
-    osc.type = 'sawtooth'; sub.type = 'sine'; lp.type = 'lowpass'; lp.frequency.value = 200; g.gain.value = 0;
-    osc.connect(lp); sub.connect(lp); lp.connect(g).connect(master);
-    const ns = ac.createBufferSource(), nf = ac.createBiquadFilter(), ng = ac.createGain();
-    ns.buffer = noise; ns.loop = true; nf.type = 'bandpass'; nf.Q.value = 0.8; nf.frequency.value = 400; ng.gain.value = 0;
-    ns.connect(nf).connect(ng).connect(master);
-    osc.start(); sub.start(); ns.start();
-    this.eng = { osc, sub, lp, g, ng, nf };
-    // Ambience: filtered noise that breathes on a slow LFO, and a hum under it.
-    const as = ac.createBufferSource(), f = ac.createBiquadFilter(), ag = ac.createGain();
-    as.buffer = noise; as.loop = true; f.type = 'lowpass'; f.frequency.value = 300; ag.gain.value = 0;
-    const lfo = ac.createOscillator(), lg = ac.createGain();
-    lfo.frequency.value = 0.13; lg.gain.value = 0;
-    lfo.connect(lg).connect(ag.gain);
-    const hum = ac.createOscillator(), hg = ac.createGain();
-    hum.type = 'sine'; hum.frequency.value = 55; hg.gain.value = 0;
-    as.connect(f).connect(ag).connect(master);
-    hum.connect(hg).connect(master);
-    as.start(1); lfo.start(); hum.start();
-    this.amb = { g: ag, f, hum, hg, lfo, lg };
-    this.applyAmbience();
+  private loop(name: Loop): { src: AudioBufferSourceNode; g: GainNode } | null {
+    const ac = this.ac, buf = this.buffers.get(name)?.[0];
+    if (!ac || !buf || !this.dry) return null;
+    const src = ac.createBufferSource(), g = ac.createGain();
+    src.buffer = buf; src.loop = true; g.gain.value = 0;
+    src.connect(g).connect(this.dry);
+    src.start(0, Math.random() * buf.duration);
+    return { src, g };
+  }
+
+  private startLoops(): void {
+    const ac = this.ac;
+    if (!ac || this.engineSrc) return;
+    const e = this.loop('engineLoop');
+    if (e) {
+      const lp = ac.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.value = 1200;
+      e.src.disconnect();
+      e.src.connect(lp).connect(e.g);
+      this.engineSrc = { src: e.src, g: e.g, lp };
+    }
+    for (const n of ['ambPort', 'ambBar', 'ambShip'] as Loop[]) {
+      const a = this.loop(n);
+      if (a) this.amb.set(n, a);
+    }
   }
 
   /**
@@ -359,68 +479,102 @@ class Engine {
    * ships rumble lower). Call every frame; pass a throttle of -1 to silence it (in port).
    */
   engine(throttle: number, length: number): void {
-    const e = this.eng, ac = this.ac;
+    const e = this.engineSrc, ac = this.ac;
     if (!e || !ac) return;
     const t = ac.currentTime;
-    if (throttle < 0) { e.g.gain.setTargetAtTime(0, t, 0.08); e.ng.gain.setTargetAtTime(0, t, 0.08); return; }
+    if (throttle < 0) { e.g.gain.setTargetAtTime(0, t, 0.1); return; }
     const th = clamp(throttle, 0, 1.5);
-    const base = clamp(78 - Math.log2(Math.max(20, length) / 20) * 8, 30, 78);
-    e.osc.frequency.setTargetAtTime(base * (1 + th * 0.55), t, 0.12);
-    e.sub.frequency.setTargetAtTime(base * 0.5 * (1 + th * 0.55), t, 0.12);
-    e.lp.frequency.setTargetAtTime(160 + th * 520, t, 0.1);
-    e.g.gain.setTargetAtTime(0.018 + th * 0.05, t, 0.1);
-    e.nf.frequency.setTargetAtTime(350 + th * 1300, t, 0.1);
-    e.ng.gain.setTargetAtTime(0.004 + th * th * 0.035, t, 0.1);
+    const size = clamp(1.08 - Math.log2(Math.max(20, length) / 20) * 0.09, 0.55, 1.08);
+    e.src.playbackRate.setTargetAtTime(size * (0.82 + th * 0.32), t, 0.15);
+    e.lp.frequency.setTargetAtTime(700 + th * 2600, t, 0.12);
+    e.g.gain.setTargetAtTime(0.08 + th * 0.16, t, 0.12);
   }
 
-  /** The bed of sound for where the pilot is. */
+  /** The bed of sound for where the pilot is (space itself is left quiet). */
   ambience(mode: Ambience): void {
     if (mode === this.ambMode) return;
     this.ambMode = mode;
-    this.ambClock = 1.5;
     this.applyAmbience();
   }
 
   private applyAmbience(): void {
-    const a = this.amb, ac = this.ac;
-    if (!a || !ac) return;
-    const t = ac.currentTime;
-    // [noise gain, noise cutoff, LFO depth, LFO rate, hum gain, hum pitch]
-    const M: Record<Ambience, number[]> = {
-      none: [0, 300, 0, 0.1, 0, 55],
-      space: [0.006, 220, 0.003, 0.07, 0.006, 41],
-      port: [0.03, 520, 0.012, 0.11, 0.012, 60],
-      bar: [0.045, 900, 0.02, 0.23, 0.006, 60],
-      ship: [0.022, 380, 0.008, 0.09, 0.03, 49],
-    };
-    const m = M[this.ambMode];
-    a.g.gain.setTargetAtTime(m[0], t, 0.4);
-    a.f.frequency.setTargetAtTime(m[1], t, 0.4);
-    a.lg.gain.setTargetAtTime(m[2], t, 0.4);
-    a.lfo.frequency.setTargetAtTime(m[3], t, 0.4);
-    a.hg.gain.setTargetAtTime(m[4], t, 0.4);
-    a.hum.frequency.setTargetAtTime(m[5], t, 0.4);
+    const ac = this.ac;
+    if (!ac) return;
+    const want: Record<Loop, number> = { engineLoop: 0, ambPort: this.ambMode === 'port' ? 0.32 : 0, ambBar: this.ambMode === 'bar' ? 0.38 : 0, ambShip: this.ambMode === 'ship' ? 0.34 : 0 };
+    for (const [n, a] of this.amb) a.g.gain.setTargetAtTime(want[n], ac.currentTime, 0.6);
   }
 
-  /** Once a frame: the odd background event of the place (a glass in the bar, a clank across the hall). */
-  update(dt: number): void {
-    if (!this.ready || this.off || this.ambMode === 'none' || this.ambMode === 'space') return;
-    this.ambClock -= dt;
-    if (this.ambClock > 0) return;
-    const ac = this.ac!, v: Voice = { ac, out: this.master!, t: ac.currentTime + 0.01, p: 1, size: 20, noise: this.noise! };
-    if (this.ambMode === 'bar') {
-      this.ambClock = 1.2 + Math.random() * 3.5;
-      if (Math.random() < 0.6) { const f = 2200 + Math.random() * 1800; tone(v, 'sine', f, f * 0.98, 0.25, 0.012); tone(v, 'sine', f * 1.5, f * 1.5, 0.12, 0.006); }
-      else hiss(v, 'bandpass', 500 + Math.random() * 500, 300, 0.25, 0.02, 0, 3, 0.08);
-    } else if (this.ambMode === 'port') {
-      this.ambClock = 2.5 + Math.random() * 5;
-      if (Math.random() < 0.5) { tone(v, 'sine', 140, 70, 0.2, 0.03); hiss(v, 'lowpass', 900, 300, 0.12, 0.02); }
-      else notes(v, 'sine', [784, 988], 0.22, 0.4, 0.008);
+  /**
+   * A talking head's chatter: call every frame it is drawn, with its voice (1 = middle pitch;
+   * small and quick species higher, big ones lower) and whether its mouth is moving. While it
+   * talks it says a short made-up syllable every tenth of a second or so, each one a slice of
+   * the babble recordings at that voice's pitch.
+   */
+  chatter(who: object, voice: number, talking: boolean): void {
+    const ac = this.ac, dry = this.dry;
+    if (!talking || !ac || !dry || this.off || ac.state !== 'running') return;
+    const now = ac.currentTime, next = this.talkers.get(who) ?? 0;
+    if (now < next) return;
+    // Syllables come at the voice's own pace (higher voices a touch quicker).
+    this.talkers.set(who, now + (0.085 + Math.random() * 0.05) / Math.sqrt(voice));
+    const g = ac.createGain();
+    g.connect(dry);
+    const len = 0.07 + Math.random() * 0.05;
+    const rate = voice * (0.9 + Math.random() * 0.2);
+    const bufs = this.buffers.get('babble');
+    const t = now + 0.005;
+    if (bufs && bufs.length) {
+      const buf = bufs[Math.floor(Math.random() * bufs.length)];
+      const spots = this.loudSpots(buf);
+      const at = spots.length ? spots[Math.floor(Math.random() * spots.length)] : Math.random() * Math.max(0, buf.duration - len);
+      const src = ac.createBufferSource();
+      src.buffer = buf;
+      src.playbackRate.value = rate;
+      src.connect(g);
+      // A short fade at each end so the cut never clicks.
+      g.gain.setValueAtTime(0, t);
+      g.gain.linearRampToValueAtTime(0.34, t + 0.008);
+      g.gain.setValueAtTime(0.34, t + len / rate - 0.018);
+      g.gain.linearRampToValueAtTime(0, t + len / rate);
+      src.start(t, at, len);
     } else {
-      this.ambClock = 3 + Math.random() * 6;
-      hiss(v, 'bandpass', 2400, 1200, 0.5, 0.012, 0, 2, 0.2);
+      // Until the recordings load: a little gliding chirp.
+      const o = ac.createOscillator();
+      o.type = 'triangle';
+      const f = 520 * rate;
+      o.frequency.setValueAtTime(f * (0.85 + Math.random() * 0.3), t);
+      o.frequency.exponentialRampToValueAtTime(f * (0.8 + Math.random() * 0.5), t + len);
+      g.gain.setValueAtTime(0, t);
+      g.gain.linearRampToValueAtTime(0.06, t + 0.008);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + len);
+      o.connect(g);
+      o.start(t);
+      o.stop(t + len + 0.02);
     }
+    window.setTimeout(() => { try { g.disconnect(); } catch { /* gone */ } }, 600);
   }
+
+  /** Start times (seconds) of the loud 10 ms stretches of a babble recording. */
+  private loudSpots(buf: AudioBuffer): number[] {
+    let spots = this.syllables.get(buf);
+    if (spots) return spots;
+    const d = buf.getChannelData(0), hop = Math.floor(buf.sampleRate * 0.01), n = Math.floor(d.length / hop);
+    const env = new Float32Array(n);
+    let max = 0;
+    for (let i = 0; i < n; i++) {
+      let e = 0;
+      for (let j = i * hop; j < (i + 1) * hop; j++) e += d[j] * d[j];
+      env[i] = Math.sqrt(e / hop);
+      if (env[i] > max) max = env[i];
+    }
+    spots = [];
+    for (let i = 0; i < n - 12; i++) if (env[i] > max * 0.3 && (i === 0 || env[i - 1] <= env[i])) spots.push((i * hop) / buf.sampleRate);
+    this.syllables.set(buf, spots);
+    return spots;
+  }
+
+  /** Once a frame (kept for the main loop; the recorded ambience needs no tending). */
+  update(_dt: number): void { /* nothing per frame */ }
 }
 
 /** The one sound engine. In the headless tools it exists but never opens an audio context. */

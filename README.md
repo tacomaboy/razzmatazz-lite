@@ -61,6 +61,7 @@ npm run typecheck
 | Help                            | H                                  |
 | Toggle outlines                 | O                                  |
 | Sound on / off, volume          | N, - / =                           |
+| Sharp or pixel text             | F2                                 |
 | Debug stats                     | F3                                 |
 | Pause                           | P (or Esc in flight)               |
 
@@ -241,9 +242,19 @@ Bridge crew are drawn after their species (antennae for the Vex, crystal heads f
 
 ### Sound
 
-Every sound is synthesized in the browser with the Web Audio API from swept oscillators and filtered noise; there are no audio files. Guns are pitched by the size of the ship firing them (a fighter's lasers sing, a battery on a dreadnought barks), explosions last longer and sit lower the bigger the hull, with a tail of crackle, and shield hits ring where hull hits thud. What happens out in space is panned across the screen and fades with distance from your ship. Your own ship has its engine (a hum that follows the throttle and sits lower on bigger hulls), the missile lock (ticks while it builds, a steady tone when it holds), the boost, shields collapsing and coming back, a warning when the hull falls below 30%, the warp drive charging, jumping, arriving and failing, docking clamps, re-entry and lift-off, and the boarding tube cutting in. Transmissions chirp, objectives and contracts have their own short phrases, the port menus click, trades ring like coin, doors hiss, and each place has a bed of ambience under it: near silence in space, the hall of a port, the murmur and glasses of a bar, the hum of a boarded ship. Aboard a warship there are the guns, doors, the hacking keys, the alarm, lockers and the reactor countdown.
+The effects are recorded sounds at 48 kHz, not synthesized beeps. They were made for this game with ElevenLabs' sound-effects model, alongside the original Razzmatazz's own set, and chosen by a judge that runs locally (see Tools): every effect was generated several times, each take was scored, sounds that scored badly were taken again with a firmer prompt, and the best take won. The sounds heard many times a second (guns, hits, explosions, rocks) keep their two or three best takes and play them in turn, with a little pitch wander, so a long burst never repeats the same shot.
+
+Sound is placed in 3D. Everything that happens out in space goes through the browser's HRTF panner, placed around your ship in the frame of the view: what is on the left of the screen is heard on the left, what is ahead is heard in front and what is behind sounds behind you, even on headphones. Sounds fade with distance and lose their top end the further away they are, so a distant battle is a muffled rumble, and big events (explosions, cannons, warp jumps, the gate, everything aboard a boarded warship) ring on in a reverb tail. Guns, hits and explosions are pitched by the size of what makes them, so a dreadnought's battery is deeper than a fighter's lasers.
+
+Your own ship has its engine (a recorded loop whose pitch and brightness follow the throttle and sit lower on bigger hulls), the missile lock (ticks while it builds, a steady tone when it holds), the boost, shields collapsing and coming back, a warning when the hull falls below 30%, the warp drive charging, jumping, arriving and failing, gate jumps, docking clamps, re-entry and lift-off, and the boarding tube cutting in. Transmissions chirp, objectives and contracts have their own short phrases, the port menus click, trades ring like coin, doors hiss, and ports, bars and boarded warships each have a recorded bed of ambience (space itself is left quiet). Aboard a warship there are the guns, doors, hacking keys, the alarm, lockers and the reactor countdown.
+
+Everyone you talk to chatters while their mouth moves: made-up syllables, like a chipmunk, never words, cut at random from recordings of squeaky cartoon babble so no two lines sound the same. Each species has its own register (Vex chitter high and fast, Ossar rumble low, Kaelos ring bright) and every character is nudged a little off it, so two quartermasters of the same race still sound like two people. The chatter pauses between words and stops when the line has finished typing.
 
 N turns sound on or off and - / = change the volume; both are remembered. Browsers only allow sound after the first key or click.
+
+### Text
+
+Text is drawn at your display's own resolution. Every letter is laid out on the game's pixel grid like everything else, but just before each frame is shown, the letters nothing has drawn over are lifted out of the low-resolution picture and drawn crisp on a transparent layer over it, in the same place. Anything that covers text (a panel, a fade, the pause veil) still covers it. F2 switches back to the original 3x5 pixel font.
 
 ### Space
 
@@ -301,9 +312,11 @@ node tools/voxelize.mjs --assets "<path to Razzmatazz/Assets>"
 - `src/ui/portraits.ts`: animated pixel portraits for story contacts and station quartermasters
 - `src/ui/cockpit.ts`, `src/ui/cockpit/`: first-person cockpit and bridge interiors per race and hull class (plating and surface detail, dashboards and bridge decks, per-race props, glass) and everything drawn live into them (instruments, lamps, crew)
 - `src/ui/traderLines.ts`: quartermaster dialogue per race
-- `src/audio/sound.ts`: the sound engine: every effect as a recipe of oscillators and noise, positional panning, the engine hum and ambience
+- `src/audio/sound.ts`: the sound engine: loads the judged samples, 3D (HRTF) placement, distance filtering, reverb, round-robin takes, the engine and ambience loops, and a synthesized stand-in for each effect until its sample has loaded
+- `public/sfx/`: the effects (48 kHz WAV) and their manifest
 - `src/core/`: math, noise, input
 - `tools/voxelize.mjs`: GLB to sprite-stack converter
+- `tools/audio/`: the sound pipeline: `sounds.py` (every effect: its prompt, the caption it is judged against, length and takes) and `make_sfx.py` (generates takes with ElevenLabs, judges them with a local CLAP model, re-takes the weak ones, writes `public/sfx/` and `report.md`)
 - `tools/gallery/`: headless renderers (Node) that save pictures of the sky, port scenes, cockpits and boarding interiors to `gallery/`
 - `tools/judge.mjs`: shows a gallery to a local vision model (Ollama) and writes scores and a ranked report
 
@@ -320,6 +333,8 @@ npm run gallery:sky        # the starfield from each view, before and after thre
 ```
 
 Pictures land in `gallery/<set>/` with a `manifest.json` saying what each one is meant to show. `npm run judge -- --dir gallery/scenes --pairs type` then shows each picture to a local vision model through Ollama (`qwen3.8:27b` by default) and writes `judge.json` and `judge.md` there: scores for clarity, detail, depth, identity, craft and overall, the first thing the judge would fix in each picture, and (with `--pairs`) how different pictures look that should be different places. Nothing leaves the machine.
+
+The sound effects have their own judge. `tools/audio/make_sfx.py` (run with a Python that has torch, transformers, soundfile and scipy, such as the original game's audio environment) asks ElevenLabs for several takes of every effect in `tools/audio/sounds.py`, and scores each take locally with CLAP (`laion/clap-htsat-unfused` on the GPU), a model that places sounds and descriptions in one space. A take scores for how close it is to its own short caption, loses for sounding like noise, silence, speech or music, gains when its caption is the closest of all the game's captions, and is checked for clipping, dead air and a clean attack (or, for loops, a steady level). The original game's sounds compete as seeds and set the bar (the median of their scores); anything under it is taken again with a firmer prompt, up to three rounds. Every paid response is kept in `tools/audio/raw/` and every processed take in `tools/audio/takes/` (both gitignored), so a re-run judges what it has before buying more; `--dry` buys nothing. The scores are in `tools/audio/report.md`.
 
 ## Debug hooks
 

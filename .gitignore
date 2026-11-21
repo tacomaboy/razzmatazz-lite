@@ -3,3 +3,6 @@ dist/
 *.log
 /gallery/
 /.gallery/
+
+/tools/audio/raw/
+/tools/audio/takes/

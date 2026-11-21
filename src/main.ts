@@ -24,6 +24,7 @@ import { drawBeam, projectPoint } from './render/particles';
 import { drawWarp } from './render/warp';
 import { SunFx } from './render/sun';
 import { sfx, sound } from './audio/sound';
+import { sharpTextBegin, sharpTextDraw, sharpTextResolve, sharpTextToggle } from './ui/font';
 import { SECTOR, SECTORS, STATION_MODEL } from './world/sector';
 import { buildSectorImage } from './render/sectorImage';
 import { buildModels } from './game/models';
@@ -46,6 +47,11 @@ import { jobPos } from './game/quests';
 
 const canvas = document.getElementById('screen') as HTMLCanvasElement;
 const ctx = canvas.getContext('2d', { alpha: false })!;
+// Text is drawn sharp, at the display's own resolution, on a transparent layer over the game.
+const textCanvas = document.createElement('canvas');
+textCanvas.style.cssText = 'position:absolute;left:0;top:0;pointer-events:none;';
+canvas.after(textCanvas);
+const textCtx = textCanvas.getContext('2d')!;
 const fb = new FrameBuffer();
 const cam = new Camera();
 let pixelScale = 4;
@@ -64,6 +70,10 @@ function resize(): void {
   canvas.height = H;
   canvas.style.width = `${(W * pixelScale) / dpr}px`;
   canvas.style.height = `${(H * pixelScale) / dpr}px`;
+  textCanvas.width = W * pixelScale;
+  textCanvas.height = H * pixelScale;
+  textCanvas.style.width = canvas.style.width;
+  textCanvas.style.height = canvas.style.height;
   fb.resize(W, H);
 }
 
@@ -271,6 +281,7 @@ async function boot(): Promise<void> {
     if (input.pressed('KeyO')) outlines = !outlines;
     if (input.pressed('F3')) debug = !debug;
     if (input.pressed('KeyP')) paused = !paused;
+    if (input.pressed('F2')) world.say(sharpTextToggle() ? 'SHARP TEXT' : 'PIXEL TEXT', hex(0x9aa4c8));
     if (input.pressed('KeyN')) world.say(sound.toggle() ? 'SOUND ON' : 'SOUND OFF', hex(0x9aa4c8));
     if (input.pressed('Minus') || input.pressed('Equal')) world.say(`VOLUME ${Math.round(sound.volume(input.pressed('Equal') ? 0.1 : -0.1) * 10)}/10`, hex(0x9aa4c8));
     if (input.wheel !== 0 && !world.boarding) rig.zoomBy(Math.exp(-input.wheel * 0.0012));
@@ -335,7 +346,7 @@ async function boot(): Promise<void> {
     // ---- sound ---------------------------------------------------------------------------
     // Effects are heard from the pilot's ship and panned across the screen; the engine follows
     // the throttle; the bed of ambience follows where the pilot is.
-    sound.listener(p.x, p.y, cam.rx, cam.ry);
+    sound.listener(p.x, p.y, cam.rx, cam.ry, cam.ux, cam.uy);
     const flying = p.alive && !world.docked && !world.boarding && !paused;
     sound.engine(flying ? p.throttle : -1, p.length);
     sound.ambience(world.boarding ? 'ship' : world.docked ? (menu.view === 'bar' ? 'bar' : 'port') : 'space');
@@ -352,7 +363,9 @@ async function boot(): Promise<void> {
         const W = fb.width, ink = hex(PAL.ink);
         for (let y = 0; y < fb.height; y += 2) for (let x = (y >> 1) & 1; x < W; x += 2) fb.color[y * W + x] = mix(fb.color[y * W + x], ink, 0.6);
       }
+      sharpTextResolve(fb);
       ctx.putImageData(fb.image, 0, 0);
+      sharpTextDraw(textCtx, pixelScale);
       input.endFrame();
       const ms = performance.now() - tFrame;
       msSmooth = msSmooth * 0.95 + ms * 0.05;
@@ -361,6 +374,7 @@ async function boot(): Promise<void> {
 
     // ---- render --------------------------------------------------------------------------
     fb.beginFrame();
+    sharpTextBegin(fb);
     // Aboard a boarded warship: the interior is the whole picture.
     if (world.boarding) {
       world.boarding.draw(fb, stacks, performance.now() / 1000);
