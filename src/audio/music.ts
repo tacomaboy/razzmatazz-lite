@@ -941,6 +941,11 @@ export class Music {
     return !this.off;
   }
 
+  /** Switched off (B, or the mute that silences everything). */
+  get muted(): boolean {
+    return this.off;
+  }
+
   private save(): void {
     try { localStorage.setItem('razz.music', JSON.stringify({ v: this.vol, off: this.off })); } catch { /* ignore */ }
     if (this.out && this.ac) this.out.gain.setTargetAtTime(this.off ? 0 : this.vol, this.ac.currentTime, 0.1);

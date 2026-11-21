@@ -71,6 +71,7 @@ import type { Controls } from './game/pilot';
 import { makeCode, normaliseCode } from './net/code';
 import { host as openHost, join as joinHost, type TransportKind } from './net/transport';
 import { GuestSession, HostSession } from './net/session';
+import { startPulse, watchErrors } from './net/pulse';
 
 
 const canvas = document.getElementById('screen') as HTMLCanvasElement;
@@ -141,6 +142,8 @@ interface SectorGfx {
 }
 
 async function boot(): Promise<void> {
+  // Crashes in the hosted game are reported to its server (net/pulse.ts).
+  watchErrors();
   resize();
   const bootEl = document.getElementById('boot');
   const t0 = performance.now();
@@ -696,7 +699,7 @@ async function boot(): Promise<void> {
     touch.live = touchLive;
     input.touch = touchLive ? touch : null;
     touch.hit = (x, y) => hitAt(x, y) !== null;
-    touch.layout(fb.width, fb.height, { lefty: prefs.lefty, chat: world.multiplayer, context: contextLabel, contextY });
+    touch.layout(fb.width, fb.height, { lefty: prefs.lefty, chat: world.multiplayer, context: contextLabel, contextY, muted: sound.muted && music.muted });
     const tf: TouchFrame = touch.frame();
     // Its buttons stand for the keys the game already reads (MAP is M, PAUSE is Esc...).
     touchKeys(touchLive ? tf : null, input, touchHeld);
@@ -794,6 +797,13 @@ async function boot(): Promise<void> {
       if (input.pressed('F2')) world.tell(me, sharpTextToggle() ? 'SHARP TEXT' : 'PIXEL TEXT', hex(0x9aa4c8));
       if (input.pressed('KeyB')) world.tell(me, music.toggle() ? 'MUSIC ON' : 'MUSIC OFF', hex(0x9aa4c8));
       if (input.pressed('KeyN')) world.tell(me, sound.toggle() ? 'SOUND ON' : 'SOUND OFF', hex(0x9aa4c8));
+      // U (on a phone, the MUTE button): everything off, or everything back on.
+      if (input.pressed('KeyU')) {
+        const quiet = !(sound.muted && music.muted);
+        if (sound.muted !== quiet) sound.toggle();
+        if (music.muted !== quiet) music.toggle();
+        world.tell(me, quiet ? 'MUTED - SOUND AND MUSIC OFF' : 'SOUND AND MUSIC ON', hex(0x9aa4c8));
+      }
       if (input.pressed('Minus') || input.pressed('Equal')) world.tell(me, `VOLUME ${Math.round(sound.volume(input.pressed('Equal') ? 0.1 : -0.1) * 10)}/10`, hex(0x9aa4c8));
     }
     // The sim's instruments step sees the map and the journal open and close (they stop the world).
@@ -1471,6 +1481,17 @@ async function boot(): Promise<void> {
     for (let i = 0; i < n; i++) tick(last + dtMs);
   };
   requestAnimationFrame(loop);
+  // Play reports (net/pulse.ts): ready now, and what the game is doing at each beat.
+  startPulse(() => ({
+    scene: opening ? 'opening' : arcade ? 'arcade'
+      : intro.active && intro.stage !== 'leave' ? (titleMenu.lobby.role ? 'lobby' : 'title')
+      : world.tutorial ? 'sim' : world.local.boarding ? 'aboard' : world.local.docked ? 'docked' : 'space',
+    mode: hostS ? 'host' : guestS ? 'guest' : 'single',
+    controls: input.source,
+    sector: world.sectorIndex,
+    pilots: hostS || guestS ? Math.max(1, world.pilots.length) : 1,
+    fps: fpsSmooth,
+  }), performance.now() / 1000);
 }
 
 void boot();

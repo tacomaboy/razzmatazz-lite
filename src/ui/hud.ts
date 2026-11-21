@@ -302,6 +302,7 @@ export function drawHud(fb: FrameBuffer, s: HudState): void {
       'M  NAV COMPUTER - WARP (BURNS FUEL, NEEDS TO COOL)',
       'J  JOURNAL: STORY, CONTRACTS, SIDE JOBS, TRACKING',
       'N  SOUND ON/OFF     - / =  VOLUME     B  MUSIC ON/OFF',
+      'U  MUTE EVERYTHING (ON A PHONE: THE MUTE BUTTON)',
       'F2  SHARP OR PIXEL TEXT',
       'IN PORT: CLICK A DOOR OR 1-6, ESC BACK / LAUNCH',
       'ABOARD: WASD MOVE, MOUSE AIM, LMB FIRE, E USE',

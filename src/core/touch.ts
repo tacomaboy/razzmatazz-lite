@@ -20,7 +20,7 @@
 import { DOUBLE_GAP, FLICK_TIME, TAP_TIME } from './controls';
 import type { KeySink } from './gamepad';
 
-export type TouchButton = 'boost' | 'missile' | 'special' | 'context' | 'view' | 'map' | 'journal' | 'chat' | 'pause';
+export type TouchButton = 'boost' | 'missile' | 'special' | 'context' | 'view' | 'map' | 'journal' | 'chat' | 'mute' | 'pause';
 export interface Btn { id: TouchButton; x: number; y: number; w: number; h: number; round: boolean; label: string; hold: boolean }
 
 type Role = 'stick' | 'aim' | 'button' | 'pinch' | 'spent';
@@ -57,10 +57,11 @@ export const TWIST_STEP = 0.5;
 const PINCH_WINDOW = 0.3;
 /** The minimap's corner and the ship panel's (ui/hud.ts), which the buttons sit around. */
 const MAP_BOX = 80, PANEL_H = 63;
-/** How far down the stats (top right) and the view tabs (top left) reach. */
-const STATS_H = 30;
+/** How far down the stats (top right) and the view tabs (top left) reach, and how wide each is. */
+const STATS_H = 30, TABS_W = 76, STATS_W = 44;
 
-export interface TouchLayout { lefty: boolean; chat: boolean; context: string; contextY: number }
+/** `muted`: sound and music are both off (the MUTE button reads SOUND, to turn them back on). */
+export interface TouchLayout { lefty: boolean; chat: boolean; context: string; contextY: number; muted?: boolean }
 
 export class TouchPad {
   W = 320;
@@ -95,7 +96,7 @@ export class TouchPad {
       const kx = W / this.W, ky = H / this.H;
       for (const f of this.fingers.values()) { f.x *= kx; f.x0 *= kx; f.ox *= kx; f.y *= ky; f.y0 *= ky; f.oy *= ky; }
     }
-    const key = `${W}x${H}:${o.lefty}:${o.chat}:${o.context}:${o.contextY}`;
+    const key = `${W}x${H}:${o.lefty}:${o.chat}:${o.context}:${o.contextY}:${!!o.muted}`;
     this.W = W;
     this.H = H;
     this.lefty = o.lefty;
@@ -120,11 +121,12 @@ export class TouchPad {
       else round('missile', 'MSL', x + dir * step, y0, false);
     }
     // Along the top, between the view tabs and the stats.
-    const wide: [TouchButton, string, string][] = [['view', 'VIEW', 'VIEW'], ['map', 'MAP', 'MAP'], ['journal', 'JOURNAL', 'LOG'], ...(o.chat ? [['chat', 'CHAT', 'CHAT'] as [TouchButton, string, string]] : []), ['pause', 'PAUSE', 'II']];
+    const wide: [TouchButton, string, string][] = [['view', 'VIEW', 'VIEW'], ['map', 'MAP', 'MAP'], ['journal', 'JOURNAL', 'LOG'], ...(o.chat ? [['chat', 'CHAT', 'CHAT'] as [TouchButton, string, string]] : []), o.muted ? ['mute', 'SOUND', 'SND'] : ['mute', 'MUTE', 'MUTE'], ['pause', 'PAUSE', 'II']];
     const width = (labels: string[]): number => labels.reduce((s, l) => s + l.length * 4 + 7, 0) + (labels.length - 1) * 3;
     const short = width(wide.map((q) => q[1])) > W - 170;
     const labels = wide.map((q) => (short ? q[2] : q[1]));
-    let x = Math.round((W - width(labels)) / 2);
+    // Centred, but kept between the view tabs (left) and the stats (right) on a narrow screen.
+    let x = Math.max(TABS_W, Math.min(W - STATS_W - width(labels), Math.round((W - width(labels)) / 2)));
     wide.forEach(([id], i) => {
       const w = labels[i].length * 4 + 7;
       b.push({ id, label: labels[i], x, y: 2, w, h: 11, round: false, hold: false });
@@ -290,7 +292,7 @@ export class TouchPad {
 
 /** The touch buttons and the keys they stand for (the game already reads those keys everywhere). */
 export const TOUCH_KEYS: Record<TouchButton, string> = {
-  boost: 'ShiftLeft', missile: 'KeyF', special: 'KeyZ', context: 'Enter', view: 'KeyC', map: 'KeyM', journal: 'KeyJ', chat: 'KeyT', pause: 'Escape',
+  boost: 'ShiftLeft', missile: 'KeyF', special: 'KeyZ', context: 'Enter', view: 'KeyC', map: 'KeyM', journal: 'KeyJ', chat: 'KeyT', mute: 'KeyU', pause: 'Escape',
 };
 
 /** Press the keys a frame's buttons stand for (null: none). `held` keeps the keys held down from frame to frame. */

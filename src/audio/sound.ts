@@ -359,6 +359,8 @@ class Engine {
 
   /** Sound on or off; returns the new state. */
   toggle(): boolean { this.off = !this.off; this.save(); return !this.off; }
+  /** Switched off (N, or the mute that silences everything). */
+  get muted(): boolean { return this.off; }
   /** Step the volume; returns the new level 0..1. */
   volume(delta: number): number { this.vol = clamp(Math.round((this.vol + delta) * 10) / 10, 0, 1); this.off = false; this.save(); return this.vol; }
 

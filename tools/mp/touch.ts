@@ -308,5 +308,15 @@ fold.up(51, 0, 0, 21);
 const folded = fold.frame();
 check(folded.stick === null && folded.held.size === 0, 'folded back, the fingers lift cleanly');
 
+console.log('mute');
+{
+  const p = new TouchPad();
+  p.layout(480, 216, { lefty: false, chat: false, context: '', contextY: 150 });
+  const m = p.buttons.find((b) => b.id === 'mute');
+  check(!!m && m.label === 'MUTE' && TOUCH_KEYS.mute === 'KeyU', 'a MUTE button in the top row: everything off (U)');
+  p.layout(480, 216, { lefty: false, chat: false, context: '', contextY: 150, muted: true });
+  check(p.buttons.find((b) => b.id === 'mute')?.label === 'SOUND', 'muted, it reads SOUND: everything back on');
+}
+
 console.log(failures === 0 ? 'OK: touch, pads and phone screens give the controls they should.' : `${failures} FAILED`);
 process.exit(failures === 0 ? 0 : 1);

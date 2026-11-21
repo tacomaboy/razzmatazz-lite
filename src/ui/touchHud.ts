@@ -10,7 +10,7 @@ import { drawText, textWidth } from './font';
 const INK = hex(0x0b0c16), WHITE = hex(0xeef2f6), GOLD = hex(0xf2d36b), CYAN = hex(0x6ff3ff);
 const COLORS: Record<TouchButton, number> = {
   boost: hex(0xffa040), missile: hex(0xff5a5a), special: hex(0xc890ff), context: GOLD,
-  view: CYAN, map: CYAN, journal: CYAN, chat: CYAN, pause: CYAN,
+  view: CYAN, map: CYAN, journal: CYAN, chat: CYAN, mute: CYAN, pause: CYAN,
 };
 
 function blend(fb: FrameBuffer, x: number, y: number, c: number, a: number): void {
