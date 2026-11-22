@@ -58,11 +58,10 @@ ACCOUNT_ID = "e4f5c07171f99671edfd3e96b1bfe269"
 # it goes is the secret FEEDBACK_TO (`npx wrangler secret put FEEDBACK_TO`), never written here.
 FEEDBACK_FROM = "feedback@razzmatazzgame.com"
 
-# Player feedback by email: switched on once Email Routing is set up for razzmatazzgame.com and the
-# destination address is verified (docs/hosting.md, "Player feedback"). Until then the binding stays
-# commented out, so deploys never depend on it, and /signal/feedback answers 503 (reports still reach
-# Workers Logs). It may only send from the feedback address; Cloudflare only delivers to verified
-# addresses.
-# [[send_email]]
-# name = "FEEDBACK_EMAIL"
-# allowed_sender_addresses = ["feedback@razzmatazzgame.com"]
+# Player feedback by email (docs/hosting.md, "Player feedback"), on since 22 November 2026: Email Routing
+# is set up for razzmatazzgame.com and the destination address is verified. It may only send from the
+# feedback address; Cloudflare only delivers to verified addresses. Without the FEEDBACK_TO secret
+# /signal/feedback answers 503 (reports still reach Workers Logs).
+[[send_email]]
+name = "FEEDBACK_EMAIL"
+allowed_sender_addresses = ["feedback@razzmatazzgame.com"]

@@ -219,21 +219,23 @@ reaches the inbox), writes a copy to Workers Logs, and emails it:
 Replies: 204 sent; 400 a bad request; 413 too long; 429 too often; 503 email not set up yet; 502 the
 email could not be sent. On 503 and 502 the report is still in Workers Logs (search for `feedback`).
 
-**Setup, once** (until then the form answers 503, and reports are only in Workers Logs):
+**Setup, once** (done on 22 November 2026; without it the form answers 503 and reports are only in
+Workers Logs):
 
 1. **Email Routing for the domain.** Dashboard > razzmatazzgame.com > Email > Email Routing: enable it
    (onboard the domain). It adds the domain's MX, SPF and DKIM records; the domain receives no other
    mail, so nothing else changes.
 2. **Your address as a destination.** Email Routing > Destination addresses: add the address feedback
-   should reach, then open the email Cloudflare sends and select *Verify email address*.
+   should reach, then open the email Cloudflare sends and select *Verify email address* (the email of
+   the Cloudflare account itself is verified at once).
 3. **Tell the Worker where to send,** in the project folder, typing the same address when asked:
 
    ```
    npx wrangler secret put FEEDBACK_TO
    ```
 
-4. **Switch the binding on:** uncomment the `[[send_email]]` block in `wrangler.toml`, commit and
-   deploy. (It stays commented out until then, so no deploy depends on Email Routing.)
+4. **The binding:** the `[[send_email]]` block in `wrangler.toml` (commented out until Email Routing
+   was set up, so no deploy depended on it; a deploy with it needs Email Routing on the account).
 
 `npm run dev` and `npm run preview` take feedback too: they check and limit it the same way and print
 the email they would send instead of sending it.
