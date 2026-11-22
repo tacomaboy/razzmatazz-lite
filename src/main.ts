@@ -354,8 +354,8 @@ async function boot(): Promise<void> {
   };
   const autosaveSession = (): void => { if (hostS && hostS.launched) keepSession(hostS); };
   /** A guest's own pilot as the host last sent it, and the name it is kept under (game/keep.ts). */
-  let guestKeep: { name: string; s: StoredPilot } | null = null;
-  const keepGuest = (): void => { if (guestKeep) writePilot(guestKeep.name, guestKeep.s); };
+  let guestKeep: { name: string; s: StoredPilot; code: string; key: string } | null = null;
+  const keepGuest = (): void => { if (guestKeep) writePilot(guestKeep.name, guestKeep.s, guestKeep.code, guestKeep.key); };
   const hullName = (i: number): string => `${RACES[STARTERS[i].race].name} ${CLASSES[STARTERS[i].cls].name}`;
   /** Every new or loaded world autosaves when the pilot docks or arrives in a sector. */
   const adopt = (w: typeof world): void => {
@@ -518,12 +518,14 @@ async function boot(): Promise<void> {
       adopt(w);
       opening = null;
       // The pilot this machine kept from a session before is offered: a host that does not know it
-      // (a new session, another host) brings it in as it was. What the host sends back is kept.
-      const keepAs = pilotName(name);
+      // (a new session, another host) brings it in as it was. What the host sends back is kept, with
+      // the key this session gave the pilot: offered on rejoining, it has them back (nobody else can).
+      const keepAs = pilotName(name), kept = readPilot(keepAs);
       const s = new GuestSession(w, link, {
         name: name || 'PILOT', hull, now: () => performance.now(),
-        kept: readPilot(keepAs),
-        onKeep: (k) => { guestKeep = { name: keepAs, s: k }; keepGuest(); },
+        kept,
+        key: kept?.keys?.[code] ?? '',
+        onKeep: (k, key) => { guestKeep = { name: keepAs, s: k, code, key }; keepGuest(); },
         beat: {
           beatAt: (ms) => music.beatOfTime(music.timeOfPerf(ms)),
           msOf: (b) => music.perfOfTime(music.timeOfBeat(b)),

@@ -103,6 +103,8 @@ export interface SessionPilot extends PilotSave {
   sector: number;
   /** When this pilot was as written (ms since 1970; older saves have none: the save's own `at`), to set against a guest's own copy. */
   at?: number;
+  /** The key the host gave this pilot (net/session.ts): whoever joins under the name needs it to have them back. Older saves have none. */
+  secret?: string;
 }
 
 /** A session slot: the four, and the autosave a new session moved aside (so starting one never loses the last). */

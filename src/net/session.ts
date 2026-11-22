@@ -45,7 +45,7 @@ import {
   SF_ALIVE, SF_ANGRY, SF_ATT, SF_BOOST, SF_CAPTURED, SF_CHARGE, SF_DOCK_Z, SF_FINISH, SF_HP, SF_HUNTING, SF_SPECIAL, SF_THROTTLE, SHOT_RANGE, SNAP_HZ,
   packControls, unpackControls, type ControlMsg, type Event, type FiredRec, type OwnRec, type SectorMsg, type ShipRec, type SnapshotMsg,
 } from './protocol';
-import { PREDICTED_SFX, type BoltWire, type MirrorInput, type Pilot, type Ship, type World, type WorldTap } from '../game/world';
+import { LABEL_MAX, PREDICTED_SFX, type BoltWire, type MirrorInput, type Pilot, type Ship, type World, type WorldTap } from '../game/world';
 import { FOOT_REST, type Boarding, type BoardEvent, type BoardWire, type FootControls } from '../game/boarding';
 import { PORT_VERBS, type PortResult, type PortVerb } from '../game/port';
 import type { Controls } from '../game/pilot';
@@ -60,6 +60,34 @@ const NEUTRAL: Controls = { steer: 0, thrust: 0, boost: false, fire: false, miss
 const ROCK_CHUNK = 150;
 /** A guest's own copy of their pilot is sent again, when it has changed, at most this often (ms). */
 const KEEP_MS = 3000;
+/** A batch of events longer than this (characters of JSON) goes in parts, each well under what a link takes in (transport.ts MAX_MESSAGE). */
+export const BATCH_SPLIT = 32 * 1024;
+/** A link that has not said hello this long after connecting is closed (ms). */
+export const HELLO_MS = 15000;
+/**
+ * What a guest may send, by kind: a rate a second and a burst. Normal play stays far under each:
+ * controls go once a frame (a 240 Hz display sends 240 a second), requests a few a second (a menu
+ * clicked through, a key held), chat a line now and then, clock pings four a second at most.
+ */
+export const RATES = { ctl: [500, 500], req: [30, 60], chat: [2, 6], ping: [10, 20] } as const;
+/** A guest whose messages are being dropped (over the rates) for this long without a second's break is disconnected (ms). */
+export const FLOOD_MS = 5000;
+type Rate = keyof typeof RATES;
+/** A pilot's key in a session: what has them back by their name (random, 128 bits, hex). */
+export function makeKey(): string {
+  const b = new Uint8Array(16);
+  crypto.getRandomValues(b);
+  return Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
+}
+const isKey = (v: unknown): v is string => typeof v === 'string' && /^[0-9a-f]{32}$/.test(v);
+const finite = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
+/**
+ * The most a guest takes in one message from its host: events in a batch, ships in a sector or a
+ * snapshot, rocks in a chunk, names in the lobby (far above what a sector holds: a host's message
+ * that claims more is dropped, not worked through).
+ */
+const MAX_ITEMS = 4000;
+const fewer = (v: unknown, n = MAX_ITEMS): v is unknown[] => Array.isArray(v) && v.length <= n;
 
 // --------------------------------------------------------------------------------------------
 // The host
@@ -72,6 +100,8 @@ export interface HostOptions {
   epoch(): number | null;
   /** The light hulls a guest may start in (the opening's starter ships); the first is the default. */
   hulls: { race: number; cls: number }[];
+  /** How long a link may go without saying hello (ms; HELLO_MS unless a test says otherwise). */
+  helloMs?: number;
 }
 
 interface Guest {
@@ -114,6 +144,14 @@ interface Guest {
   fat: number;
   ffresh: boolean;
   fheld: boolean;
+  /** What is left of each of the guest's rates (RATES), and when it was last topped up (ms). */
+  allow: Record<Rate, number>;
+  allowAt: number;
+  /** Since when their messages have been dropped without a second's break, and the last dropped (ms). */
+  floodFrom: number;
+  dropAt: number;
+  /** Waiting for their hello (cleared when it comes). */
+  helloTimer: ReturnType<typeof setTimeout> | undefined;
 }
 
 /** A pilot nowhere near a port, as a docking signature. */
@@ -155,6 +193,8 @@ export class HostSession implements WorldTap {
     world.tap = this;
     this.learn();
     host.onJoin = (link) => this.joined(link);
+    // A full session does not answer offers at all (transport.ts).
+    host.full = () => this.world.pilots.length >= MAX_PILOTS;
   }
 
   get code(): string { return this.host.code; }
@@ -233,14 +273,42 @@ export class HostSession implements WorldTap {
       link, pilot: null, ctl: { ...NEUTRAL }, seq: -1, at: -1e9, fresh: false, ack: -1, held: 0, missile: false, special: false,
       mseq: 0, mdone: 0, mkind: 0, mdir: 1, out: [], hp: new Map(), yaws: new Map(), own: '', mine: '', port: '', snap: 0, kept: '', keptAt: -1e9,
       raid: null, foot: { ...FOOT_REST }, fseq: -1, fat: -1e9, ffresh: false, fheld: false,
+      allow: { ctl: RATES.ctl[1], req: RATES.req[1], chat: RATES.chat[1], ping: RATES.ping[1] }, allowAt: this.opts.now(), floodFrom: 0, dropAt: -1e9,
+      helloTimer: undefined,
     };
     this.guests.push(g);
     link.onMessage = (m) => this.receive(g, m);
-    link.onClose = () => this.left(g);
+    link.onClose = () => { clearTimeout(g.helloTimer); this.left(g); };
+    // A connection that never says hello does not hold its place.
+    g.helloTimer = setTimeout(() => { if (!g.pilot && link.open) link.close(); }, this.opts.helloMs ?? HELLO_MS);
+    (g.helloTimer as { unref?: () => void }).unref?.();
+  }
+
+  /**
+   * Whether a guest's message of this kind is within their rates (each refills as the seconds go,
+   * up to its burst). One that is not is dropped; a guest who goes on sending too much for FLOOD_MS
+   * without a second's break is disconnected.
+   */
+  private allowed(g: Guest, kind: Rate): boolean {
+    const now = this.opts.now(), dt = Math.max(0, now - g.allowAt) / 1000;
+    g.allowAt = now;
+    for (const k of Object.keys(RATES) as Rate[]) g.allow[k] = Math.min(RATES[k][1], g.allow[k] + RATES[k][0] * dt);
+    if (g.allow[kind] >= 1) { g.allow[kind]--; return true; }
+    if (now - g.dropAt > 1000) g.floodFrom = now;
+    g.dropAt = now;
+    if (now - g.floodFrom >= FLOOD_MS && g.link.open) {
+      g.link.send(['no', 'DISCONNECTED: TOO MANY MESSAGES']);
+      const link = g.link;
+      setTimeout(() => link.close(), 300);
+      g.floodFrom = Infinity;
+    }
+    return false;
   }
 
   private receive(g: Guest, m: unknown): void {
     if (this.closed) return;
+    const kind: Rate = !Array.isArray(m) ? 'ping' : m[0] === 'c' || m[0] === 'f' ? 'ctl' : m[0] === 'r' && m[1] === 'chat' ? 'chat' : 'req';
+    if (!this.allowed(g, kind)) return;
     if (!Array.isArray(m)) {
       const p = m as Ping | null;
       if (p && p.t === 'ping' && typeof p.c === 'number') g.link.send({ ...answerPing(p, this.opts.now()), e: this.opts.epoch() }, false);
@@ -278,25 +346,33 @@ export class HostSession implements WorldTap {
     };
     if (m[1] !== PROTOCOL) { refuse('THE HOST RUNS A DIFFERENT VERSION OF THE GAME'); return; }
     if (this.world.pilots.length >= MAX_PILOTS) { refuse(`THE SESSION IS FULL (${MAX_PILOTS} PILOTS)`); return; }
-    let name = pilotName(m[2]);
-    // Two pilots of one name are told apart.
-    const taken = (n: string): boolean => this.world.pilots.some((p) => p.name === n);
-    for (let k = 2; taken(name); k++) name = `${name.replace(/ \d+$/, '')} ${k}`;
+    clearTimeout(g.helloTimer);
+    const w = this.world, keys = w.pilotKeys, offered = isKey(m[5]) ? m[5] : '';
+    // A name is this guest's to take if nobody flies under it now, and either no key has been given
+    // for it (a new name, or a pilot from a save before keys) or theirs is that key: an absent
+    // friend's pilot is not anyone's who types the name. Otherwise they are told apart (NAME 2).
+    const base = pilotName(m[2]);
+    const free = (n: string): boolean => !w.pilots.some((p) => p.name === n) && (!keys.has(n) || keys.get(n) === offered);
+    let name = base;
+    for (let k = 2; !free(name); k++) name = `${base.replace(/ \d+$/, '')} ${k}`;
     const hull = this.opts.hulls[(m[3] as number) | 0] ?? this.opts.hulls[0];
     // The first guest: what they are about to be told is what guests know.
     if (!this.guests.some((o) => o.pilot)) this.learn();
     // The pilot their machine kept (from a session before, this one's or another host's) comes in as
     // it was, if this session has not seen them or has an older copy (World.welcome).
     const kept = cleanStored(m[4]);
-    const before = new Set(this.world.pilots);
+    const before = new Set(w.pilots), minted = !keys.has(name);
     try {
-      if (kept) this.world.welcome(name, kept.pilot, kept.at);
+      if (kept) w.welcome(name, kept.pilot, kept.at);
       // Someone who has flown in this session before (or in the save it was loaded from) gets their pilot back.
-      g.pilot = this.world.rejoin(name) ?? this.world.addPilot({ name, race: hull.race, cls: hull.cls });
+      g.pilot = w.rejoin(name) ?? w.addPilot({ name, race: hull.race, cls: hull.cls });
+      // Their key in this session (sent with their pilot to keep: diffOwn), to have them back by.
+      if (minted) keys.set(name, makeKey());
     } catch (e) {
       // (A join that throws partway leaves no ghost: whoever it added goes, and the guest is refused.)
-      for (const p of [...this.world.pilots]) if (!before.has(p)) this.world.removePilot(p);
-      this.world.benched.delete(name);
+      for (const p of [...w.pilots]) if (!before.has(p)) w.removePilot(p);
+      w.benched.delete(name);
+      if (minted) keys.delete(name);
       console.warn('a join failed', e);
       refuse('YOUR PILOT COULD NOT BE LOADED');
       return;
@@ -563,7 +639,7 @@ export class HostSession implements WorldTap {
     const now = this.opts.now();
     if (slow && now - g.keptAt >= KEEP_MS) {
       const d = w.pilotState(p), sig = JSON.stringify({ ...d, x: 0, y: 0, heading: 0 });
-      if (sig !== g.kept) { g.kept = sig; g.keptAt = now; g.out.push(['pv', Date.now(), d]); }
+      if (sig !== g.kept) { g.kept = sig; g.keptAt = now; g.out.push(['pv', Date.now(), d, w.pilotKeys.get(p.name) ?? '']); }
     }
   }
 
@@ -646,8 +722,19 @@ export class HostSession implements WorldTap {
 
   private flushOne(g: Guest): void {
     if (!g.out.length || !g.link.open) return;
-    g.link.send(['e', Math.round(this.opts.now()), ...g.out]);
-    g.out.length = 0;
+    // Taken off the guest before it goes: a send that fails is not tried again on every tick.
+    const out = g.out, at = Math.round(this.opts.now());
+    g.out = [];
+    // (A long batch, such as a sector's worth of news on joining, goes in parts: one too long for the link would be lost.)
+    if (JSON.stringify(out).length <= BATCH_SPLIT) { g.link.send(['e', at, ...out]); return; }
+    let part: Event[] = [], size = 0;
+    for (const e of out) {
+      const n = JSON.stringify(e).length + 1;
+      if (part.length && size + n > BATCH_SPLIT) { g.link.send(['e', at, ...part]); part = []; size = 0; }
+      part.push(e);
+      size += n;
+    }
+    if (part.length) g.link.send(['e', at, ...part]);
   }
 
   private snapshot(g: Guest, pilot: Pilot, now: number): SnapshotMsg {
@@ -738,8 +825,10 @@ export interface GuestOptions {
   onEpoch?: (ms: number) => void;
   /** The pilot this machine kept from a session before, offered to the host on joining. */
   kept?: StoredPilot | null;
-  /** The host sent this pilot as a save keeps it: this machine keeps it (game/keep.ts). */
-  onKeep?: (s: StoredPilot) => void;
+  /** The key this host gave the pilot before (with 'pv'), offered so the host gives them their pilot back; '' if none. */
+  key?: string;
+  /** The host sent this pilot as a save keeps it (cleaned, and no later than now), and their key in the session: this machine keeps both (game/keep.ts). */
+  onKeep?: (s: StoredPilot, key: string) => void;
 }
 
 interface Sample { t: number; x: number; y: number; h: number }
@@ -794,7 +883,9 @@ export class GuestSession {
         this.link.send(['r', 'port', id, verb, ...args]);
       },
     };
-    link.send(['h', PROTOCOL, opts.name, opts.hull, opts.kept ?? 0]);
+    // (Only the pilot and when it was: never the keys other hosts gave it.)
+    const kept = opts.kept ? { at: opts.kept.at, pilot: opts.kept.pilot } : 0;
+    link.send(['h', PROTOCOL, opts.name, opts.hull, kept, isKey(opts.key) ? opts.key : '']);
   }
 
   /** Leave the session. */
@@ -841,22 +932,29 @@ export class GuestSession {
     if (this.state === 'ended') return;
     if (!Array.isArray(m)) {
       const p = m as (Pong & { e?: number | null }) | null;
-      if (p && p.t === 'pong') {
+      // (The clock and the beat are set from these: a time that is not a number would stop every event that waits on it.)
+      if (p && p.t === 'pong' && finite(p.c) && finite(p.h)) {
         this.clock.pong(p, this.opts.now());
-        if (typeof p.e === 'number') this.hostEpoch = p.e;
+        if (finite(p.e)) this.hostEpoch = p.e;
         if (this.clock.synced && this.hostEpoch !== null) this.opts.onEpoch?.(this.hostEpoch - this.clock.offset);
       }
       return;
     }
     switch (m[0]) {
-      case 's': if (this.ready) this.snapshot(m as SnapshotMsg); break;
+      case 's': {
+        const [, seq, at, own, ships, fired, yaws] = m as SnapshotMsg;
+        if (this.ready && finite(seq) && finite(at) && fewer(own, 64) && fewer(ships) && fewer(fired) && (!yaws || fewer(yaws))) this.snapshot(m as SnapshotMsg);
+        break;
+      }
       case 'e': {
         const at = m[1] as number;
-        for (let i = 2; i < m.length; i++) this.event(m[i] as Event, at);
+        if (!finite(at) || m.length > MAX_ITEMS) break;
+        for (let i = 2; i < m.length; i++) if (Array.isArray(m[i])) this.event(m[i] as Event, at);
         break;
       }
       case 'S': {
         const [, sector, ships, pilots, id] = m as SectorMsg;
+        if (!sector || typeof sector !== 'object' || !fewer(ships) || !fewer(pilots, 64)) break;
         this.world.mirrorSector(sector, ships, pilots, id);
         this.pending.length = 0;
         this.later.length = 0;
@@ -866,9 +964,10 @@ export class GuestSession {
         this.onSector?.();
         break;
       }
-      case 'R': for (let i = 1; i < m.length; i++) this.world.mirrorRock(m[i] as number[]); break;
+      case 'R': if (m.length <= MAX_ITEMS) for (let i = 1; i < m.length; i++) this.world.mirrorRock(m[i] as number[]); break;
       case 'l': {
-        const names = (m[1] as string[]).map(String);
+        if (!fewer(m[1], 16)) break;
+        const names = m[1].map((n) => String(n).slice(0, LABEL_MAX));
         if (this.ready) for (const p of this.world.pilots)
           if (this.names.includes(p.name) && !names.includes(p.name)) lostContact(this.world, p);
         this.names = names;
@@ -878,7 +977,7 @@ export class GuestSession {
         if (launched && this.state === 'lobby') { this.state = 'playing'; this.onLaunch?.(); }
         break;
       }
-      case 'no': this.end(String(m[1] ?? 'THE HOST REFUSED')); break;
+      case 'no': this.end(String(m[1] ?? 'THE HOST REFUSED').slice(0, LABEL_MAX)); break;
     }
   }
 
@@ -891,7 +990,12 @@ export class GuestSession {
       case 'r+': w.mirrorRock(e[1]); break;
       case 'r~': w.mirrorMoveRock(e[1], e[2], e[3], e[4] / 10, e[5] / 10); break;
       case 'm': w.mirrorTell(e[1], e[2]); break;
-      case 'c': w.addChat(e[1], e[2], e[3], e[4]); break;
+      case 'c': {
+        // As the host takes a line from its pilots (World.chat), and no longer than a label.
+        const line = (v: unknown, chars: RegExp): string => String(v ?? '').toUpperCase().replace(chars, '').slice(0, LABEL_MAX);
+        w.addChat(line(e[1], /[^A-Z0-9 -]/g), (e[2] as number) | 0, line(e[3], /[^A-Z0-9 .,:;!?'+()/-]/g), finite(e[4]) ? e[4] : undefined);
+        break;
+      }
       case 'v': {
         const p = w.pilots.find((q) => q.id === e[1]);
         if (p && p !== w.local) { p.warp.phase = Math.max(0, e[2]); p.deadTimer = Math.max(0, -e[2]); }
@@ -901,7 +1005,13 @@ export class GuestSession {
       case 'P': w.mirrorPilots(e[1], w.local.id); break;
       case 'me': w.mirrorMe(e[1]); break;
       case 'mi': w.mirrorMissions(e[1]); break;
-      case 'pv': this.opts.onKeep?.({ at: e[1], pilot: e[2] }); break;
+      case 'pv': {
+        // Cleaned, and its time held to now, before this machine keeps it: a host could otherwise plant
+        // a pilot here that it carried into the guest's next session, and that no later copy replaced.
+        const s = cleanStored({ at: e[1], pilot: e[2] });
+        if (s) this.opts.onKeep?.(s, isKey(e[3]) ? e[3] : '');
+        break;
+      }
       case 'pt': w.mirrorPort(e[1]); break;
       case 'pr': {
         const then = this.asked.get(e[1]);
@@ -917,7 +1027,7 @@ export class GuestSession {
       case 's~': w.mirrorShipState(e[1], e[2]); break;
       case 'W': w.mirrorWorld(e[1]); break;
       case 'go': if (this.state !== 'playing') { this.state = 'playing'; this.onLaunch?.(); } break;
-      case 'end': this.end(e[1]); break;
+      case 'end': this.end(String(e[1]).slice(0, LABEL_MAX)); break;
       // What goes away waits until the picture, a tenth of a second behind, has caught up with it.
       default: this.later.push({ at: at + INTERP_MS, e });
     }
