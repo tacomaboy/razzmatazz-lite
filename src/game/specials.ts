@@ -557,7 +557,7 @@ export class Specials {
     const def = specialOf(s.race);
     // She holds her nose steady while the driver charges: the line it will fire along can be read.
     if (s.spCharge >= 0) { if (def.key === 'driver') s.aiSteer = 0; return; }
-    if (s.spCd > 0 || s.spT > 0 || s.drone || s.derelict || s.captured || s.overloadT >= 0 || s.down.includes('weapons')) return;
+    if (s.spCd > 0 || s.spT > 0 || s.drone || s.wing || s.derelict || s.captured || s.overloadT >= 0 || s.down.includes('weapons')) return;
     if (def.heavy && s.cls < C_FRIGATE) return;
     // (Bolts are quick: the ward is weighed every step, the rest a few times a second.)
     s.spLook -= dt;
@@ -622,7 +622,7 @@ export class Specials {
         continue;
       }
       this.tick(s, dt);
-      if (s.drone) this.droneStep(s, dt);
+      if (s.drone || s.wing) this.droneStep(s, dt);
     }
     this.linkStep(dt, true);
     this.effects(dt);

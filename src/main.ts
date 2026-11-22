@@ -24,6 +24,7 @@ import { drawBeam, projectPoint } from './render/particles';
 import { drawBarrier, drawShieldAlarm } from './render/barrier';
 import { drawSpecialFx } from './render/specialFx';
 import { SPECIALS } from './game/specials';
+import { wingSize } from './game/titans';
 import { drawWarp } from './render/warp';
 import { SunFx } from './render/sun';
 import { sfx, sound } from './audio/sound';
@@ -896,7 +897,9 @@ async function boot(): Promise<void> {
     touch.live = touchLive;
     input.touch = touchLive ? touch : null;
     touch.hit = (x, y) => hitAt(x, y) !== null;
-    touch.layout(fb.width, fb.height, { lefty: prefs.lefty, chat: world.multiplayer, context: contextLabel, contextY, muted: sound.muted && music.muted });
+    // (The WING button shows on a carrier or dreadnought, with the launch bay's recharge on it.)
+    const wingShip = me.crewOf ? null : me.ship, wingCd = wingShip && wingSize(wingShip.cls) ? Math.ceil(wingShip.wingCd) : -1;
+    touch.layout(fb.width, fb.height, { lefty: prefs.lefty, chat: world.multiplayer, context: contextLabel, contextY, muted: sound.muted && music.muted, wing: wingCd < 0 ? '' : wingCd > 0 ? `${wingCd}` : 'WING' });
     const tf: TouchFrame = touch.frame();
     // Its buttons stand for the keys the game already reads (MAP is M, PAUSE is Esc...).
     touchKeys(touchLive ? tf : null, input, touchHeld);
@@ -1111,6 +1114,8 @@ async function boot(): Promise<void> {
       if ((flying || gunning) && pick && aimValid) world.selectAt(me, aimX, aimY);
       // T (a pad's right stick click): the next ship in reach, nearest hostile first.
       if ((flying || gunning) && !typing && input.pressed('KeyT')) world.cycleTarget(me);
+      // L (a pad's Y held, the touch WING button): a carrier or dreadnought launches her fighter wing (the host decides).
+      if (flying && !typing && input.pressed('KeyL')) world.launchWing(me);
       // By touch, a quick tap on the right side picks the ship there.
       if ((flying || gunning) && touchLive && tf.select) { const a = castAim(tf.select.x, tf.select.y); if (a.ok) world.selectAt(me, a.x, a.y); }
       // Quick rhythms on the flight keys call evasive maneuvers (maneuvers.ts); by touch or pad, a flick of the stick.
@@ -1542,6 +1547,13 @@ async function boot(): Promise<void> {
         const guns = p.fixed.filter((f): f is Fit => f !== null).map((f) => `${SHORT[f.weapon]} ${TIER_NAMES[f.tier]}`);
         if (guns.length) weaponsList.push({ text: counted(guns), color: plain });
         if (p.def.missiles > 0) weaponsList.push({ text: `${p.def.missiles > 1 ? `${p.def.missiles} ` : ''}MISSILES${me.lock ? '  LOCK' : ''}`, color: me.lock ? lockC : plain });
+      }
+      // The fighter wing's launch bay (carriers and dreadnoughts): how many are out, or how long until it is ready.
+      if (wingSize(p.cls)) {
+        const out = world.ships.reduce((n, o) => n + (o.wing && o.alive && o.mother === p ? 1 : 0), 0);
+        weaponsList.push(p.down.includes('weapons') ? { text: 'WING  BAY DOWN', color: lockC }
+          : out ? { text: `WING  ${out} OUT${p.wingCd > 0 ? `  ${Math.ceil(p.wingCd)}S` : ''}`, color: hex(0x6ff3ff) }
+          : p.wingCd > 0 ? { text: `WING  ${Math.ceil(p.wingCd)}S`, color: plain } : { text: `WING  READY (L)`, color: hex(0x8fe08a) });
       }
     }
     // The ship's special: charging, in use, recharging, or ready (READY flashes in on the beat after it comes back).
