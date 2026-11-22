@@ -178,9 +178,8 @@ export class Pilot {
   paimValid = false;
   /** Whether the trigger was held last frame. */
   gunHeld = false;
-  /** Per nose hardpoint: the first hat line it may fire on again, and the last it fired on. */
+  /** Per nose hardpoint: the first sixteenth line it may fire on again. */
   slotNext: number[] = [];
-  slotLast: number[] = [];
   readonly steerCmd = { steer: 0, thrust: 0 };
 
   constructor(

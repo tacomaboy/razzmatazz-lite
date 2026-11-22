@@ -4,8 +4,9 @@
  * so a snapshot stays small.
  *
  * Guest to host
- *   ['h', PROTOCOL, name, hull, kept]          reliable    hello: the pilot's name, the light hull picked, and the pilot this
- *                                                          machine kept from a session before ({at, pilot}: game/keep.ts), or 0
+ *   ['h', PROTOCOL, name, hull, kept, key]     reliable    hello: the pilot's name, the light hull picked, the pilot this
+ *                                                          machine kept from a session before ({at, pilot}: game/keep.ts) or 0,
+ *                                                          and the key this host gave that pilot (with 'pv'), or ''
  *   ['c', seq, steer, thrust, flags, aimX, aimY, mseq, mkind, mdir]
  *                                              unreliable  the frame's controls (about 35 bytes, every frame); at a gunner's
  *                                                          seat aboard a friend's warship the aim, the trigger and the missile
@@ -43,8 +44,8 @@ import type { BoardEvent, BoardWire } from '../game/boarding';
 import type { PilotSave } from '../game/save';
 import type { BoltWire, DockWire, MissionsWire, OwnWire, PickupWire, PilotWire, PortWire, RockWire, SectorWire, ShipWire } from '../game/world';
 
-/** 13: the sector wire carries the descent to a planet surface and the climb back (desc), and sectors past 99 are surfaces. */
-export const PROTOCOL = 13;
+/** 15: a boarder's own place on the deck comes in hundredths (it was tenths); 14: a pilot's key (sent with 'pv', offered in the hello) is needed to have a benched pilot back; 13: the sector wire carries the descent (desc), and sectors past 99 are surfaces. */
+export const PROTOCOL = 15;
 export const MAX_PILOTS = 4;
 /** Snapshots a second. */
 export const SNAP_HZ = 20;
@@ -139,7 +140,7 @@ export type Event =
   | ['P', PilotWire[]]                    // who is in the session, their ships and hull upgrades
   | ['me', OwnWire]                       // this pilot's purse, hold, standing and guns
   | ['mi', MissionsWire]                  // this pilot's contracts and side jobs, with their progress
-  | ['pv', number, PilotSave]             // this pilot as a save keeps it, and when (host's ms since 1970), for the guest's machine to keep
+  | ['pv', number, PilotSave, string]     // this pilot as a save keeps it, and when (host's ms since 1970), for the guest's machine to keep; and the pilot's key in this session (to have them back by)
   | ['pt', PortWire]                      // the port this pilot is in: stock, contracts on offer, the barkeep's jobs
   | ['pr', number, string, number]        // the answer to a port action: its number, the line for the menu, whether it went through
   | ['d', DockWire]                       // a pilot's docking, landing or lift-off (anyone's: everybody sees it)

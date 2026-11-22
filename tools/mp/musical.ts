@@ -32,10 +32,7 @@ type Hidden = { raidTimer: number; distressTimer: number; spawnPirates(n: number
 const hid = (w: World): Hidden => w as unknown as Hidden;
 
 // ---- the clocks ---------------------------------------------------------------------------------------
-const SPB = 60 / BPM, STEP = SPB / 4, T0 = 0.12, BLOCK = 0.01;
-/** The song's hi-hats: on every sixteenth, the off ones swung late by 12 ms. */
-const hatOf = (line: number): number => T0 + line * STEP + (line % 2 ? 0.012 : 0);
-const isHat = (t: number): boolean => { const l = Math.round((t - T0) / STEP); return Math.abs(hatOf(l) - t) < 1e-9 || Math.abs(hatOf(l - 1) - t) < 1e-9; };
+const SPB = 60 / BPM, T0 = 0.12, BLOCK = 0.01;
 /** On a line of `per` beats (0.5: every half beat; 2: every other beat; 1: the beat). */
 const onLine = (t: number, per: number): boolean => { const k = (t - T0) / SPB / per; return Math.abs(k - Math.round(k)) < 1e-9; };
 
@@ -56,8 +53,6 @@ function makeWorld(multiplayer = false): World {
   for (const s of w.ships) if (s.role >= 3 && !s.pilot) s.alive = false;
   w.beatClock = () => (audioNow() + ahead(frameAhead) - T0) / SPB;
   w.beatTime = (b: number) => T0 + b * SPB;
-  w.hatAt = (t: number) => { const l = Math.round((t - T0) / STEP); for (const k of [l - 1, l, l + 1]) if (Math.abs(hatOf(k) - t) <= STEP * 0.45) return hatOf(k); return null; };
-  w.hatsActive = () => true;
   return w;
 }
 const IDLE: Controls = { steer: 0, thrust: 0, boost: false, fire: false, missile: false, aimX: 0, aimY: 0, aimValid: false };
@@ -96,8 +91,18 @@ function judge(what: string, hs: Heard[], grid: (t: number) => boolean, min = 3)
   check(late.length === 0, `${what}: none asked for after its time (${late.length} late${late.length ? `, by up to ${ms(Math.max(...late.map((h) => h.asked - h.at!)))} ms` : ''})`);
 }
 const GUN = new Set<SfxName>(['laser', 'cannon', 'missile']);
+/**
+ * Steady: the shots' distinct times (two guns on one line are one) keep one spacing, `per` beats, all the
+ * way through. (Guns that followed the song's hi-hats sped up and slowed down as the hat pattern changed.)
+ */
+function steady(what: string, hs: Heard[], per: number): void {
+  const ts = [...new Set(hs.filter((h) => h.at !== undefined).map((h) => Math.round(h.at! * 1e6)))].sort((x, y) => x - y);
+  const gaps = ts.slice(1).map((t, i) => (t - ts[i]) / 1e6 / SPB);
+  const odd = gaps.filter((g) => Math.abs(g - per) > 1e-3);
+  check(gaps.length >= 1 && odd.length === 0, `${what}: a steady ${per} beat apart (${odd.length} of ${gaps.length} gaps off${odd.length ? `, e.g. ${odd[0].toFixed(3)} beats` : ''})`);
+}
 
-// ---- a light hull: the nose guns on the hi-hats, the rack on them too; the boost on the beat ----------------
+// ---- a light hull: the nose guns on the eighths, the rack on the beat, steady; the boost on the beat ---------
 console.log('A light hull, at the helm:');
 const w = makeWorld();
 const a = w.host;
@@ -111,8 +116,10 @@ run(w, 200, () => null, keep);
 heard.length = 0;
 run(w, 400, () => ({ fire: true, missile: true }), keep);
 const mine = heard.filter((h) => GUN.has(h.name) && near(h, a.ship, 40));
-judge('its guns', mine.filter((h) => h.name !== 'missile'), isHat, 20);
-judge('its missiles', mine.filter((h) => h.name === 'missile'), isHat, 2);
+judge('its guns', mine.filter((h) => h.name !== 'missile'), (t) => onLine(t, 0.5), 20);
+steady('its guns, held', mine.filter((h) => h.name !== 'missile'), 0.5);
+judge('its missiles', mine.filter((h) => h.name === 'missile'), (t) => onLine(t, 1), 2);
+steady('its missiles, held', mine.filter((h) => h.name === 'missile'), 2);
 heard.length = 0;
 for (let k = 0; k < 6; k++) { run(w, 70, () => ({ thrust: 1, boost: true }), keep); run(w, 90, () => null, keep); }
 // (A fresh press lights on the next sixteenth; held, the boost loops and lights again on the beat.)
@@ -121,12 +128,12 @@ heard.length = 0;
 run(w, 600, () => ({ thrust: 1, boost: true }), keep);
 judge('the boost, held: each relight', heard.filter((h) => h.name === 'boost').slice(1), (t) => onLine(t, 1), 1);
 
-// ---- NPC fire: on the hi-hats ----------------------------------------------------------------------------
+// ---- NPC fire: on the sixteenths ----------------------------------------------------------------------------
 console.log('NPC fire:');
 heard.length = 0;
 const raiders = hid(w).spawnPirates(3, ox + 250, oy + 250, a.ship, [0]);
 run(w, 400, () => null, () => { a.ship.hull = a.ship.hullMax; a.ship.shield = a.ship.shieldMax; a.ship.x = ox; a.ship.y = oy; for (const r of raiders) r.hull = r.hullMax; });
-judge('raiders\' guns', heard.filter((h) => GUN.has(h.name) && !near(h, a.ship, 40)), isHat, 3);
+judge('raiders\' guns', heard.filter((h) => GUN.has(h.name) && !near(h, a.ship, 40)), (t) => onLine(t, 0.25), 3);
 
 // ---- a warship at the helm, and a friend at a battery: the beat lines ---------------------------------------
 console.log('A warship: the helm and a gunner:');

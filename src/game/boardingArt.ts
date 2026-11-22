@@ -61,10 +61,18 @@ export const FX_DEBRIS = ramp(0x8a8a96, 0x6a6a76, 0x4a4a54, 0x34343c);
  * half a voxel, about one screen pixel, so faces, helmets and guns get real detail.
  */
 export const FIG_SCALE = 0.5;
+/**
+ * How big the people are against the deck: two thirds of the scale they are painted for, so a figure stands
+ * about as tall as the walls and a room has space around the people in it. Texels land at two thirds of a
+ * screen pixel, but every splat is at least a pixel, so the silhouettes stay solid.
+ */
+export const FIG_SIZE = 2 / 3;
+/** The scale people (figures, their rings and shadows) are drawn at; props keep FIG_SCALE. */
+export const PERSON_SCALE = FIG_SCALE * FIG_SIZE;
 /** Frames in a walk cycle: FigureSet.walk[1..WALK_FRAMES] (walk[0] is standing). */
 export const WALK_FRAMES = 8;
 /** World distance one full walk cycle (two strides) covers. */
-export const STRIDE = 15;
+export const STRIDE = 15 * FIG_SIZE;
 
 /** Colours and build of one kind of figure. */
 export interface Look {
@@ -103,7 +111,8 @@ export interface FigureSet {
 
 /** Muzzle position in world units from the figure's foot (right, forward, up) for a gun type: 0 rifle, 1 heavy gun, 2 pistol. */
 export function muzzleOffset(type: number): [number, number, number] {
-  return type === 1 ? [1.75, 5.25, 7.75] : type === 2 ? [1.75, 3.75, 8.25] : [1.5, 5.25, 7.75];
+  const m: [number, number, number] = type === 1 ? [1.75, 5.25, 7.75] : type === 2 ? [1.75, 3.75, 8.25] : [1.5, 5.25, 7.75];
+  return [m[0] * FIG_SIZE, m[1] * FIG_SIZE, m[2] * FIG_SIZE];
 }
 
 const RACE_HEAD = ['helios', 'nadir', 'vex', 'ossar', 'thyren', 'kaelos', 'morvak', 'dreyne', 'ixara'];

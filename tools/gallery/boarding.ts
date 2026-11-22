@@ -18,6 +18,9 @@ import { addVoxelFile } from '../../src/game/shipModels';
 for (const f of readdirSync('public/models')) if (f.endsWith('.json')) addVoxelFile(readFileSync(`public/models/${f}`, 'utf8'));
 
 const W = 480, H = 270;
+/** DECK_VIEW=1 renders the isometric view into gallery/boarding-iso (0, the default: top-down, gallery/boarding). */
+const VIEW = Number(process.env.DECK_VIEW ?? 0) === 1 ? 1 : 0;
+const DIR = VIEW ? 'boarding-iso' : 'boarding';
 const fb = new FrameBuffer();
 fb.resize(W, H);
 const stacks = new StackRenderer(fb, new Camera());
@@ -33,6 +36,7 @@ const STYLE = [
 const ROOMS = ['the engine room with its thrust couplings', 'the shield generator room', 'the fire-control (weapons) room', 'the reactor room with its glowing core'];
 
 function step(b: Boarding, n: number): void {
+  b.setView(VIEW);
   for (let i = 0; i < n; i++) {
     b.update(1 / 60, input as never, -100, -100);
     time += 1 / 60;
@@ -51,7 +55,7 @@ function stand(b: Boarding, x: number, y: number): void {
 function snap(b: Boarding, name: string, what: string, tags: Shot['tags']): void {
   fb.beginFrame();
   b.draw(fb, stacks, time);
-  savePng('boarding', name, fb.color, W, H);
+  savePng(DIR, name, fb.color, W, H);
   shots.push({ name, what, tags });
 }
 
@@ -128,5 +132,5 @@ for (const [race, cls, seed] of [[3, 6, 51001], [4, 5, 51002], [0, 9, 51003]]) {
   step(b, 2);
   snap(b, `derelict_${RACES[race].key}_reactor`, what, { race: RACES[race].name, cls: CLASSES[cls].name, room: 'derelict reactor' });
 }
-saveManifest('boarding', shots);
-console.log(`${shots.length} pictures in gallery/boarding`);
+saveManifest(DIR, shots);
+console.log(`${shots.length} pictures in gallery/${DIR}`);

@@ -615,13 +615,23 @@ export class GameMenu {
     }
     this.caretT += dt;
     this.rects.length = 0;
-    // Rows spread further when they carry a detail line, and close up so the last fits above the hint.
+    // A row with a detail line takes the room for it under its label. When the column must close up to fit
+    // above the hint, every row gives some room back, but never so much that a detail line runs into the
+    // label under it (on a full title it did: CONTINUE's line sat on NEW GAME); past that the labels shrink.
     // (A corner item is not one of the column's rows.)
     const column = items.filter((q) => !q.corner);
-    let step = gap * (column.some((q) => q.detail) ? 1.45 : 1);
-    if (column.length > 1) step = Math.min(step, (H * 0.9 - H * top) / (column.length - 1));
+    const want = (q: Item): number => (q.detail ? 1.45 : 1) * gap;
+    const need = (q: Item): number => (q.detail ? 1.8 : 1.25) * size;
+    const rows = column.slice(0, -1), room = H * 0.9 - H * top;
+    const wantSum = rows.reduce((n, q) => n + want(q), 0), needSum = rows.reduce((n, q) => n + need(q), 0);
+    // (1: all the room they want; 0: the least that keeps them clear.)
+    const mix = wantSum <= room ? 1 : needSum < room ? (room - needSum) / (wantSum - needSum) : 0;
+    const shrink = needSum > room ? room / needSum : 1, sz = size * shrink;
+    const rowStep = (q: Item): number => (need(q) + mix * (want(q) - need(q))) * shrink;
+    const ys: number[] = [];
+    for (let i = 0, yy = H * top; i < items.length; i++) { ys.push(yy); if (!items[i].corner) yy += rowStep(items[i]); }
     items.forEach((it, i) => {
-      const y = H * top + i * step;
+      const y = ys[i];
       // On the title, items slide in from the right, one per beat.
       const since = this.mode === 'title' ? (pos.bars - this.shownAt) * 4 - i * 0.5 : 9;
       const p = Math.max(0, Math.min(1, since));
@@ -648,16 +658,16 @@ export class GameMenu {
       const x = cx + (1 - slide) * W * 0.6;
       const on = i === this.sel;
       ctx.globalAlpha = p;
-      ctx.font = `italic 900 ${size.toFixed(0)}px "Arial Black", "Segoe UI Black", Impact, sans-serif`;
+      ctx.font = `italic 900 ${sz.toFixed(0)}px "Arial Black", "Segoe UI Black", Impact, sans-serif`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       // Text fields read LABEL  value; options LABEL  < value >.
       const text = it.value === undefined ? it.label : it.id === 'code' || it.id === 'name' ? `${it.label}   ${it.value}` : `${it.label}   <  ${it.value}  >`;
       const tw = ctx.measureText(text).width;
-      const bw = Math.max(tw + size * 2.2, W * 0.28), bh = size * 1.45;
+      const bw = Math.max(tw + sz * 2.2, W * 0.28), bh = sz * 1.45;
       // By touch the whole row is the target: wide, and as tall as the gap to the next.
-      if (this.touch) { const tw2 = Math.max(bw, W * 0.6), th = Math.max(bh, step * 0.96); this.rects.push({ x: x - tw2 / 2, y: y - th / 2 + (it.detail ? size * 0.3 : 0), w: tw2, h: th }); }
-      else this.rects.push({ x: x - bw / 2, y: y - bh / 2, w: bw, h: bh + (it.detail ? size * 0.6 : 0) });
+      if (this.touch) { const tw2 = Math.max(bw, W * 0.6), th = Math.max(bh, rowStep(it) * 0.96); this.rects.push({ x: x - tw2 / 2, y: y - th / 2 + (it.detail ? sz * 0.3 : 0), w: tw2, h: th }); }
+      else this.rects.push({ x: x - bw / 2, y: y - bh / 2, w: bw, h: bh + (it.detail ? sz * 0.6 : 0) });
       // A setting's row turns its value down or up by which side of the value is clicked: the middle of the
       // whole row sat beside the < (the label takes the left), so a click on < turned it up.
       if (it.value !== undefined && it.id !== 'code' && it.id !== 'name')
@@ -674,25 +684,25 @@ export class GameMenu {
         g.addColorStop(1, 'rgba(120,40,255,0)');
         ctx.fillStyle = g;
         ctx.shadowColor = '#ff2fd0';
-        ctx.shadowBlur = size * (0.6 + kick * 0.6);
+        ctx.shadowBlur = sz * (0.6 + kick * 0.6);
         ctx.fillRect(-bw / 2, -bh / 2, bw, bh);
         ctx.restore();
       }
       // The label: chrome when chosen, pale violet otherwise, grey when unavailable.
       ctx.lineJoin = 'round';
-      ctx.lineWidth = size * 0.14;
+      ctx.lineWidth = sz * 0.14;
       ctx.strokeStyle = '#0a0418';
       ctx.strokeText(text, x, y);
       if (on) {
-        const g = ctx.createLinearGradient(0, y - size * 0.5, 0, y + size * 0.5);
+        const g = ctx.createLinearGradient(0, y - sz * 0.5, 0, y + sz * 0.5);
         g.addColorStop(0, '#ffffff'); g.addColorStop(0.45, '#9ad4ff'); g.addColorStop(0.5, '#2a1a5a'); g.addColorStop(0.58, '#ff6ab8'); g.addColorStop(1, '#ffe6a8');
         ctx.fillStyle = g;
       } else ctx.fillStyle = it.off ? 'rgba(150,140,170,0.45)' : '#d8c8ff';
       ctx.fillText(text, x, y);
       if (it.detail) {
-        ctx.font = `bold ${(size * 0.5).toFixed(0)}px Consolas, "Cascadia Mono", ui-monospace, monospace`;
+        ctx.font = `bold ${(sz * 0.5).toFixed(0)}px Consolas, "Cascadia Mono", ui-monospace, monospace`;
         ctx.fillStyle = on ? '#bff4ff' : 'rgba(190,220,255,0.6)';
-        ctx.fillText(it.detail, x, y + size * 1.05);
+        ctx.fillText(it.detail, x, y + sz * 1.05);
       }
     });
     ctx.globalAlpha = 1;

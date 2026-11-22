@@ -22,8 +22,23 @@ import { ARMORY_MAX, MAX_TIER, cleanUpgrades, type Fit } from './outfit';
 import { cleanGear } from './gear';
 import { SAVE_VERSION, SESSION_SLOTS, readSession, type PilotSave, type SessionSave, type SessionSlot } from './save';
 
-/** A pilot as a host last sent it, and when (the host's clock, ms since 1970). */
-export interface StoredPilot { at: number; pilot: PilotSave }
+/**
+ * A pilot as a host last sent it, and when (the host's clock, ms since 1970); and the keys hosts gave
+ * the pilot, by session code (net/session.ts: a host gives a friend's pilot back only to the one who
+ * offers its key). Each host's key goes back to that host alone.
+ */
+export interface StoredPilot { at: number; pilot: PilotSave; keys?: Record<string, string> }
+/** Sessions whose keys a kept pilot holds (the newest are kept). */
+const MAX_KEYS = 12;
+const isCode = (k: string): boolean => /^[A-Z0-9]{1,12}$/.test(k);
+const isKey = (v: unknown): v is string => typeof v === 'string' && /^[0-9a-f]{32}$/.test(v);
+
+function cleanKeys(v: unknown): Record<string, string> | undefined {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return undefined;
+  const out: Record<string, string> = {};
+  for (const [code, key] of Object.entries(v as Record<string, unknown>).slice(-MAX_KEYS)) if (isCode(code) && isKey(key)) out[code] = key;
+  return Object.keys(out).length ? out : undefined;
+}
 
 /** A pilot's name as a host takes it: upper case, letters, digits, space and dash, twelve at most. */
 export function pilotName(typed: unknown): string {
@@ -39,12 +54,17 @@ const set = (k: string, v: string): boolean => { try { localStorage.setItem(k, v
  * before it is kept, and its time is held to now: a host could otherwise plant a copy that no later
  * one could ever replace, carrying whatever it liked into the guest's next session.
  */
-export function writePilot(name: string, s: StoredPilot): boolean {
+export function writePilot(name: string, s: StoredPilot, code = '', key = ''): boolean {
   const clean = cleanStored(s);
   if (!clean) return false;
   const old = readPilot(name);
-  if (old && old.at > clean.at) return false;
-  return set(PILOT + pilotName(name), JSON.stringify(clean));
+  // The keys already held stay beside whichever copy is kept, with this session's (newest last).
+  const keys: Record<string, string> = { ...old?.keys, ...clean.keys };
+  const fresh = isCode(code) && isKey(key) && keys[code] !== key;
+  if (fresh) { delete keys[code]; keys[code] = key; }
+  const held = cleanKeys(keys);
+  if (old && old.at > clean.at) return fresh ? set(PILOT + pilotName(name), JSON.stringify({ ...old, keys: held })) : false;
+  return set(PILOT + pilotName(name), JSON.stringify({ at: clean.at, pilot: clean.pilot, ...(held ? { keys: held } : {}) }));
 }
 
 /** The pilot kept under that name, checked, or null. */
@@ -59,8 +79,10 @@ export function cleanStored(raw: unknown): StoredPilot | null {
   const r = raw as { at?: unknown; pilot?: unknown } | null;
   if (!r || typeof r !== 'object' || typeof r.at !== 'number' || !Number.isFinite(r.at)) return null;
   const pilot = cleanPilot(r.pilot);
+  if (!pilot) return null;
+  const keys = cleanKeys((r as { keys?: unknown }).keys);
   // (No copy is newer than now: a time in the future would win over every honest copy after it.)
-  return pilot ? { at: Math.min(r.at, Date.now()), pilot } : null;
+  return { at: Math.min(r.at, Date.now()), pilot, ...(keys ? { keys } : {}) };
 }
 
 const num = (v: unknown, lo: number, hi: number, d = lo): number => (typeof v === 'number' && Number.isFinite(v) ? Math.max(lo, Math.min(hi, v)) : d);

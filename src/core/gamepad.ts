@@ -67,8 +67,8 @@ const B = { A: 0, B: 1, X: 2, Y: 3, LB: 4, RB: 5, LT: 6, RT: 7, BACK: 8, START: 
 const FLIGHT_KEYS: [number, string][] = [[B.A, 'Enter'], [B.UP, 'KeyM'], [B.DOWN, 'KeyJ'], [B.LEFT, 'KeyQ'], [B.RIGHT, 'KeyE'], [B.START, 'Escape'], [B.BACK, 'KeyY'], [B.R3, 'KeyT']];
 /** Y held this long launches the fighter wing (L) instead of changing the view (C) on release. */
 export const PAD_HOLD = 0.45;
-/** On foot, the buttons that stand for keys (the rest the deck reads itself). */
-const DECK_KEYS: [number, string][] = [[B.START, 'Escape'], [B.BACK, 'KeyY']];
+/** On foot, the buttons that stand for keys (the rest the deck reads itself); Y swaps the deck's view, as it does flight's. */
+const DECK_KEYS: [number, string][] = [[B.START, 'Escape'], [B.BACK, 'KeyY'], [B.Y, 'KeyC']];
 const MENU_KEYS: [number, string][] = [[B.A, 'Enter'], [B.B, 'Escape'], [B.START, 'Escape'], [B.LB, 'ArrowLeft'], [B.RB, 'ArrowRight']];
 const MENU_HOLD: [number, string][] = [[B.UP, 'ArrowUp'], [B.DOWN, 'ArrowDown'], [B.LEFT, 'ArrowLeft'], [B.RIGHT, 'ArrowRight']];
 

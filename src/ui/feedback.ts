@@ -45,6 +45,7 @@ const CSS = `
 .fb .shot.on{display:flex}
 .fb .shot input{width:18px;height:18px;margin:0;flex:none;accent-color:#f2d36b}
 .fb .shot img{height:54px;border:1px solid #3a4470;image-rendering:pixelated}
+.fb .shot small{display:block;margin-top:3px;font-size:11px;color:#9aa3c7}
 @media (max-height:460px){.fb{padding:8px 12px}.fb h2{font-size:15px;margin:0 0 6px}.fb p{display:none}.fb .kinds{margin:0 0 6px}
   .fb button{min-height:30px;padding:4px 10px}.fb textarea{min-height:56px;height:64px}.fb .count{display:none}}
 `;
@@ -75,7 +76,7 @@ export function openFeedback(ctx: FeedbackCtx, done: () => void = () => undefine
       </div>
       <textarea maxlength="2000" placeholder="What happened, or what would make the game better?" aria-label="Your feedback"></textarea>
       <div class="count">0 / 2000</div>
-      <label class="shot"><input type="checkbox" checked><span>INCLUDE A SCREENSHOT OF THE GAME</span><img alt="The screenshot"></label>
+      <label class="shot"><input type="checkbox" checked><span>INCLUDE A SCREENSHOT OF THE GAME${ctx.mode === 'single' ? '' : '<small>IN A SESSION IT CAN SHOW THE OTHER PILOTS&#39; NAMES AND CHAT.</small>'}</span><img alt="The screenshot"></label>
       <input type="text" class="reply" maxlength="120" autocomplete="email" placeholder="Your email or name, if you'd like a reply (optional)" aria-label="Reply to (optional)">
       <p>SENT WITH IT: THE GAME VERSION, WHERE YOU ARE IN IT, YOUR SCREEN SIZE AND BROWSER.</p>
       <div class="row">
