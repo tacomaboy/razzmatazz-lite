@@ -87,8 +87,8 @@ export const LAYOUTS: (Hardpoint[] | null)[] = [
 ];
 
 /** Turret size (in the hull model's texels) per class: bigger ships, bigger guns. */
-// (About two thirds of what they were: with cruisers and up carrying more guns, big turrets crowded the hulls.)
-export const TURRET_SIZE = [0, 0, 0, 0, 0.47, 0.53, 0.62, 0.72, 0.75, 0.85];
+// (A third of what they first were: with cruisers and up carrying more guns, big turrets crowded the hulls.)
+export const TURRET_SIZE = [0, 0, 0, 0, 0.24, 0.27, 0.31, 0.36, 0.38, 0.43];
 
 /** Number of mounts a class carries (0 = fixed guns). */
 export function mountCount(cls: number): number {
