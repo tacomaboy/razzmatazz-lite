@@ -48,6 +48,7 @@ import type { PortResult, PortVerb } from '../../src/game/port';
 import { fits, paintPrice, stockAt, upgradePrice } from '../../src/game/outfit';
 import { FIN_CHROME, FIN_GOLD, FIN_STOCK } from '../../src/render/metal';
 import { jobPos, journalEntries } from '../../src/game/quests';
+import { surfaceIndexOf } from '../../src/world/surface';
 import { describeSession, readSave, readSession, writeSession, type SessionSave } from '../../src/game/save';
 import { MemoryNet } from '../../src/net/memory';
 import { cleanPilot, exportSaves, importSaves, type StoredPilot } from '../../src/game/keep';
@@ -868,6 +869,67 @@ quiet();
   for (const s of visitors) s.alive = false;
   for (const g of [g1, g2]) if (pilotOf(g).docked) g.world.undock(g.world.local);
   run(6);
+}
+
+// ---- 9c. down to a planet's surface and back up (docs/planet-plan.md 5.1) ------------------------------
+
+console.log('The party goes down to a planet');
+{
+  quiet();
+  const w = hostWorld, p1 = pilotOf(g1), p2 = pilotOf(g2), from = w.sectorIndex;
+  const pl = w.sector.planets.find((q) => q.port && surfaceIndexOf(from, q.name) >= 0)!;
+  const surf = surfaceIndexOf(from, pl.name);
+  // One guest in port (a station, not the planet), one flying over the planet beside the host.
+  const haven = w.stations.findIndex((s) => s.lawful && !s.planet);
+  dockGuest(g2, haven);
+  check(p2.docked === w.stations[haven], `BO is in port at ${w.stations[haven].def.name}`);
+  const ox = pl.x + pl.r * 0.7, oy = pl.y;
+  place(w.host.ship, ox, oy, 1.2);
+  place(p1.ship, ox + 160, oy + 60, 1.2);
+  run(1);
+  check(w.host.descendPrompt === surf && g1.world.local.descendPrompt === surf, `over ${pl.name} the host and the guest are offered the descent`);
+  g1.world.requestDescend(g1.world.local);
+  run(0.3);
+  check(w.descent.phase === 0 && g1.world.local.messages.some((m) => m.text === 'HOSTESS TAKES THE PARTY DOWN'), 'a guest asking is told the host takes the party down, and nothing happens');
+  let warned = false, dove = false, cut = false;
+  each = () => {
+    if (g2.world.local.messages.some((m) => /TAKING THE PARTY DOWN/.test(m.text))) warned = true;
+    if (g1.world.descent.phase === 2 && g1.world.local.ship.inst.scale < g1.world.local.ship.scale * 0.95) dove = true;
+    if (g1.world.sectorIndex === surf && g1.world.descent.phase === 3) cut = true;
+  };
+  w.requestDescend(w.host);
+  run(9);
+  each = null;
+  check(warned && p2.docked === null, 'the host goes down: the guest in port is warned and launched');
+  check(dove && cut, 'the dive plays on a mirror, and it comes out of the cloud deck with the host');
+  check(w.sectorIndex === surf && w.surface !== null && w.descent.phase === 0, `the party is on ${pl.name}'s surface (${w.stations.length} cities)`);
+  check([g1, g2].every((g) => g.world.sectorIndex === surf && g.world.surface !== null && g.world.stations.length === w.stations.length && g.world.descent.phase === 0), 'both mirrors are down there, cities and all');
+  const spread = Math.max(dist(p1.ship, w.host.ship), dist(p2.ship, w.host.ship));
+  check(spread < 500 && [w.host, p1, p2].every((q) => q.ship.z === 0 && q.ship.inst.scale === q.ship.scale), `together (${spread.toFixed(0)} apart at most), level and full size`);
+  check(dist(g1.world.local.ship, p1.ship) < 40 && dist(g2.world.local.ship, p2.ship) < 40, 'each mirror has its own ship where the host has it');
+  check(g1.world.warpBlock(g1.world.local, { label: 'X', x: p1.ship.x + 5000, y: p1.ship.y, stop: 0 }).includes('TOO MUCH AIR'), 'no warp down here, on a mirror either');
+  // A guest lands at a city and lifts off again.
+  const city = w.stations.findIndex((s) => s.city && !s.city.main);
+  dockGuest(g1, city);
+  check(p1.docked === w.stations[city] && g1.world.local.docked?.def.name === w.stations[city].def.name, `ADA lands at ${w.stations[city].def.name}, on the host and on the mirror`);
+  g1.world.undock(g1.world.local);
+  run(6);
+  check(p1.docked === null && !p1.berthed, 'and lifts off');
+  // Up again: a guest cannot, the host can.
+  g2.world.requestClimb(g2.world.local);
+  run(0.3);
+  check(w.descent.phase === 0 && g2.world.local.messages.some((m) => m.text === 'HOSTESS TAKES THE PARTY UP'), 'a guest asking to climb is told the host takes the party up');
+  place(p1.ship, w.host.ship.x + 150, w.host.ship.y, 0);
+  place(p2.ship, w.host.ship.x - 150, w.host.ship.y, 0);
+  quiet();
+  run(0.5);
+  w.requestClimb(w.host);
+  run(7);
+  check(w.sectorIndex === from && w.surface === null && w.descent.phase === 0, 'the host climbs: the party is back in orbit');
+  check([g1, g2].every((g) => g.world.sectorIndex === from && g.world.surface === null && g.world.span === w.span), 'and so are both mirrors');
+  const off = Math.max(...[w.host, p1, p2].map((q) => dist(q.ship, pl) - pl.r));
+  check(off > 0 && off < 800 && [w.host, p1, p2].every((q) => q.ship.z === 0), `just off ${pl.name}'s disc (${off.toFixed(0)} out at most), level`);
+  quiet();
 }
 
 // ---- 10. the party's jump ---------------------------------------------------------------------------

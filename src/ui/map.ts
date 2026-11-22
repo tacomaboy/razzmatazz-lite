@@ -13,6 +13,7 @@ import type { Ship, Station, WarpTarget, World } from '../game/world';
 import { ROLE_MERCHANT, ROLE_PATROL, ROLE_PIRATE } from '../game/world';
 import { SECTOR, type PlanetKind } from '../world/sector';
 import { PLANET_MAP_COLOR, buildSectorImage } from '../render/sectorImage';
+import { buildSurfaceImage } from '../render/terrain';
 import { STATION_TYPE_NAMES } from '../game/economy';
 import { RACES } from '../game/races';
 import { compass, jobPos } from '../game/quests';
@@ -26,7 +27,8 @@ const DIM = hex(0x6b7288), BODY = hex(0xb8c0d8), SEL = hex(0x2a3150), HOVER = he
 const GATE = hex(0xc890ff), WRECK = hex(0x8a7ac8), PIRATE = hex(0xff4a4a), PATROL = hex(0x5aa0ff), TRADER = hex(0xc8ccd8), PANEL_BG = hex(0x0f111c);
 /** The chart is a 4 x 4 grid of cells. */
 const CELLS = 4;
-const CELL = SECTOR / CELLS;
+/** The side of the space charted (a sector's, or a planet surface's smaller square): set from the world as the map is used. */
+let SPAN = SECTOR;
 
 const KIND_NAMES: Record<PlanetKind, string> = {
   gas: 'GAS GIANT', ocean: 'OCEAN WORLD', lava: 'LAVA WORLD', ice: 'ICE WORLD', rock: 'ROCKY WORLD', desert: 'DESERT WORLD',
@@ -214,7 +216,8 @@ function kilo(v: number): string {
 
 /** The grid cell a world position lies in: A-D from the west, 1-4 from the north. */
 function gridRef(x: number, y: number): string {
-  const c = Math.max(0, Math.min(CELLS - 1, Math.floor(x / CELL))), r = Math.max(0, Math.min(CELLS - 1, Math.floor((SECTOR - y) / CELL)));
+  const CELL = SPAN / CELLS;
+  const c = Math.max(0, Math.min(CELLS - 1, Math.floor(x / CELL))), r = Math.max(0, Math.min(CELLS - 1, Math.floor((SPAN - y) / CELL)));
   return `${'ABCD'[c]}${r + 1}`;
 }
 
@@ -264,6 +267,18 @@ function legend(fb: FrameBuffer | null, r: Rect): number {
   return y + 8;
 }
 
+/** A faint grid on a chart, for a sense of distance (each square is a quarter of the side). */
+function gridLines(img: Uint32Array, s: number): void {
+  const line = hex(0xb8c8e8);
+  for (let c = 1; c < CELLS; c++) {
+    const p = Math.round((c * s) / CELLS);
+    for (let i = 0; i < s; i += 3) {
+      img[i * s + p] = mix(img[i * s + p], line, 0.1);
+      img[p * s + i + 1] = mix(img[p * s + i + 1], line, 0.1);
+    }
+  }
+}
+
 export class SectorMap {
   /** The chart (nebulae, planets, fields, belt, grid) for one sector at one size. */
   private img: Uint32Array | null = null;
@@ -287,6 +302,7 @@ export class SectorMap {
   /** Keys and clicks while the map is open. `clicked` is the id of the click region under this frame's click, or null. */
   handle(input: Input, world: World, ptr: Pointer, clicked: string | null): void {
     this.ptr = ptr;
+    SPAN = world.span;
     if (input.pressed('KeyM') || input.pressed('Escape') || input.pressed('Backspace') || clicked === 'map:close') {
       sfx('uiBack');
       world.local.warp.menu = false;
@@ -310,8 +326,8 @@ export class SectorMap {
       if (clicked.startsWith('map:row:')) world.local.warp.sel = Math.max(0, Math.min(n - 1, +clicked.slice(8)));
       else if (clicked === 'map:warp') go = true;
       else if (clicked === 'map:chart') {
-        const k = SECTOR / this.s;
-        const x = Math.max(0, Math.min(SECTOR, (ptr.x - this.cx) * k)), y = Math.max(0, Math.min(SECTOR, (this.cy + this.s - ptr.y) * k));
+        const k = SPAN / this.s;
+        const x = Math.max(0, Math.min(SPAN, (ptr.x - this.cx) * k)), y = Math.max(0, Math.min(SPAN, (this.cy + this.s - ptr.y) * k));
         this.pick(world, list, { label: 'OPEN SPACE', x, y, stop: 0, kind: 'planet' });
       } else if (clicked.startsWith('map:obj:')) {
         const t = this.targetOf(world, clicked.slice(8));
@@ -412,8 +428,18 @@ export class SectorMap {
   private bake(world: World, s: number): Uint32Array {
     const sector = world.sector;
     if (this.img && this.imgSector === sector && this.imgSize === s) return this.img;
+    const k = s / SPAN, rock = hex(0xb4a68c), voidC = hex(0x070914);
+    if (world.surface) {
+      // A planet's surface: its ground chart, a little darkened so the marks stand out, and the grid.
+      const img = buildSurfaceImage(world.surface, s);
+      for (let i = 0; i < img.length; i++) img[i] = mix(voidC, img[i], 0.8);
+      gridLines(img, s);
+      this.img = img;
+      this.imgSector = sector;
+      this.imgSize = s;
+      return img;
+    }
     const img = buildSectorImage(sector, s);
-    const k = s / SECTOR, rock = hex(0xb4a68c), voidC = hex(0x070914);
     // Calm ground: the nebulae softened (they still show where sensors jam), the planets redrawn flat.
     for (let i = 0; i < img.length; i++) img[i] = mix(voidC, img[i], 0.55);
     for (const p of sector.planets) {
@@ -440,15 +466,7 @@ export class SectorMap {
       const r0 = Math.max(0, (belt.radius - belt.spread) * k), r1 = Math.max(r0 + 2, (belt.radius + belt.spread) * k);
       stipple(img, s, pl.x * k, s - pl.y * k, r0, r1, rock, 12, 0.4);
     }
-    // A faint grid, for a sense of distance (each square is 4K across).
-    const line = hex(0xb8c8e8);
-    for (let c = 1; c < CELLS; c++) {
-      const p = Math.round((c * s) / CELLS);
-      for (let i = 0; i < s; i += 3) {
-        img[i * s + p] = mix(img[i * s + p], line, 0.1);
-        img[p * s + i + 1] = mix(img[p * s + i + 1], line, 0.1);
-      }
-    }
+    gridLines(img, s);
     this.img = img;
     this.imgSector = sector;
     this.imgSize = s;
@@ -517,8 +535,9 @@ export class SectorMap {
     const { px, py, pw, ph, cx, cy, s } = L;
     this.cx = cx; this.cy = cy; this.s = s;
     this.listRect = L.list;
+    SPAN = world.span;
     const pl = world.local.ship;
-    const k = s / SECTOR;
+    const k = s / SPAN;
     const mx = (x: number) => cx + Math.floor(x * k), my = (y: number) => cy + s - 1 - Math.floor(y * k);
     const list = world.warpTargets(world.local);
     const sel = this.current(world, list);
@@ -529,8 +548,8 @@ export class SectorMap {
     fillRect(fb, px, py, pw, ph, PANEL_BG);
     border(fb, px, py, pw, ph, GOLD);
     region(px, py, pw, ph, 'map:panel');
-    text(fb, 'SECTOR MAP', px + 6, py + 5, GOLD);
-    text(fb, world.sector.name, px + 6 + 44, py + 5, WHITE);
+    text(fb, world.surface ? 'SURFACE MAP' : 'SECTOR MAP', px + 6, py + 5, GOLD);
+    text(fb, world.surface ? world.surface.def.planet : world.sector.name, px + 6 + (world.surface ? 48 : 44), py + 5, WHITE);
     const cl = 'CLOSE (M)';
     const cw = button(fb, cl, px + pw - 5 - (textWidth(cl) + 6), py + 2, 'map:close', GOLD);
     // KEY (K): the symbols, on call.
@@ -611,7 +630,8 @@ export class SectorMap {
       this.obstacle(x - 3, y - 3, 7, 7);
       this.marks.push({ key: `station:${st.index}`, kind: 'station', x, y, hw: 4, icon: STATION_ICONS[st.def.type], color: stationColor(st), name: st.def.name, sub: '', subColor: 0, own: -1 });
     }
-    {
+    // (A planet's surface has no gate.)
+    if (!world.surface) {
       const x = mx(world.gate.x), y = my(world.gate.y);
       this.obstacle(x - 4, y - 4, 9, 9);
       this.marks.push({ key: 'gate', kind: 'gate', x, y, hw: 5, icon: GATE_ICON, color: Math.floor(time * 2) & 1 ? hex(0xe0a8ff) : GATE, name: 'GATE', sub: '', subColor: 0, own: -1 });
@@ -688,8 +708,8 @@ export class SectorMap {
       const t = this.targetOf(world, hover.key);
       if (t) this.tooltip(fb, world, L, t.label.replace(/^(OBJECTIVE|JOB): /, ''), describe(world, t), t);
     } else if (ptrIn) {
-      const k2 = SECTOR / s;
-      const wx = Math.max(0, Math.min(SECTOR, (this.ptr.x - cx) * k2)), wy = Math.max(0, Math.min(SECTOR, (cy + s - this.ptr.y) * k2));
+      const k2 = SPAN / s;
+      const wx = Math.max(0, Math.min(SPAN, (this.ptr.x - cx) * k2)), wy = Math.max(0, Math.min(SPAN, (cy + s - this.ptr.y) * k2));
       const t: WarpTarget = { label: 'OPEN SPACE', x: wx, y: wy, stop: 0, kind: 'planet' };
       this.tooltip(fb, world, L, `${kilo(wx)}, ${kilo(wy)}`, describe(world, t), t);
     }

@@ -13,7 +13,6 @@
  * drones are ordinary ships.
  */
 import { CLASSES, C_FIGHTER, C_FRIGATE, RACES, R_DREYNE, R_HELIOS, R_IXARA, R_KAELOS, R_MORVAK, R_NADIR, R_OSSAR, R_THYREN, R_VEX, topSpeed, type ClassDef } from './races';
-import { SECTOR } from '../world/sector';
 import { makeInstance, type StackInstance } from '../render/stack';
 import { hex } from '../render/color';
 import { TAU, wrapAngle } from '../core/math';
@@ -344,7 +343,7 @@ export class Specials {
   /** Whether a ship could sit at (x, y): clear of every hull, rock, station and gate post, and inside the sector. */
   private clear(s: Ship, x: number, y: number): boolean {
     const w = this.w, pad = s.half + 6;
-    if (x < 150 || y < 150 || x > SECTOR - 150 || y > SECTOR - 150) return false;
+    if (x < 150 || y < 150 || x > w.span - 150 || y > w.span - 150) return false;
     for (const list of [w.ships, w.wrecks])
       for (const o of list) if (o !== s && o.alive && !o.stowed && this.h.hullDist(o, x, y) < pad) return false;
     for (const r of w.rocks) if (r.alive && Math.hypot(r.x - x, r.y - y) < r.r + pad) return false;
