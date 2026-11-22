@@ -55,7 +55,10 @@ export interface PilotSave {
   gear?: Gear;
 }
 
+export type ArcadeScores = Partial<Record<import('./tutorial').Lesson, number>>;
+
 export interface SaveData extends PilotSave {
+  arcadeScores?: ArcadeScores;
   v: number;
   /** When it was written (ms since 1970). */
   at: number;
@@ -76,6 +79,11 @@ const key = (slot: SlotId): string => `razz.save.${slot}`;
 
 export function writeSave(slot: SlotId, d: SaveData): boolean {
   try { localStorage.setItem(key(slot), JSON.stringify(d)); return true; } catch { return false; }
+}
+
+/** The simulator can never write a pilot slot, including autosave. */
+export function saveWorld(slot: SlotId, world: import('./world').World): boolean {
+  return !world.tutorial && !world.multiplayer && writeSave(slot, world.saveState());
 }
 
 export function readSave(slot: SlotId): SaveData | null {

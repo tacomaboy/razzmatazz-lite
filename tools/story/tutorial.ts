@@ -16,7 +16,7 @@ import { buildModels } from '../../src/game/models';
 import { World, type Controls, type Ship } from '../../src/game/world';
 import { PROMPTS, STEPS, WARSHIP_FROM, beginReal, promptMode, type PromptMode, type Tutorial } from '../../src/game/tutorial';
 import { CONTACTS, BEAT } from '../../src/game/story';
-import { CLASSES, C_DESTROYER, C_FRIGATE } from '../../src/game/races';
+import { CLASSES, C_DESTROYER, C_FREIGHTER, C_FRIGATE } from '../../src/game/races';
 import { W_MISSILE } from '../../src/game/weapons';
 import { FOOT_REST, type Boarding, type FootCommand, type FootDevice } from '../../src/game/boarding';
 import { deckTouch, type TouchFrame } from '../../src/core/touch';
@@ -25,7 +25,13 @@ import { TILE } from '../../src/game/boardingDeck';
 import { Arcade } from '../../src/ui/arcade';
 import { STARTERS } from '../../src/ui/opening';
 import { GameMenu } from '../../src/ui/gameMenu';
-import type { SaveData } from '../../src/game/save';
+import { DockMenu, beginUi, hitAt } from '../../src/ui/menus';
+import { drawSimHud, handleSimClick } from '../../src/ui/simHud';
+import { saveWorld, type SaveData } from '../../src/game/save';
+import { ArcadePlay, BEST_PRIZE, PLAY_COST, hasArcade } from '../../src/game/arcadePlay';
+import type { Input } from '../../src/core/input';
+import { ST_TRADING } from '../../src/game/economy';
+import { SECTORS } from '../../src/world/sector';
 
 class NodeImageData { data: Uint8ClampedArray; constructor(public width: number, public height: number) { this.data = new Uint8ClampedArray(width * height * 4); } }
 (globalThis as unknown as { ImageData: unknown }).ImageData = NodeImageData;
@@ -146,11 +152,10 @@ function flyB(w: World, sec: number, ctl: (w: World) => Partial<Controls>, until
 }
 
 /** From the warship lessons to the end card: in the sim's destroyer, then aboard the holo frigate. */
-function warshipAndBoarding(w: World, st: { race: number; cls: number }, pickBy: 'middle' | 'T'): void {
+function flyWarship(w: World, st: { race: number; cls: number }, pickBy: 'middle' | 'T'): void {
   const me = w.local, p = () => me.ship, sim = tut(w);
   const step = (): string => STEPS[sim.step];
   const next = (id: string): void => flyB(w, 3, () => ({}), () => step() === id && sim.clear < 0);
-  const credits0 = me.credits;
   next('warship');
   check(p().cls === C_DESTROYER && p().race === st.race && sim.warship, 'warship: the cabinet swaps in a destroyer of the race picked');
   check(p().mounts.some((m) => m.weapon === W_MISSILE), 'warship: she carries a launcher');
@@ -200,9 +205,15 @@ function warshipAndBoarding(w: World, st: { race: number; cls: number }, pickBy:
   // Shields: they go; her hull does not.
   check(d.shield > 0, 'shields: her shields are up');
   const t0 = sim.time;
-  flyB(w, 40, () => ({ fire: true, missile: true, ...aimAt(d) }), () => sim.clear >= 0);
-  check(sim.clear >= 0 && d.shield <= 0 && d.hull === dHull && d.alive, `shields: knocked down in ${(sim.time - t0).toFixed(0)} s, hull untouched`);
-  next('board');
+  flyB(w, 40, () => ({ fire: true, missile: true, ...aimAt(d) }), () => sim.clear >= 0 || sim.phase === 'card');
+  check((sim.clear >= 0 || sim.phase === 'card') && d.shield <= 0 && d.hull === dHull, `shields: knocked down in ${(sim.time - t0).toFixed(0)} s, hull untouched`);
+}
+
+function playBoarding(w: World): void {
+  const me = w.local, sim = tut(w), credits0 = me.credits;
+  const step = (): string => STEPS[sim.step];
+  flyB(w, 3, () => ({}), () => step() === 'board' && sim.clear < 0);
+  const d = sim.drone!;
   // Board: alongside, the prompt, Enter.
   flyB(w, 0.3, () => ({}));
   check(me.boardPrompt === d, 'board: alongside with her shields down, the board prompt comes up');
@@ -290,16 +301,9 @@ console.log('The arcade scene:');
   check(w.ships.every((s) => s.pilot !== null || s === sim.drone), 'no traffic arrives while the sim runs');
 }
 
-// ---- every step, in all three hulls --------------------------------------------------------------
-for (const [n, st] of STARTERS.entries()) {
-  const label = `${st.role}`;
-  // (Each hull's run walks the deck by different controls: keys, touch, a pad.)
-  footBy = (['keys', 'touch', 'pad'] as const)[n % 3];
-  console.log(`${label} (race ${st.race}, class ${st.cls}):`);
-  const w = new World(models, stacks);
-  w.startSim(st.race, st.cls, FLAGS, LOG);
+function flyLightHull(w: World, st: { race: number; cls: number }): void {
   const me = w.local, p = () => me.ship, sim = tut(w);
-  const credits0 = me.credits, standing0 = [...me.standing];
+  const credits0 = me.credits;
   const step = (): string => STEPS[sim.step];
   // An early dock request goes nowhere.
   const home = w.stations.find((s) => s.lawful && !s.planet)!;
@@ -379,9 +383,21 @@ for (const [n, st] of STARTERS.entries()) {
   fly(w, 0.2, () => ({}));
   check(me.dockPrompt === hs, 'dock: the station answers');
   w.beginDock(me, me.dockPrompt!);
-  check(sim.phase === 'run' && sim.clear >= 0 && me.dockSeq.phase === 0 && !me.docked, 'dock: the request clears it without docking');
+  check((sim.clear >= 0 || sim.phase === 'card') && me.dockSeq.phase === 0 && !me.docked, 'dock: the request clears it without docking');
+}
+
+// ---- every step, in all three hulls --------------------------------------------------------------
+for (const [n, st] of STARTERS.entries()) {
+  footBy = (['keys', 'touch', 'pad'] as const)[n % 3];
+  console.log(`${st.role} (race ${st.race}, class ${st.cls}):`);
+  const w = new World(models, stacks);
+  w.startSim(st.race, st.cls, FLAGS, LOG);
+  const me = w.local, p = () => me.ship, sim = tut(w);
+  const credits0 = me.credits, standing0 = [...me.standing];
+  flyLightHull(w, st);
   // 9-18. The warship and the boarding.
-  warshipAndBoarding(w, st, st.race === STARTERS[0].race ? 'T' : 'middle');
+  flyWarship(w, st, st.race === STARTERS[0].race ? 'T' : 'middle');
+  playBoarding(w);
   check(['ACE', 'HOTSHOT', 'ROOKIE'].includes(sim.rank), `the card ranks the run: ${sim.rank} (${sim.time.toFixed(0)} s, ${sim.hits} hits)`);
   // Nothing in the sim touched the game.
   const hp = p().hull;
@@ -397,13 +413,94 @@ for (const [n, st] of STARTERS.entries()) {
   check(real.story.id === 'call' && real.story.talking && CONTACTS[BEAT.call.contact].name.includes('MARA') && real.story.flags.has('cold'), "Mara's first call, remembering the opening");
   check(real.tutorial === null, 'the real world is no simulation');
   // The launcher was the sim's alone.
-  if (noMis) {
+  if (CLASSES[st.cls].missiles <= 0) {
     real.story.off();
     const foe = real.makeShip(0, 0, 3); foe.x = rp.x + Math.sin(rp.heading) * 400; foe.y = rp.y + Math.cos(rp.heading) * 400; real.ships.push(foe);
     r.lock = foe; r.lockOn = foe; r.lockT = 1;
     for (let i = 0; i < 30; i++) { real.control(r, { ...REST, missile: true, aimX: foe.x, aimY: foe.y, aimValid: true }); real.update(DT); r.lock = foe; }
     check(!real.bolts.some((b) => b.missile), 'outside the sim the hull has no launcher again');
   }
+}
+
+// A port replay loads just one cartridge, including when Razz arrives in a freighter.
+for (const lesson of ['flight', 'warship', 'boarding'] as const) {
+  const st = { race: STARTERS[0].race, cls: C_FREIGHTER };
+  const w = new World(models, stacks);
+  w.startSim(st.race, st.cls, [], [], lesson);
+  const sim = tut(w), count = lesson === 'flight' ? 8 : 5;
+  check(sim.objective.head === `STEP 1/${count}`, `${lesson}: the counter starts at the first lesson`);
+  if (lesson === 'flight') flyLightHull(w, st);
+  else if (lesson === 'warship') flyWarship(w, st, 'T');
+  else playBoarding(w);
+  check(sim.phase === 'card' && !sim.left && sim.stepNumber === count && sim.score > 0,
+    `${lesson}: the last lesson goes straight to a scored end card`);
+}
+
+// Play through the port menu and keep a live reference to the berth, including its traffic and clock.
+{
+  const makeWorld = () => new World(models, stacks);
+  const port = makeWorld(), menu = new DockMenu();
+  const ptr = { x: -100, y: -100, click: false };
+  const input = { pressed: () => false, down: () => false } as unknown as Input;
+  const seen = new Set<string>();
+  for (let sector = 0; sector < SECTORS.length && seen.size < 4; sector++) {
+    port.loadSector(sector, false);
+    for (const base of port.stations) {
+      const type = base.planet ? base.planet.kind === 'inhabited' ? 'city' : 'outpost' : base.def.type === ST_TRADING ? 'trade' : 'station';
+      if (seen.has(type)) continue;
+      seen.add(type);
+      menu.open(port, base);
+      beginUi(ptr);
+      menu.draw(fb, port, base, stacks, 1);
+      let door = false;
+      for (let y = 20; y < fb.height - 14 && !door; y += 2)
+        for (let x = 0; x < fb.width; x += 2) if (hitAt(x, y) === 'spot:arcade') { door = true; break; }
+      check(door === (type === 'city' || type === 'trade'), `${type}: the concourse has the expected arcade door`);
+    }
+  }
+  check(seen.size === 4, 'sampled trading posts, other stations, city ports and other planet ports');
+  const st = port.stations.find(hasArcade)!;
+  const p = port.local, ship = p.ship, clock = port.time;
+  p.docked = st;
+  p.credits = 75;
+  p.cargo[1] = 3;
+  const before = strip(port.saveState());
+  menu.open(port, st);
+  const click = (id: string) => menu.handle(input, port, st, ptr, id);
+  click('spot:arcade');
+  menu.draw(fb, port, st, stacks, 1);
+  click('room:use');
+  click('cabinet:boarding');
+  check(menu.play === 'boarding', 'using STARHAND DELUXE picks a boarding lesson');
+  const play = ArcadePlay.start(port, makeWorld, menu.play!, STARTERS[1])!;
+  check(p.credits === 75 - PLAY_COST && play.sim !== port, 'one fare starts a separate simulator world');
+  let writes = 0;
+  Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: { setItem: () => { writes++; } } });
+  check(saveWorld('auto', port) && writes === 1, 'a real-world save reaches storage');
+  check(!saveWorld('auto', play.sim) && !saveWorld('1', play.sim) && writes === 1, 'both simulator autosave and manual save are refused before writing');
+  playBoarding(play.sim);
+  check(play.port === port && port.time === clock && p.ship === ship && p.docked === st &&
+    JSON.stringify(strip(port.saveState())) === JSON.stringify({ ...before, credits: 75 - PLAY_COST }),
+    'the dock, hull, cargo, sector, clock and pilot snapshot survive the lesson except for its fee');
+  const best = tut(play.sim).score;
+  check(play.finish() && !play.finish() && p.credits === 75 - PLAY_COST + BEST_PRIZE, 'a completed record pays once');
+  menu.backFromCabinet(true);
+  check(menu.view === 'room', 'the end card returns to the arcade room');
+  const loaded = makeWorld();
+  loaded.loadState(port.saveState());
+  check(loaded.arcadeScores.boarding === best && loaded.arcadeScores.flight === undefined, 'the save restores the best score under its own lesson');
+  const left = ArcadePlay.start(port, makeWorld, 'flight', STARTERS[1])!;
+  tut(left.sim).leave();
+  check(!left.finish() && !port.arcadeScores.flight, 'leaving early earns no prize or record');
+  p.credits = PLAY_COST - 1;
+  check(!ArcadePlay.start(port, makeWorld, 'flight', STARTERS[0]) && p.credits === PLAY_COST - 1, 'insufficient funds leave the cabinet idle');
+  const mp = new World(models, stacks, { multiplayer: true });
+  const berth = mp.stations.find(hasArcade)!;
+  mp.local.docked = berth;
+  menu.open(mp, berth);
+  menu.handle(input, mp, berth, ptr, 'spot:arcade');
+  check(menu.view === 'scene' && menu.msg.includes('OUT OF ORDER') && !ArcadePlay.start(mp, makeWorld, 'flight', STARTERS[0]),
+    'a session sees OUT OF ORDER at the door and cannot start the cabinet');
 }
 
 // ---- leaving at every step ------------------------------------------------------------------------
@@ -415,7 +512,12 @@ for (let i = 0; i < STEPS.length; i++) {
   const sim = tut(w);
   sim.goto(i);
   fly(w, 0.5, () => ({ thrust: 1, fire: true }));
-  sim.leave();
+  beginUi({ x: -100, y: -100, click: false });
+  drawSimHud(fb, sim, 0, true);
+  let hit: string | null = null;
+  for (let x = 0; x < fb.width && hit !== 'simleave'; x++) hit = hitAt(x, 7);
+  handleSimClick(sim, hit);
+  check(sim.phase === 'card' && sim.left, 'LEAVE SIM button opens the end card');
   sim.leave();
   const real = realWorld(sim.ship);
   check(sim.phase === 'card' && sim.left && sim.rank === 'ROOKIE' && sim.drone === null && real.story.talking && real.story.id === 'call' && real.local.ship.race === st.race && real.local.ship.cls === st.cls,
@@ -457,7 +559,7 @@ console.log('Saves:');
   sim.goto(3);
   fly(w, 3, () => ({ thrust: 1, boost: true }));
   const save = w.saveState();
-  check(JSON.stringify(strip(save)) === JSON.stringify(strip(sim.checkpoint)), 'a save written mid-sim is the clean start');
+  check(JSON.stringify(strip(save)) === JSON.stringify(strip(sim.checkpoint)), 'the opening checkpoint still describes the clean start');
   check(tut(w).phase === 'run' && sim.step === 3, 'saving leaves the exercise running');
   const l = new World(models, stacks);
   l.loadState(JSON.parse(JSON.stringify(save)) as SaveData);

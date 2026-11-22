@@ -33,10 +33,11 @@ import { Intro } from './ui/intro';
 import { GameMenu, type MenuAction } from './ui/gameMenu';
 import { Opening, STARTERS } from './ui/opening';
 import { Arcade } from './ui/arcade';
-import { drawSimCard, drawSimHud, drawSimView } from './ui/simHud';
+import { drawSimCard, drawSimHud, drawSimView, handleSimClick } from './ui/simHud';
+import { ArcadePlay } from './game/arcadePlay';
 import { beginReal, promptMode } from './game/tutorial';
 import { ComboReader } from './game/maneuvers';
-import { SLOTS, latestSave, readSave, readSession, writeSave, writeSession, type SaveData, type SessionSave, type SessionSlot } from './game/save';
+import { SLOTS, latestSave, readSave, readSession, saveWorld, writeSession, type SaveData, type SessionSave, type SessionSlot } from './game/save';
 import { clearHosting, exportSaves, importSaves, pilotName, readHosting, readPilot, writeHosting, writePilot, type StoredPilot } from './game/keep';
 import { sharpTextBegin, sharpTextDraw, sharpTextOn, sharpTextResolve, sharpTextToggle } from './ui/font';
 import { SECTOR, SECTORS, STATION_MODEL } from './world/sector';
@@ -292,6 +293,7 @@ async function boot(): Promise<void> {
   let opening: Opening | null = null;
   /** Then the arcade by the flight deck, where Razz sits down at the flight sim (ui/arcade.ts); null once the sim begins. */
   let arcade: Arcade | null = null;
+  let replay: ArcadePlay | null = null;
   /**
    * Razz walking between the port and the ship (ui/walkScene.ts), and what follows it (the launch,
    * or the real game after the flight sim). It covers the screen only: the world runs on under it.
@@ -356,7 +358,7 @@ async function boot(): Promise<void> {
     world.hatsActive = (t: number) => music.hatsLately(t);
     // (A session autosaves into a slot of its own, on its host: never over the single player's.)
     world.onAutosave = () => {
-      if (!world.multiplayer) writeSave('auto', world.saveState());
+      if (!world.multiplayer) saveWorld('auto', w);
       else if (hostS && hostS.world === world) autosaveSession();
     };
     journal.open = false;
@@ -367,6 +369,7 @@ async function boot(): Promise<void> {
     (window as unknown as Record<string, unknown>).razz = { ...((window as unknown as Record<string, Record<string, unknown>>).razz ?? {}), world };
   };
   const fresh = (d: SaveData | null): void => {
+    replay = null;
     const w = new World(models, stacks);
     if (d) {
       w.loadState(d);
@@ -379,6 +382,13 @@ async function boot(): Promise<void> {
   const endSim = (): void => {
     const sim = world.tutorial;
     if (!sim) return;
+    if (replay) {
+      const record = replay.finish();
+      adopt(replay.port);
+      replay = null;
+      menu.backFromCabinet(record);
+      return;
+    }
     fresh(null);
     beginReal(world, sim.ship, sim.flags, sim.log);
     world.local.razzLook = razzLook;
@@ -624,7 +634,7 @@ async function boot(): Promise<void> {
     // The host's save is the whole session, in the sessions' slots; a single player's is their own.
     if (a.type === 'save') {
       if (hostS) writeSession(a.slot, sessionSave(hostS));
-      else if (!world.multiplayer) writeSave(a.slot, world.saveState());
+      else if (!world.multiplayer) saveWorld(a.slot, world);
       return false;
     }
     if (a.type === 'resume') return true;
@@ -864,6 +874,7 @@ async function boot(): Promise<void> {
 
     // ---- the flight sim's end card, until the real game begins ---------------------------------
     const sim = world.tutorial;
+    if (sim && !pausedMenu && !journal.open && !jump.menu && !warp.menu) handleSimClick(sim, clicked);
     if (sim && sim.phase === 'card') {
       sim.cardT += dtRaw;
       sound.engine(-1, p.length);
@@ -880,8 +891,11 @@ async function boot(): Promise<void> {
       const go = sim.cardT > 0.8 && (input.pressed('Enter') || input.pressed('Space') || input.pressed('Escape') || ptr.click);
       input.endFrame();
       if (go || sim.cardT > 12) {
-        const st = world.stations.find((b) => !b.planet && !b.hidden) ?? null;
-        startWalk(st, 'starter', endSim, sim.ship);
+        if (replay) endSim();
+        else {
+          const st = world.stations.find((b) => !b.planet && !b.hidden) ?? null;
+          startWalk(st, 'starter', endSim, sim.ship);
+        }
       }
       return;
     }
@@ -962,6 +976,15 @@ async function boot(): Promise<void> {
           world.undock(me);
           cutFade = 1;
         });
+      } else if (menu.play) {
+        replay = ArcadePlay.start(world, () => new World(models, stacks), menu.play, STARTERS[menu.starter]);
+        menu.play = null;
+        if (replay) {
+          adopt(replay.sim);
+          cutFade = 1;
+          input.endFrame();
+          return;
+        }
       }
     } else if (story.choosing) {
       // Answer the contact: W/S or 1-3 or a click, ENTER to say it.
