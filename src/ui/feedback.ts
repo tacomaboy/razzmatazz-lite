@@ -4,10 +4,12 @@
  * of a few paragraphs is easy to write. It goes to the game's own server (POST /signal/feedback),
  * which mails it on; no address is in the game. Sent with it: what kind of note, the text, a way to
  * reply if the player gives one, and a little context (the build, where in the game, the screen and
- * the browser) so a bug can be found.
+ * the browser) so a bug can be found. A BUG can take a screenshot of the game as it was when the menu
+ * opened (`shot`, a JPEG data URL), shown small in the form and ticked to go, so the player can leave
+ * it out (names and chat may be on it).
  */
 
-export interface FeedbackCtx { scene: string; mode: string; sector: number; controls: string }
+export interface FeedbackCtx { scene: string; mode: string; sector: number; controls: string; shot?: string | null }
 
 /** The build: the hash Vite puts in the game script's name. */
 const build = /index-([A-Za-z0-9_-]{4,16})\.js/.exec(import.meta.url)?.[1] ?? 'dev';
@@ -39,6 +41,10 @@ const CSS = `
 .fb button.send{background:#2a8a5a;border-color:#8fe08a;color:#eef2f6}
 .fb button:disabled{opacity:.5;cursor:default}
 .fb .count{font-size:11px;color:#6b7288;text-align:right;margin:-6px 0 6px}
+.fb .shot{display:none;align-items:center;gap:10px;margin:0 0 8px;font-size:12px;color:#cfd6f0;cursor:pointer}
+.fb .shot.on{display:flex}
+.fb .shot input{width:18px;height:18px;margin:0;flex:none;accent-color:#f2d36b}
+.fb .shot img{height:54px;border:1px solid #3a4470;image-rendering:pixelated}
 @media (max-height:460px){.fb{padding:8px 12px}.fb h2{font-size:15px;margin:0 0 6px}.fb p{display:none}.fb .kinds{margin:0 0 6px}
   .fb button{min-height:30px;padding:4px 10px}.fb textarea{min-height:56px;height:64px}.fb .count{display:none}}
 `;
@@ -69,7 +75,8 @@ export function openFeedback(ctx: FeedbackCtx, done: () => void = () => undefine
       </div>
       <textarea maxlength="2000" placeholder="What happened, or what would make the game better?" aria-label="Your feedback"></textarea>
       <div class="count">0 / 2000</div>
-      <input type="text" maxlength="120" autocomplete="email" placeholder="Your email or name, if you'd like a reply (optional)" aria-label="Reply to (optional)">
+      <label class="shot"><input type="checkbox" checked><span>INCLUDE A SCREENSHOT OF THE GAME</span><img alt="The screenshot"></label>
+      <input type="text" class="reply" maxlength="120" autocomplete="email" placeholder="Your email or name, if you'd like a reply (optional)" aria-label="Reply to (optional)">
       <p>SENT WITH IT: THE GAME VERSION, WHERE YOU ARE IN IT, YOUR SCREEN SIZE AND BROWSER.</p>
       <div class="row">
         <span class="status" role="status"></span>
@@ -78,7 +85,9 @@ export function openFeedback(ctx: FeedbackCtx, done: () => void = () => undefine
       </div>
     </form>`;
   document.body.append(style, veil);
-  const form = veil.querySelector('form')!, text = veil.querySelector('textarea')!, contact = veil.querySelector('input')!;
+  const form = veil.querySelector('form')!, text = veil.querySelector('textarea')!, contact = veil.querySelector<HTMLInputElement>('input.reply')!;
+  const shotRow = veil.querySelector<HTMLElement>('.shot')!, shotOn = shotRow.querySelector('input')!;
+  if (ctx.shot) shotRow.querySelector('img')!.src = ctx.shot;
   const send = veil.querySelector<HTMLButtonElement>('button.send')!, cancel = veil.querySelector<HTMLButtonElement>('button.cancel')!;
   const status = veil.querySelector<HTMLElement>('.status')!, count = veil.querySelector<HTMLElement>('.count')!;
   let kind = 'IDEA', busy = false, sent = false;
@@ -108,6 +117,8 @@ export function openFeedback(ctx: FeedbackCtx, done: () => void = () => undefine
     b.addEventListener('click', () => {
       kind = b.dataset.kind ?? 'OTHER';
       for (const o of veil.querySelectorAll('[data-kind]')) o.classList.toggle('on', o === b);
+      // (The screenshot is offered with a bug only, and only if there is one: not from the title.)
+      shotRow.classList.toggle('on', kind === 'BUG' && !!ctx.shot);
     });
   text.addEventListener('input', ready);
   cancel.addEventListener('click', close);
@@ -121,6 +132,7 @@ export function openFeedback(ctx: FeedbackCtx, done: () => void = () => undefine
     const body = {
       kind, text: text.value.trim().slice(0, 2000), contact: contact.value.trim().slice(0, 120),
       ctx: { v: build, scene: ctx.scene, mode: ctx.mode, sector: ctx.sector, controls: ctx.controls, screen: `${Math.round(innerWidth)}x${Math.round(innerHeight)}`, ua: browser() },
+      ...(kind === 'BUG' && ctx.shot && shotOn.checked ? { shot: ctx.shot } : {}),
     };
     fetch('/signal/feedback', { method: 'POST', headers: { 'content-type': 'text/plain' }, body: JSON.stringify(body) })
       .then((r) => {
