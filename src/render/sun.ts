@@ -233,7 +233,7 @@ export class SunFx {
    */
   constructor(sectorIndex: number, sky?: Backdrop) {
     const si = Math.max(0, Math.min(SPECS.length - 1, sectorIndex | 0));
-    const sun = SECTORS[Math.min(SECTORS.length - 1, si)].sun;
+    const sun = SECTORS[Math.min(SECTORS.length - 1, si)].sun; // (a surface asks for its parent sector's star)
     this.spec = SPECS[si];
     if (sun.blackHole && !this.spec.hole) this.spec = SPECS[4];
     this.sky = sky ?? null;

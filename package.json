@@ -36,7 +36,9 @@
     "test:signal": "rolldown tools/signal/test.ts --file .gallery/signaltest.mjs --platform node && node .gallery/signaltest.mjs",
     "gallery:gate": "rolldown tools/gallery/gate.ts --file .gallery/gate.mjs --platform node && node .gallery/gate.mjs",
     "gallery:stations": "rolldown tools/gallery/stations.ts --file .gallery/stations.mjs --platform node && node .gallery/stations.mjs",
-    "gallery:map": "rolldown tools/gallery/map.ts --file .gallery/map.mjs --platform node && node .gallery/map.mjs"
+    "gallery:map": "rolldown tools/gallery/map.ts --file .gallery/map.mjs --platform node && node .gallery/map.mjs",
+    "test:surface": "rolldown tools/surface/test.ts --file .gallery/surface-test.mjs --platform node && node .gallery/surface-test.mjs",
+    "gallery:surface": "rolldown tools/gallery/surface.ts --file .gallery/surface.mjs --platform node && node .gallery/surface.mjs"
   },
   "devDependencies": {
     "jpeg-js": "^0.4.4",

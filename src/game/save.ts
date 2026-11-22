@@ -5,7 +5,7 @@
  * fuel, story progress, open routes, contracts and side jobs, wrecks found, where they were.
  * Everything else (traffic, rocks, raiders) is rebuilt when the sector loads.
  */
-import { SECTORS } from '../world/sector';
+import { sectorName } from '../world/surface';
 import { CLASSES, RACES } from './races';
 import type { StorySave } from './story';
 import type { Upgrades } from './outfit';
@@ -132,7 +132,7 @@ export function readSession(slot: SessionSlot): SessionSave | null {
 
 /** A saved session for the slot list: where the party was, who was in it (the host first), and when. */
 export function describeSession(d: SessionSave): { title: string; detail: string; when: string } {
-  return { title: SECTORS[d.sector]?.name ?? '?', detail: [d.hostName, ...d.pilots.map((p) => p.name)].join(', '), when: describe(d).when };
+  return { title: sectorName(d.sector), detail: [d.hostName, ...d.pilots.map((p) => p.name)].join(', '), when: describe(d).when };
 }
 
 /** The newest save of all (for CONTINUE). */
@@ -148,7 +148,7 @@ export function latestSave(): { slot: SlotId; data: SaveData } | null {
 /** One line about a save for the slot list: "CH 2 OLD DEBTS - OSSAR FREIGHTER - 4520 CR - EMBER REACH". */
 export function describe(d: SaveData): { title: string; detail: string; when: string } {
   const ship = `${RACES[d.race]?.name ?? '?'} ${CLASSES[d.cls]?.name ?? '?'}`;
-  const where = SECTORS[d.sector]?.name ?? '?';
+  const where = sectorName(d.sector);
   const t = new Date(d.at);
   const pad = (n: number): string => String(n).padStart(2, '0');
   const months = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];

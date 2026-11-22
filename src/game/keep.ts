@@ -14,7 +14,7 @@
  * the game trusts them. (A co-op among friends: this keeps a broken file from breaking the game,
  * it is not an anti-cheat.)
  */
-import { SECTORS } from '../world/sector';
+import { validSector } from '../world/surface';
 import { CLASSES, RACES } from './races';
 import { GOODS } from './economy';
 import { WEAPONS } from './weapons';
@@ -71,7 +71,7 @@ function okMission(m: unknown): boolean {
   const q = m as Record<string, unknown> | null;
   if (!q || typeof q !== 'object' || Array.isArray(q)) return false;
   if (typeof q.kind !== 'string' || !KINDS.includes(q.kind) || typeof q.title !== 'string' || q.title.length > 80) return false;
-  if (!isInt(q.sector, 0, SECTORS.length - 1) || !isInt(q.giver, -1, 63) || !isInt(q.target, -1, 63) || !isInt(q.good, -1, GOODS.length - 1)) return false;
+  if (!validSector(q.sector) || !isInt(q.giver, -1, 63) || !isInt(q.target, -1, 63) || !isInt(q.good, -1, GOODS.length - 1)) return false;
   for (const k of ['qty', 'count', 'progress', 'reward', 'standing']) if (typeof q[k] !== 'number' || !Number.isFinite(q[k] as number)) return false;
   for (const k of ['x', 'y', 'stage', 'race']) if (q[k] !== undefined && (typeof q[k] !== 'number' || !Number.isFinite(q[k] as number))) return false;
   return q.done === false && q.failed === false;
@@ -105,7 +105,7 @@ export function cleanPilot(raw: unknown): PilotSave | null {
     heading: num(d.heading, -1e4, 1e4, 0),
     dockedAt: int(d.dockedAt, -1, 63, -1),
     lastDock: int(d.lastDock, -1, 63, -1),
-    lastDockSector: int(d.lastDockSector, -1, SECTORS.length - 1, -1),
+    lastDockSector: validSector(d.lastDockSector) ? d.lastDockSector : -1,
     missions: (Array.isArray(d.missions) ? d.missions.filter(okMission) : []).slice(0, 16).map((m) => ({ ...(m as object) })),
     ...(Array.isArray(d.fits) ? { fits: d.fits.slice(0, 16).map(cleanFit) } : {}),
     armory: (Array.isArray(d.armory) ? d.armory.map(cleanFit).filter((f): f is Fit => f !== null) : []).slice(0, ARMORY_MAX),

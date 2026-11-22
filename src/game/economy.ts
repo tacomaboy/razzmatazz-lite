@@ -54,6 +54,21 @@ export class Market {
     return Math.max(1, Math.round(this.price[good] * SELL_FACTOR * (1 + standing / 500)));
   }
 
+  /**
+   * A surface city's own trade: what it makes is cheap and plentiful here; what its sister cities
+   * make is not sold here at all, and fetches a good price (city-to-city runs pay).
+   */
+  specialise(makes: number[], lacks: number[]): void {
+    for (const g of makes) {
+      this.price[g] = Math.max(2, Math.round(this.price[g] * 0.55));
+      this.stock[g] = this.target[g] = 140;
+    }
+    for (const g of lacks) {
+      this.price[g] = Math.round(this.price[g] * 1.45);
+      this.stock[g] = this.target[g] = 0;
+    }
+  }
+
   /** Stock drifts back toward its usual level over a few minutes. */
   restock(dt: number): void {
     for (let i = 0; i < GOODS.length; i++) {

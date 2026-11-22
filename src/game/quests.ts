@@ -12,7 +12,8 @@ import type { Mission } from './economy';
 import { GOODS } from './economy';
 import type { Pilot, Ship, Station, World } from './world';
 import { CLASSES, RACES } from './races';
-import { SECTOR, SECTORS } from '../world/sector';
+import { SECTORS } from '../world/sector';
+import { sectorDef, sectorName as nameOfSector, surfaceDefOf } from '../world/surface';
 import { clockText } from './story';
 
 /** Hulls found adrift: "WRECK OF THE <name>". */
@@ -67,8 +68,8 @@ function spotNear(world: World, st: Station, rnd: () => number, min: number, max
   let x = st.x, y = st.y;
   for (let tries = 0; tries < 30; tries++) {
     const a = rnd() * Math.PI * 2, d = min + rnd() * (max - min);
-    x = Math.max(700, Math.min(SECTOR - 700, st.x + Math.sin(a) * d));
-    y = Math.max(700, Math.min(SECTOR - 700, st.y + Math.cos(a) * d));
+    x = Math.max(700, Math.min(world.span - 700, st.x + Math.sin(a) * d));
+    y = Math.max(700, Math.min(world.span - 700, st.y + Math.cos(a) * d));
     if (Math.hypot(x - world.gate.x, y - world.gate.y) < 1800) continue;
     if (world.stations.some((q) => Math.hypot(x - q.x, y - q.y) < 1900)) continue;
     break;
@@ -132,7 +133,7 @@ export function rollJobs(world: World, st: Station, rnd: () => number): Mission[
       const a0 = rnd() * Math.PI * 2;
       m.points = [0, 1, 2].map((i) => {
         const a = a0 + (i * Math.PI * 2) / 3;
-        return { x: Math.round(Math.max(500, Math.min(SECTOR - 500, cx + Math.sin(a) * rr))), y: Math.round(Math.max(500, Math.min(SECTOR - 500, cy + Math.cos(a) * rr))), done: false };
+        return { x: Math.round(Math.max(500, Math.min(world.span - 500, cx + Math.sin(a) * rr))), y: Math.round(Math.max(500, Math.min(world.span - 500, cy + Math.cos(a) * rr))), done: false };
       });
       m.count = 3;
       m.scan = 0;
@@ -233,7 +234,7 @@ export function jobStatus(world: World, pilot: Pilot, m: Mission): string {
 
 /** What to do about a job, in full sentences. */
 function jobLines(world: World, pilot: Pilot, m: Mission): string[] {
-  const sectorName = SECTORS[m.sector]?.name ?? '';
+  const sectorName = m.sector === world.sectorIndex || SECTORS[m.sector] || surfaceDefOf(m.sector) ? nameOfSector(m.sector) : '';
   const here = m.sector === world.sectorIndex;
   const giver = here ? world.stations[m.giver]?.def.name ?? '' : '';
   const dest = here ? world.stations[m.target]?.def.name ?? '' : '';
@@ -274,7 +275,7 @@ const RISK_WORDS = ['LOW', 'MODERATE', 'HIGH', 'SEVERE'];
  */
 export function jobRisk(world: World, m: Mission): { level: number; word: string; why: string } {
   const r = world.partyRating;
-  const threat = SECTORS[m.sector]?.threat ?? 0;
+  const threat = SECTORS[m.sector] || surfaceDefOf(m.sector) ? sectorDef(m.sector).threat : 0;
   /** Opposition, in fighters' worth, against what the pilot's hull can handle. */
   const grade = (enemy: number): number => {
     const k = enemy / r;
@@ -337,7 +338,13 @@ export function journalEntries(world: World, pilot: Pilot): JournalEntry[] {
   const out: JournalEntry[] = [];
   const p = pilot.ship;
   const whereOf = (pos: { x: number; y: number; label: string } | null, sector: number): string => {
-    if (sector !== world.sectorIndex) return `IN ${SECTORS[sector]?.name ?? 'ANOTHER SECTOR'} (THROUGH THE GATE)`;
+    if (sector !== world.sectorIndex) {
+      // A planet's surface is reached by descending to it; its sector, from the surface, by climbing out.
+      const there = surfaceDefOf(sector), here = surfaceDefOf(world.sectorIndex);
+      if (there) return there.sector === world.sectorIndex ? `ON ${there.planet}'S SURFACE (DESCEND OVER IT)` : `ON ${there.planet}'S SURFACE, IN ${SECTORS[there.sector].name}`;
+      if (here && here.sector === sector) return 'IN ORBIT (CLIMB OUT)';
+      return `IN ${SECTORS[sector]?.name ?? 'ANOTHER SECTOR'} (THROUGH THE GATE)`;
+    }
     return pos ? `${bearingText(pos.x - p.x, pos.y - p.y)}: ${pos.label}` : '';
   };
   const story = world.story;

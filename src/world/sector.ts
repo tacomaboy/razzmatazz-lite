@@ -118,6 +118,8 @@ export interface SectorDef {
   traffic: number[];
   pirates: number[];
   seed: number;
+  /** Loose rocks scattered over the whole sector (220 unless said; a planet's surface has none). */
+  strays?: number;
 }
 
 // Race ids (see races.ts): 0 Helios, 1 Nadir, 2 Vex, 3 Ossar, 4 Thyren, 5 Kaelos, 6 Morvak, 7 Dreyne, 8 Ixara.
@@ -379,7 +381,7 @@ export class Sector {
         add(f.x + Math.cos(a) * rad, f.y + Math.sin(a) * rad, sizeRoll(f.big));
       }
     // Strays.
-    for (let i = 0; i < 220; i++) add(300 + rnd() * (SECTOR - 600), 300 + rnd() * (SECTOR - 600), sizeRoll(0.1));
+    for (let i = 0; i < (def.strays ?? 220); i++) add(300 + rnd() * (SECTOR - 600), 300 + rnd() * (SECTOR - 600), sizeRoll(0.1));
   }
 
   /** Nebula density (0..255) under a world position. */
