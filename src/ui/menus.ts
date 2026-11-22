@@ -30,6 +30,7 @@ import { voxelModelFinish } from '../game/shipModels';
 import { FINISH_NAMES, FIN_CHROME, FIN_GOLD, FIN_STOCK } from '../render/metal';
 import { CONTACTS, chapterOfStage, clockText } from '../game/story';
 import { SECTORS } from '../world/sector';
+import { sectorDef } from '../world/surface';
 import { CONTACT_LOOKS, Portrait, PH, PW, RACE_LOOKS, personLook } from './portraits';
 import { TRADER_VOICES, pickLine } from './traderLines';
 import { BaseScene, type SceneContext, type ServiceId } from './baseScene';
@@ -287,7 +288,10 @@ export class DockMenu {
     const v = TRADER_VOICES[st.def.race];
     const standing = world.local.standing[st.def.race];
     this.quip = Math.floor(world.time * 7) + st.index * 3;
-    this.speak(pickLine(standing >= 15 ? v.friend : standing < -15 ? v.cold : v.greet, this.quip));
+    // In a city on a planet's surface the trader says what the city is, and what only it makes.
+    const c = st.city;
+    if (c) this.speak(c.makes >= 0 ? `${c.blurb} WE MAKE ${GOODS[c.makes]} - NOBODY ELSE DOWN HERE DOES.` : c.blurb);
+    else this.speak(pickLine(standing >= 15 ? v.friend : standing < -15 ? v.cold : v.greet, this.quip));
   }
 
   /** True once the base scene hides the whole view (space need not be drawn under it). */
@@ -654,11 +658,12 @@ export class DockMenu {
     }
     if (!this.scene || this.sceneOf !== st || !this.ctx) {
       this.ctx = {
-        kind: st.planet ? 'planet' : 'station',
+        // (A city on a planet's surface is a planet port: its landscape is the planet's.)
+        kind: st.planet || st.city ? 'planet' : 'station',
         type: st.def.type,
         race: st.def.race,
-        planetKind: st.planet?.kind,
-        atmo: st.planet?.atmo,
+        planetKind: st.planet?.kind ?? (st.city ? world.surface?.def.kind : undefined),
+        atmo: st.planet?.atmo ?? (st.city ? world.surface?.def.atmo : undefined),
         seed: 5 + st.index * 97 + world.sectorIndex * 1009,
         name: st.def.name,
         services: this.services(st),
@@ -805,7 +810,7 @@ export class DockMenu {
     fillRect(fb, 0, 0, W, 21, hex(0x0c0e18));
     fillRect(fb, 0, 21, W, 1, hex(race.color));
     text(fb, st.def.name, 5, 4, GOLD);
-    const kind = st.planet ? `${race.name} SURFACE PORT` : `${race.name} ${STATION_TYPE_NAMES[st.def.type]}`;
+    const kind = st.city ? `${race.name} CITY ON ${world.surface?.def.planet ?? ''}` : st.planet ? `${race.name} SURFACE PORT` : `${race.name} ${STATION_TYPE_NAMES[st.def.type]}`;
     text(fb, kind, 5 + textWidth(st.def.name) + 8, 4, hex(race.color));
     text(fb, `STANDING ${standing >= 0 ? '+' : ''}${standing} ${standingWord(standing)}`, 5, 12, DIM);
     const p = world.local.ship;
@@ -872,7 +877,7 @@ export class DockMenu {
     this.trader(st.def.race).draw(fb, px + 4, py + 4, hex(race.color), dt, this.clock, this.say, this.sayChars);
     const lx = px + PW + 10;
     text(fb, st.def.name, lx, py + 5, GOLD);
-    const sub = st.planet ? `${race.name} SURFACE PORT` : `${race.name} ${STATION_TYPE_NAMES[st.def.type]}`;
+    const sub = st.city ? `${race.name} CITY - ${STATION_TYPE_NAMES[st.def.type]}` : st.planet ? `${race.name} SURFACE PORT` : `${race.name} ${STATION_TYPE_NAMES[st.def.type]}`;
     text(fb, sub, px + pw - 6 - textWidth(sub), py + 5, hex(race.color));
     text(fb, `STANDING ${standing >= 0 ? '+' : ''}${standing} ${standingWord(standing)}`, lx, py + 13, DIM);
     const hold = `CR ${world.local.credits}  HOLD ${world.local.cargoUsed()}/${world.local.ship.def.cargo}`;
@@ -1567,7 +1572,7 @@ export function drawJumpCharge(fb: FrameBuffer, world: World, time: number): voi
  */
 export function drawSectorTitle(fb: FrameBuffer, index: number, left: number, below = false): void {
   if (left <= 0 || (left < 0.6 && Math.floor(left * 12) % 2 === 0)) return;
-  const def = SECTORS[index];
+  const def = sectorDef(index);
   const W = fb.width;
   const name = def.name;
   const shown = name.slice(0, Math.min(name.length, Math.floor((3.2 - left) * 28) + 1));

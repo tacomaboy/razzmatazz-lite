@@ -109,6 +109,13 @@ export class Pilot {
   gatePrompt = false;
   /** Inside the ring but moving too fast for the gate to lock on. */
   gateTooFast = false;
+  /** Over a planet with a surface: its pseudo-sector (World.startDescent; -1: none). On a surface: whether they may climb out (no hostile close). */
+  descendPrompt = -1;
+  climbPrompt = false;
+  /** Seconds the pilot has held into the storm wall (two climb the party out). */
+  wallHold = 0;
+  /** The descent or climb, flown on autopilot (World.descent): where she started and the course she dives on. */
+  surfaceSeq = { fromX: 0, fromY: 0, fromH: 0, course: 0 };
   readonly warp: WarpState = { phase: 0, t: 0, dur: 0, target: null, menu: false, sel: 0 };
   readonly dockSeq: DockSeq = { phase: 0, t: 0, dur: 0, st: null, pad: [0, 0, 0], pt: -1, fromX: 0, fromY: 0, fromH: 0, vx: 0, vy: 0, course: 0, mode: 'pad' };
   /** Asked to dock with every fitting point taken: holding off this station for the next one (World.updateHolds). */

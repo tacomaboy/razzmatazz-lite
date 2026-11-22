@@ -22,6 +22,8 @@
  * in-sector warp drive (the original's WarpSystem) crosses the large sectors.
  */
 import { ROCK_SCALE, SECTOR, SECTORS, STATION_MODEL, Sector, type PlanetDef, type StationDef } from '../world/sector';
+import { BAND_Z, CITY_BAND, Surface, parentSector, sectorDef, sectorName, surfaceDefOf, surfaceIndexOf, type CityDef } from '../world/surface';
+import { TOWER_SCALE, cityScenery, towerModel, towerPoints } from './cityModels';
 import { LAYOUTS, TURRET_SIZE, WEAPONS, W_CANNON, W_FLAK, W_LASER, W_MISSILE, W_RAIL, mountPoints, titanLayout, turretFor, type Hardpoint, type WeaponSpec } from './weapons';
 import { MASSIVE_KEY, MASSIVE_WRECKS, TITAN, TITAN_NAMES, WING, massiveWreckSpot, titanLawful, titanRoll, wingSize } from './titans';
 import { ROCK_CRYSTAL, type Models, type RockModel } from './models';
@@ -50,7 +52,7 @@ import { SAVE_VERSION, type ArcadeScores, type PilotSave, type SaveData, type Se
 import type { PortActions, PortResult, PortVerb } from './port';
 import { Boarding, type BoardWire, type BoardingSetup, type ShipSystem, type Tally } from './boarding';
 import { sfx, type SfxName, type SfxOpts } from '../audio/sound';
-import { WRECK_LOGS, WRECK_NAMES, bearingText, compass, jobPos, rollJobs } from './quests';
+import { PATROL_PASS, WRECK_LOGS, WRECK_NAMES, bearingText, compass, jobPos, rollJobs, surfacePatrol } from './quests';
 
 export { Pilot, type Controls } from './pilot';
 
@@ -397,6 +399,10 @@ export class Station {
   /** A surface port on this planet (landed on, not docked with; nothing is drawn). */
   planet: PlanetDef | null = null;
   hidden = false;
+  /** A city on a planet surface: its plan, the buildings round its landing tower, and (the main port) the orbit port it is the same port as ([sector, station index]). */
+  city: CityDef | null = null;
+  scenery: StackInstance[] = [];
+  alias: [number, number] | null = null;
   /** Its voxel model's id (null for the code-built fallbacks), and the model's moving parts (stationParts.ts). */
   modelId: string | null = null;
   parts: StationPart[] = [];
@@ -710,6 +716,24 @@ export function dockPose(stacks: StackRenderer, inst: StackInstance, q: DockPoin
   out.ex = out.x + ex * run; out.ey = out.y + ey * run;
   out.eh = Math.atan2(ex, ey);
 }
+/**
+ * A contract as a save keeps it. A patrol's raiders are not saved, so one flown to its last marker
+ * keeps that marker to fly again, rather than paying out the moment the save loads.
+ */
+function savedMission(m: Mission): Mission {
+  const c = { ...m };
+  if (m.points) c.points = m.points.map((q) => ({ ...q }));
+  if (c.kind === 'patrol' && c.points && c.points.every((q) => q.done)) {
+    const last = c.points[c.points.length - 1];
+    last.done = false;
+    c.progress = Math.max(0, c.progress - 1);
+    c.x = last.x; c.y = last.y;
+  }
+  return c;
+}
+
+/** How long each phase of the descent (1..3) and the climb (-1, -2) runs, in seconds (a mirror times its own from these). */
+const DESCENT_DUR: Record<number, number> = { 1: 1.1, 2: 2.6, 3: 2, [-1]: 2.6, [-2]: 1.6 };
 const poseTmp = { x: 0, y: 0, z: 0 };
 const GRID = 128;
 const GN = SECTOR / GRID;
@@ -741,7 +765,7 @@ export type PickupWire = number[];
 /** A shot: owner's id, what fired it (Bolt.k), x, y, z, vx, vy, vz, life x100, streak x1000, thick, core and glow (BOLT_COLORS), target's id, and the id + 1 of the gunner who fired it from a friend's warship (0: her own pilot, or nobody). */
 export type BoltWire = number[];
 /** The sector as it stands: which, the world's clock and wave, how the stations and wrecks are turned, wrecks on sensors, the gate jump. */
-export interface SectorWire { i: number; t: number; wave: number; yaws: number[]; wrecks: number[]; found: string[]; jump: [number, number] }
+export interface SectorWire { i: number; t: number; wave: number; yaws: number[]; wrecks: number[]; found: string[]; jump: [number, number]; desc?: [number, number] }
 /**
  * A pilot: id, name, colour, their ship's id, the id of the friend's warship they crew (0: none) and
  * their place among her gunners; then their boarding as it stands: the phase (BoardSeq), the ship
@@ -844,6 +868,15 @@ export class World implements StoryHost {
   gate!: Gate;
   /** The gate jump: the host's, and the whole party goes with it. */
   readonly jump: JumpState = { phase: 0, t: 0, dest: 0, menu: false, sel: 0 };
+  /** The planet surface being flown (docs/planet-plan.md; null in space), and the flight box's side (this.span in space). */
+  surface: Surface | null = null;
+  span = SECTOR;
+  /**
+   * The party's descent to a surface or climb back to orbit, the host's like the gate jump: 1 line up,
+   * 2 the dive (the surface loads at its end), 3 out of the cloud deck; -1 the climb (orbit loads at
+   * its end), -2 level off over the planet. `dest`: where it goes (a surface's pseudo-sector or the parent).
+   */
+  readonly descent = { phase: 0, t: 0, dur: 0, dest: -1 };
   /** Dead hulls adrift in this sector: boardable, but not in `ships` (nothing flies them or shoots them). */
   readonly wrecks: Ship[] = [];
   /** How much has been taken from each wreck (0..1), and which have shown up on sensors: kept across jumps. */
@@ -942,8 +975,8 @@ export class World implements StoryHost {
     const host = this.host, h = host.ship;
     if (!h.alive || host.berthed) return;
     const p = pilot.ship, off = h.rad + p.rad + 60 + (this.pilots.length - 2) * 50;
-    p.x = clamp(h.x + Math.cos(h.heading) * off, 150, SECTOR - 150);
-    p.y = clamp(h.y - Math.sin(h.heading) * off, 150, SECTOR - 150);
+    p.x = clamp(h.x + Math.cos(h.heading) * off, 150, this.span - 150);
+    p.y = clamp(h.y - Math.sin(h.heading) * off, 150, this.span - 150);
     p.heading = h.heading;
     p.vx = h.vx;
     p.vy = h.vy;
@@ -1027,7 +1060,8 @@ export class World implements StoryHost {
 
   /** The gate has this pilot: the host from the moment the drive charges, everyone else once the party is in transit. */
   jumping(pilot: Pilot): boolean {
-    return this.jump.phase > 0 && (pilot === this.host || this.jump.phase >= 2);
+    // (The descent to a surface and the climb back take the whole party at once.)
+    return (this.jump.phase > 0 && (pilot === this.host || this.jump.phase >= 2)) || this.descent.phase !== 0;
   }
 
   /** How much fight the whole party has in it (a lone fighter is 1): rates risk and sizes what comes for a convoy. */
@@ -1182,7 +1216,7 @@ export class World implements StoryHost {
       lastDock: pilot.lastDock ? pilot.lastDock.index : -1,
       lastDockSector: pilot.lastDockSector,
       // Escorts and distress calls hang on ships that only exist while they fly: they are not kept.
-      missions: pilot.missions.filter((m) => !m.done && !m.failed && m.kind !== 'escort' && m.kind !== 'distress').map((m) => ({ ...m })),
+      missions: pilot.missions.filter((m) => !m.done && !m.failed && m.kind !== 'escort' && m.kind !== 'distress').map((m) => savedMission(m)),
       fits: pilot.fitsState(),
       armory: pilot.armory.map((f) => ({ ...f })),
       // (Stock paint is not written: a save from before paint shops saves again as it was.)
@@ -1254,8 +1288,8 @@ export class World implements StoryHost {
       const dx = p.x - x, dy = p.y - y, d = Math.hypot(dx, dy);
       if (d >= r) return false;
       const ux = d > 1 ? dx / d : 0, uy = d > 1 ? dy / d : -1;
-      p.x = Math.max(300, Math.min(SECTOR - 300, x + ux * r));
-      p.y = Math.max(300, Math.min(SECTOR - 300, y + uy * r));
+      p.x = Math.max(300, Math.min(this.span - 300, x + ux * r));
+      p.y = Math.max(300, Math.min(this.span - 300, y + uy * r));
       return true;
     };
     // Twice round, in case stepping out of one put the ship inside its neighbour.
@@ -1303,7 +1337,7 @@ export class World implements StoryHost {
     // Loading the sector puts the host's side jobs back into it (their contracts are already on the books).
     this.loadSector(d.sector, false);
     this.enterPilot(host, d);
-    this.tell(host, `GAME LOADED - ${SECTORS[d.sector].name}`, C.cyan);
+    this.tell(host, `GAME LOADED - ${sectorName(d.sector)}`, C.cyan);
   }
 
   /** One pilot's state for a saved session: theirs by name, with the sector they were in. */
@@ -1366,8 +1400,19 @@ export class World implements StoryHost {
   sectorAt(i: number): Sector {
     let s = this.sectorCache.get(i);
     if (!s) {
-      s = new Sector(SECTORS[i]);
+      s = new Sector(sectorDef(i));
       this.sectorCache.set(i, s);
+    }
+    return s;
+  }
+
+  private surfaceCache = new Map<number, Surface>();
+  /** A surface's baked heightfield (kept: the renderer and every visit share it). */
+  surfaceAt(i: number): Surface {
+    let s = this.surfaceCache.get(i);
+    if (!s) {
+      s = new Surface(surfaceDefOf(i)!);
+      this.surfaceCache.set(i, s);
     }
     return s;
   }
@@ -1383,11 +1428,16 @@ export class World implements StoryHost {
    * the story, and all arrive together; everything else (stations, traffic, rocks, shots) is rebuilt.
    */
   loadSector(i: number, viaGate: boolean): void {
-    const def = SECTORS[i];
+    const def = sectorDef(i);
     this.sectorIndex = i;
     this.sector = this.sectorAt(i);
     this.stations.length = 0;
-    def.stations.forEach((sd, k) => {
+    // A planet surface (a pseudo-sector): its heightfield, and its cities in place of the stations.
+    const sd0 = surfaceDefOf(i);
+    this.surface = sd0 ? this.surfaceAt(i) : null;
+    this.span = sd0 ? sd0.span : SECTOR;
+    if (sd0) this.buildCities(sd0);
+    else def.stations.forEach((sd, k) => {
       const stationModel = STATION_MODEL[sd.type];
       const model = sd.type === ST_DEN ? this.models.den
         : sd.type === ST_REFINERY ? this.models.refinery(sd.race)
@@ -1454,12 +1504,13 @@ export class World implements StoryHost {
     // Dead hulls adrift: the same ones, in the same places, every visit.
     this.wrecks.length = 0;
     const wr = mulberry32(def.seed * 31 + 7);
-    const nWrecks = 2 + Math.floor(wr() * 2) + (def.threat >= 3 ? 1 : 0);
+    // (No wrecks lie on a planet's surface.)
+    const nWrecks = sd0 ? 0 : 2 + Math.floor(wr() * 2) + (def.threat >= 3 ? 1 : 0);
     for (let k = 0; k < nWrecks; k++) {
       let x = 0, y = 0;
       for (let tries = 0; tries < 40; tries++) {
-        x = 900 + wr() * (SECTOR - 1800);
-        y = 900 + wr() * (SECTOR - 1800);
+        x = 900 + wr() * (this.span - 1800);
+        y = 900 + wr() * (this.span - 1800);
         // Somewhere quiet: clear of the gate and of every base.
         if (Math.hypot(x - g.x, y - g.y) > 2200 && !this.stations.some((st) => Math.hypot(x - st.x, y - st.y) < 2200)) break;
       }
@@ -1528,6 +1579,36 @@ export class World implements StoryHost {
     }
   }
 
+  /**
+   * A surface's cities, as stations: each a landing tower (its deck's pads are the docking points)
+   * with its buildings round it, and a market of its own. What a city makes is cheap there and sold
+   * nowhere else on the planet; the main port's market is the orbit port's (the same seed).
+   */
+  private buildCities(sd: NonNullable<ReturnType<typeof surfaceDefOf>>): void {
+    const par = SECTORS[sd.sector];
+    const ported = par.planets.filter((p) => p.port);
+    const portK = ported.findIndex((p) => p.name === sd.planet);
+    const made = sd.cities.map((c) => c.makes).filter((g) => g >= 0);
+    sd.cities.forEach((c, k) => {
+      const tint = RACES[c.race].color;
+      const sdef: StationDef = { name: c.name, type: c.type, race: c.race, x: c.x, y: c.y, yard: c.yard };
+      const orbitIndex = par.stations.length + portK;
+      const seed = c.main ? par.seed + 9900 + orbitIndex * 41 : sd.seed + 300 + k * 53;
+      const st = new Station(sdef, k, towerModel(tint), this.id(), seed);
+      st.city = c;
+      st.inst.scale = TOWER_SCALE;
+      st.inst.z = BAND_Z[CITY_BAND];
+      st.inst.yaw = 0;
+      st.dockRange = Math.max(160, st.inst.model.radius * TOWER_SCALE * 0.6);
+      st.dockPts = towerPoints();
+      st.taken = st.dockPts.map(() => null);
+      st.scenery = cityScenery(c, tint, sd.seed + k * 977, () => this.id());
+      if (c.main) st.alias = [sd.sector, orbitIndex];
+      else st.market.specialise(c.makes >= 0 ? [c.makes] : [], made.filter((g) => g !== c.makes));
+      this.stations.push(st);
+    });
+  }
+
   /** Ask to jump through the current gate (opens the route menu at hubs). The host leads: the whole party goes with them. */
   requestJump(pilot: Pilot): void {
     if (this.jump.phase !== 0 || !pilot.gatePrompt) return;
@@ -1561,6 +1642,189 @@ export class World implements StoryHost {
     for (const q of this.pilots) if (q !== pilot && q.berthed && !q.docked) this.tell(q, `${pilot.name} IS TAKING THE PARTY THROUGH THE GATE - YOU GO WITH THEM`, C.orange);
   }
 
+  // ---- planet surfaces: the descent and the climb (docs/planet-plan.md 1.2) ----------------------
+
+  /** Where the host went down from (the climb comes back out over the planet on that side). */
+  private orbitFrom: { x: number; y: number } | null = null;
+
+  /** Ask to take the party down to the surface below (the host leads, as through a gate). */
+  requestDescend(pilot: Pilot): void {
+    const dest = pilot.descendPrompt;
+    if (dest < 0 || this.descent.phase !== 0 || this.jump.phase !== 0) return;
+    if (pilot !== this.host) { this.tell(pilot, `${this.host.name} TAKES THE PARTY DOWN`, C.cyan); return; }
+    this.startDescent(dest);
+  }
+
+  /** Ask to climb back to orbit (the host leads; not with a hostile close by). */
+  requestClimb(pilot: Pilot): void {
+    if (!this.surface || this.descent.phase !== 0) return;
+    if (pilot !== this.host) { this.tell(pilot, `${this.host.name} TAKES THE PARTY UP`, C.cyan); return; }
+    if (!pilot.climbPrompt) { this.tell(pilot, 'HOSTILES CLOSE - SHAKE THEM BEFORE YOU CLIMB', C.red); return; }
+    this.startClimb();
+  }
+
+  /** The whole party starts down to a surface (a pseudo-sector index). */
+  startDescent(dest: number): void {
+    const sd = surfaceDefOf(dest);
+    if (!sd || this.surface) return;
+    const d = this.descent;
+    d.phase = 1; d.t = 0; d.dur = 1.1; d.dest = dest;
+    this.orbitFrom = { x: this.host.ship.x, y: this.host.ship.y };
+    this.say(`DESCENDING TO ${sd.planet}`, C.cyan);
+    for (const q of this.pilots) {
+      if (q.docked && q !== this.host) { this.tell(q, `${this.host.name} IS TAKING THE PARTY DOWN TO ${sd.planet} - LAUNCHING`, C.orange); this.undock(q); }
+      this.seqFrom(q);
+    }
+  }
+
+  /** The whole party starts the climb back to orbit. */
+  startClimb(): void {
+    const d = this.descent;
+    if (!this.surface || d.phase !== 0) return;
+    d.phase = -1; d.t = 0; d.dur = 2.6; d.dest = parentSector(this.sectorIndex);
+    this.say('CLIMBING TO ORBIT', C.cyan);
+    for (const q of this.pilots) {
+      if (q.docked && q !== this.host) { this.tell(q, `${this.host.name} IS TAKING THE PARTY UP TO ORBIT - LAUNCHING`, C.orange); this.undock(q); }
+      this.seqFrom(q);
+      this.hear(q, 'reentry');
+    }
+  }
+
+  private seqFrom(q: Pilot): void {
+    const p = q.crewOf ?? q.ship, s = q.surfaceSeq;
+    s.fromX = p.x; s.fromY = p.y; s.fromH = p.heading; s.course = p.heading;
+  }
+
+  /** Load a surface and set the party down out of the cloud deck in formation, flying toward the main port. */
+  private enterSurface(i: number): void {
+    const sd = surfaceDefOf(i)!;
+    this.loadSector(i, false);
+    const h = sd.descent.heading, fx = Math.sin(h), fy = Math.cos(h);
+    this.pilots.forEach((q, k) => {
+      const p = q.ship, row = Math.ceil(k / 2), side = k === 0 ? 0 : (k % 2 ? 1 : -1) * row * 120;
+      p.x = sd.descent.x - fx * row * 90 + fy * side;
+      p.y = sd.descent.y - fy * row * 90 - fx * side;
+      p.heading = h; p.vx = p.vy = 0; p.angVel = 0;
+      this.seqFrom(q);
+    });
+    const n = sd.cities.length;
+    this.say(n ? `${sd.planet} - ${n} CITIES ON THE CHART` : `${sd.planet} - NO SETTLEMENTS`, C.cyan);
+    this.autosaveSoon = 2.5;
+  }
+
+  /** Back to the sector the surface hangs in, the party coming up off the planet's disc and flying outward. */
+  private leaveSurface(): void {
+    const sd = surfaceDefOf(this.sectorIndex);
+    if (!sd) return;
+    this.loadSector(sd.sector, false);
+    const pl = this.sector.planets[sd.planetIndex];
+    const from = this.orbitFrom ?? this.gate;
+    let ux = from.x - pl.x, uy = from.y - pl.y;
+    const l = Math.hypot(ux, uy) || 1;
+    ux /= l; uy /= l;
+    const h = Math.atan2(ux, uy);
+    this.pilots.forEach((q, k) => {
+      const p = q.ship, row = Math.ceil(k / 2), side = k === 0 ? 0 : (k % 2 ? 1 : -1) * row * 120;
+      const r = pl.r + 340 - row * 90;
+      p.x = clamp(pl.x + ux * r + uy * side, 300, this.span - 300);
+      p.y = clamp(pl.y + uy * r - ux * side, 300, this.span - 300);
+      p.heading = h; p.vx = p.vy = 0; p.angVel = 0;
+      this.seqFrom(q);
+    });
+    this.say(`IN ORBIT OVER ${sd.planet}`, C.cyan);
+    this.orbitFrom = null;
+    this.autosaveSoon = 2.5;
+  }
+
+  /** Scratch for flyDive's pose. */
+  private dive = { pitch: 0, size: 1 };
+
+  /**
+   * The dive from orbit into the air, nose down along her course, shrinking as she falls away,
+   * a sheath of re-entry flame streaming past the hull where there is air to burn in. The planet
+   * landing (updateLanding) and the descent to a surface both fly it.
+   */
+  private flyDive(p: Ship, fromX: number, fromY: number, tx: number, ty: number, tz: number, course: number, k: number, air: boolean, sizeTo: number): void {
+    const e = k * k * (3 - 2 * k);
+    p.x = fromX + (tx - fromX) * e;
+    p.y = fromY + (ty - fromY) * e;
+    p.z = tz * e;
+    p.heading = course;
+    this.dive.pitch = -1.0 * Math.sin(Math.PI * Math.pow(k, 0.8));
+    this.dive.size = 1 - (1 - sizeTo) * k * k;
+    if (air && k > 0.2 && k < 0.85 && this.rnd() < 0.5 && this.particles.count < 8000) {
+      const a = this.rnd() * TAU, r = p.rad * this.dive.size;
+      this.particles.spawn(p.x + Math.cos(a) * r, p.y + Math.sin(a) * r, p.z, -Math.sin(course) * 60, -Math.cos(course) * 60, 70 + this.rnd() * 50, 0.2 + this.rnd() * 0.2, (1 + p.length / 60) * this.dive.size, FIRE, 0, 1.5);
+    }
+  }
+
+  /** The descent or climb as it stands: each pilot's ship posed, and (the host) the next phase, the surface or orbit loaded. */
+  private updateDescent(dt: number): void {
+    const d = this.descent;
+    if (d.phase === 0) return;
+    d.t += dt;
+    const k = clamp(d.t / Math.max(0.01, d.dur), 0, 1), e = k * k * (3 - 2 * k);
+    for (const q of this.pilots) {
+      const p = q.ship, s = q.surfaceSeq;
+      if (!p.alive || p.stowed || q.dockSeq.phase !== 0 || q.docked) continue;
+      // (A mirror poses the others where the host says they are; only its own ship is flown here.)
+      const own = !this.mirror || q === this.local;
+      const sx = p.x, sy = p.y;
+      p.vx = p.vy = 0; p.angVel = 0;
+      let pitch = 0, size = 1;
+      const fx = Math.sin(s.course), fy = Math.cos(s.course);
+      if (d.phase === 1) {
+        // Lining up: easing off, the nose starting to drop.
+        p.x = s.fromX + fx * 120 * e; p.y = s.fromY + fy * 120 * e; p.z = 0;
+        pitch = -0.3 * e;
+      } else if (d.phase === 2) {
+        this.flyDive(p, s.fromX, s.fromY, s.fromX + fx * 700, s.fromY + fy * 700, -650, s.course, k, true, 0.5);
+        pitch = this.dive.pitch; size = this.dive.size;
+      } else if (d.phase === 3) {
+        // Out of the cloud deck: down from above it, levelling off.
+        p.x = s.fromX + fx * 260 * e; p.y = s.fromY + fy * 260 * e; p.z = 160 * (1 - e);
+        pitch = -0.35 * (1 - e); size = 1 + 0.25 * (1 - e);
+      } else if (d.phase === -1) {
+        // The climb: nose high, up toward the eye, the flame sheath again.
+        p.x = s.fromX + fx * 520 * e; p.y = s.fromY + fy * 520 * e; p.z = 420 * e;
+        pitch = 0.85 * Math.sin(Math.PI * Math.pow(k, 0.8) * 0.6); size = 1 + 0.5 * k * k;
+        if (k > 0.15 && this.rnd() < 0.5 && this.particles.count < 8000) {
+          const a = this.rnd() * TAU, r = p.rad * size;
+          this.particles.spawn(p.x + Math.cos(a) * r, p.y + Math.sin(a) * r, p.z - 10, -fx * 60, -fy * 60, -70 - this.rnd() * 50, 0.2 + this.rnd() * 0.2, (1 + p.length / 60) * size, FIRE, 0, 1.5);
+        }
+      } else {
+        // Up off the planet's disc and away from it.
+        p.x = s.fromX + fx * 240 * e; p.y = s.fromY + fy * 240 * e; p.z = -300 * (1 - e);
+        pitch = 0.4 * (1 - e); size = 0.6 + 0.4 * e;
+      }
+      p.heading = s.course;
+      if (!own) { p.x = sx; p.y = sy; }
+      p.inst.scale = p.scale * size;
+      p.inst.x = p.x; p.inst.y = p.y; p.inst.z = p.z; p.inst.yaw = p.heading;
+      p.inst.pitch = pitch;
+      p.inst.roll = 0;
+    }
+    if (this.mirror) return;
+    if (d.phase === 1 && k >= 1) {
+      d.phase = 2; d.t = 0; d.dur = 2.6;
+      for (const q of this.pilots) { this.seqFrom(q); this.hear(q, 'reentry'); }
+    } else if (d.phase === 2 && k >= 0.8) {
+      this.enterSurface(d.dest);
+      d.phase = 3; d.t = 0; d.dur = 2;
+    } else if (d.phase === -1 && k >= 0.8) {
+      this.leaveSurface();
+      d.phase = -2; d.t = 0; d.dur = 1.6;
+    } else if ((d.phase === 3 || d.phase === -2) && k >= 1) {
+      d.phase = 0; d.t = 0;
+      for (const q of this.pilots) {
+        const p = q.ship;
+        p.z = 0;
+        p.inst.scale = p.scale;
+        p.vx = Math.sin(p.heading) * 80; p.vy = Math.cos(p.heading) * 80;
+      }
+    }
+  }
+
   /**
    * The gate's frame faces the way the sector has it; its inner ring turns about the through-axis,
    * slowly at rest and winding up while a jump spools, and its lights swell a little on each beat.
@@ -1582,7 +1846,7 @@ export class World implements StoryHost {
 
   private spinGate(dt: number): void {
     const g = this.gate;
-    g.inst.yaw = SECTORS[this.sectorIndex].gate.yaw;
+    g.inst.yaw = sectorDef(this.sectorIndex).gate.yaw;
     const r = g.ring;
     if (!r) return;
     r.yaw = g.inst.yaw;
@@ -1689,10 +1953,11 @@ export class World implements StoryHost {
     }
     const job = pilot.tracked ? jobPos(this, pilot, pilot.tracked) : null;
     if (job) out.push({ label: `JOB: ${job.label}`, x: job.x, y: job.y, stop: 650, kind: 'objective' });
-    out.push({ label: 'JUMP GATE', x: this.gate.x, y: this.gate.y, stop: 900, kind: 'gate' });
-    for (const st of this.stations) if (st.lawful && !st.planet) out.push({ label: st.def.name, x: st.x, y: st.y, stop: stationStop(st), kind: 'station' });
-    // Planets with a surface port: arrive inside the landing zone.
-    for (const pl of this.sector.planets) out.push({ label: pl.port ? `${pl.name} (PORT)` : pl.name, x: pl.x, y: pl.y, stop: pl.port ? pl.r * 0.25 : planetStop(pl.r), kind: 'planet' });
+    // (On a planet's surface there is no gate; its cities are the stations. The drive will not fold air, but the list is the chart's.)
+    if (!this.surface) out.push({ label: 'JUMP GATE', x: this.gate.x, y: this.gate.y, stop: 900, kind: 'gate' });
+    for (const st of this.stations) if (st.lawful && !st.planet) out.push({ label: st.city ? `${st.def.name} (CITY)` : st.def.name, x: st.x, y: st.y, stop: stationStop(st), kind: 'station' });
+    // Planets with a surface port: arrive inside the landing zone. One with only a surface: over it, to go down.
+    for (const pl of this.sector.planets) out.push({ label: pl.port ? `${pl.name} (PORT)` : surfaceIndexOf(this.sectorIndex, pl.name) >= 0 ? `${pl.name} (SURFACE)` : pl.name, x: pl.x, y: pl.y, stop: pl.port ? pl.r * 0.25 : planetStop(pl.r), kind: 'planet' });
     for (const w of this.wrecks) if (this.wreckKnown(w)) out.push({ label: w.label, x: w.x, y: w.y, stop: w.half + 450, kind: 'planet' });
     // A titan: the drive drops out well short of her (her guns reach a long way; a hostile one's mass lock stops it anyway).
     const ti = this.titanHere();
@@ -1743,6 +2008,8 @@ export class World implements StoryHost {
   warpBlock(pilot: Pilot, t: WarpTarget): string {
     const p = pilot.ship;
     if (this.tutorial) return 'SIMULATOR: WARP DRIVE OFFLINE';
+    // Down on a planet the air is too thick to fold: city to city is flown.
+    if (this.surface) return 'TOO MUCH AIR - NO WARP ON A PLANET';
     if (Math.hypot(t.x - p.x, t.y - p.y) < t.stop + p.half + 700) return `ALREADY AT ${t.label}`;
     if (pilot.warpCool > 0) return `WARP DRIVE COOLING - ${Math.ceil(pilot.warpCool)}S`;
     const need = this.warpFuel(pilot, t);
@@ -1815,8 +2082,8 @@ export class World implements StoryHost {
         pilot.warpCool = 18 + p.cls * 3;
         const dx = t.x - p.x, dy = t.y - p.y, d = Math.hypot(dx, dy) || 1;
         const stop = t.stop + p.half;
-        p.x = clamp(t.x - (dx / d) * stop, 200, SECTOR - 200);
-        p.y = clamp(t.y - (dy / d) * stop, 200, SECTOR - 200);
+        p.x = clamp(t.x - (dx / d) * stop, 200, this.span - 200);
+        p.y = clamp(t.y - (dy / d) * stop, 200, this.span - 200);
         p.heading = want;
         // She drops out still carrying speed, and bleeds it off over the arrival.
         const v = Math.max(topSpeed(p.def), 260);
@@ -1947,10 +2214,12 @@ export class World implements StoryHost {
         m.yaw += clamp(wrapAngle(goal - m.yaw), -step, step);
       } else m.yaw = m.hp.arc;
       const mshot = this.hatShot();
-      this.sfxAt = mshot?.at;
-      // (A beat gun fires as the beat line passes; its short reload keeps a frame's substeps to one shot.)
+      // (A beat gun fires as the beat line passes, and sounds at that line's own time on the music's clock;
+      // its short reload keeps a frame's substeps to one shot. The rest fire and sound on the hi-hat.)
       const beats = gunner || isPlayer ? BEAT_GUNS[m.weapon] ?? 0 : 0;
-      const ready = m.cd <= 0 && (beats ? this.onGrid(1 / beats) >= 0 : !!mshot);
+      const line = beats ? this.onGrid(1 / beats) : -1;
+      this.sfxAt = beats ? this.lineTime(line, 1 / beats) : mshot?.at;
+      const ready = m.cd <= 0 && (beats ? line >= 0 : !!mshot);
       if (want && !silent && ready && Math.abs(off) <= half) {
         // (A launcher need not be laid on the target: its missile goes out ahead or abeam and turns.)
         const onTarget = m.weapon === W_MISSILE || Math.abs(wrapAngle(rel - m.yaw)) < 0.05;
@@ -2222,8 +2491,8 @@ export class World implements StoryHost {
   }
 
   private placeShip(s: Ship, x: number, y: number, heading: number): Ship {
-    s.x = clamp(x, 150, SECTOR - 150);
-    s.y = clamp(y, 150, SECTOR - 150);
+    s.x = clamp(x, 150, this.span - 150);
+    s.y = clamp(y, 150, this.span - 150);
     s.heading = heading;
     s.orbit = this.rnd() < 0.5 ? -1 : 1;
     s.aiTimer = this.rnd() * 2;
@@ -2269,8 +2538,9 @@ export class World implements StoryHost {
   /** Put a pilot back in a sound ship (after being destroyed, with `lose`: at a cost). */
   respawnPilot(pilot: Pilot, lose: boolean): void {
     // Recover at the last station docked in this sector, else at the sector's gate.
-    const at = pilot.lastDock && pilot.lastDockSector === this.sectorIndex ? pilot.lastDock : null;
-    const name = at ? at.def.name : `${this.sector.name} GATE`;
+    const at = pilot.lastDock && pilot.lastDockSector === this.sectorIndex ? pilot.lastDock : this.surface ? this.stations[0] ?? null : null;
+    const sdR = surfaceDefOf(this.sectorIndex);
+    const name = at ? at.def.name : sdR ? `${sdR.planet} LANDING ZONE` : `${this.sector.name} GATE`;
     if (lose) {
       const lost = Math.floor(pilot.credits * 0.1);
       pilot.credits -= lost;
@@ -2291,6 +2561,10 @@ export class World implements StoryHost {
       p.x = at.x + at.dockRange + 40;
       p.y = at.y + slot;
       p.heading = Math.PI / 2;
+    } else if (sdR) {
+      p.x = sdR.descent.x + slot;
+      p.y = sdR.descent.y;
+      p.heading = sdR.descent.heading;
     } else {
       p.x = this.gate.x + this.gate.nx * (GATE_EXIT + p.half) - this.gate.ny * slot;
       p.y = this.gate.y + this.gate.ny * (GATE_EXIT + p.half) + this.gate.nx * slot;
@@ -2366,7 +2640,10 @@ export class World implements StoryHost {
   // ------------------------------------------------------------------------------------------
 
   private addRock(x: number, y: number, size: number, from: Rock | null): Rock {
-    const list = this.models.rocks[size];
+    const all = this.models.rocks[size];
+    // A crystal world's air holds crystal shards, nothing else.
+    const shards = this.surface?.def.kind === 'crystal' ? all.filter((m) => m.kind === ROCK_CRYSTAL) : [];
+    const list = shards.length ? shards : all;
     const rm = list[Math.floor(this.rnd() * list.length)];
     const inst = makeInstance(rm.model, this.id());
     const scale = (0.85 + this.rnd() * 0.3) * ROCK_SCALE;
@@ -2416,10 +2693,10 @@ export class World implements StoryHost {
     for (const r of this.rocks) {
       r.x += r.vx * dt;
       r.y += r.vy * dt;
-      if (r.x < 60 || r.x > SECTOR - 60) r.vx = -r.vx * 0.8;
-      if (r.y < 60 || r.y > SECTOR - 60) r.vy = -r.vy * 0.8;
-      r.x = clamp(r.x, 60, SECTOR - 60);
-      r.y = clamp(r.y, 60, SECTOR - 60);
+      if (r.x < 60 || r.x > this.span - 60) r.vx = -r.vx * 0.8;
+      if (r.y < 60 || r.y > this.span - 60) r.vy = -r.vy * 0.8;
+      r.x = clamp(r.x, 60, this.span - 60);
+      r.y = clamp(r.y, 60, this.span - 60);
       const i = r.inst;
       i.yaw += r.spinY * dt;
       i.pitch += r.spinP * dt;
@@ -2680,8 +2957,8 @@ export class World implements StoryHost {
     const k = s.crew.indexOf(pilot), p = pilot.ship;
     if (how) {
       const at = this.alongside(s, p, Math.max(0, k));
-      p.x = clamp(at.x, 150, SECTOR - 150);
-      p.y = clamp(at.y, 150, SECTOR - 150);
+      p.x = clamp(at.x, 150, this.span - 150);
+      p.y = clamp(at.y, 150, this.span - 150);
       p.heading = s.heading;
       p.vx = s.vx;
       p.vy = s.vy;
@@ -2815,11 +3092,16 @@ export class World implements StoryHost {
     if (st.missionClock < 0 || this.time - st.missionClock > 90) {
       const list = this.stations.map((q) => ({ name: q.def.name, x: q.x, y: q.y, type: q.def.type }));
       st.missions = generateMissions(st.index, list, 777 + st.index * 13 + Math.floor(this.time) + this.sectorIndex * 1000, this.sectorIndex);
+      // Over a planet's cities the bounty board is a patrol: a beat flown over the country between them.
+      if (this.surface) {
+        const rnd = mulberry32(913 + st.index * 31 + Math.floor(this.time));
+        for (const m of st.missions) if (m.kind === 'bounty') surfacePatrol(this, st, m, rnd);
+      }
       st.missionClock = this.time;
     }
     // Deliveries due here.
     for (const m of pilot.missions) {
-      if (m.kind !== 'deliver' || m.done || m.sector !== this.sectorIndex || m.target !== st.index) continue;
+      if (m.kind !== 'deliver' || m.done || !this.portIs(st, m.sector, m.target)) continue;
       if (pilot.cargo[m.good] >= m.qty) {
         pilot.cargoCost[m.good] -= (pilot.cargoCost[m.good] * m.qty) / pilot.cargo[m.good];
         pilot.cargo[m.good] -= m.qty;
@@ -2828,7 +3110,7 @@ export class World implements StoryHost {
     }
     // Side jobs that end here: the black box or the cargo pods handed over.
     for (const m of pilot.missions) {
-      if (!m.side || m.done || m.failed || (m.stage ?? 0) < 1 || m.sector !== this.sectorIndex || m.giver !== st.index) continue;
+      if (!m.side || m.done || m.failed || (m.stage ?? 0) < 1 || !this.portIs(st, m.sector, m.giver)) continue;
       this.completeMission(m);
     }
     this.pruneMissions(pilot);
@@ -2838,6 +3120,12 @@ export class World implements StoryHost {
     }
     this.hear(pilot, 'dockClamp');
     this.tell(pilot, st.planet ? `LANDED ON ${st.def.name}` : `DOCKED AT ${st.def.name}`, C.cyan);
+  }
+
+  /** Whether a station here is the port a contract names (sector, station index): itself, or the orbit port its city stands for. */
+  portIs(st: Station, sector: number, index: number): boolean {
+    if (sector === this.sectorIndex && index === st.index) return true;
+    return st.alias !== null && st.alias[0] === sector && st.alias[1] === index;
   }
 
   /** Credits to repair the hull fully at the current base (military outposts charge less). */
@@ -3945,17 +4233,9 @@ export class World implements StoryHost {
         }
       } else if (d.phase === 2) {
         // The dive: nose down along her course, all the way to the ground, flaring at the last.
-        p.x = d.fromX + (lx - d.fromX) * e;
-        p.y = d.fromY + (ly - d.fromY) * e;
-        p.z = lz * e;
-        p.heading = d.course;
-        pitch = -1.0 * Math.sin(Math.PI * Math.pow(k, 0.8));
-        size = 1 - (1 - LAND_SIZE) * k * k;
-        // Re-entry: a sheath of flame streaming back past the hull where there is air to burn in.
-        if (air && k > 0.2 && k < 0.85 && this.rnd() < 0.5 && this.particles.count < 8000) {
-          const a = this.rnd() * TAU, r = p.rad * size;
-          this.particles.spawn(p.x + Math.cos(a) * r, p.y + Math.sin(a) * r, p.z, -Math.sin(d.course) * 60, -Math.cos(d.course) * 60, 70 + this.rnd() * 50, 0.2 + this.rnd() * 0.2, (1 + p.length / 60) * size, FIRE, 0, 1.5);
-        }
+        this.flyDive(p, d.fromX, d.fromY, lx, ly, lz, d.course, k, air, LAND_SIZE);
+        pitch = this.dive.pitch;
+        size = this.dive.size;
         if (k >= 1 && !this.mirror) { d.phase = 3; d.t = 0; d.dur = 0.5; }
       } else if (d.phase === 3) {
         p.x = lx; p.y = ly; p.z = lz;
@@ -4595,7 +4875,31 @@ export class World implements StoryHost {
   private updateJobs(pilot: Pilot, dt: number): void {
     const p = pilot.ship;
     for (const m of pilot.missions) {
-      if (!m.side || m.done || m.failed || m.sector !== this.sectorIndex) continue;
+      if ((!m.side && m.kind !== 'patrol') || m.done || m.failed || m.sector !== this.sectorIndex) continue;
+      if (m.kind === 'patrol' && m.points) {
+        const k = m.points.findIndex((q) => !q.done);
+        if (k < 0) {
+          // The beat is flown: paid once the pack waiting on it is down.
+          if (!this.ships.some((s) => s.alive && s.job === m)) this.completeMission(m);
+          continue;
+        }
+        const pt = m.points[k];
+        if (this.rnd() < dt * 3) this.particles.spawn(pt.x, pt.y, 0, 0, 0, 14, 0.5, 2.6, SALVAGE, 0, 0);
+        if (!p.alive || pilot.berthed || Math.hypot(p.x - pt.x, p.y - pt.y) > PATROL_PASS) continue;
+        pt.done = true;
+        m.progress++;
+        this.hear(pilot, 'scan');
+        const next = m.points[k + 1];
+        if (next) { m.x = next.x; m.y = next.y; }
+        this.tell(pilot, `MARKER ${m.progress}/${m.count} FLOWN`, C.cyan);
+        // Passing the second marker flushes the raiders out at the third.
+        if (k === 1 && next) {
+          const n = 2 + Math.min(2, Math.floor(this.sector.def.threat / 2)) + this.partyExtra;
+          for (const r of this.spawnPirates(n, next.x, next.y, p)) r.job = m;
+          this.tell(pilot, 'RAIDERS RISING AT THE NEXT MARKER', C.orange);
+        }
+        continue;
+      }
       if (m.kind === 'survey' && m.points) {
         const pt = m.points.find((q) => !q.done);
         if (!pt) continue;
@@ -4986,7 +5290,8 @@ export class World implements StoryHost {
       while (pilot.messages.length && pilot.messages[0].age > 4) pilot.messages.shift();
     }
     for (const st of this.stations) {
-      st.inst.yaw += (st.def.type === ST_DEN ? 0.01 : 0.03) * dt;
+      // (A city's landing tower stands still among its buildings.)
+      if (!st.city) st.inst.yaw += (st.def.type === ST_DEN ? 0.01 : 0.03) * dt;
       st.market.restock(dt);
     }
 
@@ -5033,6 +5338,7 @@ export class World implements StoryHost {
     this.capitalCollisions();
     this.updateBooms(dt);
     for (const pilot of this.pilots) this.updateDock(pilot, dt);
+    this.updateDescent(dt);
     this.updateVisits(dt);
     this.updateHolds();
     this.updateVisitClock(dt);
@@ -5072,6 +5378,24 @@ export class World implements StoryHost {
         for (const st of this.stations) {
           if (!st.lawful || pilot.standing[st.def.race] <= -50) continue;
           if (Math.hypot(st.x - p.x, st.y - p.y) < st.dockRange && p.speed < 70) pilot.dockPrompt = st;
+        }
+      }
+      // Over a planet that has a surface, outside its port's landing circle: take the party down. On one: climb out,
+      // once no hostile is close (no escaping a fight with one key), or by holding into the storm wall for two seconds.
+      pilot.descendPrompt = -1;
+      pilot.climbPrompt = false;
+      if (!pilot.berthed && !this.jumping(pilot) && pilot.warp.phase === 0 && !this.tutorial) {
+        if (this.surface) {
+          pilot.climbPrompt = !this.ships.some((s) => s.alive && s !== p && !s.pilot && this.hostile(s, p) && Math.hypot(s.x - p.x, s.y - p.y) < 900);
+          const into = pilot.edgeTouching && p.speed > 15;
+          pilot.wallHold = into ? pilot.wallHold + dt : 0;
+          if (pilot === this.host && !this.mirror && pilot.wallHold > 2 && pilot.climbPrompt) { pilot.wallHold = 0; this.startClimb(); }
+        } else if (!pilot.dockPrompt) {
+          for (const pl of this.sector.planets) {
+            if (Math.hypot(pl.x - p.x, pl.y - p.y) > pl.r * 0.9 || p.speed > 90) continue;
+            const k = surfaceIndexOf(this.sectorIndex, pl.name);
+            if (k >= 0) pilot.descendPrompt = k;
+          }
         }
       }
       pilot.boardPrompt = null;
@@ -5221,16 +5545,16 @@ export class World implements StoryHost {
 
   /** The pilot in the edge's push-back zone: a ripple on the barrier where she meets it (again every half second she leans on it). */
   private edgeContact(pilot: Pilot, s: Ship, m: number, into: number): void {
-    const touching = s.x < m || s.y < m || s.x > SECTOR - m || s.y > SECTOR - m;
+    const touching = s.x < m || s.y < m || s.x > this.span - m || s.y > this.span - m;
     if (touching && (!pilot.edgeTouching || this.time - (pilot.edgeHit?.t ?? -1e9) > 0.5)) {
-      const hx = s.x < m ? 0 : s.x > SECTOR - m ? SECTOR : s.x;
-      const hy = s.y < m ? 0 : s.y > SECTOR - m ? SECTOR : s.y;
+      const hx = s.x < m ? 0 : s.x > this.span - m ? this.span : s.x;
+      const hy = s.y < m ? 0 : s.y > this.span - m ? this.span : s.y;
       // In a corner, the wall she is pressing into harder.
-      const cornerX = (s.x < m || s.x > SECTOR - m) && (s.y < m || s.y > SECTOR - m);
-      const pickX = cornerX ? Math.min(s.x, SECTOR - s.x) < Math.min(s.y, SECTOR - s.y) : hx !== s.x;
+      const cornerX = (s.x < m || s.x > this.span - m) && (s.y < m || s.y > this.span - m);
+      const pickX = cornerX ? Math.min(s.x, this.span - s.x) < Math.min(s.y, this.span - s.y) : hx !== s.x;
       pilot.edgeHit = { x: pickX ? hx : s.x, y: pickX ? s.y : hy, t: this.time, power: clamp(0.35 + into / 400, 0.35, 1) };
       if (!pilot.edgeTouching && into > 60) sfx('shieldHit', { x: s.x, y: s.y, size: s.length * 2 });
-      if (this.time - pilot.edgeSaid > 10) { pilot.edgeSaid = this.time; this.tell(pilot, 'EDGE OF THE SECTOR - THE BARRIER TURNS YOU BACK', C.cyan); }
+      if (this.time - pilot.edgeSaid > 10) { pilot.edgeSaid = this.time; this.tell(pilot, this.surface ? 'THE STORM WALL TURNS YOU BACK - HOLD INTO IT TO CLIMB TO ORBIT' : 'EDGE OF THE SECTOR - THE BARRIER TURNS YOU BACK', C.cyan); }
     }
     pilot.edgeTouching = touching;
   }
@@ -5308,16 +5632,16 @@ export class World implements StoryHost {
     s.y += s.vy * dt;
     // The sector's edge: a soft push back over the last stretch, then a wall nothing gets past.
     const m = 120;
-    const into = pilot ? Math.max(s.x < m ? -s.vx : 0, s.y < m ? -s.vy : 0, s.x > SECTOR - m ? s.vx : 0, s.y > SECTOR - m ? s.vy : 0) : 0;
+    const into = pilot ? Math.max(s.x < m ? -s.vx : 0, s.y < m ? -s.vy : 0, s.x > this.span - m ? s.vx : 0, s.y > this.span - m ? s.vy : 0) : 0;
     if (s.x < m) s.vx += (m - s.x) * 3 * dt;
     if (s.y < m) s.vy += (m - s.y) * 3 * dt;
-    if (s.x > SECTOR - m) s.vx -= (s.x - SECTOR + m) * 3 * dt;
-    if (s.y > SECTOR - m) s.vy -= (s.y - SECTOR + m) * 3 * dt;
+    if (s.x > this.span - m) s.vx -= (s.x - this.span + m) * 3 * dt;
+    if (s.y > this.span - m) s.vy -= (s.y - this.span + m) * 3 * dt;
     const pad = 20;
     if (s.x < pad) { s.x = pad; if (s.vx < 0) s.vx *= -0.3; }
     if (s.y < pad) { s.y = pad; if (s.vy < 0) s.vy *= -0.3; }
-    if (s.x > SECTOR - pad) { s.x = SECTOR - pad; if (s.vx > 0) s.vx *= -0.3; }
-    if (s.y > SECTOR - pad) { s.y = SECTOR - pad; if (s.vy > 0) s.vy *= -0.3; }
+    if (s.x > this.span - pad) { s.x = this.span - pad; if (s.vx > 0) s.vx *= -0.3; }
+    if (s.y > this.span - pad) { s.y = this.span - pad; if (s.vy > 0) s.vy *= -0.3; }
     if (pilot && !this.replaying) this.edgeContact(pilot, s, m, into);
 
     if (s.length >= CAPITAL_LEN) {
@@ -5490,7 +5814,8 @@ export class World implements StoryHost {
     while (to === from) to = ls[Math.floor(this.rnd() * ls.length)];
     const mix = this.sector.def.traffic;
     const race = this.rnd() < 0.55 ? from.def.race : mix[Math.floor(this.rnd() * mix.length)];
-    const cls = [C_SHUTTLE, C_TRANSPORT, C_TRANSPORT, C_FREIGHTER, C_FREIGHTER][Math.floor(this.rnd() * 5)];
+    const cls = this.surface ? [C_SHUTTLE, C_SHUTTLE, C_SHUTTLE, C_TRANSPORT, C_TRANSPORT, C_FREIGHTER][Math.floor(this.rnd() * 6)]
+      : [C_SHUTTLE, C_TRANSPORT, C_TRANSPORT, C_FREIGHTER, C_FREIGHTER][Math.floor(this.rnd() * 5)];
     const s = this.makeShip(race, cls, ROLE_MERCHANT);
     const t = anywhere ? 0.15 + this.rnd() * 0.7 : 0;
     const ang = Math.atan2(to.x - from.x, to.y - from.y);
@@ -5499,7 +5824,7 @@ export class World implements StoryHost {
     this.placeShip(s, sx, sy, ang);
     s.home = from;
     s.dest = to;
-    s.label = `${RACES[race].name} ${s.def.name} (${factionName(race, 'civilian').toUpperCase()})`;
+    s.label = this.surface ? `${from.def.name} ${s.def.name} TO ${to.def.name}` : `${RACES[race].name} ${s.def.name} (${factionName(race, 'civilian').toUpperCase()})`;
     // A rich house's flagship.
     if (cls === C_FREIGHTER) this.elite(s, FIN_GOLD);
   }
@@ -5546,8 +5871,8 @@ export class World implements StoryHost {
       if (cls >= C_DESTROYER) this.elite(s, FIN_CHROME);
       s.target = prey;
       // (Their haunt, once there is nothing to chase: where the raid came in, not the middle of the map.)
-      s.hauntX = clamp(x, 1500, SECTOR - 1500);
-      s.hauntY = clamp(y, 1500, SECTOR - 1500);
+      s.hauntX = clamp(x, 1500, this.span - 1500);
+      s.hauntY = clamp(y, 1500, this.span - 1500);
       out.push(s);
     }
     return out;
@@ -5572,10 +5897,12 @@ export class World implements StoryHost {
       st.patrolTimer -= dt;
       if (st.patrolTimer > 0) continue;
       st.patrolTimer = 25 + this.rnd() * 15;
-      const want = st.def.type === ST_MILITARY ? 3 : 1;
+      const want = st.def.type === ST_MILITARY ? (this.surface ? 2 : 3) : 1;
       const have = this.ships.filter((s) => s.role === ROLE_PATROL && s.home === st).length;
       if (have >= want) continue;
-      const cls = st.def.type === ST_MILITARY ? (this.rnd() < 0.3 ? C_CRUISER : C_DESTROYER) : this.rnd() < 0.5 ? C_FRIGATE : C_FIGHTER;
+      // (Over a planet's cities the patrols are light hulls: the capital ships keep to orbit.)
+      const cls = this.surface ? (this.rnd() < 0.4 ? C_FRIGATE : C_FIGHTER)
+        : st.def.type === ST_MILITARY ? (this.rnd() < 0.3 ? C_CRUISER : C_DESTROYER) : this.rnd() < 0.5 ? C_FRIGATE : C_FIGHTER;
       const s = this.makeShip(st.def.race, cls, ROLE_PATROL);
       const a = this.rnd() * TAU;
       this.placeShip(s, st.x + Math.sin(a) * (st.dockRange + 250 + s.half), st.y + Math.cos(a) * (st.dockRange + 250 + s.half), a + Math.PI / 2);
@@ -5586,7 +5913,7 @@ export class World implements StoryHost {
     }
     // Distress calls: now and then a merchant out in the lanes is jumped and calls for help.
     const flying = (q: Pilot): boolean => q.ship.alive && !q.berthed;
-    if (this.pilots.some(flying) && !this.commsHold) this.distressTimer -= dt;
+    if (this.pilots.some(flying) && !this.commsHold && !this.surface) this.distressTimer -= dt;
     if (this.distressTimer <= 0) {
       this.distressTimer = 120 + this.rnd() * 100;
       if (!this.pilots.some((q) => q.missions.some((m) => m.kind === 'distress'))) this.distressCall();
@@ -5599,7 +5926,7 @@ export class World implements StoryHost {
     // A party draws more of them than a lone pilot.
     const extra = this.partyExtra;
     if (this.raidTimer <= 0 && pirates < 3 + threat * 2 + this.wave + extra) {
-      this.raidTimer = 26 - threat * 3 + this.rnd() * 16 - Math.min(8, this.wave * 1.5);
+      this.raidTimer = 26 - threat * 3 + this.rnd() * 16 - Math.min(8, this.wave * 1.5) + (this.surface ? 30 : 0);
       const n = 1 + Math.floor(this.rnd() * Math.min(4, 1 + threat * 0.6 + this.wave * 0.4)) + extra;
       const open = this.pickPilot((q) => flying(q) && !this.stations.some((st) => st.lawful && Math.hypot(st.x - q.ship.x, st.y - q.ship.y) < 1600));
       if (open && this.rnd() < 0.6) {
@@ -5843,7 +6170,7 @@ export class World implements StoryHost {
       // Idle pirates drift back toward the den. Where there is none, each keeps to her own haunt, where she
       // came in: they used to make for the middle of the map, every raider in the sector in one brawl there.
       const den = this.sector.denIndex >= 0 ? this.stations[this.sector.denIndex] : null;
-      if (!den && s.hauntX !== s.hauntX) { s.hauntX = clamp(s.x, 1500, SECTOR - 1500); s.hauntY = clamp(s.y, 1500, SECTOR - 1500); }
+      if (!den && s.hauntX !== s.hauntX) { s.hauntX = clamp(s.x, 1500, this.span - 1500); s.hauntY = clamp(s.y, 1500, this.span - 1500); }
       const hx = den ? den.x : s.hauntX, hy = den ? den.y : s.hauntY;
       tx = hx + Math.sin(s.inst.id) * 700; ty = hy + Math.cos(s.inst.id) * 700;
     }
@@ -6443,6 +6770,7 @@ export class World implements StoryHost {
       wrecks: this.wrecks.map((w) => Math.round(w.heading * 1000) / 1000),
       found: [...this.wreckFound],
       jump: [this.jump.phase, this.jump.dest],
+      desc: [this.descent.phase, this.descent.dest],
     };
   }
 
@@ -6576,6 +6904,7 @@ export class World implements StoryHost {
     this.jump.dest = w.jump[1];
     this.jump.t = 0;
     this.jump.menu = false;
+    this.mirrorDescent(w.desc);
     this.ships.length = 0;
     this.mShips.clear();
     this.rocks.length = 0;
@@ -6612,6 +6941,20 @@ export class World implements StoryHost {
       if (w.jump[0] === 1) sfx('gateJump');
     }
     this.jump.dest = w.jump[1];
+    this.mirrorDescent(w.desc);
+  }
+
+  /** The host's descent or climb: a new phase starts here too, from where each ship is (the pose is flown locally). */
+  private mirrorDescent(w: [number, number] | undefined): void {
+    const d = this.descent, phase = w ? w[0] : 0;
+    if (w) d.dest = w[1];
+    if (phase === d.phase) return;
+    d.phase = phase;
+    d.t = 0;
+    d.dur = DESCENT_DUR[phase] ?? 1;
+    for (const q of this.pilots) this.seqFrom(q);
+    if (phase === 2 || phase === -1) sfx('reentry');
+    if (phase === 0) for (const q of this.pilots) { q.ship.z = 0; q.ship.inst.scale = q.ship.scale; q.ship.inst.pitch = 0; }
   }
 
   /** Who is in the session, the host first; `localId` is the pilot at this machine. */
@@ -7083,7 +7426,7 @@ export class World implements StoryHost {
     const me = this.local, own = me.ship;
     for (const m of me.messages) m.age += dt;
     while (me.messages.length && me.messages[0].age > 4) me.messages.shift();
-    for (const st of this.stations) st.inst.yaw += (st.def.type === ST_DEN ? 0.01 : 0.03) * dt;
+    for (const st of this.stations) if (!st.city) st.inst.yaw += (st.def.type === ST_DEN ? 0.01 : 0.03) * dt;
     this.rebuildGrid();
     this.updatePrompts(me, dt);
     this.updateJump(dt);
@@ -7126,6 +7469,7 @@ export class World implements StoryHost {
     this.updateBooms(dt);
     // Pilots docking, landing, in port or lifting off: each phase flown here as the host flies it.
     for (const q of this.pilots) this.updateDock(q, dt);
+    this.updateDescent(dt);
     this.updateWrecks(dt);
     this.updateRocks(dt);
     this.updateBolts(dt);

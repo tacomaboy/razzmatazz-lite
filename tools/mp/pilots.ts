@@ -318,7 +318,15 @@ check(b.lock === null && b.lockOn === null && b.lockT === 0, 'pilot 2 has no loc
   run(w, 1, (p) => (p === a ? { missile: true } : null), () => { keepMark(); count(a.ship); });
   run(w, 100, () => null, () => { keepMark(); count(a.ship); });
   check(a.lock === mark && seen.size === 1, `a destroyer's launcher answers one F press, a beat or two later (${seen.size})`);
+  // Held, F keeps the order standing: the launcher fires on each beat it may, about once a second.
+  seen.clear();
+  run(w, 300, (p) => (p === a ? { missile: true } : null), () => { keepMark(); count(a.ship); });
+  check(seen.size >= 4 && seen.size <= 6, `F held for 5 s: the destroyer's launcher fires on every other beat (${seen.size} missiles)`);
   hullAs(C_FIGHTER);
+  run(w, 200, () => null, keepMark);
+  seen.clear();
+  run(w, 300, (p) => (p === a ? { missile: true } : null), () => { keepMark(); count(a.ship); });
+  check(seen.size >= 3, `and a fighter's rack, held, as fast as it reloads, on the hi-hats (${seen.size} missiles in 5 s)`);
   run(w, 200, () => null, keepMark);
 }
 hid(w).kill(mark, a.ship);

@@ -40,7 +40,9 @@ import { ComboReader } from './game/maneuvers';
 import { SLOTS, latestSave, readSave, readSession, saveWorld, writeSession, type SaveData, type SessionSave, type SessionSlot } from './game/save';
 import { clearHosting, exportSaves, importSaves, pilotName, readHosting, readPilot, writeHosting, writePilot, type StoredPilot } from './game/keep';
 import { sharpTextBegin, sharpTextDraw, sharpTextOn, sharpTextResolve, sharpTextToggle } from './ui/font';
-import { SECTOR, SECTORS, STATION_MODEL } from './world/sector';
+import { SECTORS, STATION_MODEL } from './world/sector';
+import { isSurface, parentSector, sectorDef, surfaceDefOf } from './world/surface';
+import { TerrainRenderer, buildSurfaceImage, drawDescentHaze } from './render/terrain';
 import { buildSectorImage } from './render/sectorImage';
 import { buildModels } from './game/models';
 import { BATTERY_NAMES, BATTERY_SHORT, B_HELM, B_PD, B_PORT, B_STARBOARD, ROLE_MERCHANT, ROLE_PATROL, BEAM_LIFE, World, gunBatteries, gunnerOf, isBeam, mountBattery, mountReload, seatOf } from './game/world';
@@ -170,6 +172,8 @@ interface SectorGfx {
   sun: SunFx;
   nebula: NebulaGas;
   minimap: Uint32Array;
+  /** A planet surface's ground, sky and clouds (it stands in for the backdrop, planets, nebula and sun disc). */
+  terrain: TerrainRenderer | null;
 }
 
 async function boot(): Promise<void> {
@@ -201,15 +205,17 @@ async function boot(): Promise<void> {
   function sectorGfx(i: number): SectorGfx {
     let g = gfxCache.get(i);
     if (!g) {
-      const def = SECTORS[i];
+      const def = sectorDef(i);
       const sector = world.sectorAt(i);
       const backdrop = new Backdrop(def.sky.seed, def.sun, def.sky.hues);
+      const surf = isSurface(i) ? world.surfaceAt(i) : null;
       g = {
         backdrop,
-        sun: new SunFx(i, backdrop),
+        sun: new SunFx(parentSector(i), backdrop),
         planets: new PlanetRenderer(def.planets, def.sun.travel),
         nebula: new NebulaGas(sector),
-        minimap: buildSectorImage(sector, MINI),
+        minimap: surf ? buildSurfaceImage(surf, MINI) : buildSectorImage(sector, MINI),
+        terrain: surf ? new TerrainRenderer(surf, def.sun.travel, def.sun.light) : null,
       };
       gfxCache.set(i, g);
     }
@@ -284,6 +290,8 @@ async function boot(): Promise<void> {
   let shownSector = world.sectorIndex, titleLeft = 0;
   /** 1 -> 0 after launching from a station: the dissolve back to space. */
   let cutFade = 0;
+  /** The surface last flown (the climb's haze is its air). */
+  let lastSurface = -1;
   let wasAboard = false;
   const titleMenu = new GameMenu('title', menuOpts);
   const pauseMenu = new GameMenu('pause', menuOpts);
@@ -1020,6 +1028,9 @@ async function boot(): Promise<void> {
         else if (me.commandPrompt && p.alive) world.takeCommand(me, me.commandPrompt);
         else if (me.boardPrompt && p.alive) world.beginBoard(me, me.boardPrompt);
         else if (me.dockPrompt && p.alive) world.beginDock(me, me.dockPrompt);
+        // Over a planet with a surface: take the party down. On one: climb back to orbit.
+        else if (me.descendPrompt >= 0 && p.alive) world.requestDescend(me);
+        else if (world.surface && p.alive) world.requestClimb(me);
       }
       // With friends in the world it does not stop: the menu opens over it and the ship flies on, controls at rest.
       if (input.pressed('Escape')) { grabMenuFrame(); pauseMenu.reset(); pauseMenu.crewing = me.crewOf ? `LEAVE ${me.crewOf.pilot ? `${me.crewOf.pilot.name}'S` : 'THE'} CREW IN YOUR ${me.ship.def.name}` : ''; pausedMenu = true; paused = !world.multiplayer; sfx('uiSelect'); }
@@ -1148,7 +1159,8 @@ async function boot(): Promise<void> {
       if (flying || gunning) padFlight = true;
       const fire = (flying || gunning) && ((input.mouseDown(0) && !hitAt(mx, my)) || input.down('Space') || (touchLive && tf.fire) || padF.fire);
       // Middle mouse (or F) fires missiles at a completed lock; the right button selects a target.
-      const missile = (flying || gunning) && (input.pressed('KeyF') || padF.missile);
+      // (Held, it keeps the launch order standing: a missile on each beat the launchers may fire on.)
+      const missile = (flying || gunning) && (input.pressed('KeyF') || input.down('KeyF') || padF.missile);
       // The middle button picks the ship under the cursor; so does the right one, unless it is the free camera's.
       const pick = input.mousePressed(1) || (!rig.free && input.mousePressed(2));
       if ((flying || gunning) && pick && aimValid) world.selectAt(me, aimX, aimY);
@@ -1183,6 +1195,8 @@ async function boot(): Promise<void> {
       }
       // Build the destination's sky and planets while the screen is white (one-off per sector).
       if (jump.phase === 2 && jump.t > 0.48) sectorGfx(jump.dest);
+      // (And a surface's ground while the party dives into its air.)
+      if (world.descent.phase === 2 && world.descent.t > 1.2) sectorGfx(world.descent.dest);
       const steps = Math.max(1, Math.ceil(dt / (1 / 120)));
       for (let i = 0; i < steps; i++) world.update(dt / steps);
       hostS?.after(dt);
@@ -1306,6 +1320,8 @@ async function boot(): Promise<void> {
     for (const st of world.stations) {
       if (st.hidden) continue;
       instances.push(st.inst);
+      // A city's buildings round its landing tower.
+      for (const b of st.scenery) instances.push(b);
       // Its moving parts, only while the station itself is on screen.
       if (st.parts.length && stacks.visible(st.inst)) for (const p of st.parts) if (p.shown) instances.push(p.inst);
     }
@@ -1340,20 +1356,27 @@ async function boot(): Promise<void> {
     }
     for (const c of world.pickups) instances.push(c.inst);
     for (const b of world.bolts) if (b.missile) instances.push(b.missile);
-    const maxDepth = lerp(12000, 7000, thirdWeight);
+    const maxDepth = world.surface ? lerp(12000, 9000, thirdWeight) : lerp(12000, 7000, thirdWeight);
     for (const inst of instances) {
       const zc = (inst.x - cam.tx) * cam.fx + (inst.y - cam.ty) * cam.fy + (inst.z - cam.tz) * cam.fz;
       if (zc - inst.model.radius * inst.scale > maxDepth) continue;
       if (stacks.visible(inst)) stacks.draw(inst);
     }
 
-    gfx.planets.draw(fb, cam);
-    // Keep a clear window in the gas around the player's ship.
     const pl = p;
     let hx = fb.width / 2, hy = fb.height / 2, shipPx = 40;
     if (pl.alive && projectPoint(cam, pl.x, pl.y, pl.z, proj)) { hx = proj.sx; hy = proj.sy; shipPx = pl.length * proj.scale; }
-    gfx.nebula.draw(fb, cam, lerp(0.62, 0.7, thirdWeight), fpw > 0.5 ? 0 : Math.min(200, Math.max(40, shipPx * 0.7)), hx, hy);
-    dust.draw(fb, cam);
+    const terrain = gfx.terrain;
+    if (terrain) {
+      // On a planet: the ground under everything, and each ship's shadow on it (what reads her height).
+      terrain.draw(fb, cam, world.time);
+      for (const s of world.ships) if (s.alive && !s.stowed && !(s.pilot && s.pilot.landed) && world.veiled(s) !== 2) terrain.shadow(fb, cam, s.x, s.y, s.z, Math.max(s.rad, s.length * 0.45));
+    } else {
+      gfx.planets.draw(fb, cam);
+      // Keep a clear window in the gas around the player's ship.
+      gfx.nebula.draw(fb, cam, lerp(0.62, 0.7, thirdWeight), fpw > 0.5 ? 0 : Math.min(200, Math.max(40, shipPx * 0.7)), hx, hy);
+      dust.draw(fb, cam);
+    }
     if (outlines) outlinePass(fb, cam);
 
     world.particles.draw(fb, cam);
@@ -1371,11 +1394,14 @@ async function boot(): Promise<void> {
     for (let i = 0; i < tethers.length; i += 6)
       drawBeam(fb, cam, tethers[i], tethers[i + 1], tethers[i + 2], tethers[i + 3], tethers[i + 4], tethers[i + 5], hex(0xd8f4ff), hex(0x3a9aff), false);
 
-    gfx.backdrop.drawSky(fb, cam);
-    gfx.backdrop.drawStars(fb, cam, performance.now() / 1000);
-    // The star's disc where the sky is still open, then its glare over whatever is in front.
-    gfx.sun.drawBody(fb, cam, performance.now() / 1000);
-    gfx.sun.drawGlare(fb, cam, performance.now() / 1000);
+    if (terrain) terrain.drawSky(fb, cam, world.time);
+    else {
+      gfx.backdrop.drawSky(fb, cam);
+      gfx.backdrop.drawStars(fb, cam, performance.now() / 1000);
+      // The star's disc where the sky is still open, then its glare over whatever is in front.
+      gfx.sun.drawBody(fb, cam, performance.now() / 1000);
+      gfx.sun.drawGlare(fb, cam, performance.now() / 1000);
+    }
     // The specials' rings, beams, tethers and shells.
     drawSpecialFx(fb, cam, world, performance.now() / 1000);
     // Depth of field: the camera focuses on the ship, more the closer in it is zoomed. Before the arcs and HUD, so those stay sharp;
@@ -1465,7 +1491,7 @@ async function boot(): Promise<void> {
     // The sector's edge: a grid on the barrier near the pilot, rippling where she hits it.
     if (pl.alive && !me.berthed && !me.docked) {
       const top = Math.min(1, Math.max(0, (params.pitch - 0.7) / 0.6));
-      drawBarrier(fb, cam, SECTOR, pl.x, pl.y, world.time, me.edgeHit, top);
+      drawBarrier(fb, cam, world.span, pl.x, pl.y, world.time, me.edgeHit, top);
     }
     const t = performance.now() / 1000;
     // Gate jumps and the in-sector warp drive share one effect.
@@ -1499,6 +1525,12 @@ async function boot(): Promise<void> {
         }
     }
 
+    // Into a planet's air and out of it: the view whites out to the haze as the party dives (or climbs),
+    // and the new place comes up out of it.
+    const dq0 = world.descent;
+    if (world.surface) lastSurface = world.sectorIndex;
+    if (dq0.phase !== 0) drawDescentHaze(fb, dq0, surfaceDefOf(dq0.phase > 0 ? dq0.dest : lastSurface));
+
     // Just launched from a station: the view dissolves in from black.
     if (cutFade > 0) {
       const W = fb.width, ink = hex(PAL.ink);
@@ -1520,7 +1552,7 @@ async function boot(): Promise<void> {
     const promptY = comms ? comms.y - 9 : fb.height - 62;
     const flightPanels = !me.docked && !pausedMenu && !journal.open && !jump.menu && !warp.menu && (!showHelp || chat !== null);
     const showChat = flightPanels && chatVisible(world, chat);
-    const mm = MINI / SECTOR;
+    const mm = MINI / world.span;
     const frustum: number[] = [];
     for (const [sx, sy] of [[0, 0], [fb.width, 0], [fb.width, fb.height], [0, fb.height]]) {
       cam.rayAt(sx, sy, ray);
@@ -1537,7 +1569,8 @@ async function boot(): Promise<void> {
     // The gate: a small pulsing ring.
     const gx = Math.floor(world.gate.x * mm), gy = Math.floor(MINI - world.gate.y * mm);
     const gc = Math.floor(t * 2) % 2 ? blipColor.gate : blipColor.gateDim;
-    for (const [ox, oy] of [[0, -1], [-1, 0], [1, 0], [0, 1]]) blips.push({ x: gx + ox, y: gy + oy, color: gc });
+    // (A planet's surface has no gate.)
+    if (!world.surface) for (const [ox, oy] of [[0, -1], [-1, 0], [1, 0], [0, 1]]) blips.push({ x: gx + ox, y: gy + oy, color: gc });
     for (const s of world.ships) {
       if (s === p || !s.alive || s.stowed || world.veiled(s) === 2) continue;
       const c = s.pilot ? hex(s.pilot.color) : s.role === ROLE_MERCHANT ? blipColor.merchant : s.role === ROLE_PATROL ? blipColor.patrol : blipColor.pirate;
@@ -1695,7 +1728,9 @@ async function boot(): Promise<void> {
         else if (me.commandPrompt) drawPrompt(fb, say(`ENTER - TAKE COMMAND  (YOUR ${me.ship.def.name} SELLS FOR ${me.hullSale()} CR)`), hex(0xffd166), promptY);
         else if (me.boardPrompt) drawPrompt(fb, say(me.boardPrompt.derelict ? `ENTER - BOARD THE ${me.boardPrompt.label}` : `ENTER - BOARD ${me.boardPrompt.label}`), hex(0xff9a4a), promptY);
         else if (me.scanning > 0) drawPrompt(fb, `SCANNING ${Math.round(me.scanning * 100)}% - HOLD STILL`, hex(0x6ff3ff), promptY);
-        else if (me.dockPrompt) drawPrompt(fb, say(me.dockPrompt.planet ? `ENTER - LAND ON ${me.dockPrompt.def.name}` : `ENTER - DOCK AT ${me.dockPrompt.def.name}`), undefined, promptY);
+        else if (me.dockPrompt) drawPrompt(fb, say(me.dockPrompt.planet ? `ENTER - LAND ON ${me.dockPrompt.def.name}` : me.dockPrompt.city ? `ENTER - LAND AT ${me.dockPrompt.def.name}` : `ENTER - DOCK AT ${me.dockPrompt.def.name}`), undefined, promptY);
+        else if (me.descendPrompt >= 0) drawPrompt(fb, say(me !== world.host ? `${world.host.name} TAKES THE PARTY DOWN` : `ENTER - DESCEND TO ${surfaceDefOf(me.descendPrompt)?.planet ?? ''}`), hex(0x8fd0ff), promptY);
+        else if (world.surface && world.descent.phase === 0) drawPrompt(fb, say(me !== world.host ? `${world.host.name} TAKES THE PARTY UP` : me.climbPrompt ? 'ENTER - CLIMB TO ORBIT' : 'HOSTILES CLOSE - NO CLIMB'), hex(0x4a8aa0), promptY);
       }
       // A gunner can always go back to their own ship.
       if (me.crewOf && p.alive && !world.story.talking && !jump.menu && !warp.menu && jump.phase === 0) drawPrompt(fb, say(`ENTER - LAUNCH YOUR ${me.ship.def.name}`), hex(0x4a8aa0), promptY);
@@ -1736,7 +1771,9 @@ async function boot(): Promise<void> {
       else if (me.crewPrompt && me.crewPrompt.pilot) contextLabel = 'JOIN CREW';
       else if (me.commandPrompt) contextLabel = 'TAKE COMMAND';
       else if (me.boardPrompt) contextLabel = 'BOARD';
-      else if (me.dockPrompt) contextLabel = me.dockPrompt.planet ? 'LAND' : 'DOCK';
+      else if (me.dockPrompt) contextLabel = me.dockPrompt.planet || me.dockPrompt.city ? 'LAND' : 'DOCK';
+      else if (me.descendPrompt >= 0) contextLabel = me === world.host ? 'DESCEND' : '';
+      else if (world.surface && world.descent.phase === 0) contextLabel = me === world.host && me.climbPrompt ? 'CLIMB' : '';
     }
     contextY = comms ? Math.max(30, promptY - 14) : promptY + 10;
     if (touchLive) {
