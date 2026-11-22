@@ -486,3 +486,19 @@ any new HUD.
    or Blender for the broodmother only?
 6. Dying in the hive: the plan sends you to orbit and fails the beat. Is a no-retry failure right
    here, matching the story's rule, or should the hive allow another try?
+
+## Decisions (from the user, 22 November)
+1. The hive is an **optional** chapter 4 detour; what Razz uncovers is **Corwin's recorder with the
+   Combine's kill order** (`hive:proof`).
+2. The planet is **LUMEN SHARD** (AZURE SPUR).
+3. To start with, only **story and job planets, and the inhabited ones (below)**, are flyable; every planet
+   (gas giants as cloud seas) can come later.
+4. Rewards: **credits plus a new XENO RESIN trade good**.
+5. Bug models: **Blender generators** (tools/models, voxelized like the ships and stations).
+6. Dying in the hive: **a retry**: Razz wakes in orbit and can fly down again (the beat does not fail).
+7. **New: cities.** The user: "I would like to have some planets have more than one city, I want to have a
+   good reason to fly ON the planet." Inhabited planets get two to four cities on their surface, each a
+   port of its own (its own market prices, contracts, standing, services), so flying down and between
+   them is worth it: trade runs city to city, surface-only contracts (deliveries, escorts, patrols over
+   the surface), and the planet's main port is one of them. Phase 1 builds the surface flight with these
+   cities; LUMEN SHARD (no cities, the bugs) follows in phase 2.
