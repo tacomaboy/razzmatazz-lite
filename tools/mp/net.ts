@@ -1594,8 +1594,13 @@ console.log('Boarding together');
       run(0.5);
       g2.foot = (b) => botFrame(b, spots(b).lockers[li], fno, false);
       const open = until(() => R3.lockers[li].open, 6);
-      // (They walk over what spilled.)
-      g2.foot = (b) => { const pk = (b as any).pickups.find((q: any) => q.kind === 0); return botFrame(b, pk ? { x: pk.x, y: pk.y } : null, fno, false); };
+      // (They walk over what spilled: the credits nearest the locker, not some fallen crewman's across the deck.)
+      const lk = sp.lockers[li];
+      g2.foot = (b) => {
+        let pk: { x: number; y: number } | null = null, bd = Infinity;
+        for (const q of (b as any).pickups) if (q.kind === 0 && !q.taken) { const d = Math.hypot(q.x - lk.x, q.y - lk.y); if (d < bd) { bd = d; pk = q; } }
+        return botFrame(b, pk ? { x: pk.x, y: pk.y } : null, fno, false);
+      };
       until(() => av(p2).tally.loot >= 120, 10);
       g2.foot = () => FOOT_REST;
       run(0.6);

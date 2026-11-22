@@ -234,7 +234,7 @@ pf = pads.poll([mk([0, 0, 0, 0], [1, 0, 3, 12])], 2.1, true, input);
 check(pf.missile && input.pressed('Enter') && !input.pressed('KeyC') && input.pressed('KeyM'), 'B fires a missile; A is the prompt (Enter), d-pad up the map');
 input.endFrame();
 pf = pads.poll([mk([0, 0, 0, 0], [1, 0, 3, 12])], 2.2, true, input);
-check(!pf.missile && !input.pressed('Enter'), 'held buttons press once');
+check(pf.missile && !input.pressed('Enter'), 'held, B keeps the launch order standing (missiles on the beat); A presses once');
 input.endFrame();
 pads.poll([mk([0, 0, 0, 0], [1, 0, 12])], 2.3, true, input);
 check(input.pressed('KeyC') && !input.pressed('KeyL'), 'Y, let go quickly, changes the view');

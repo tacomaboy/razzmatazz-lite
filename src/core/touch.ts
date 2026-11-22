@@ -202,7 +202,8 @@ export class TouchPad {
     if (b && !(this.deck && this.panel && b.round)) {
       f.role = 'button';
       f.btn = b.id;
-      if (!b.hold) this.taps.push(b.id);
+      // (MSL is both: a tap fires once, however quick; held, it keeps firing on the beat.)
+      if (!b.hold || b.id === 'missile') this.taps.push(b.id);
       return true;
     }
     if (this.deck && this.panel) {
