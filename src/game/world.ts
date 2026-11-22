@@ -5955,8 +5955,9 @@ export class World implements StoryHost {
     else this.stacks.localToWorld(s.inst, 0, s.texLen * 0.1, -2, this.tmp);
     const inst = makeInstance(this.models.missile, this.id());
     inst.scale = from ? Math.min(3, 1 + s.scale * 0.6) : 1;
-    // Launchers throw the missile out along the turret's bearing.
-    const a = from ? s.heading + from.yaw : s.heading;
+    // Launchers throw the missile out along the turret's bearing; a light hull's rack throws it straight at
+    // her lock, wherever that is (all round, not only out of the nose).
+    const a = from ? s.heading + from.yaw : target ? Math.atan2(target.x - s.x, target.y - s.y) : s.heading;
     const fx = Math.sin(a), fy = Math.cos(a);
     this.bolts.push({
       x: this.tmp.x, y: this.tmp.y, z: this.tmp.z,
