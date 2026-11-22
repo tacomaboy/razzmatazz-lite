@@ -117,13 +117,14 @@ export class CameraRig {
   }
 
   /**
-   * A free-camera drag, in screen pixels: across swings the view round, up and down tilts it (drag down to
-   * look from lower over the hull). Not in the cockpit, which looks where the ship does.
+   * A free-camera drag, in screen pixels: across swings the view round, up and down tilts it (inverted, as
+   * the player asked: drag up to look from lower over the hull, down to look from overhead). Not in the
+   * cockpit, which looks where the ship does.
    */
   drag(dx: number, dy: number): void {
     if (!this.free || this.mode === VIEW_FIRST) return;
     this.freeYawT += dx * 0.008;
-    this.freeTiltT = clamp(this.freeTiltT - dy * 0.006, -80 * DEG, 60 * DEG);
+    this.freeTiltT = clamp(this.freeTiltT + dy * 0.006, -80 * DEG, 60 * DEG);
   }
 
   /** Back to the view's own angle (turning the free camera off, or its reset key). */
