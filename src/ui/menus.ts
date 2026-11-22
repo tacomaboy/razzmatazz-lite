@@ -41,18 +41,21 @@ import { TIER_NAMES, UPGRADE_NAMES, upgradePrice, upgradeStats, type Upgrades } 
 import { BAYER4, clamp } from '../core/math';
 import { jobPos, jobRisk, jobStatus } from '../game/quests';
 import type { Mission } from '../game/economy';
+import { ARMORS, BATTS, GUNS, battCap, chargeCost, sellsArms } from '../game/gear';
 
 const INK = hex(PAL.ink), GOLD = hex(PAL.gold), WHITE = hex(PAL.white), CYAN = hex(PAL.cyan), ALERT = hex(PAL.alert), PANEL = hex(PAL.panel);
 const DIM = hex(0x6b7288), SEL = hex(0x2a3150), HOVER = hex(0x222842), GREEN = hex(0x8fe08a);
-const TABS = ['MARKET', 'SHIPYARD', 'OUTFIT', 'CONTRACTS', 'REPAIR', 'INFO'];
+const TABS = ['MARKET', 'SHIPYARD', 'OUTFIT', 'CONTRACTS', 'REPAIR', 'INFO', 'ARMS'];
 const TAB_MARKET = 0, TAB_YARD = 1, TAB_OUTFIT = 2, TAB_CONTRACTS = 3, TAB_REPAIR = 4;
+/** The weapons shop (personal gear, gear.ts): last, so the other tabs keep their numbers. */
+const TAB_ARMS = 6;
 /** Seconds the base scene takes to dissolve in after docking. */
 const FADE_IN = 0.45;
 /** Seconds a walk through a door takes (the picture dissolves from one place to the other). */
 const DOOR = 0.28;
-const ROOM_TAB: Record<RoomId, number> = { market: TAB_MARKET, shipyard: TAB_YARD, contracts: TAB_CONTRACTS, repair: TAB_REPAIR, bar: TAB_MARKET };
-const ROOM_NAME: Record<RoomId, string> = { market: 'THE MARKET', shipyard: 'THE SHIPYARD OFFICE', contracts: 'THE MISSION ROOM', repair: 'THE REPAIR BAY', bar: 'THE BAR' };
-const ROOM_USE: Record<RoomId, string> = { market: 'TRADE', shipyard: 'SEE THE HULLS', contracts: 'SEE THE CONTRACTS', repair: 'REPAIRS AND FUEL', bar: 'TALK' };
+const ROOM_TAB: Record<RoomId, number> = { market: TAB_MARKET, shipyard: TAB_YARD, contracts: TAB_CONTRACTS, repair: TAB_REPAIR, bar: TAB_MARKET, armory: TAB_ARMS };
+const ROOM_NAME: Record<RoomId, string> = { market: 'THE MARKET', shipyard: 'THE SHIPYARD OFFICE', contracts: 'THE MISSION ROOM', repair: 'THE REPAIR BAY', bar: 'THE BAR', armory: 'THE WEAPONS SHOP' };
+const ROOM_USE: Record<RoomId, string> = { market: 'TRADE', shipyard: 'SEE THE HULLS', contracts: 'SEE THE CONTRACTS', repair: 'REPAIRS AND FUEL', bar: 'TALK', armory: 'SEE THE GEAR' };
 const THREAT_COLORS = [0x8fe08a, 0xc8e070, 0xf2d36b, 0xff9a4a, 0xff5d5d];
 const GATE = hex(0xc890ff);
 /** Risk colours, low to severe. */
@@ -322,6 +325,7 @@ export class DockMenu {
     const s: ServiceId[] = ['market'];
     if (st.def.yard.length) s.push('shipyard');
     s.push('contracts', 'repair', 'bar');
+    if (sellsArms(st)) s.push('armory');
     return s;
   }
 
@@ -365,7 +369,7 @@ export class DockMenu {
       this.yardUpgrades = false;
       this.sel = 0;
       // The other desks are a few steps away: the room follows the tab.
-      const r = ([['market', TAB_MARKET], ['shipyard', TAB_YARD], ['contracts', TAB_CONTRACTS], ['repair', TAB_REPAIR]] as [RoomId, number][]).find((q) => q[1] === t);
+      const r = ([['market', TAB_MARKET], ['shipyard', TAB_YARD], ['contracts', TAB_CONTRACTS], ['repair', TAB_REPAIR], ['armory', TAB_ARMS]] as [RoomId, number][]).find((q) => q[1] === t);
       if (this.room && r && this.services(st).includes(r[0])) this.room = r[0];
     };
     if (input.pressed('KeyQ')) setTab((this.tab + TABS.length - 1) % TABS.length);
@@ -385,7 +389,7 @@ export class DockMenu {
       sfx('uiTab');
       return false;
     }
-    const rows = this.tab === TAB_MARKET ? GOODS.length : this.tab === TAB_YARD ? (this.yardUpgrades ? UPGRADE_NAMES.length : CLASSES.length) : this.tab === TAB_CONTRACTS ? st.missions.length : this.tab === TAB_OUTFIT ? this.outfitStock(world, st).length + world.local.armory.length : 0;
+    const rows = this.tab === TAB_MARKET ? GOODS.length : this.tab === TAB_YARD ? (this.yardUpgrades ? UPGRADE_NAMES.length : CLASSES.length) : this.tab === TAB_CONTRACTS ? st.missions.length : this.tab === TAB_OUTFIT ? this.outfitStock(world, st).length + world.local.armory.length : this.tab === TAB_ARMS ? GUNS.length + ARMORS.length + BATTS.length : 0;
     const selWas = this.sel;
     if (rows > 0) {
       if (up) this.sel = (this.sel + rows - 1) % rows;
@@ -449,6 +453,12 @@ export class DockMenu {
     } else if (this.tab === TAB_CONTRACTS && (enter || kind === 'accept')) {
       const m = st.missions[this.sel];
       go('accept', 'acceptMission', m ? world.missionId(m) : 0);
+    } else if (this.tab === TAB_ARMS) {
+      // A row: buy it (at a weapons shop) or, if owned, equip it. F (or the button) tops the battery up.
+      const nG = GUNS.length, nA = ARMORS.length;
+      // (A click picks a row; a second click on it, ENTER or the button buys or equips it.)
+      if (enter || clicked === 'gearbuy' || (kind === 'row' && +arg === selWas)) go('buy', 'gear', this.sel < nG ? 0 : this.sel < nG + nA ? 1 : 2, this.sel < nG ? this.sel : this.sel < nG + nA ? this.sel - nG : this.sel - nG - nA);
+      if (input.pressed('KeyF') || clicked === 'recharge') go('refuel', 'recharge');
     } else if (this.tab === TAB_REPAIR && (enter || clicked === 'repair')) {
       go('repair', 'repair');
     } else if (this.tab === TAB_REPAIR && (input.pressed('KeyF') || clicked === 'refuel')) {
@@ -814,9 +824,10 @@ export class DockMenu {
     else if (this.tab === TAB_CONTRACTS) this.drawContracts(fb, world, st, px, cy, pw);
     else if (this.tab === TAB_REPAIR) this.drawRepair(fb, world, st, px, cy, pw, ph, stacks);
     else if (this.tab === TAB_OUTFIT) this.drawOutfit(fb, world, st, px, cy, pw, ph);
+    else if (this.tab === TAB_ARMS) this.drawArms(fb, world, st, px, cy, pw);
     else this.drawInfo(fb, world, st, px, cy, pw);
     // Footer.
-    const foot = this.tab === TAB_MARKET ? 'CLICK OR W/S + D BUY / A SELL  SHIFT X10' : this.tab === TAB_YARD ? (this.yardUpgrades ? 'W/S SYSTEM  ENTER BUY  U HULLS' : 'W/S HULL  A/D MAKER  ENTER BUY  U UPGRADES') : this.tab === TAB_CONTRACTS ? 'CLICK OR W/S + ENTER ACCEPT' : this.tab === TAB_REPAIR ? 'ENTER REPAIR   F REFUEL' : this.tab === TAB_OUTFIT ? 'A/D HARDPOINT  W/S GUN  ENTER FIT  U UPGRADE' : '';
+    const foot = this.tab === TAB_MARKET ? 'CLICK OR W/S + D BUY / A SELL  SHIFT X10' : this.tab === TAB_YARD ? (this.yardUpgrades ? 'W/S SYSTEM  ENTER BUY  U HULLS' : 'W/S HULL  A/D MAKER  ENTER BUY  U UPGRADES') : this.tab === TAB_CONTRACTS ? 'CLICK OR W/S + ENTER ACCEPT' : this.tab === TAB_REPAIR ? 'ENTER REPAIR   F REFUEL' : this.tab === TAB_OUTFIT ? 'A/D HARDPOINT  W/S GUN  ENTER FIT  U UPGRADE' : this.tab === TAB_ARMS ? 'CLICK OR W/S + ENTER BUY/EQUIP   F RECHARGE' : '';
     text(fb, foot, px + 6, py + ph - 10, DIM);
     const bl = 'BACK (ESC)';
     button(fb, bl, px + pw - 10 - textWidth(bl), py + ph - 12, 'back', CYAN);
@@ -1043,6 +1054,71 @@ export class DockMenu {
       const prog = m.kind === 'bounty' ? ` (${m.progress}/${m.count})` : '';
       text(fb, `${m.title}${prog}`, px + 8, ay + 9 + i * 8, CYAN);
     });
+  }
+
+  /**
+   * The weapons shop (gear.ts): guns and armour down the left, the battery on the right. A row the
+   * pilot owns is equipped for free (anywhere); buying one needs a port with a shop. The battery is
+   * topped up here at any port.
+   */
+  private drawArms(fb: FrameBuffer, world: World, st: Station, px: number, y: number, pw: number): void {
+    const me = world.local, g = me.gear, shop = sellsArms(st);
+    const lw = Math.floor(pw * 0.56), rx = px + lw + 6, rw = pw - lw - 14;
+    const ROW = 9;
+    let ry = y;
+    const head = (t: string) => { text(fb, t, px + 8, ry, DIM); ry += 8; };
+    const item = (i: number, name: string, price: number, owned: boolean, on: boolean, better = true) => {
+      const { sel } = this.row(fb, i, px + 5, ry - 2, lw - 4, ROW);
+      text(fb, name, px + 8, ry, on ? GOLD : sel ? WHITE : hex(0xb8c0d8));
+      const tag = on ? 'EQUIPPED' : owned ? 'OWNED' : !better ? '-' : `${price} CR`;
+      const can = !on && better && (owned || (shop && me.credits >= price));
+      text(fb, tag, px + lw - 8 - textWidth(tag), ry, on ? GOLD : owned ? GREEN : can ? WHITE : DIM);
+      ry += ROW;
+    };
+    head(shop ? 'GUNS' : 'GUNS - NO WEAPONS SHOP HERE: YOURS TO EQUIP');
+    GUNS.forEach((d, i) => item(i, d.name, d.price, (g.guns & (1 << i)) !== 0, g.gun === i));
+    ry += 2;
+    head('ARMOUR');
+    ARMORS.forEach((d, i) => item(GUNS.length + i, d.name, d.price, (g.armors & (1 << i)) !== 0, g.armor === i));
+    ry += 2;
+    head('BATTERY');
+    BATTS.forEach((d, i) => item(GUNS.length + ARMORS.length + i, d.name, d.price, i <= g.batt, g.batt === i, i > g.batt));
+    // The battery's charge, and topping it up.
+    let yy = y;
+    const cap = battCap(g), cost = chargeCost(g);
+    text(fb, 'CHARGE', rx, yy, DIM);
+    const n = `${Math.floor(g.charge)}/${cap}`;
+    text(fb, n, rx + rw - textWidth(n), yy, WHITE);
+    fillRect(fb, rx, yy + 8, rw, 4, INK);
+    fillRect(fb, rx, yy + 8, Math.round(rw * clamp(g.charge / cap, 0, 1)), 4, g.charge < cap * 0.2 ? ALERT : hex(0x5af0ff));
+    yy += 16;
+    button(fb, cost > 0 ? `RECHARGE - ${cost} CR` : 'BATTERY FULL', rx, yy, 'recharge', GOLD, cost > 0 && me.credits > 0);
+    yy += 14;
+    // The selected row, spelled out.
+    const s = this.sel, nG = GUNS.length, nA = ARMORS.length;
+    const lines: string[] = [];
+    if (s < nG) {
+      const d = GUNS[s];
+      lines.push(d.name, d.blurb, `DAMAGE ${d.dmg}${d.pellets > 1 ? ` X${d.pellets}` : ''}  ${Math.round(10 / d.cd) / 10}/S`);
+    } else if (s < nG + nA) {
+      const d = ARMORS[s - nG];
+      lines.push(d.name, d.blurb);
+    } else {
+      const d = BATTS[s - nG - nA];
+      if (d) lines.push(d.name, d.blurb, 'POWERS LIFE SUPPORT (THE SUIT LAYER) AND ENERGY GUNS ABOARD');
+    }
+    for (const l of lines) for (const w of wrap(l, rw)) { text(fb, w, rx, yy, w === lines[0] ? GOLD : hex(0xbfe8ff)); yy += 7; }
+    yy += 2;
+    {
+      const k = s < nG ? 0 : s < nG + nA ? 1 : 2, i = k === 0 ? s : k === 1 ? s - nG : s - nG - nA;
+      const owned = k === 0 ? (g.guns & (1 << i)) !== 0 : k === 1 ? (g.armors & (1 << i)) !== 0 : i <= g.batt;
+      const on = k === 0 ? g.gun === i : k === 1 ? g.armor === i : g.batt === i;
+      const price = (k === 0 ? GUNS[i]?.price : k === 1 ? ARMORS[i]?.price : BATTS[i]?.price) ?? 0;
+      const label = on ? 'EQUIPPED' : owned ? (k === 2 ? 'OWNED' : 'EQUIP') : `BUY - ${price} CR`;
+      button(fb, label, rx, yy, 'gearbuy', GREEN, !on && !(k === 2 && owned) && (owned || (shop && me.credits >= price)));
+      yy += 14;
+    }
+    for (const w of wrap('BOARDING GEAR: CARRIED ABOARD THE SHIPS YOU BOARD', rw)) { text(fb, w, rx, yy, DIM); yy += 7; }
   }
 
   /** The repair bay: the hull's condition, what the yard charges, and the ship on the stand. */

@@ -7,6 +7,7 @@
  *
  *   npm run gallery:rooms            everything
  *   npm run gallery:rooms -- bay     only the repair bays and the screen sizes
+ *   npm run gallery:rooms -- arms    only the weapons shops, and the concourses with their door (military, shipyard, pirate)
  */
 import { readFileSync, existsSync } from 'node:fs';
 import { saveManifest, savePng, type Shot } from './common';
@@ -37,15 +38,16 @@ function check(name: string, razz: { x: number; y: number; w: number; h: number 
   for (const h of spots) if (over(razz, h)) faults.push(`${name}: Razz over ${h.id}`);
 }
 const sheets = new Map<string, { W: number; H: number; px: Uint32Array }[]>();
-const ROOMS: RoomId[] = ['bar', 'market', 'contracts', 'repair', 'shipyard'];
+const ROOMS: RoomId[] = ['bar', 'market', 'contracts', 'repair', 'shipyard', 'armory'];
 const WHAT: Record<RoomId, string> = {
   bar: 'the bar: a barkeep behind a counter, bottles, patrons',
   market: 'the market: a price board, racks of goods, a trader at a counter',
   contracts: 'the mission room: a board of notices and an agent at a desk',
   repair: "the repair bay with the pilot's ship: a light hull up on a lift at true scale beside the people, or a capital hull moored outside a great window",
   shipyard: 'the shipyard office: a yard master at a desk, a window onto a hull under construction',
+  armory: 'the weapons shop: racks of guns and armour, a battery charging rack, a gunsmith at a counter',
 };
-const services = ['market', 'shipyard', 'contracts', 'repair', 'bar'] as SceneContext['services'];
+const services = ['market', 'shipyard', 'contracts', 'repair', 'bar', 'armory'] as SceneContext['services'];
 
 function frame(W: number, H: number): { fb: FrameBuffer; stacks: StackRenderer; cam: Camera } {
   const fb = new FrameBuffer();
@@ -90,7 +92,17 @@ function shootConcourse(name: string, ctx: SceneContext, where: string, tags: Sh
 const stationCtx = (race: number, type: number, cls = 0): SceneContext =>
   ({ kind: 'station', type, race, seed: 5 + type * 97 + race * 1009, name: 'TEST', services, hull: { race, cls } });
 
-if (ONLY !== 'bay') {
+if (ONLY === 'arms') {
+  // The weapons shop on every race's military outpost and pirate den, and those concourses with its door.
+  for (let race = 0; race < RACES.length; race++)
+    for (const type of [1, 3, 7]) {
+      const kind = STATION_TYPE_NAMES[type].toLowerCase(), where = `a ${RACES[race].name} ${kind}`, key = `${RACES[race].key}_${kind.replace(/ /g, '-')}`;
+      const ctx = stationCtx(race, type, 0);
+      shootConcourse(`${key}_concourse`, ctx, where, { room: 'concourse', race: RACES[race].name, port: kind }, 480, 270, `arms_concourse_${type}`);
+      shootRoom(`${key}_armory`, ctx, 'armory', where, { room: 'armory', race: RACES[race].name, port: kind }, 480, 270, `arms_room_${type}`);
+    }
+}
+if (ONLY !== 'bay' && ONLY !== 'arms') {
   for (let race = 0; race < RACES.length; race++) {
     // Each race on two kinds of station, so every station type is seen a few times.
     for (const type of [race % 8, (race * 3 + 5) % 8]) {
@@ -133,6 +145,12 @@ for (const [W, H, tag] of [[300, 216, 'phone'], [507, 234, 'phonewide'], [640, 2
   for (const room of ROOMS) shootRoom(`${tag}_${room}`, ctx, room, where, { room, size: tag }, W, H, `size_${tag}`);
   shootRoom(`${tag}_repair_fighter`, stationCtx(2, 0, 0), 'repair', where, { room: 'repair', size: tag }, W, H, `size_${tag}`);
   shootRoom(`${tag}_repair_carrier`, stationCtx(2, 0, 8), 'repair', where, { room: 'repair', size: tag }, W, H, `size_${tag}`);
+  // The two kinds of port with a weapons shop: the door on their concourse, and the shop.
+  for (const [race, type] of [[1, 1], [6, 7]] as [number, number][]) {
+    const c2 = stationCtx(race, type, 0), w2 = `a ${RACES[race].name} ${STATION_TYPE_NAMES[type].toLowerCase()} on a ${tag} screen`;
+    shootConcourse(`${tag}_concourse_${type}`, c2, w2, { room: 'concourse', size: tag }, W, H, `size_${tag}`);
+    shootRoom(`${tag}_armory_${type}`, c2, 'armory', w2, { room: 'armory', size: tag }, W, H, `size_${tag}`);
+  }
 }
 
 // Razz's other look (picked at the start of a new game): hair tied back, a teal top under the jacket.

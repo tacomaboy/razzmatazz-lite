@@ -7,7 +7,8 @@
 import { hex } from '../../render/color';
 import { Kit, rng, type BlinkFn, type Pal, type Rect, type Surf } from './kit';
 
-export type ServiceId = 'market' | 'shipyard' | 'contracts' | 'repair' | 'bar' | 'launch';
+/** 'armory': the weapons shop (personal gear for boarding: gear.ts), at military outposts and pirate dens. */
+export type ServiceId = 'market' | 'shipyard' | 'contracts' | 'repair' | 'bar' | 'armory' | 'launch';
 
 export interface SceneContext {
   kind: 'station' | 'planet';
@@ -28,7 +29,7 @@ export interface SceneContext {
 
 export interface Hotspot { id: ServiceId; x: number; y: number; w: number; h: number; label: string }
 
-export const LABELS: Record<ServiceId, string> = { market: 'MARKET', shipyard: 'SHIPYARD', contracts: 'CONTRACTS', repair: 'REPAIR BAY', bar: 'BAR', launch: 'LAUNCH' };
+export const LABELS: Record<ServiceId, string> = { market: 'MARKET', shipyard: 'SHIPYARD', contracts: 'CONTRACTS', repair: 'REPAIR BAY', bar: 'BAR', armory: 'ARMS', launch: 'LAUNCH' };
 
 /** Sign colour per service, shared by every set so a colour means the same thing everywhere. */
 export const SIGN_C: Record<ServiceId, number> = {
@@ -37,6 +38,7 @@ export const SIGN_C: Record<ServiceId, number> = {
   contracts: hex(0xb8ff9a),
   repair: hex(0xffa040),
   bar: hex(0xff6ad0),
+  armory: hex(0xff6a4a),
   launch: hex(0x6aff8a),
 };
 

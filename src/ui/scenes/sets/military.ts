@@ -203,6 +203,39 @@ export function buildMilitary(st: Stage): void {
     } else {
       k.banner(s, ox + cw / 2, oy, Math.min(26, cw - 20), Math.round(oh * 0.85), p.accent);
     }
+
+    // The armoury: a twin of the office on the far side, over the pit, its armoured window
+    // half shuttered on racks of rifles under red light (the two never meet: the hatches and
+    // the booth over the blast doors lie between them).
+    if (st.has.has('armory')) {
+      const ax = st.mx(W - 4 - cw, cw), legY = fb + 2;
+      for (const lx of [ax + 6, ax + cw - 9]) { rect(s, lx - 1, oy + oh, 4, legY - oy - oh, INK); rect(s, lx, oy + oh, 2, legY - oy - oh, shade(p.metal, 0.8)); }
+      rect(s, ax - 1, oy - 1, cw + 2, oh + 2, INK);
+      k.wall(s, ax, oy, cw, oh, 0.2, 0.7);
+      const win: Rect = { x: ax + 4, y: oy + 13, w: cw - 8, h: oh - 17 };
+      const red = hex(0xff6a4a);
+      k.window(s, st.glass, win, (o, r) => {
+        dgrad(o, r.x, r.y, r.w, r.h, hex(0x2a0c0a), hex(0x4a1a14), 3);
+        glow(o, r.x + r.w / 2, r.y + r.h, r.w * 0.6, r.h * 0.8, red, 0.35);
+        // Rifles stood in a rack along the back, barrels up; a pistol board beside them.
+        const rb = r.y + r.h - 4, rt = r.y + 6;
+        for (let x = r.x + 3; x < r.x + r.w - 14; x += 4) {
+          rect(o, x, rt + ((x >> 2) & 1), 1, rb - rt - 3, shade(p.metal, 0.5));
+          rect(o, x - 1, rb - 5, 2, 5, hex(0x5a3a24)); put(o, x + 1, rb - 9, INK);
+        }
+        rect(o, r.x + 1, rb, r.w - 2, 2, shade(p.metal, 0.7));
+        const pb = r.x + r.w - 12;
+        rect(o, pb, rt, 10, rb - rt - 2, hex(0x3a2a20));
+        for (let y = rt + 2; y < rb - 5; y += 4) { rect(o, pb + 2, y, 5, 1, INK); put(o, pb + 2, y + 1, INK); }
+        walk(o, r.x + Math.round(r.w * 0.55), r.y + r.h - 1, st.race, Garb.Soldier);
+        // The shutter, half down.
+        hazard(o, r.x, r.y, r.w, 4, 2); rect(o, r.x, r.y + 4, r.w, 1, INK);
+      }, null, 2);
+      k.railing(f, ax - 2, ax + cw + 2, oy + oh + 1, 5);
+      const sg = k.sign(s, ax + cw / 2, oy + 2, 'ARMOURY', SIGN_C.armory, cw > 60 ? 'armory' : undefined);
+      st.blink(sg.x + sg.w + 2 < ax + cw - 2 ? sg.x + sg.w + 2 : ax + cw - 4, oy + 4, red, 1.1, 0.2, 0.5, 2, 2);
+      st.spot('armory', ax, oy, cw, oh + 1);
+    }
   }
 
   // Crew: walkers at two depths, the marching squad, the deck officer, the tug.

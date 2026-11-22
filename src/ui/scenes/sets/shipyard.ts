@@ -246,6 +246,36 @@ export function buildShipyard(st: Stage): void {
     void sb;
   }
 
+  // The armoury: a plated booth on the gantry deck in the gap between the container stack and
+  // the ship's cradle (measured from the left edge, then mirrored; left out where the gap is too narrow).
+  if (st.has.has('armory')) {
+    const gapL = ow + lw + cw + 8 + 4 + 14, gapR = W - sw - 12 - 6, gw = gapR - gapL;
+    if (gw >= 34) {
+      const bw = Math.min(58, gw - 6), bhh = Math.max(34, Math.round(U * 0.17));
+      const bx = st.mx(Math.round(gapL + (gw - bw) / 2), bw), by = base - bhh, red = hex(0xff6a4a);
+      // hull plates bolted on a frame, with a hazard-striped lintel
+      rect(s, bx - 1, by - 1, bw + 2, bhh + 2, INK);
+      for (let y = 0; y < bhh; y++) for (let x = 0; x < bw; x++) {
+        const pl = ((x / 14) | 0) + (y < bhh / 2 ? 0 : 1);
+        put(s, bx + x, by + y, x % 14 === 0 || y === (bhh >> 1) ? INK : shade(shade(p.metal, 0.75), 0.9 + 0.2 * hash2(x >> 2, y >> 2, 11 + pl)));
+      }
+      for (let x = 3; x < bw; x += 14) { put(s, bx + x, by + 3, shade(p.metal, 1.4)); put(s, bx + x, by + bhh - 4, shade(p.metal, 1.4)); }
+      hazard(s, bx, by, bw, 3, 2);
+      // the hatch: red light, a rack of rifles, the armourer at the sill
+      const hx = bx + 4, hy = by + 6, hw = bw - 8, hh = bhh - 14;
+      rect(s, hx - 1, hy - 1, hw + 2, hh + 2, INK); rect(s, hx, hy, hw, hh, hex(0x1e0a08));
+      glow(s, hx + hw / 2, hy + hh * 0.5, hw * 0.6, hh * 0.7, red, 0.45);
+      for (let gx = hx + 2; gx < hx + hw - 8; gx += 4) { rect(s, gx, hy + 2, 1, hh - 6, shade(p.metal, 0.5)); rect(s, gx - 1, hy + hh - 7, 2, 4, hex(0x5a3a24)); }
+      walk(s, hx + hw - 5, hy + hh - 1, st.race, Garb.HardHat);
+      rect(s, hx - 2, hy + hh - 2, hw + 4, 3, INK); rect(s, hx - 1, hy + hh - 2, hw + 2, 1, shade(p.metal, 1.1));
+      // a crate and a lamp post at the foot
+      crates(s, st.mirror ? bx - 10 : bx + bw + 2, base - 1, 1, hex(0x9a6a3a), rnd);
+      const sg = k.sign(s, bx + bw / 2, by - 16, 'ARMOURY', SIGN_C.armory, bw > 46 ? 'armory' : undefined);
+      st.blink(bx + 2, by + 4, red, 1.1, 0.2, 0.5, 2, 2); st.blink(bx + bw - 3, by + 4, red, 1.1, 0.7, 0.5, 2, 2);
+      st.spot('armory', Math.min(bx, sg.x), sg.y - 1, Math.max(bw, sg.w), base - sg.y + 1);
+    }
+  }
+
   // The chandler's counter in front.
   {
     const mw = Math.max(80, Math.round(W * 0.3)), mx0 = st.mx(6, mw), cb = B - 3;

@@ -9,6 +9,7 @@ import { SECTORS } from '../world/sector';
 import { CLASSES, RACES } from './races';
 import type { StorySave } from './story';
 import type { Upgrades } from './outfit';
+import type { Gear } from './gear';
 
 export const SAVE_VERSION = 1;
 export type SlotId = 'auto' | '1' | '2' | '3';
@@ -50,6 +51,8 @@ export interface PilotSave {
   paint?: number;
   /** Fitted shield, engine and boost levels. Omitted on stock hulls. */
   upgrades?: Upgrades;
+  /** Personal gear for boarding (gear.ts; older saves have none: the pistol, no armour, a charged standard cell; the default is not written). */
+  gear?: Gear;
 }
 
 export interface SaveData extends PilotSave {

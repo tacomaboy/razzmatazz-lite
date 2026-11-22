@@ -27,12 +27,14 @@ export type PortVerb =
   | 'acceptMission' | 'takeJob'        // the contract's or the job's number
   | 'abandon' | 'track'                // one of the pilot's own (track 0: none)
   | 'repair' | 'refuel'
+  | 'gear'                             // personal gear (gear.ts): kind (0 gun, 1 armour, 2 battery), item
+  | 'recharge'                         // top the battery up
   | 'buyRound'                         // what the round costs
   | 'undock';
 
 export const PORT_VERBS: readonly PortVerb[] = [
   'buy', 'sell', 'buyShip', 'paint', 'upgradeHull', 'fitGun', 'buySpare', 'fitSpare', 'storeGun', 'upgradeGun', 'stripGun', 'sellSpare',
-  'acceptMission', 'takeJob', 'abandon', 'track', 'repair', 'refuel', 'buyRound', 'undock',
+  'acceptMission', 'takeJob', 'abandon', 'track', 'repair', 'refuel', 'buyRound', 'undock', 'gear', 'recharge',
 ];
 
 /** What came of an action: the line for the menu to flash (may be empty), and whether it went through. */

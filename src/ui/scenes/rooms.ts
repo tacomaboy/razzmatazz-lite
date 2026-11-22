@@ -19,7 +19,7 @@ import { CLASSES } from '../../game/races';
 import { bottles, counter, crates, pipeH, screen, spaceView, sparks, steam } from './props';
 import type { Stage } from './stage';
 
-export type RoomId = 'market' | 'shipyard' | 'contracts' | 'repair' | 'bar';
+export type RoomId = 'market' | 'shipyard' | 'contracts' | 'repair' | 'bar' | 'armory';
 export interface RoomLayout { use: Rect; exit: Rect; useLabel: string }
 
 
@@ -291,6 +291,77 @@ function robotDuo(st: Stage, cx: number, by: number, K: number): void {
         rect(o, cx - dw + 3 + c * 4, dTop + 4 + r * 4, 2, 2, on ? ((c + r) & 1 ? col : col2) : OFF);
       }
   }, by);
+}
+
+/** Gun shapes side-on, muzzle right, as [dx, dy, w, h, part]: part 0 steel, 1 dark steel, 2 wood or grip, 3 light edge. */
+const GUNS: [number, number, number, number, number][][] = [
+  [[0, 0, 8, 2, 0], [0, 0, 8, 1, 3], [1, 2, 3, 4, 2], [4, 2, 2, 1, 1]], // pistol
+  [[0, 1, 3, 3, 2], [3, 0, 9, 3, 0], [3, 0, 9, 1, 3], [12, 1, 6, 1, 1], [8, 3, 2, 3, 1], [5, 3, 2, 3, 2], [6, -1, 3, 1, 1]], // carbine
+  [[0, 1, 6, 2, 2], [0, 2, 3, 2, 2], [6, 0, 5, 3, 0], [11, 0, 10, 2, 1], [11, 0, 10, 1, 3], [13, 2, 5, 2, 2]], // shotgun
+  [[0, 1, 4, 4, 1], [4, 0, 19, 4, 0], [4, 0, 19, 1, 3], [23, 1, 5, 2, 1], [8, -2, 10, 2, 1], [10, 4, 3, 3, 1], [15, 4, 2, 3, 2]], // energy rifle
+];
+const GUN_LEN = [8, 18, 21, 28];
+
+/** One gun for a rack or a counter, outlined. */
+function gun(s: Surf, x: number, y: number, kind: number, metal: number): void {
+  const cols = [metal, shade(metal, 0.55), hex(0x6a4228), shade(metal, 1.35)];
+  for (const [dx, dy, w, h] of GUNS[kind]) rect(s, x + dx - 1, y + dy - 1, w + 2, h + 2, INK);
+  for (const [dx, dy, w, h, c] of GUNS[kind]) rect(s, x + dx, y + dy, w, h, cols[c]);
+}
+
+/**
+ * Armour on a stand against the wall, `u` pixels a unit (the room's figure scale): 0 a light
+ * vest on a bare dummy, 1 plate with pauldrons and a helmet, 2 a full heavy suit. Returns the
+ * visor's place on the heavy suit (it glows) or null.
+ */
+function armourStand(s: Surf, x: number, by: number, u: number, kind: number, metal: number, accent: number): { x: number; y: number; w: number } | null {
+  const r = (n: number): number => Math.max(1, Math.round(n * u / 4));
+  const dummy = hex(0xb8b0a0), cloth = hex(0x4a5a3a);
+  // The stand: a foot and a pole.
+  rect(s, x - r(6), by - r(2), r(12), r(2) + 1, INK); rect(s, x - r(5), by - r(2), r(10), r(2), shade(metal, 0.7));
+  const hip = by - r(20), sho = by - r(36), head = sho - r(6);
+  if (kind < 2) { rect(s, x - 1, hip, 3, by - hip - r(2), INK); rect(s, x, hip, 1, by - hip - r(2), shade(metal, 1.1)); }
+  const torso = (w: number, c: number): void => {
+    rect(s, x - w - 1, sho - 1, 2 * w + 3, hip - sho + 2, INK); rect(s, x - w, sho, 2 * w + 1, hip - sho, c);
+  };
+  if (kind === 0) {
+    torso(r(7), dummy);
+    disc(s, x, head, r(4) + 1, INK); disc(s, x, head, r(4), dummy);
+    // The vest: olive cloth with pouches, open at the neck.
+    rect(s, x - r(7), sho + r(2), 2 * r(7) + 1, hip - sho - r(2), cloth);
+    rect(s, x - r(2), sho + r(2), 2 * r(2) + 1, r(3), dummy);
+    for (const px of [x - r(6), x + r(2)]) { rect(s, px, hip - r(7), r(4), r(4), shade(cloth, 0.75)); rect(s, px, hip - r(7), r(4), 1, shade(cloth, 1.3)); }
+    return null;
+  }
+  if (kind === 1) {
+    torso(r(8), shade(metal, 0.6));
+    for (let y = sho + r(2); y < hip - 1; y += r(4)) { rect(s, x - r(8), y, 2 * r(8) + 1, r(3), metal); rect(s, x - r(8), y, 2 * r(8) + 1, 1, shade(metal, 1.35)); }
+    for (const sd of [-1, 1]) { const px = x + sd * r(10); ell(s, px, sho + r(2), r(4) + 1, r(3) + 1, INK); ell(s, px, sho + r(2), r(4), r(3), shade(metal, 1.1)); }
+    rect(s, x - r(3), sho + r(4), 2 * r(3) + 1, r(5), accent);
+    disc(s, x, head, r(5) + 1, INK); disc(s, x, head, r(5), shade(metal, 0.95));
+    rect(s, x - r(4), head - 1, 2 * r(4) + 1, r(2), INK);
+    return null;
+  }
+  // The heavy suit stands on its own legs: wide, ribbed, a glowing visor.
+  const legW = r(4), gap = r(1);
+  for (const sd of [-1, 1]) {
+    const lx = sd < 0 ? x - gap - legW : x + gap + 1;
+    rect(s, lx - 1, hip - 1, legW + 2, by - r(2) - hip + 2, INK); rect(s, lx, hip, legW, by - r(2) - hip, shade(metal, 0.75));
+    rect(s, lx, hip + r(8), legW, r(3), shade(metal, 1.1));
+  }
+  torso(r(10), shade(metal, 0.8));
+  for (let y = sho + r(3); y < hip - 1; y += r(5)) rect(s, x - r(10), y, 2 * r(10) + 1, 1, shade(metal, 0.5));
+  for (const sd of [-1, 1]) {
+    const ax = sd < 0 ? x - r(10) - r(4) : x + r(10) + 1;
+    rect(s, ax - 1, sho - 1, r(4) + 2, hip - sho + r(4) + 2, INK); rect(s, ax, sho, r(4), hip - sho + r(4), shade(metal, 0.7));
+    rect(s, ax, sho, r(4), r(3), shade(metal, 1.15));
+  }
+  rect(s, x - r(4), sho + r(4), 2 * r(4) + 1, r(4), accent);
+  const hw = r(6), hy = head - r(2);
+  rect(s, x - hw - 1, hy - r(5) - 1, 2 * hw + 3, r(10) + 2, INK); rect(s, x - hw, hy - r(5), 2 * hw + 1, r(10), shade(metal, 0.9));
+  rect(s, x - hw, hy - r(5), 2 * hw + 1, 1, shade(metal, 1.4));
+  rect(s, x - hw + 1, hy - 1, 2 * hw - 1, r(3), INK);
+  return { x: x - hw + 2, y: hy, w: 2 * hw - 3 };
 }
 
 /** Clamp a hotspot into the playable band and to at least 30 x 24. */
@@ -637,6 +708,88 @@ export function buildRoom(st: Stage, room: RoomId): RoomLayout {
       useLabel = 'MECHANIC';
       if (r.razz) razzFloor = r.razz;
       if (r.want) razzWant = r.want;
+      break;
+    }
+    case 'armory': {
+      // The gun wall: a pegboard of personal weapons, the big energy rifle on its own lit plate at the top.
+      const steel = mix(p.metal, hex(0x6a7080), 0.6), red = hex(0xff6a4a);
+      const px0 = X(0.02), px1 = X(0.47), py0 = g.ceilY + 16, py1 = g.fy - 8, pw = px1 - px0;
+      rect(s, px0 - 2, py0 - 2, pw + 4, py1 - py0 + 4, INK); rect(s, px0 - 1, py0 - 1, pw + 2, py1 - py0 + 2, p.trim);
+      rect(s, px0, py0, pw, py1 - py0, hex(0x23262a));
+      for (let y = py0 + 2; y < py1; y += 4) for (let x = px0 + 2 + ((y >> 2) & 1) * 2; x < px1 - 1; x += 4) put(s, x, y, hex(0x15171a));
+      const hero = Math.round(px0 + pw / 2 - GUN_LEN[3] / 2), hy0 = py0 + 6;
+      rect(s, hero - 4, hy0 - 4, GUN_LEN[3] + 8, 11, hex(0x2e1a18)); glow(s, hero + 14, hy0 + 1, 24, 8, red, 0.3);
+      gun(s, hero, hy0, 3, shade(steel, 1.1));
+      const coil = [hero + 9, hy0 - 2]; // the coil housing: rings that charge along it
+      const ph = rnd() * 10;
+      st.anim(0, (o, t) => { for (let i = 0; i < 4; i++) { const q = (Math.sin(t * 3 + ph - i * 0.9) + 1) / 2; rect(o, coil[0] + i * 2 + 1, coil[1], 1, 2, mix(hex(0x2a8a9a), hex(0xbaffff), q)); } });
+      // Rows below it: carbines, shotguns, then pistols, as many as fit.
+      const order = [1, 2, 0, 1, 0, 2, 0];
+      let ri = 0;
+      for (let y = hy0 + 12; y + 7 < py1; y += 10, ri++) {
+        const kind = order[ri % order.length], len = GUN_LEN[kind], gap = kind === 0 ? 5 : 6;
+        const n = Math.max(1, Math.floor((pw - 6 + gap) / (len + gap))), x0 = px0 + Math.round((pw - n * (len + gap) + gap) / 2);
+        for (let i = 0; i < n; i++) gun(s, x0 + i * (len + gap), y, kind, hash2(i, ri, 5) < 0.3 ? shade(steel, 0.75) : steel);
+        rect(s, px0 + 1, y + 7, pw - 2, 1, shade(p.trim, 0.6));
+      }
+      const word = type === 1 ? 'ARMOURY' : type === 7 ? 'GUNS' : 'ARMS';
+      k.sign(s, px0 + pw / 2, py0 - 13 < g.ceilY + 2 ? py0 + 2 : py0 - 13, word, red, 'armory');
+      // The charging rack: power cells in their cradles, each light running up to full, then a green blink.
+      const cx0 = X(0.5), cw0 = Math.max(18, Math.round((farEnd - far) * 0.07)), cy0 = Math.round(g.fy - (g.fy - g.ceilY) * 0.5), cbot = g.fy + 2;
+      rect(s, cx0 - 1, cy0 - 1, cw0 + 2, cbot - cy0 + 2, INK); rect(s, cx0, cy0, cw0, cbot - cy0, shade(p.metal, 0.45));
+      rect(s, cx0, cy0, cw0, 2, shade(p.metal, 0.9)); rect(s, cx0 + 2, cy0 + 3, cw0 - 4, 5, hex(0x0a0c08));
+      txt(s, 'CHG', cx0 + Math.round((cw0 - textWidth('CHG')) / 2), cy0 + 3, hex(0x6aff8a));
+      const cells: [number, number][] = [];
+      for (let y = cy0 + 11; y + 9 < cbot; y += 10) for (let x = cx0 + 2; x + 4 < cx0 + cw0; x += 6) { box3(s, x, y, 4, 6, hex(0x3a4048)); rect(s, x + 1, y - 1, 2, 1, shade(steel, 1.2)); cells.push([x, y]); }
+      st.anim(0, (o, t) => {
+        cells.forEach(([x, y], i) => {
+          const q = (t * 0.25 + hash2(i, 3, 9)) % 1.3, lvl = Math.min(4, Math.floor(q * 5));
+          for (let j = 0; j < 4; j++) put(o, x + 1 + (j & 1), y + 4 - (j >> 1) * 2, j < lvl ? (lvl === 4 ? (((t * 4) | 0) & 1 ? hex(0x6aff8a) : hex(0x1a4a2a)) : hex(0xf2d36b)) : hex(0x20242a));
+          put(o, x + 2, y + 7, lvl === 4 ? hex(0x6aff8a) : hex(0xff9a2a));
+        });
+      });
+      // Armour on stands: a light vest, plate, and a heavy suit whose visor glows.
+      const armC = mix(p.metal, hex(0x5a6a5a), 0.5);
+      let visor: { x: number; y: number; w: number } | null = null;
+      for (const [i, fr] of [[0, 0.63], [1, 0.77], [2, 0.92]] as [number, number][]) {
+        const v = armourStand(s, X(fr), g.fy + 3, K, i, armC, p.accent);
+        if (v) visor = v;
+        rect(s, X(fr) - 3, g.fy - 1, 7, 4, WHITE); rect(s, X(fr) - 2, g.fy, 4, 1, red); // the price tag
+      }
+      if (visor) { const vz = visor; st.anim(0, (o, t) => rect(o, vz.x, vz.y, vz.w, 1, mix(hex(0x6a1a10), red, (Math.sin(t * 1.7) + 1) / 2))); }
+      // The gunsmith behind a glass case of pistols, a carbine stripped on the mat, a terminal.
+      const cy = g.fy + 8, cx = X(0.27), cw2 = Math.max(64, Math.round((farEnd - far) * 0.34));
+      keeper(st, cx, cy + 2, 'merc', K, g.exitSide, 'polish');
+      counter(f, cx - (cw2 >> 1), cy, cw2, 16, shade(p.metal, 0.9), shade(p.metal, 0.5));
+      rect(f, cx - (cw2 >> 1) + 3, cy + 4, cw2 - 6, 9, hex(0x182026)); rect(f, cx - (cw2 >> 1) + 3, cy + 4, cw2 - 6, 1, hex(0x5a7080));
+      for (let x = cx - (cw2 >> 1) + 6; x + 9 < cx + (cw2 >> 1) - 3; x += 12) gun(f, x, cy + 7, 0, hash2(x, 1, 2) < 0.5 ? steel : hex(0xc8a050));
+      line(f, cx - (cw2 >> 1) + 5, cy + 12, cx - (cw2 >> 1) + 12, cy + 5, hex(0x8aa8b8));
+      rect(f, cx - (cw2 >> 1) + 4, cy - 2, 22, 2, hex(0x3a5a3a));
+      gun(f, cx - (cw2 >> 1) + 6, cy - 5, 1, steel);
+      screen(st, { x: cx + (cw2 >> 1) - 17, y: cy - 12, w: 13, h: 9 }, 'scan', red);
+      rect(s, cx + (cw2 >> 1) - 12, cy - 3, 2, 3, INK);
+      // Ammunition crates by the door, and a customer studying the wall.
+      crates(f, X(0.04), B - 2, 3, hex(0x4a5a32), rnd);
+      person(s, X(0.5) - 2, g.fy + 16, (st.race + 4) % 9, 3, type === 7 ? 'merc' : 'spacer', K, -1);
+      // A holo target over a floor projector: a figure outline, rings, and a hit now and then.
+      {
+        const hx = X(0.86), hy = Math.round(g.fy + (B - g.fy) * 0.62), hc = hex(0xff8a6a);
+        ell(f, hx, hy, 9, 3, INK); ell(f, hx, hy, 8, 2, shade(p.metal, 0.8)); rect(f, hx - 2, hy - 1, 5, 1, hc);
+        keepers.push({ x: hx - 12, y: hy - 30, w: 24, h: 34 });
+        st.anim(2, (o, t) => {
+          if (((t * 9) | 0) % 13 === 0) return; // it flickers
+          const top = hy - 26;
+          arc(o, hx, top + 3, 3, 3, hc); line(o, hx - 5, top + 8, hx + 5, top + 8, hc);
+          line(o, hx - 5, top + 8, hx - 4, top + 20, hc); line(o, hx + 5, top + 8, hx + 4, top + 20, hc); line(o, hx - 4, top + 20, hx + 4, top + 20, hc);
+          arc(o, hx, top + 13, 3, 3, mix(hc, WHITE, 0.4));
+          for (let y = top; y < hy - 3; y += 3) put(o, hx + ((y * 7) % 9) - 4, y, shade(hc, 0.6));
+          const hit = (t * 0.7) % 1;
+          if (hit < 0.12) { const sx = hx + Math.round(hash2((t * 0.7) | 0, 1, 4) * 6 - 3), sy = top + 10 + Math.round(hash2((t * 0.7) | 0, 2, 4) * 6); put(o, sx, sy, WHITE); put(o, sx - 1, sy, hc); put(o, sx + 1, sy, hc); put(o, sx, sy - 1, hc); put(o, sx, sy + 1, hc); }
+        });
+      }
+      passerby(st, B - 2, K);
+      use = { x: cx - (cw2 >> 1), y: cy + 2 - 13 * K, w: cw2, h: 13 * K + 14 };
+      useLabel = 'GUNSMITH';
       break;
     }
     default: { // shipyard sales office over the slips
