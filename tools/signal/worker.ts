@@ -26,7 +26,7 @@ interface Env extends StatsEnv {
   /** The play reports (wrangler.toml: analytics_engine_datasets). */
   PLAY?: { writeDataPoint(p: DataPoint): void };
   /** Player feedback by email (wrangler.toml: send_email; docs/hosting.md, "Player feedback"). */
-  FEEDBACK_EMAIL?: { send(m: { to: string; from: { email: string; name: string }; subject: string; text: string; replyTo?: string; attachments?: { content: string; filename: string; type: string; disposition: 'attachment' }[] }): Promise<unknown> };
+  FEEDBACK_EMAIL?: { send(m: { to: string; from: { email: string; name: string }; subject: string; text: string; replyTo?: string; attachments?: { content: Uint8Array; filename: string; type: string; disposition: 'attachment' }[] }): Promise<unknown> };
   /** Secret: the verified address feedback goes to (never in the repository). */
   FEEDBACK_TO?: string;
   /** The sender, on the game's own domain. */
