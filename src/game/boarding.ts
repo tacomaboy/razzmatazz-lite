@@ -72,6 +72,11 @@ export interface BoardingSetup {
   party?: number;
   /** Single player: the boarder's gear (gear.ts; omitted: the default). In a session each boarder brings theirs (join). */
   gear?: Gear;
+  /**
+   * The flight school's training deck (tutorial.ts): two crewmen, the bridge behind one locked door,
+   * nothing to loot, machines that only flash, and a boarder who is never hurt. Single player only.
+   */
+  sim?: boolean;
 }
 
 export interface BoardingResult {
@@ -433,6 +438,27 @@ function badge(fb: FrameBuffer, glyph: string, cx: number, by: number, col: numb
   for (let i = 0; i < 49; i++) if (bits[i]) fillRect(fb, x0 + 2 + (i % 7), y0 + 2 + ((i / 7) | 0), 1, 1, col);
 }
 
+/**
+ * The flight school's deck (BoardingSetup.sim): a short lesson, not a fight. Two ordinary crewmen,
+ * one of them on the bridge (so the console has to be cleared first); the bridge behind a short
+ * locked door (so E and a hack come up on the way); and no cargo.
+ */
+function trainingDeck(d: Deck): void {
+  const brg = d.systemRoom[K_BRIDGE];
+  const onBridge = d.crew.find((c) => c.room === brg);
+  const other = d.crew.find((c) => c.room !== brg && c.room !== d.airlock);
+  const keep = [onBridge, other].filter((c): c is (typeof d.crew)[number] => !!c);
+  for (const c of keep) c.type = 0;
+  d.crew.length = 0;
+  d.crew.push(...keep);
+  // Every other door opens on its own; the bridge's door (the one nearest the airlock's side, if
+  // there are two) takes a four-arrow hack.
+  for (const dr of d.doors) dr.locked = false;
+  const into = d.doors.filter((dr) => dr.a === brg || dr.b === brg);
+  if (into.length) { into[0].locked = true; into[0].hack = 4; }
+  d.pods.length = 0;
+}
+
 export class Boarding {
   /** True once the pilot has left through the airlock, or is dead and the short death beat has played (single player; a shared interior says it avatar by avatar: Avatar.out). */
   done = false;
@@ -447,6 +473,12 @@ export class Boarding {
   /** Shared: the pilots whose avatars took the bridge and breached the reactor (-1: nobody yet). */
   capturedBy = -1;
   reactorBy = -1;
+  /**
+   * The training deck's evidence for the flight school (setup.sim; tutorial.ts reads it): how far the
+   * boarder has walked, the lowest their breath has run, whether they have fired, and whether they
+   * have hacked a locked door open.
+   */
+  readonly drill = { walked: 0, breath: 1, fired: false, door: false };
   /** The local boarder's own ship outside, for their HUD in a session (main.ts fills it in): hull and shield 0..1, hit lately, destroyed. */
   outside: { hull: number; shield: number; fire: boolean; lost: boolean } | null = null;
   /** SOLO, HOST (a shared interior on the session's host) or MIRROR (a guest's picture of one). */
@@ -597,6 +629,7 @@ export class Boarding {
     this.hpMul = this.derelict ? 1 : [1, 1, 1.25, 1.35, 1.35, 1.5][cls - 4] * (1 + 0.1 * (party - 1));
     this.dmgMul = this.derelict ? 1 : [1, 1, 1.15, 1.2, 1.2, 1.3][cls - 4];
     const d = (this.deck = generateDeck(cls, setup.seed >>> 0, clamp(setup.damage || 0, 0, 1), this.down, this.derelict, voxelFootprint(modelId(this.race, cls)), party));
+    if (setup.sim) trainingDeck(d);
     const st = STYLES[this.race];
     const N = d.W * d.H;
     this.prev = new Int32Array(N);
@@ -719,7 +752,7 @@ export class Boarding {
       inst.y = (l.ty + 0.5) * TILE + [-1.2, 1.2, 0, 0][l.side];
       inst.z = FLOOR_Z;
       inst.yaw = SIDE_YAW[l.side];
-      const credits = this.rnd() < 0.7 ? Math.max(10, Math.round((40 + Math.floor(this.rnd() * 22) * 10) * (1 - 0.6 * stripped) / 10) * 10) : 0;
+      const credits = setup.sim ? 0 : this.rnd() < 0.7 ? Math.max(10, Math.round((40 + Math.floor(this.rnd() * 22) * 10) * (1 - 0.6 * stripped) / 10) * 10) : 0;
       if (!gone) this.lockers.push({ x: inst.x, y: inst.y, inst, open: false, credits, good: -1 });
       else this.wreckage.push(inst);
     });
@@ -727,6 +760,8 @@ export class Boarding {
     const podOpen = buildCargoPod(0, true);
     const podShut = GOOD_COLORS.map((c) => buildCargoPod(c, false));
     d.pods.forEach((l, i) => {
+      // (The training deck carries no cargo: nothing earned in the sim.)
+      if (setup.sim) return;
       if (this.derelict && this.rnd() < stripped * 0.7) return;
       const good = Math.floor(this.rnd() * 6);
       const inst = makeInstance(podShut[good], 1450 + i);
@@ -1365,6 +1400,7 @@ export class Boarding {
     const sprint = av.moving && c.sprint && !av.winded;
     av.sprinting = sprint;
     av.stamina = clamp(av.stamina + (sprint ? (-dt / 3.5) * arm.tire : dt / 5), 0, 1);
+    if (av === this.me) this.drill.breath = Math.min(this.drill.breath, av.stamina);
     if (busy) {
       if (this.mode === HOST && c.aim && Math.hypot(c.aimX - av.x, c.aimY - av.y) > 1) av.yaw = Math.atan2(c.aimX - av.x, c.aimY - av.y);
       return;
@@ -1375,6 +1411,7 @@ export class Boarding {
       const sp = this.footSpeed(av);
       const o = { x: av.x, y: av.y };
       this.move(o, c.ix * sp * dt, c.iy * sp * dt, R_BODY);
+      if (av === this.me) this.drill.walked += Math.hypot(o.x - av.x, o.y - av.y);
       av.x = o.x;
       av.y = o.y;
       av.walk += (dt * sp) / STRIDE;
@@ -1435,6 +1472,7 @@ export class Boarding {
   /** A boarder pulls the trigger: their gun's bolts (an energy gun draws on the battery, and with it flat only clicks). */
   private fire(av: Avatar, c: FootControls): void {
     const g = GUNS[av.gun] ?? GUNS[0];
+    if (av === this.me) this.drill.fired = true;
     if (g.draw > 0 && av.charge < g.draw) {
       av.fireCd = 0.35;
       if (av.flatT <= 0) {
@@ -1687,6 +1725,7 @@ export class Boarding {
       const dr = this.doors[door];
       dr.locked = false;
       dr.lamp.model = this.lampGreen;
+      if (av === this.me) this.drill.door = true;
       this.say('DOOR UNLOCKED', GREEN);
       this.ev(['U', door]);
       return;
@@ -2153,6 +2192,13 @@ export class Boarding {
 
   private hitPlayer(av: Avatar, dmg: number): void {
     if (av.dead || this.mode === MIRROR) return;
+    if (this.setup.sim) {
+      // The training deck's shots are light: they show, and hurt nobody.
+      this.snd('bHurt', av);
+      if (av === this.me && this.here) this.hitFlash = 0.5;
+      av.inst.flash = 0.8;
+      return;
+    }
     av.suitT = 0;
     // Armour takes its share off every hit, before the suit and then the boarder take the rest.
     dmg *= ARMORS[av.armor].take;
@@ -2171,8 +2217,8 @@ export class Boarding {
   private hitMachine(sys: number, dmg: number, by: Avatar | null = null): void {
     const m = this.machines.find((q) => q.sys === sys);
     if (!m || m.wrecked) return;
-    if (this.mode === MIRROR) {
-      // (Only the flash: the host says what is left of it.)
+    if (this.mode === MIRROR || this.setup.sim) {
+      // (Only the flash: the host says what is left of it. On the training deck nothing is wrecked, so no reactor goes up.)
       for (const inst of m.insts) inst.flash = 0.7;
       return;
     }

@@ -52,3 +52,22 @@ Use one action lookup per input mode. The columns below give the player-facing w
 
 **Open decision.** Should launcherless pilots practice a simulated launch? **Recommended: yes.** It teaches the lock tone on every route while preserving the chosen hull’s equipment. The main pacing risk is travel time in the Ossar transport. Size the course using that hull first.
 
+
+## Built since: the warship and boarding lessons (2026-11-21)
+
+After the dock step (no longer the last) the cabinet swaps in a sim destroyer of Razz's race, then boards a holo frigate. Ten steps more, eighteen in all; the end card, the rank and LEAVE THE SIMULATOR count them all. The sim world is still thrown away afterwards, so the real game starts in the chosen hull.
+
+| Step | Done when |
+|---|---|
+| 9 · Warship | A quarter turn on the helm AND a roll refused (TOO HEAVY FOR STUNTS). |
+| 10 · Turrets | Hits on the frigate, and two batteries fired (she sits 55 degrees off the bow, inside the starboard arc; turning toward her brings the helm gun in). The line covers the beat, the dotted arcs and the WEAPONS list. |
+| 11 · Target | Picked by hand (middle button, a tap, T). A lock made by pointing does not count. |
+| 12 · Lock | A missile homing on her while the lock holds (the launcher fires blind without one; that does not count). |
+| 13 · Shields | Her shields knocked to zero (only the shields: her hull is never touched). |
+| 14 · Board | She is brought alongside, shields held down; Razz goes aboard. |
+| 15 · Deck | Walked, ran until the breath bar dipped, and fired. |
+| 16 · Use | The bridge's locked door hacked open (E, then the arrows). The line explains the badges. |
+| 17 · Capture | The bridge console hacked AND both crewmen down. |
+| 18 · Airlock | Back out through the hatch: SIMULATION COMPLETE. Out earlier, the boarding starts over from step 14. |
+
+The training deck is `BoardingSetup.sim`: two ordinary crewmen (one on the bridge), only the bridge door locked, no cargo or locker credits, machines that only flash, and a boarder who is never hurt. Nothing aboard is paid out (World.endBoarding). Boarding on foot reads the keyboard and mouse only for now, so the touch and pad hints say so.

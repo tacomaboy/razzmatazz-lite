@@ -13,7 +13,11 @@ import { StackRenderer, type StackInstance } from '../../src/render/stack';
 import { addVoxelFile } from '../../src/game/shipModels';
 import { buildModels } from '../../src/game/models';
 import { CameraRig } from '../../src/game/cameraRig';
-import { World, type Controls } from '../../src/game/world';
+import { BATTERY_SHORT, World, mountBattery, type Controls, type Ship } from '../../src/game/world';
+import { STEPS } from '../../src/game/tutorial';
+import { FOOT_REST, type FootCommand } from '../../src/game/boarding';
+import { W_MISSILE } from '../../src/game/weapons';
+import { hex } from '../../src/render/color';
 import { Arcade } from '../../src/ui/arcade';
 import { STARTERS } from '../../src/ui/opening';
 import { beginUi, drawObjective } from '../../src/ui/menus';
@@ -72,7 +76,7 @@ const models = buildModels();
 const MINI = 64;
 const REST: Controls = { steer: 0, thrust: 0, boost: false, fire: false, missile: false, aimX: 0, aimY: 0, aimValid: false };
 
-function render(w: World, rig: CameraRig, name: string, what: string, settle = 0.4): void {
+function render(w: World, rig: CameraRig, name: string, what: string, settle = 0.4, weapons: { text: string; color: number }[] | null = null): void {
   const p = w.local.ship, sim = w.tutorial!;
   for (let i = 0; i < Math.round(settle / DT); i++) cam.set(rig.update(DT, p, H));
   cam.set(rig.update(DT, p, H));
@@ -97,6 +101,7 @@ function render(w: World, rig: CameraRig, name: string, what: string, settle = 0
     messages: w.local.messages, docked: false, jammed: false, cockpit: false, sector: w.sector.name, threat: w.sector.def.threat,
     dead: false, respawnIn: 0, showHelp: false, time: t, mouseX: -100, mouseY: -100, locked: false, lockX: 0, lockY: 0, lockProgress: w.local.lockT,
     feedBottom: H - 70, minimap: { img: new Uint32Array(MINI * MINI).fill(0xff201010), size: MINI, px: 32, py: 32, heading: p.heading, blips: [], frustum: [] }, debug: null,
+    weapons,
   });
   beginUi({ x: -100, y: -100, click: false });
   drawObjective(fb, w, cam, t);
@@ -106,7 +111,33 @@ function render(w: World, rig: CameraRig, name: string, what: string, settle = 0
 }
 
 function frames(w: World, sec: number, c: Partial<Controls> = {}): void {
-  for (let i = 0; i < Math.round(sec / DT); i++) { w.control(w.local, { ...REST, ...c }); w.update(DT); }
+  for (let i = 0; i < Math.round(sec / DT); i++) { w.beginFrame(); w.control(w.local, { ...REST, ...c }); w.update(DT); }
+}
+
+/** The warship's WEAPONS list, as main.ts makes it (battery, guns, LOCK on the launcher's row). */
+function warshipList(w: World): { text: string; color: number }[] {
+  const me = w.local, p = me.ship, SHORT = ['LASER', 'CANNON', 'FLAK', 'PLASMA', 'RAIL', 'MISSILE'];
+  const out: { text: string; color: number }[] = [];
+  for (let bt = 0; bt < 4; bt++) {
+    const ms = p.mounts.filter((m) => m.weapon >= 0 && mountBattery(m) === bt);
+    if (!ms.length) continue;
+    const n = new Map<string, number>();
+    for (const m of ms) n.set(SHORT[m.weapon], (n.get(SHORT[m.weapon]) ?? 0) + 1);
+    const locked = me.lock !== null && ms.some((m) => m.weapon === W_MISSILE);
+    out.push({ text: `${BATTERY_SHORT[bt].padEnd(4)} ${[...n].map(([k, c]) => (c > 1 ? `${c} ${k}` : k)).join(' ')}${locked ? '  LOCK' : ''}`, color: locked ? hex(0xff6a5a) : hex(0xb8c0d8) });
+  }
+  return out;
+}
+
+/** Aboard: the deck as main.ts draws it, the sim's HUD over it (but not over the hacking panel). */
+function aboard(w: World, name: string, what: string): void {
+  const b = w.local.boarding!, sim = w.tutorial!;
+  fb.beginFrame();
+  beginUi({ x: -100, y: -100, click: false });
+  b.draw(fb, stacks, w.time + sim.time);
+  if (!b.busy) drawSimHud(fb, sim, sim.time, true, 0, true);
+  savePng('tutorial', name, fb.color, W, H, 3);
+  shots.push({ name, what, tags: { step: sim.step + 1, phase: sim.phase } });
 }
 
 {
@@ -115,7 +146,7 @@ function frames(w: World, sec: number, c: Partial<Controls> = {}): void {
   const sim = w.tutorial!, rig = new CameraRig(w.local.ship);
   rig.setMode(1);
   frames(w, 0.8);
-  render(w, rig, 's01_helm', 'Sim step 1: CRT scanlines and bezel, SIMULATION tag at the top, STEP 1/8 FLY TO THE BEACON with the keyboard hint, the STARHAND announcer typing at the foot, the beacon waypoint.', 1);
+  render(w, rig, 's01_helm', 'Sim step 1: CRT scanlines and bezel, SIMULATION tag at the top, STEP 1/18 FLY TO THE BEACON with the keyboard hint, the STARHAND announcer typing at the foot, the beacon waypoint.', 1);
   sim.goto(2);
   frames(w, 0.6);
   render(w, rig, 's02_guns', 'Sim step 3: the practice drone ahead as a dithered hologram with cyan HOLO TARGET brackets.');
@@ -127,23 +158,64 @@ function frames(w: World, sec: number, c: Partial<Controls> = {}): void {
   sim.goto(5);
   frames(w, 6);
   render(w, rig, 's04_roll_pad', 'Sim step 6 after the announcer has finished: only the step and the gamepad hint remain.');
+  sim.mode = 'keys';
+  // The warship lessons, in the sim's destroyer (the turrets on the beat, the frigate's shields).
+  sim.goto(STEPS.indexOf('warship'));
+  frames(w, 1.2, { steer: 1 });
+  render(w, rig, 's05_warship', 'Warship step 9/18: the cabinet has swapped in a Helios destroyer; TURN A QUARTER CIRCLE - TRY A ROLL, the BONUS ROUND line typing out.');
+  w.startManeuver(w.local, 'roll', 1);
+  sim.goto(STEPS.indexOf('turrets'));
+  const d = (): Ship => sim.drone!;
+  frames(w, 2.2, { fire: true, aimX: d().x, aimY: d().y, aimValid: true });
+  render(w, rig, 's06_turrets', 'Turrets step 10: the holo frigate off the starboard bow in HOLO TARGET brackets, the destroyer firing on it, HIT HER WITH TWO BATTERIES 1/2 (STBD), the WEAPONS list lower left.', 0.4, warshipList(w));
+  sim.goto(STEPS.indexOf('lock'));
+  frames(w, 2.5, { aimX: d().x, aimY: d().y, aimValid: true });
+  render(w, rig, 's07_lock', 'Lock step 12: the frigate on the beam, LOCK HER AND LAUNCH (LOCKED - LAUNCH once the tone has gone), the WEAPONS list reading LOCK on the PD row.', 0.4, warshipList(w));
+  sim.goto(STEPS.indexOf('shields'));
+  frames(w, 1.4, { fire: true, aimX: d().x, aimY: d().y, aimValid: true });
+  render(w, rig, 's08_shields', 'Shields step 13: KNOCK DOWN HER SHIELDS with the percentage left.', 0.4, warshipList(w));
+  sim.goto(STEPS.indexOf('board'));
+  frames(w, 0.4);
+  render(w, rig, 's09_board', 'Board step 14: the frigate brought alongside the destroyer, shields down, BOARD THE FRIGATE and the board prompt.');
+  // Aboard the training deck.
+  w.beginBoard(w.local, w.local.boardPrompt ?? d());
+  frames(w, 6);
+  const b = w.local.boarding!;
+  const deck = (n: number, cmd: Partial<FootCommand> = {}): void => { for (let i = 0; i < n; i++) { b.frame(DT, { ...FOOT_REST, ...cmd }); sim.aboard(DT); } };
+  deck(100);
+  aboard(w, 'd01_deck', 'Deck step 15 aboard the holo frigate: the boarding view, the sim bezel and tag over it, WALK - RUN - FIRE, the announcer at the foot, the breath bar top left.');
+  const bi = b as unknown as { me: { x: number; y: number }; doors: { x: number; y: number; locked: boolean }[]; hack: { seq: number[]; idx: number } | null };
+  sim.goto(STEPS.indexOf('use'));
+  const door = bi.doors.find((q) => q.locked)!;
+  bi.me.x = door.x + 8; bi.me.y = door.y;
+  deck(40);
+  aboard(w, 'd02_use', 'Use step 16: by the bridge door, its padlock badge, HACK THE LOCKED DOOR and the line about the icons.');
+  deck(1, { use: true });
+  deck(10);
+  aboard(w, 'd03_hack', 'The hacking panel open at the door (the sim HUD steps aside while it is up).');
+  for (let f = 0; f < 60 && bi.hack; f++) deck(1, f % 2 ? {} : { key: bi.hack.seq[bi.hack.idx] });
+  sim.goto(STEPS.indexOf('capture'));
+  deck(90);
+  aboard(w, 'd04_capture', 'Capture step 17: TAKE THE BRIDGE - CREW LEFT 2, and the rule: the bridge AND every crewman.');
+  // Leaving from aboard: the card.
   sim.leave();
   sim.cardT = 2.5;
   fb.beginFrame();
   beginUi({ x: -100, y: -100, click: false });
   drawSimCard(fb, sim, 3.3, false);
+
   savePng('tutorial', 'c01_card_left', fb.color, W, H, 3);
-  shots.push({ name: 'c01_card_left', what: 'The SIMULATION COMPLETE card after leaving early: ROOKIE, time, hits, score, the quip, ENTER - LAUNCH FOR REAL.', tags: {} });
+  shots.push({ name: 'c01_card_left', what: 'The SIMULATION COMPLETE card after leaving early, aboard at step 17: LEFT AT STEP 17 OF 18, ROOKIE, time, hits, score, the quip, ENTER - LAUNCH FOR REAL.', tags: {} });
 }
 {
   // A finished run's card.
   const w = new World(models, stacks);
   w.startSim(STARTERS[0].race, STARTERS[0].cls, FLAGS, []);
   const sim = w.tutorial!;
-  sim.goto(7);
+  sim.goto(STEPS.indexOf('airlock'));
   sim.hits = 9;
-  sim.time = 128;
-  sim.dockAsked();
+  sim.time = 248;
+  sim.offDeck();
   sim.cardT = 2.5;
   fb.beginFrame();
   beginUi({ x: -100, y: -100, click: false });
