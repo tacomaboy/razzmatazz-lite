@@ -145,10 +145,46 @@ symmetry, and line. These are starting points: refine them, but keep each race's
   side and three-quarter views plus a silhouette row (dark on light). The silhouettes decide it.
 - Engines, mounts, connectivity, palette and voxel validity as today.
 
+## A local art judge, as well as your own eye (the user asked for it)
+
+`tools/judge.mjs` already shows pictures to a local vision model and scores them against a rubric, and
+with `--pairs <tag>` asks how different two pictures are. Use it on the ships, locally (never `--gemini`).
+
+- **Model.** `qwen3.8:27b` in Ollama, the default. It is already loaded on the GPU as Smart Context's
+  trimmer, so judging evicts nothing. Never pass `--model` with another Ollama model: loading one evicts
+  the trimmer and stalls the user's sessions. If Ollama is down, start it with
+  `powershell -ExecutionPolicy Bypass -File "C:\Users\jason\Desktop\LLM Projects\Razzmatazz\tools\start_ollama.ps1"`.
+- **Ship rubrics.** Its rubrics are written for places (rooms, stations). Add `--rubric ships` without
+  changing the default behaviour:
+  - per ship, 1-10: silhouette (does the shape read at game size), bow (is the front obvious), identity
+    (does it match its race's design language, given as the picture's description, and look unlike a
+    generic sci-fi ship), family (would you place it with its race), craft (clean pixel shapes, no noise),
+    overall; plus "best" and "worst" (the first thing to fix);
+  - per pair, the same class from two races: "different" 1-10 for SHAPE (1 = the same hull, 10 = two
+    unrelated designs) and "same", what they share that they should not.
+- **Pictures.** A `gallery/ships/judge/` set (written by `views.ts` or a sibling script) with a
+  `manifest.json`:
+  - each ship at about the size the game shows it, in three-quarter view and top view, tagged
+    `{ race, cls, view }`, its `what` the race's design language from the table above;
+  - for pairs, a greyscale copy of each picture, so the judge compares shapes, not the race colours
+    (the user's complaint is geometry).
+  Run `node tools/judge.mjs --dir gallery/ships/judge --rubric ships --pairs race`.
+- **Use.** The local model is slow (about half a minute a picture) and lenient (a harsher judge once
+  scored the same pictures much lower), so:
+  - judge today's fleet once in phase 0 as the baseline;
+  - while iterating, judge only the ships you changed (`--only`);
+  - judge the full 27-ship lineup at the end of phase 2;
+  - treat its "worst" notes as a fix list, and where you disagree with it, say why in PROGRESS.md.
+- **Targets at the end of phase 2.**
+  - Per ship: overall and identity at least 7 on average, no ship below 5 on any score.
+  - Per pair: "different" at least 7 on average, no pair below 5, and every score clearly above today's
+    baseline.
+  - Put the judge's report (`judge.md`) beside the lineup sheets for the user's review.
+
 ## Phases
 
-0. **Baseline.** Today's lineup sheets and overlap matrix into `gallery/ships/before/`, and today's voxel
-   counts and heights per class.
+0. **Baseline.** Today's lineup sheets and overlap matrix into `gallery/ships/before/`, today's voxel
+   counts and heights per class, and the local judge's scores for today's fighters, frigates and cruisers.
 1. **Kit.** New primitives in a new `kit.py` (leave `sleek.py` working until no race uses it):
    - rings, arcs and radial arrays (Helios);
    - truss beams, cylinders and spheres with end caps, square panels (Nadir);
@@ -161,10 +197,11 @@ symmetry, and line. These are starting points: refine them, but keep each race's
    Each voxelizes clean at the smallest class that uses it.
 2. **Lineup prototype, then STOP for review.**
    - Fighter, frigate and cruiser for all nine races (27 ships), built with `wip.mjs` (never published).
-   - Lineup sheets for those three classes, the overlap matrix before and after, PROGRESS.md updated.
+   - Lineup sheets for those three classes, the overlap matrix and the judge's scores before and after,
+     PROGRESS.md updated.
    - Then stop: the user reviews the direction before the other 63 ships are built.
 3. **The rest, after the user's OK.** Race by race, all ten classes; publish a race only when all ten
-   pass. Carriers' bays, heavy hulls' armament.
+   pass, and the judge has scored all ten against the targets. Carriers' bays, heavy hulls' armament.
 4. **Integration.** The whole fleet through check.mjs. Then the parts of the game that read hull shapes:
    - station berths and pads (`tools/models/stations/check.mjs`, `npm run gallery:stations`);
    - boarding decks, which take the boarded hull's footprint (`npm run gallery:boarding`: every class
@@ -177,7 +214,7 @@ symmetry, and line. These are starting points: refine them, but keep each race's
 
 ## Done means
 
-All 90 ships rebuilt to their race's language and published, every check passing, the overlap matrix and
-lineup sheets showing nine clearly different families, the user having approved the phase 2 lineup, and
+All 90 ships rebuilt to their race's language and published, every check passing, the overlap matrix,
+the local judge and the lineup sheets showing nine clearly different families, the user having approved the phase 2 lineup, and
 PROGRESS.md recording the design per race. Update BRIEF.md's SLEEK section to point here: it described one
 envelope for everyone, which this replaces.
