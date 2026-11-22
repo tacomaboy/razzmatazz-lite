@@ -299,6 +299,27 @@ check(b.lock === null && b.lockOn === null && b.lockT === 0, 'pilot 2 has no loc
   check(a.selected === null && a.lock === null, 'a right click on empty space clears the target, and the lock with it');
   w.selectAt(a, mark.x, mark.y);
   run(w, 200, () => null, keepMark);
+  // F waits for the beat: a single frame's press, and the missile leaves on the next hi-hat it may. One
+  // press is one missile; the order lapses rather than firing again on the beat after.
+  type Mis = { owner: Ship; missile: unknown };
+  const seen = new Set<object>();
+  const count = (owner: Ship): number => {
+    for (const bo of w.bolts as unknown as Mis[]) if (bo.missile && bo.owner === owner) seen.add(bo);
+    return seen.size;
+  };
+  a.ship.cd2 = 0;
+  run(w, 1, (p) => (p === a ? { missile: true } : null), () => { keepMark(); count(a.ship); });
+  run(w, 100, () => null, () => { keepMark(); count(a.ship); });
+  check(a.lock === mark && seen.size === 1, `a fighter's F, pressed for one frame with a lock, sends one missile on the beat (${seen.size})`);
+  // A warship's launchers fire on every other beat: the order waits for that too.
+  hullAs(C_DESTROYER);
+  run(w, 200, () => null, keepMark);
+  seen.clear();
+  run(w, 1, (p) => (p === a ? { missile: true } : null), () => { keepMark(); count(a.ship); });
+  run(w, 100, () => null, () => { keepMark(); count(a.ship); });
+  check(a.lock === mark && seen.size === 1, `a destroyer's launcher answers one F press, a beat or two later (${seen.size})`);
+  hullAs(C_FIGHTER);
+  run(w, 200, () => null, keepMark);
 }
 hid(w).kill(mark, a.ship);
 run(w, 2);

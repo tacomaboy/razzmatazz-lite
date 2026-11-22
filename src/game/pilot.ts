@@ -137,8 +137,14 @@ export class Pilot {
   battery = 0;
   /** A friend's warship close alongside with a free gunner's seat: Enter joins her crew. */
   crewPrompt: Ship | null = null;
-  /** Gunner: seconds a launch order still stands (the launchers fire on the next hi-hat inside it). */
+  /** Gunner: seconds a launch order still stands (the launchers fire on the next beat they may, inside it). */
   crewMissile = 0;
+  /**
+   * Seconds a pilot's own launch order (F) still stands. Missiles leave on the music (a light hull's on a
+   * hi-hat, a warship's launchers on every other beat), so a press waits for the next one it may go on
+   * rather than counting only if that very frame fell on it (it seldom did: F seemed not to work).
+   */
+  missileAsk = 0;
 
   /** False while the cursor is outside the arc the fixed guns can bear on (they fire along its edge). */
   aimInArc = true;

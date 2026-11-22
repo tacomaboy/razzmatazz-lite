@@ -589,6 +589,8 @@ const SIXTEENTH = 1 / (BEAT_HZ * 4);
  * beat: cannons on every half beat, launchers on every other beat. Each shot carries the damage its old reload
  * gave it over that time, so the guns hit as hard a second as ever, only in step with the song.
  */
+/** How long a launch order (F) waits for the beat its missiles may leave on: past every other beat at 116 BPM. */
+const MISSILE_ASK = 1.25;
 const BEAT_GUNS: Partial<Record<number, number>> = { [W_LASER]: 0.5, [W_CANNON]: 0.5, [W_MISSILE]: 2 };
 /** A light hull's nose cannon fires on every beat (its shells lighter to match: the same damage a second). */
 const FIXED_PACE: Partial<Record<number, number>> = { [W_CANNON]: 4 };
@@ -1839,6 +1841,9 @@ export class World implements StoryHost {
 
   /** How far a mount's gun can swing either side of the mount's bearing: the narrower of the mount's arc and the gun's. */
   private mountHalf(m: Mount): number {
+    // (A launcher throws its missile out and the missile turns for its target: it bears all round. Held to
+    // the mount's arc, a warship's stern launchers could never answer F at a target ahead.)
+    if (m.weapon === W_MISSILE) return Math.PI;
     return m.weapon < 0 ? m.hp.half : Math.min(m.hp.half, arcOf(m.weapon));
   }
 
@@ -1944,7 +1949,11 @@ export class World implements StoryHost {
         if (onTarget && inRange) {
           m.cd = beats ? mountReload(m) : spec.cd * (isPlayer ? 1 : s.role === ROLE_BOSS ? 1.1 : 1.5) * (0.85 + this.rnd() * 0.3);
           const mul = (beats ? beatShare(m.weapon) : 1) * (gunner ? CREW_DMG : 1);
-          if (m.weapon === W_MISSILE) this.fireMissile(s, tgt, m, gunner, mul);
+          if (m.weapon === W_MISSILE) {
+            this.fireMissile(s, tgt, m, gunner, mul);
+            // (Every launcher on this beat line goes: the order was read for the frame before the update.)
+            if (gunner) gunner.crewMissile = 0; else if (pilot) pilot.missileAsk = 0;
+          }
           else this.fireMount(s, m, spec, mx, my, mz, gunner, mul);
           if (pilot && this.tutorial) this.tutorial.gunFired(pilot, mountBattery(m));
         }
@@ -2536,7 +2545,8 @@ export class World implements StoryHost {
     }
     // Warships: the batteries read these in updateMounts (launchers only with a lock).
     pilot.pfire = fire;
-    pilot.pmissile = missile && !!pilot.lock;
+    if (missile && pilot.lock) pilot.missileAsk = MISSILE_ASK;
+    pilot.pmissile = pilot.missileAsk > 0 && !!pilot.lock;
     if (missile && !pilot.lock && p.mounts.some((m) => m.weapon === W_MISSILE) && p.cd2 <= 0) {
       p.cd2 = 0.6;
       this.tell(pilot, pilot.lockOn ? 'NO MISSILE LOCK YET' : 'NO TARGET TO LOCK', C.orange);
@@ -2571,13 +2581,16 @@ export class World implements StoryHost {
     const mhat = this.hatShot();
     // (The flight sim lends a hull without missiles a training launcher for its launch step.)
     const mis = p.def.missiles > 0 ? p.def.missiles : this.tutorial?.launcher && pilot === this.host ? 1 : 0;
-    if (missile && p.cd2 <= 0 && (mhat || mis <= 0 || !pilot.lock)) {
+    if (missile && mis > 0 && pilot.lock) pilot.missileAsk = MISSILE_ASK;
+    const asked = missile || (pilot.missileAsk > 0 && mis > 0 && !!pilot.lock);
+    if (asked && p.cd2 <= 0 && (mhat || mis <= 0 || !pilot.lock)) {
       this.sfxAt = mhat?.at;
       if (mis > 0 && !pilot.lock) {
         p.cd2 = 0.6;
         this.tell(pilot, pilot.lockOn ? 'NO MISSILE LOCK YET' : 'NO TARGET TO LOCK', C.orange);
       } else if (mis > 0) {
         p.cd2 = 1.1 / mis;
+        pilot.missileAsk = 0;
         this.fireMissile(p, pilot.lock);
       } else {
         p.cd2 = 1;
@@ -2742,8 +2755,8 @@ export class World implements StoryHost {
     }
     pilot.pfire = c.fire;
     pilot.pmissile = c.missile && !!pilot.lock;
-    // The word to the launchers stands until the next hi-hat or two.
-    if (pilot.pmissile) pilot.crewMissile = 0.3;
+    // The word to the launchers stands until their next beat (every other beat: about a second).
+    if (pilot.pmissile) pilot.crewMissile = MISSILE_ASK;
     else if (c.missile && seatOf(pilot) === B_PD && s.mounts.some((m) => m.weapon === W_MISSILE) && this.time - pilot.maneuverSaid > 0.6) {
       pilot.maneuverSaid = this.time;
       this.tell(pilot, pilot.lockOn ? 'NO MISSILE LOCK YET' : 'NO TARGET TO LOCK', C.orange);
@@ -5003,7 +5016,10 @@ export class World implements StoryHost {
       // (A pilot's carrier launches her wing on command: launchWing.)
       if (s.alive && !pilot && (s.cls === C_CARRIER || s.titan)) this.carrierWing(s, dt);
     }
-    for (const pilot of this.pilots) if (pilot.crewOf) { this.stow(pilot); pilot.crewMissile -= dt; }
+    for (const pilot of this.pilots) {
+      if (pilot.crewOf) { this.stow(pilot); pilot.crewMissile -= dt; }
+      if (pilot.missileAsk > 0) pilot.missileAsk -= dt;
+    }
     this.specials.update(dt);
     this.capitalCollisions();
     this.updateBooms(dt);
