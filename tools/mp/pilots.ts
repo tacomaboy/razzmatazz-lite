@@ -1151,21 +1151,27 @@ console.log('Docking points:');
   check(a.dockSeq.phase === 1 && b.dockSeq.phase === 1 && a.dockSeq.pt !== b.dockSeq.pt && !pts[a.dockSeq.pt].cap && !pts[b.dockSeq.pt].cap,
     `two pilots asking at once get a pad each (${w.pointName(st, a.dockSeq.pt)}, ${w.pointName(st, b.dockSeq.pt)})`);
   check(said(a, `DOCKING WITH ${st.def.name} - PAD`), 'and are told which');
-  // Merchants put in at the rest of the pads (two visitors at most).
+  // Merchants put in at the rest of the pads, but one stays free for each pilot who could dock here (CAY).
   const visitors: Ship[] = [];
-  for (let i = 0; i < 2; i++) {
-    const s = h.placeShip(w.makeShip(R_HELIOS, C_FIGHTER, ROLE_MERCHANT), st.x + (i ? -1 : 1) * 300, st.y - r, 0);
+  const bring = (i: number): boolean => {
+    const s = h.placeShip(w.makeShip(R_HELIOS, C_FIGHTER, ROLE_MERCHANT), st.x + (i % 2 ? -1 : 1) * 300, st.y - r, 0);
     // (Staying till the test sends them on.)
-    if (h.startVisit(s, st)) { visitors.push(s); s.visitStay = 1e9; }
-  }
+    if (!h.startVisit(s, st)) return false;
+    visitors.push(s); s.visitStay = 1e9;
+    return true;
+  };
+  for (let i = 0; i < pads.length; i++) if (!bring(i)) break;
   const free = pads.filter((i) => !w.pointHolder(st, i));
-  check(visitors.length === Math.min(2, pads.length - 2) && free.length === Math.max(0, pads.length - 4) && visitors.every((s) => s.visit && !pts[s.visit.pt].cap),
-    `${visitors.length} merchant(s) put in at the other pads`);
-  // With them all taken, the third pilot is told to hold.
-  if (!free.length) {
-    w.beginDock(c, st);
-    check(c.dockSeq.phase === 0 && c.dockHold === st && said(c, 'BERTHS FULL - HOLDING'), 'a third pilot finds every pad taken: BERTHS FULL - HOLDING');
-  }
+  check(visitors.length === Math.max(0, pads.length - 3) && free.length === Math.min(1, pads.length - 2) && visitors.every((s) => s.visit && !pts[s.visit.pt].cap),
+    `${visitors.length} merchant(s) put in at the other pads, one pad left free for the third pilot`);
+  // Where the pilot is not counted (a bad name here), the pads fill; then she asks, and is told to hold.
+  const race = st.def.race, standing = c.standing[race];
+  c.standing[race] = -100;
+  while (bring(visitors.length));
+  c.standing[race] = standing;
+  check(pads.every((i) => w.pointHolder(st, i)), 'every pad taken');
+  w.beginDock(c, st);
+  check(c.dockSeq.phase === 0 && c.dockHold === st && said(c, 'BERTHS FULL - HOLDING'), 'a third pilot finds every pad taken: BERTHS FULL - HOLDING');
   // The flight in: smooth, and down along the approach, not dropped onto the top.
   const pa = a.dockSeq.pt;
   let jump = 0, turn = 0, lastX = a.ship.x, lastY = a.ship.y, lastH = a.ship.heading, downAt = -1;
@@ -1194,14 +1200,14 @@ console.log('Docking points:');
   put(d.ship, st.x, st.y - r - 200, 0);
   w.beginDock(d, st);
   check(d.dockSeq.phase === 1 && pts[d.dockSeq.pt]?.cap === true, `a destroyer gets a berth (${w.pointName(st, d.dockSeq.pt)})`);
-  // The holder gets the next pad that comes free: when a pilot has lifted off and is clear.
-  if (c.dockHold) {
-    w.undock(a);
-    let heldWhileLeaving = true;
-    for (let i = 0; i < 600 && a.dockSeq.phase !== 0; i++) { run(w, 1, () => null, claims); if (a.dockSeq.phase !== 0 && c.dockSeq.phase !== 0) heldWhileLeaving = false; }
-    run(w, 2, () => null, claims);
-    check(heldWhileLeaving && c.dockHold === null && c.dockSeq.phase === 1 && c.dockSeq.pt === pa, `the pilot holding gets ${w.pointName(st, pa)} once the one leaving it is clear`);
+  // The holder gets in within seconds of the visitors reaching port: the one longest there leaves at once.
+  let inPort = -1, gotIn = -1;
+  for (let i = 0; i < 1500 && gotIn < 0; i++) {
+    run(w, 1, () => null, claims);
+    if (inPort < 0 && visitors.some((s) => s.visit?.phase === 4)) inPort = i;
+    if (c.dockSeq.phase !== 0) gotIn = i;
   }
+  check(gotIn >= 0 && inPort >= 0 && c.dockHold === null && gotIn - inPort < 400, `the pilot holding is cleared to dock ${((gotIn - inPort) / 60).toFixed(1)} s after the visitors reach port`);
   // Visitors stay a while, then lift off and go about their business.
   for (const s of visitors) s.visitStay = 2;
   for (let i = 0; i < 1500 && visitors.some((s) => s.visit); i++) run(w, 1, () => null, claims);
@@ -1223,6 +1229,45 @@ console.log('Docking points:');
     check(s.visit !== null && s.visit.st === port, `a ${s.role === ROLE_PIRATE ? 'raider' : 'patrol'} puts in at ${port.def.name} when the clock comes round`);
     check(h.visitClock > 5, 'and the next is a while off');
   } else console.log('  --  no military outpost or den in this sector to visit');
+}
+
+// ---- busy docks: ports start with ships in them and keep a point free for each pilot -----------------
+console.log('Busy docks:');
+{
+  for (const k of [0, 1, 3]) {
+    const w = new World(models, stacks);
+    quiet(w);
+    if (k) w.loadSector(k, true);
+    const ports = w.stations.filter((s) => !s.planet && !s.hidden && w.dockPoints(s).length);
+    const inPort = (st: World['stations'][number]) => w.ships.filter((s) => s.alive && s.visit?.st === st && s.visit.phase === 4);
+    check(ports.length > 0 && ports.every((st) => inPort(st).every((s) => s.z !== 0 && s.vx === 0 && s.visit!.pt >= 0)),
+      `${SECTORS[k].name}: ${ports.length} port(s) have ships already docked when the sector loads (${ports.map((st) => inPort(st).length).join(', ')})`);
+    // Over four minutes: a point is never shared, and a pilot always has a free point of her own kind.
+    let shared = 0, tight = 0, most = 0;
+    for (let t = 0; t < 240 * 60; t++) {
+      w.update(1 / 60);
+      if (t % 30) continue;
+      for (const st of w.stations) {
+        const seen = new Set<number>();
+        for (const s of w.ships) if (s.alive && s.visit?.st === st) { if (seen.has(s.visit.pt)) shared++; seen.add(s.visit.pt); }
+        const pts = w.dockPoints(st);
+        if (!st.planet && pts.length && st.lawful && w.pilots.every((q) => q.dockSeq.st !== st)) {
+          const cap = w.host.ship.length >= 100;
+          if (!pts.some((q, i) => q.cap === cap && !w.pointHolder(st, i))) tight++;
+        }
+        most = Math.max(most, inPort(st).length);
+      }
+    }
+    check(shared === 0 && tight === 0 && most > 0, `${SECTORS[k].name}: over four minutes no point is shared (${shared}) and a free one is always left for the pilot (${tight} times short; most in port ${most})`);
+  }
+  // A visitor who is shot at lifts off.
+  const w = new World(models, stacks);
+  quiet(w);
+  const st = w.stations.find((s) => !s.planet && !s.hidden && s.taken.some((t) => t))!;
+  const g = w.ships.find((s) => s.alive && s.visit?.st === st && s.visit.phase === 4)!;
+  g.provoked = 5;
+  run(w, 3);
+  check(g.visit === null || g.visit.phase < 0, 'a visitor in port who is shot at lifts off');
 }
 
 if (failures) { console.error(`${failures} check(s) failed.`); process.exit(1); }

@@ -1368,7 +1368,10 @@ export class World implements StoryHost {
     this.raidTimer = viaGate ? 30 - def.threat * 4 : 35;
     for (const st of this.stations) st.patrolTimer = 0.5 + this.rnd() * 3;
     // (A mirror is told what flies here.)
-    if (!this.mirror) for (let k = 0; k < 5; k++) this.spawnMerchant(true);
+    if (!this.mirror) {
+      for (let k = 0; k < Math.min(5, this.merchantLimit); k++) this.spawnMerchant(true);
+      this.stockPorts();
+    }
     // Side jobs in this sector get their ships and cargo pods back; a distress call does not wait.
     for (const pilot of this.pilots) {
       // (A mirror is told how its pilot's jobs stand.)
@@ -3038,7 +3041,11 @@ export class World implements StoryHost {
     }
     if (!list) return;
     list.sort((a, b) => a.holdSince - b.holdSince || a.id - b.id);
-    for (const q of list) if (this.pickPoint(q.dockHold!, q.ship) >= 0) this.beginDock(q, q.dockHold!);
+    for (const q of list) {
+      const st = q.dockHold!;
+      if (this.pickPoint(st, q.ship) >= 0) this.beginDock(q, st);
+      else this.makeRoom(st, q.ship.length >= CAPITAL_LEN);
+    }
   }
 
   /** The visits' own dice: seeded, and apart from the world's so they shift nothing else. */
@@ -3052,16 +3059,73 @@ export class World implements StoryHost {
     return !st.planet && !st.hidden && (VISIT_PORTS[role]?.includes(st.def.type) ?? false);
   }
 
-  /**
-   * A ship puts in at a station: she takes a free point that fits her (none, or two visitors there
-   * already: she does not) and flies in like a pilot, stays a while, and goes.
-   */
-  private startVisit(s: Ship, st: Station): boolean {
+  /** Spare pads or berths after allowing for pilots who can land here, including those already in port. */
+  private sparePoints(st: Station, cap: boolean, leaving = false): number {
+    let free = 0;
+    const pts = this.dockPoints(st);
+    for (let i = 0; i < pts.length; i++) {
+      if (pts[i].cap !== cap) continue;
+      const holder = this.pointHolder(st, i);
+      if (!holder || (leaving && holder instanceof Ship && holder.visit!.phase < 0)) free++;
+    }
+    for (const q of this.pilots) {
+      if ((q.ship.length >= CAPITAL_LEN) !== cap || !(q.dockHold === st || (st.lawful && q.standing[st.def.race] > -50))) continue;
+      const d = q.dockSeq;
+      if (d.st !== st || pts[d.pt]?.cap !== cap || this.pointHolder(st, d.pt) !== q) free--;
+    }
+    return free;
+  }
+
+  /** New pilots or a change of hull or standing can leave too few points. Longest stay leaves first. */
+  private makeRoom(st: Station, cap: boolean): void {
+    let short = -this.sparePoints(st, cap, true);
+    if (short <= 0) return;
+    const guests = st.taken.filter((s): s is Ship => s instanceof Ship && s.alive && s.visit?.st === st
+      && s.visit.phase === 4 && (s.length >= CAPITAL_LEN) === cap);
+    guests.sort((a, b) => b.visit!.t - a.visit!.t);
+    for (const s of guests) {
+      this.liftOff(s.visit!);
+      if (--short === 0) break;
+    }
+  }
+
+  /** Start with the traffic already in this sector. Give each port a turn before filling more points. */
+  private stockPorts(): void {
+    const merchants = this.ships.filter((s) => s.role === ROLE_MERCHANT);
+    let traders = merchants.length;
+    for (let round = 0; round < 3; round++) for (const st of this.stations) {
+      const role = [ROLE_MERCHANT, ROLE_PATROL, ROLE_PIRATE].find((r) => this.visits(r, st));
+      if (role === undefined) continue;
+      if (role === ROLE_PATROL && round >= (st.def.type === ST_MILITARY ? 2 : 1)) continue;
+      if (role === ROLE_PIRATE && round >= 2) continue;
+      let cls: number;
+      if (role === ROLE_MERCHANT) {
+        if ((!merchants.length && traders >= this.merchantLimit) || this.sparePoints(st, false) <= 0) continue;
+        cls = this.vrnd() < 0.5 ? C_TRANSPORT : C_FREIGHTER;
+      } else {
+        const light = this.sparePoints(st, false) > 0, heavy = this.sparePoints(st, true) > 0;
+        if (!light && !heavy) continue;
+        cls = heavy && (!light || (round === 0 && st.def.type === ST_MILITARY)) ? C_DESTROYER : C_FRIGATE;
+      }
+      const existing = role === ROLE_MERCHANT ? merchants.pop() : null;
+      const s = existing ?? this.makeShip(st.def.race, cls, role);
+      if (!existing) {
+        if (role === ROLE_MERCHANT) traders++;
+        this.ships.push(s);
+        const group = role === ROLE_PATROL ? 'military' : role === ROLE_PIRATE ? 'pirate' : 'civilian';
+        s.label += ` (${factionName(s.race, group).toUpperCase()})`;
+        s.home = st;
+        s.orbit = this.vrnd() < 0.5 ? -1 : 1;
+        s.x = st.x; s.y = st.y;
+      }
+      this.startVisit(s, st, true);
+    }
+  }
+
+  private startVisit(s: Ship, st: Station, inPort = false): boolean {
     if (!this.visits(s.role, st) || s.visit) return false;
     const pts = this.dockPoints(st);
-    let n = 0;
-    for (let i = 0; i < pts.length; i++) if (this.pointHolder(st, i) instanceof Ship) n++;
-    if (n >= 2) return false;
+    if (this.sparePoints(st, s.length >= CAPITAL_LEN) <= 0) return false;
     const i = this.pickPoint(st, s);
     if (i < 0) return false;
     const d: DockSeq = {
@@ -3069,9 +3133,13 @@ export class World implements StoryHost {
       course: 0, mode: pts[i].cap ? 'berth' : 'pad',
     };
     s.visit = d;
-    d.dur = this.approachTime(s, d);
     st.taken[i] = s;
-    s.visitStay = 16 + this.vrnd() * 24;
+    s.visitStay = 45 + this.vrnd() * 75;
+    if (inPort) {
+      d.phase = 4;
+      d.t = this.vrnd() * s.visitStay;
+      this.restAtPoint(s, st, i);
+    } else d.dur = this.approachTime(s, d);
     s.target = null;
     s.boosting = false;
     return true;
@@ -3081,18 +3149,30 @@ export class World implements StoryHost {
   private updateVisitClock(dt: number): void {
     this.visitClock -= dt;
     if (this.visitClock > 0) return;
-    this.visitClock = 10 + this.vrnd() * 14;
+    this.visitClock = 6 + this.vrnd() * 6;
+    for (const st of this.stations) if (st.taken.some((s) => s instanceof Ship)) {
+      this.makeRoom(st, false);
+      this.makeRoom(st, true);
+    }
     const den = this.sector.denIndex >= 0 ? this.stations[this.sector.denIndex] : null;
     const pick: [Ship, Station][] = [];
     for (const s of this.ships) {
       if (!s.alive || s.pilot || s.visit || s.target || s.fleeFrom || s.captured || s.mother || s.job || s.tag || s.escortOf || s.provoked > 0) continue;
-      const st = s.role === ROLE_PATROL ? s.home : s.role === ROLE_PIRATE && !s.stalk ? den : null;
-      if (st && this.visits(s.role, st) && Math.hypot(st.x - s.x, st.y - s.y) < st.dockRange + 1500) pick.push([s, st]);
+      const st = s.role === ROLE_MERCHANT ? s.dest : s.role === ROLE_PATROL ? s.home : s.role === ROLE_PIRATE && !s.stalk ? den : null;
+      if (st && this.visits(s.role, st) && Math.hypot(st.x - s.x, st.y - s.y) < st.dockRange + 1500
+        && this.sparePoints(st, s.length >= CAPITAL_LEN) > 0) pick.push([s, st]);
     }
     if (pick.length) {
       const [s, st] = pick[Math.floor(this.vrnd() * pick.length)];
       this.startVisit(s, st);
     }
+  }
+
+  private restAtPoint(s: Ship, st: Station, i: number): void {
+    const P = this.poseT;
+    this.pointPose(s, st, i, P);
+    s.inst.x = s.x = P.x; s.inst.y = s.y = P.y; s.inst.z = s.z = P.z; s.inst.yaw = s.heading = P.h;
+    s.vx = s.vy = 0;
   }
 
   /** Visiting ships: in, a while in port, and out; then back to what they were doing. */
@@ -3105,11 +3185,7 @@ export class World implements StoryHost {
       if (d.phase === 4) {
         // In port: she sits there turning with the station until her stay is up (or someone shoots at her).
         d.t += dt;
-        this.pointPose(s, st, d.pt, this.poseT);
-        const P = this.poseT;
-        s.x = P.x; s.y = P.y; s.z = P.z; s.heading = P.h;
-        s.vx = s.vy = 0;
-        s.inst.x = s.x; s.inst.y = s.y; s.inst.z = s.z; s.inst.yaw = s.heading;
+        this.restAtPoint(s, st, d.pt);
         if (d.t >= s.visitStay || s.provoked > 0) this.liftOff(d);
         continue;
       }
@@ -3121,7 +3197,8 @@ export class World implements StoryHost {
         s.aiTimer = 0;
         // A merchant goes on to another port.
         if (s.role === ROLE_MERCHANT) {
-          const others = this.stations.filter((o) => o !== st && !o.hidden);
+          let others = this.stations.filter((o) => o !== st && this.visits(s.role, o));
+          if (!others.length) others = this.lawfulStations().filter((o) => o !== st);
           if (others.length) s.dest = others[Math.floor(this.vrnd() * others.length)];
         }
       }
@@ -4529,6 +4606,7 @@ export class World implements StoryHost {
         if (s.alive) this.fly(s, pilot.steerCmd.steer, pilot.steerCmd.thrust, dt);
       } else if (s.visit) {
         // Putting in at a station or lifting off: flown in updateVisits, below.
+        if (s.visit.phase === 4) continue;
       } else {
         // (The flight sim's drone just hangs there: no AI, no guns.)
         if (s !== this.tutorial?.drone) this.think(s, dt);
@@ -4976,6 +5054,8 @@ export class World implements StoryHost {
     return this.stations.filter((s) => s.lawful);
   }
 
+  private get merchantLimit(): number { return 8 - this.sector.def.threat; }
+
   private spawnMerchant(anywhere: boolean): void {
     const ls = this.lawfulStations();
     if (ls.length < 2) return;
@@ -5055,7 +5135,7 @@ export class World implements StoryHost {
     this.trafficTimer -= dt;
     if (this.trafficTimer <= 0) {
       this.trafficTimer = 4 + this.rnd() * 4;
-      if (merchants < 8 - this.sector.def.threat) this.spawnMerchant(false);
+      if (merchants < this.merchantLimit) this.spawnMerchant(false);
     }
     // Station patrols.
     for (const st of this.stations) {
@@ -5282,7 +5362,7 @@ export class World implements StoryHost {
       if (Math.hypot(dest.x - s.x, dest.y - s.y) < dest.dockRange) {
         // Now and then a free trader puts in at a free point for a while, then goes on elsewhere.
         if (!s.escortOf && !s.job && !s.tag && !s.mother && !s.captured && mode !== 'flee' && s.provoked <= 0
-          && this.visits(s.role, dest) && this.vrnd() < 0.5 && this.startVisit(s, dest)) return;
+          && this.visits(s.role, dest) && this.startVisit(s, dest)) return;
         s.alive = false; // docked at its destination
         if (s.escortOf) this.completeMission(s.escortOf);
         if (s.tag === 'vip') { this.tell(this.host, `${s.label} HAS MADE PORT`, C.cyan); this.story.onEvent('arrived'); }

@@ -236,6 +236,15 @@ check(g1.launched && g1.session.state === 'playing', 'the host launches and the 
 const g2 = addGuest('BO', -777.5, 0, 2);
 run(1.5);
 check(g2.launched, 'a second guest joining after launch drops straight in');
+{
+  const resting = hostWorld.ships.filter((s) => s.alive && !s.pilot && s.visit?.phase === 4);
+  check(resting.some((s) => Math.abs(s.z) > 1) && resting.every((s) => [g1, g2].every((g) => {
+    const m = g.world.mirrorShipOf(s.inst.id);
+    if (!m) return false;
+    const dh = s.heading - m.heading;
+    return dist(s, m) < 6 && Math.abs(s.z - m.z) <= 0.125 && Math.abs(Math.atan2(Math.sin(dh), Math.cos(dh))) < 0.03;
+  })), `both guests see the ${resting.length} ships already in port at the host's positions, heights and headings`);
+}
 check(hostWorld.pilots.length === 3 && g1.world.pilots.length === 3 && g2.world.pilots.length === 3, 'all three worlds have three pilots');
 check(g1.world.pilots.map((p) => p.name).join(',') === 'HOSTESS,ADA,BO' && g1.world.pilots[2].ship.netId === pilotOf(g2).ship.inst.id, 'the first guest sees the second, in their ship');
 check(g1.world.local.messages.some((m) => m.text === 'BO HAS JOINED') || true, 'and was told');
@@ -786,19 +795,16 @@ quiet();
   const st = hostWorld.stations[SI], pts = hostWorld.dockPoints(st);
   const pads = pts.map((q, i) => (q.cap ? -1 : i)).filter((i) => i >= 0);
   const visitors: Ship[] = [];
-  for (let i = 0; i < 4 && visitors.length < pads.length - 1; i++) {
+  // (The rule keeps a pad free for every pilot: to fill them all but one, the pilots count for nothing a moment.)
+  const standing = hostWorld.pilots.map((q) => q.standing[st.def.race]);
+  for (const q of hostWorld.pilots) q.standing[st.def.race] = -100;
+  for (let i = 0; i < 8 && visitors.length < pads.length - 1; i++) {
     const s = h.placeShip(hostWorld.makeShip(R_HELIOS, C_FIGHTER, ROLE_MERCHANT), st.x + 500 * (i % 2 ? 1 : -1), st.y + 500, 0);
     if (h.startVisit(s, st)) { s.visitStay = 1e9; visitors.push(s); }
     else s.alive = false;
   }
-  // (Two visitors at most at one station: a pilot holds a pad for the rest, docked and staying put.)
+  hostWorld.pilots.forEach((q, i) => { q.standing[st.def.race] = standing[i]; });
   const taken = (): number => pads.filter((i) => hostWorld.pointHolder(st, i)).length;
-  let blocker: Pilot | null = null;
-  if (taken() < pads.length - 1) {
-    blocker = hostWorld.host;
-    place(blocker.ship, st.x - 60, st.y - 60);
-    hostWorld.beginDock(blocker, st);
-  }
   check(taken() === pads.length - 1, `${st.def.name}: ${pads.length} pads, all but one taken (${visitors.length} merchants putting in)`);
   let shared = 0;
   const watch = (): void => {
@@ -822,31 +828,28 @@ quiet();
   check(held.world.local.messages.some((m) => m.text === 'BERTHS FULL - HOLDING'), `${held.name} is told: BERTHS FULL - HOLDING`);
   check(got.world.local.dockSeq.pt === pg.dockSeq.pt && held.world.pilots.find((q) => q.id === pg.id)?.dockSeq.pt === pg.dockSeq.pt,
     'both guests have the same pad for them as the host');
-  // The visitors, as the guests see them: down on their pads.
+  // The visitors in port, as the guests see them: down on their pads. The one longest there leaves for the holder.
+  const pad0 = visitors.map((v) => v.visit!.pt);
   run(10);
-  let agree = visitors.length > 0;
-  for (const s of visitors) for (const g of [g1, g2]) {
+  const rest = visitors.filter((v) => v.visit?.phase === 4);
+  let agree = rest.length > 0;
+  for (const s of rest) for (const g of [g1, g2]) {
     const m = g.world.mirrorShipOf(s.inst.id);
     if (!m || s.z > -3 || Math.abs(m.z - s.z) > 1 || dist(m, s) > 6) agree = false;
   }
-  check(agree, `the guests see the ${visitors.length} merchant(s) down on their pads where the host has them`);
+  check(agree, `the guests see the ${rest.length} merchant(s) still in port down on their pads where the host has them`);
   check(pg.docked === st && got.world.local.docked !== null, `${got.name} docks`);
-  // A merchant's stay is up: she lifts off, flies on, and the held guest gets her pad.
-  if (visitors.length) {
-    const v = visitors[0], vp = v.visit!.pt;
-    v.visitStay = 0;
-    run(8);
-    check(!v.visit && v.alive && v.z === 0 && (g1.world.mirrorShipOf(v.inst.id)?.z ?? 1) === 0, 'a merchant lifts off and flies on (and the guests see her go)');
-    check(ph.dockHold === null && ph.dockSeq.pt === vp && (ph.dockSeq.phase > 0 || ph.docked === st), `${held.name} gets her pad (${hostWorld.pointName(st, vp)})`);
-    run(9);
-    check(ph.docked === st && held.world.local.docked !== null && dist(held.world.local.ship, ph.ship) < 2, `${held.name} docks there, on the host's pad on the mirror too`);
-  }
+  run(6);
+  const out = visitors.filter((v) => !v.visit);
+  check(out.length > 0 && out.every((v) => v.alive && v.z === 0 && (g1.world.mirrorShipOf(v.inst.id)?.z ?? 1) === 0), 'a merchant is sent off to make room, lifts off and flies on (and the guests see her go)');
+  check(ph.dockHold === null && pad0.includes(ph.dockSeq.pt) && (ph.dockSeq.phase > 0 || ph.docked === st), `${held.name} gets her pad (${hostWorld.pointName(st, ph.dockSeq.pt)})`);
+  run(9);
+  check(ph.docked === st && held.world.local.docked !== null && dist(held.world.local.ship, ph.ship) < 2, `${held.name} docks there, on the host's pad on the mirror too`);
   check(shared === 0, 'no pad ever had two ships on it');
   each = null;
   // Out again, for what comes next.
   for (const s of visitors) s.alive = false;
   for (const g of [g1, g2]) if (pilotOf(g).docked) g.world.undock(g.world.local);
-  if (blocker?.docked) hostWorld.undock(blocker);
   run(6);
 }
 
