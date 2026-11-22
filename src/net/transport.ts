@@ -35,8 +35,21 @@ export interface Host {
   onJoin: ((link: Link) => void) | null;
   /** How often to look for guests knocking (ms): often in the lobby, less once the session is under way. */
   pace?(ms: number): void;
+  /** Set by the session: true while it has no room for another pilot (offers are then not answered at all). */
+  full?: (() => boolean) | null;
   close(): void;
 }
+
+/**
+ * The longest message a link takes in (characters of JSON): anything longer is dropped unread. The
+ * game's own stay well under it (rocks go in chunks, and a batch of events is split: session.ts).
+ */
+export const MAX_MESSAGE = 64 * 1024;
+/** A reliable channel with more than this waiting to go out is not keeping up (or is being stalled on purpose): the link is closed. */
+export const MAX_BUFFERED = 4 * 1024 * 1024;
+/** How long a guest's offer may take to become an open pair of channels on the host (ms), and how many may be under way at once. */
+export const ACCEPT_MS = 20000;
+export const MAX_ACCEPTS = 4;
 
 export type TransportKind = 'local' | 'rtc';
 
@@ -121,13 +134,16 @@ export function joinLocal(code: string, timeoutMs = 4000): Promise<Link> {
 // WebRTC
 // --------------------------------------------------------------------------------------------
 
-class RtcLink implements Link {
+export class RtcLink implements Link {
   onMessage: ((msg: unknown) => void) | null = null;
   onClose: (() => void) | null = null;
   private closed = false;
+  private failed = false;
   constructor(readonly peer: string, private pc: RTCPeerConnection, private rel: RTCDataChannel, private unrel: RTCDataChannel) {
     const recv = (ev: MessageEvent): void => {
-      try { this.onMessage?.(JSON.parse(ev.data as string)); } catch { /* a malformed message is dropped */ }
+      // (Too long to be the game's: dropped before it is parsed.)
+      if (typeof ev.data !== 'string' || ev.data.length > MAX_MESSAGE) return;
+      try { this.onMessage?.(JSON.parse(ev.data)); } catch { /* a malformed message is dropped */ }
     };
     rel.onmessage = recv;
     unrel.onmessage = recv;
@@ -138,14 +154,24 @@ class RtcLink implements Link {
     };
   }
   get open(): boolean {
-    return !this.closed && this.rel.readyState === 'open';
+    return !this.closed && !this.failed && this.rel.readyState === 'open';
   }
   send(msg: unknown, reliable = true): void {
     const ch = reliable || this.unrel.readyState !== 'open' ? this.rel : this.unrel;
     if (ch.readyState !== 'open') return;
     // An unreliable channel that has fallen behind drops the message rather than queue it.
     if (!reliable && ch.bufferedAmount > 64 * 1024) return;
-    ch.send(JSON.stringify(msg));
+    // A send that throws (too big for the channel, its queue full), or a reliable queue grown too long
+    // (a peer that has stopped reading), ends the link as a lost connection would, never the caller's
+    // frame. (Closed a moment later: the caller may be walking its list of links.)
+    try {
+      if (reliable && ch.bufferedAmount > MAX_BUFFERED) throw new Error('the peer is not keeping up');
+      ch.send(JSON.stringify(msg));
+    } catch {
+      if (this.failed) return;
+      this.failed = true;
+      setTimeout(() => this.close(), 0);
+    }
   }
   close(): void {
     if (this.closed) return;
@@ -192,7 +218,10 @@ const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms
  * Host a session over WebRTC: register the code (another, if that one is in use), then answer every
  * guest's offer. `token`: what the service gave this host for that code before, to take it back.
  */
-export async function hostRtc(code: string, signal: Signal, iceServers: RTCIceServer[] = [], token = ''): Promise<Host> {
+export async function hostRtc(
+  code: string, signal: Signal, iceServers: RTCIceServer[] = [], token = '',
+  limits: { acceptMs: number; maxAccepts: number } = { acceptMs: ACCEPT_MS, maxAccepts: MAX_ACCEPTS },
+): Promise<Host> {
   for (let tries = 0; ; tries++) {
     try { token = await signal.open(code, token || undefined); break; } catch (e) {
       if (!(e instanceof CodeInUse) || tries >= 4) throw e;
@@ -212,22 +241,41 @@ export async function hostRtc(code: string, signal: Signal, iceServers: RTCIceSe
       void signal.close(code, token).catch(() => undefined);
     },
   };
+  // Offers being answered: a few at a time, each given acceptMs to become a pair of open channels or
+  // be dropped (a flood of offers that never connect would otherwise hold peer connections open
+  // until the browser would make no more, and real friends could not get in).
+  const accepting = { n: 0 };
   const accept = async (id: string, sdp: string): Promise<void> => {
-    const pc = new RTCPeerConnection(rtcConfig(iceServers));
-    const chans: Record<string, RTCDataChannel> = {};
-    const got = new Promise<void>((resolve) => {
-      pc.ondatachannel = (ev) => {
-        chans[ev.channel.label] = ev.channel;
-        if (chans.r && chans.u) resolve();
-      };
-    });
-    await pc.setRemoteDescription({ type: 'offer', sdp });
-    await pc.setLocalDescription(await pc.createAnswer());
-    await gathered(pc);
-    await signal.answer(code, id, pc.localDescription!.sdp, token);
-    await got;
-    await Promise.all([channelOpen(chans.r, 15000), channelOpen(chans.u, 15000)]);
-    const link = new RtcLink(id, pc, chans.r, chans.u);
+    accepting.n++;
+    let pc: RTCPeerConnection | null = null, timer: ReturnType<typeof setTimeout> | undefined;
+    let link: RtcLink;
+    try {
+      const p = (pc = new RTCPeerConnection(rtcConfig(iceServers)));
+      const chans: Record<string, RTCDataChannel> = {};
+      const got = new Promise<void>((resolve) => {
+        p.ondatachannel = (ev) => {
+          chans[ev.channel.label] = ev.channel;
+          if (chans.r && chans.u) resolve();
+        };
+      });
+      const late = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error('CONNECTION TIMED OUT')), limits.acceptMs); });
+      link = await Promise.race([late, (async () => {
+        await p.setRemoteDescription({ type: 'offer', sdp });
+        await p.setLocalDescription(await p.createAnswer());
+        await gathered(p);
+        await signal.answer(code, id, p.localDescription!.sdp, token);
+        await got;
+        await Promise.all([channelOpen(chans.r, 15000), channelOpen(chans.u, 15000)]);
+        return new RtcLink(id, p, chans.r, chans.u);
+      })()]);
+    } catch (e) {
+      try { pc?.close(); } catch { /* already down */ }
+      throw e;
+    } finally {
+      clearTimeout(timer);
+      accepting.n--;
+    }
+    if (!running) { link.close(); return; }
     links.add(link);
     const was = link.onClose;
     link.onClose = () => { links.delete(link); was?.(); };
@@ -240,6 +288,8 @@ export async function hostRtc(code: string, signal: Signal, iceServers: RTCIceSe
         const offers = await signal.offers(code, after, token);
         for (const o of offers) {
           after = Math.max(after, o.n);
+          // A full session, or too many offers under way already: not answered (the guest's join times out).
+          if (host.full?.() || accepting.n >= limits.maxAccepts) continue;
           void accept(o.id, o.sdp).catch(() => undefined);
         }
       } catch { /* the signaling service blinked: try again */ }
