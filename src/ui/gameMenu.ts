@@ -23,6 +23,8 @@
 import type { Input } from '../core/input';
 import type { MusicPos } from '../audio/music';
 import { sfx } from '../audio/sound';
+import { RAZZ_TONE_NAMES } from './scenes/razz';
+import { drawRazzPreview } from './razzPreview';
 import { SESSION_SLOTS, SLOTS, describe, describeSession, latestSave, readSave, readSession, type SessionSave, type SessionSlot, type SlotId } from '../game/save';
 import { latestSession, readHosting } from '../game/keep';
 import { CODE_ALPHABET, CODE_LENGTH } from '../net/code';
@@ -83,13 +85,18 @@ export interface MenuOptions {
   controlsStep(d: number): void;
   lefty(): boolean;
   leftyToggle(): void;
+  /** RAZZ (in a game, not on the title): the look and the skin tone, changed on the spot and saved with the pilot. */
+  razzLook(): 'm' | 'f';
+  razzLookToggle(): void;
+  razzTone(): number;
+  razzToneStep(d: number): void;
 }
 
-type Page = 'main' | 'load' | 'save' | 'options' | 'sound' | 'display' | 'input' | 'saves' | 'credits' | 'quit' | 'new' | 'mp' | 'host' | 'hostload' | 'hostnew' | 'join' | 'lobby';
+type Page = 'main' | 'load' | 'save' | 'options' | 'sound' | 'display' | 'input' | 'razz' | 'saves' | 'credits' | 'quit' | 'new' | 'mp' | 'host' | 'hostload' | 'hostnew' | 'join' | 'lobby';
 /** The pages under OPTIONS (back from them goes to OPTIONS), and their titles. */
-const OPTION_PAGES: Partial<Record<Page, string>> = { sound: 'SOUND', display: 'DISPLAY', input: 'CONTROLS', saves: 'SAVES', credits: 'CREDITS' };
+const OPTION_PAGES: Partial<Record<Page, string>> = { sound: 'SOUND', display: 'DISPLAY', input: 'CONTROLS', razz: 'RAZZ', saves: 'SAVES', credits: 'CREDITS' };
 /** The pages whose rows are settings changed with A/D (or a tap on either side). */
-const SETTING_PAGES: Page[] = ['sound', 'display', 'input'];
+const SETTING_PAGES: Page[] = ['sound', 'display', 'input', 'razz'];
 
 /** A saved session in one line: when, where the party was, who was in it. */
 function sessionLine(d: SessionSave): string {
@@ -272,6 +279,7 @@ export class GameMenu {
         { id: 'opt:sound', label: 'SOUND' },
         { id: 'opt:display', label: 'DISPLAY' },
         { id: 'opt:input', label: 'CONTROLS' },
+        ...(this.mode === 'pause' ? [{ id: 'opt:razz', label: 'RAZZ' }] : []),
         { id: 'opt:saves', label: 'SAVES' },
         { id: 'feedback', label: 'FEEDBACK' },
         { id: 'credits', label: 'CREDITS' },
@@ -290,6 +298,11 @@ export class GameMenu {
       case 'input': return [
         { id: 'controls', label: 'CONTROLS', value: this.opts.controls() },
         { id: 'hand', label: 'TOUCH STICK', value: this.opts.lefty() ? 'RIGHT HAND' : 'LEFT HAND' },
+        { id: 'back', label: 'BACK' },
+      ];
+      case 'razz': return [
+        { id: 'razzlook', label: 'LOOK', value: this.opts.razzLook() === 'f' ? 'FEMALE' : 'MALE' },
+        { id: 'razztone', label: 'SKIN', value: RAZZ_TONE_NAMES[this.opts.razzTone()] },
         { id: 'back', label: 'BACK' },
       ];
       case 'saves': return [
@@ -446,6 +459,8 @@ export class GameMenu {
         else if (it.id === 'outlines') this.opts.outlinesToggle();
         else if (it.id === 'controls') this.opts.controlsStep(d);
         else if (it.id === 'hand') this.opts.leftyToggle();
+        else if (it.id === 'razzlook') this.opts.razzLookToggle();
+        else if (it.id === 'razztone') this.opts.razzToneStep(d);
         sfx('uiTab');
         return null;
       }
@@ -469,6 +484,7 @@ export class GameMenu {
       case 'opt:sound': this.go('sound'); return null;
       case 'opt:display': this.go('display'); return null;
       case 'opt:input': this.go('input'); return null;
+      case 'opt:razz': this.go('razz'); return null;
       case 'opt:saves': this.go('saves'); return null;
       case 'credits': this.go('credits'); return null;
       case 'resume': return { type: 'resume' };
@@ -611,6 +627,8 @@ export class GameMenu {
     ctx.globalAlpha = 1;
     if (this.flashT > 0) this.chrome(ctx, this.flash, cx, H * 0.9, H * 0.04);
     // The keys, quietly, at the foot of the screen.
+    // Razz as the look and skin now stand, beside the rows, so a change can be seen.
+    if (this.page === 'razz') drawRazzPreview(ctx, W * 0.5 + H * 0.5, H * 0.3, H * 0.4);
     ctx.font = `bold ${(H * 0.022).toFixed(0)}px Consolas, ui-monospace, monospace`;
     ctx.textAlign = 'center';
     ctx.fillStyle = 'rgba(200,190,240,0.55)';

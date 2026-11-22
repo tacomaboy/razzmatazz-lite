@@ -74,7 +74,7 @@ import { makeCode, normaliseCode } from './net/code';
 import { host as openHost, join as joinHost, type TransportKind } from './net/transport';
 import { GuestSession, HostSession } from './net/session';
 import { startPulse, watchErrors } from './net/pulse';
-import { setRazzLook, razzLook } from './ui/scenes/razz';
+import { setRazzLook, razzLook, setRazzTone, razzTone, RAZZ_TONES, RAZZ_TONE_DEFAULT } from './ui/scenes/razz';
 import { PortWalk, WALK_AGAIN, WALK_FIRST, WALK_STARTER, type WalkDirection } from './ui/walkScene';
 import type { SceneContext } from './ui/baseScene';
 import type { Station } from './game/world';
@@ -237,6 +237,11 @@ async function boot(): Promise<void> {
     controls: () => PREF_NAMES[prefs.controls],
     controlsStep: (d: number) => { const i = PREF_ORDER.indexOf(prefs.controls); prefs.controls = PREF_ORDER[(i + d + PREF_ORDER.length) % PREF_ORDER.length]; savePrefs(prefs); },
     lefty: () => prefs.lefty, leftyToggle: () => { prefs.lefty = !prefs.lefty; savePrefs(prefs); },
+    // RAZZ page: change the look or tone everywhere Razz is drawn and in the pilot, which saves them (the default tone is not written).
+    razzLook: () => razzLook,
+    razzLookToggle: () => { setRazzLook(razzLook === 'f' ? 'm' : 'f'); world.local.razzLook = razzLook; },
+    razzTone: () => razzTone,
+    razzToneStep: (d: number) => { setRazzTone((razzTone + d + RAZZ_TONES.length) % RAZZ_TONES.length); world.local.razzTone = razzTone === RAZZ_TONE_DEFAULT ? undefined : razzTone; },
   };
   let showHelp = false, outlines = true, debug = false, paused = false;
   /** The help screen's open page (ui/hud.ts HELP_PAGES). */
@@ -333,6 +338,7 @@ async function boot(): Promise<void> {
     if (d) {
       w.loadState(d);
       setRazzLook(d.razzLook);
+      setRazzTone(d.razzTone);
     }
     adopt(w);
   };
@@ -343,6 +349,7 @@ async function boot(): Promise<void> {
     fresh(null);
     beginReal(world, sim.ship, sim.flags, sim.log);
     world.local.razzLook = razzLook;
+    world.local.razzTone = razzTone === RAZZ_TONE_DEFAULT ? undefined : razzTone;
     cutFade = 1;
   };
   /** Out of any session (closing it, if this machine hosts), and the menus back to single player. */
@@ -578,7 +585,7 @@ async function boot(): Promise<void> {
     // Any single-player game leaves a session behind.
     if (a.type === 'new' || a.type === 'continue' || a.type === 'load') dropSession();
     // A new game opens in Razz's cabin; a saved one goes straight back to where it was.
-    if (a.type === 'new') { fresh(null); setRazzLook('m'); opening = new Opening(); return true; }
+    if (a.type === 'new') { fresh(null); setRazzLook('m'); setRazzTone(undefined); opening = new Opening(); return true; }
     if (a.type === 'continue') { const l = latestSave(); if (l) { fresh(l.data); opening = null; return true; } return false; }
     if (a.type === 'load') { const d = readSave(a.slot); if (d) { fresh(d); opening = null; return true; } return false; }
     // The host's save is the whole session, in the sessions' slots; a single player's is their own.

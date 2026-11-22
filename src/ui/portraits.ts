@@ -13,6 +13,7 @@ import { sound } from '../audio/sound';
 import type { FrameBuffer } from '../render/framebuffer';
 import { hex, mix, shade } from '../render/color';
 import { BAYER4 } from '../core/math';
+import { humanTone } from './skinTones';
 
 export const PW = 26;
 export const PH = 30;
@@ -279,6 +280,11 @@ export const RACE_LOOKS: Look[] = [
   { species: 'dreyne', skin: 0xf4e8dc, hair: 0x3a2a40, hairStyle: 'slick', eyes: 0x8a4ab0, coat: 0x3a1a3a, trim: 0xf0e2c0, extras: [] },
   { species: 'ixara', skin: 0, hair: 0, hairStyle: 'none', eyes: 0, coat: 0x2a3a3a, trim: 0x5af0d0, extras: [] },
 ];
+
+/** A race's face for one person: the Helios get a skin tone of their own from `seed`, the other races keep theirs. */
+export function personLook(look: Look, seed: number): Look {
+  return look.species === 'human' ? { ...look, skin: humanTone(seed) } : look;
+}
 
 const VOWELS = new Set('AEIOUY'.split(''));
 

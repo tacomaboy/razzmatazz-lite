@@ -6,7 +6,7 @@
  * down in a sunken bay under a repair gantry.
  */
 import { hex, mix, shade } from '../../../render/color';
-import { GOODS, INK, SKIN, Sp, WHITE, box3, dgrad, glow, hash2, line, put, rect, type Rect, type Surf } from '../kit';
+import { GOODS, INK, skinOf, Sp, WHITE, box3, dgrad, glow, hash2, line, put, rect, type Rect, type Surf } from '../kit';
 import { walkerSprite } from '../actors';
 import { bottles, counter, crates, figure, sitter, spaceView, steam, stool, sunkenBay, traffic } from '../props';
 import { SIGN_C, type Stage } from '../stage';
@@ -304,7 +304,7 @@ export function buildTrading(st: Stage): void {
       sp.clear();
       walkerSprite(sp, st.race, 0, 1, 4, 6);
       const up = ((t * 2.2) | 0) & 1;
-      sp.add(2, -9 - up * 2, SKIN[st.race]); sp.add(2, -8 - up, SKIN[st.race]);
+      sp.add(2, -9 - up * 2, skinOf(st.race, 4)); sp.add(2, -8 - up, skinOf(st.race, 4));
       sp.flush(o, hx, base - 13, -1, true);
     }, base - 13);
     st.spot('market', mx0, base - 48, mw, 46);

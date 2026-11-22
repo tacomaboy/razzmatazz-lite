@@ -14,8 +14,9 @@ import { buildModels } from '../../src/game/models';
 import { World, type Ship } from '../../src/game/world';
 import type { SaveData } from '../../src/game/save';
 import { Opening } from '../../src/ui/opening';
-import { RAZZ, razzLook, setRazzLook } from '../../src/ui/scenes/razz';
+import { RAZZ, RAZZ_TONES, razzLook, razzTone, setRazzLook, setRazzTone } from '../../src/ui/scenes/razz';
 import { CONTACT_LOOKS } from '../../src/ui/portraits';
+import { HUMAN_TONES, humanTone } from '../../src/ui/skinTones';
 import { PortWalk, WALK_AGAIN, WALK_FIRST } from '../../src/ui/walkScene';
 import { beginUi } from '../../src/ui/menus';
 import type { SceneContext } from '../../src/ui/baseScene';
@@ -47,6 +48,15 @@ check(RAZZ.streak === today.razz.streak && RAZZ.hair === today.razz.hair, 'and k
 setRazzLook(undefined);
 check(razzLook === 'm' && JSON.stringify(RAZZ) === JSON.stringify(today.razz) && JSON.stringify(CONTACT_LOOKS.razz) === JSON.stringify(today.portrait), "no look (an old save) is exactly today's look");
 
+// The skin tone: six to pick from, the old one the default, and it reaches the figure and the portrait.
+check(razzTone === 3 && RAZZ_TONES[3] === 0xb07a52, "a fresh start has the old skin tone");
+setRazzTone(5);
+check(razzTone === 5 && RAZZ.skin !== today.razz.skin && CONTACT_LOOKS.razz.skin === RAZZ_TONES[5], 'a tone changes the figure and the portrait');
+setRazzTone(99); check(razzTone === 3, 'a tone out of range falls back to the default');
+setRazzTone(undefined);
+check(RAZZ.skin === today.razz.skin && CONTACT_LOOKS.razz.skin === today.portrait.skin, 'no tone (an old save) is exactly the old skin');
+{ const a = Array.from({ length: 200 }, (_, i) => humanTone(i)); check(new Set(a).size === HUMAN_TONES.length && a.every((t, i) => t === humanTone(i)), 'the humans in a crowd get every tone, and each keeps theirs'); }
+
 // ---- the opening's first page -----------------------------------------------------------------
 console.log("The opening's first page:");
 {
@@ -60,6 +70,11 @@ console.log("The opening's first page:");
   check(op.look === 'f', 'and so do the number keys');
   op.handle(none, 'op:look:m');
   check(op.look === 'm' && op.phase === 'look', 'a tap on the other card picks it');
+  op.handle(keys('ArrowDown'), null);
+  check(op.tone === 4 && razzTone === 4, 'down picks the next skin tone, and Razz wears it');
+  op.handle(keys('KeyW'), null); op.handle(none, 'op:tone:1');
+  check(op.tone === 1, 'up and a tap on a swatch pick too');
+  op.pickTone(3);
   op.handle(none, 'op:look:m');
   check(op.phase === 'sleep' && razzLook === 'm', 'a tap on the picked card goes on into the cabin');
   const op2 = new Opening();
@@ -87,6 +102,17 @@ console.log('In the save:');
   w3.loadState(old);
   check(w3.local.razzLook === undefined, "an old save has no look (today's)");
   check(!('razzLook' in new World(models, stacks).saveState()), "a game in today's look saves as it always did");
+  check(!('razzTone' in new World(models, stacks).saveState()), "and in the default skin tone");
+  w.local.razzTone = 5;
+  const st = JSON.parse(JSON.stringify(w.saveState())) as SaveData;
+  const w4 = new World(models, stacks);
+  w4.loadState(st);
+  check(st.razzTone === 5 && w4.local.razzTone === 5, 'the save holds the skin tone and loads it back');
+  const old2 = { ...st };
+  delete old2.razzTone;
+  const w5 = new World(models, stacks);
+  w5.loadState(old2);
+  check(w5.local.razzTone === undefined, 'an old save has no tone (the default)');
 }
 
 // ---- the walks ----------------------------------------------------------------------------------

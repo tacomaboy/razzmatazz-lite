@@ -1071,6 +1071,7 @@ export class World implements StoryHost {
     return {
       name: pilot.name,
       ...(pilot.razzLook ? { razzLook: pilot.razzLook } : {}),
+      ...(pilot.razzTone !== undefined ? { razzTone: pilot.razzTone } : {}),
       race: p.race,
       cls: p.cls,
       hull: Math.max(1, Math.round(p.hull)),
@@ -1112,6 +1113,7 @@ export class World implements StoryHost {
   private restorePilot(pilot: Pilot, d: PilotSave): void {
     if (d.name) pilot.name = d.name;
     pilot.razzLook = d.razzLook;
+    pilot.razzTone = d.razzTone;
     pilot.missions.length = 0;
     for (const m of d.missions as Mission[]) pilot.missions.push(m);
     pilot.tracked = null;

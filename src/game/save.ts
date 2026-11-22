@@ -43,6 +43,8 @@ export interface PilotSave {
   armory?: { weapon: number; tier: number }[];
   /** The player's look choice (older saves have none, defaulting to today's look). */
   razzLook?: 'm' | 'f';
+  /** Razz's skin tone (an index; older saves have none: the default tone). */
+  razzTone?: number;
   /** The hull's finish from a shipyard's paint shop (metal.ts; older saves have none: stock paint). */
   paint?: number;
 }
