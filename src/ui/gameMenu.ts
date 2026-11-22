@@ -135,7 +135,8 @@ export class GameMenu {
   private sel = 0;
   private flash = '';
   private flashT = 0;
-  private rects: { x: number; y: number; w: number; h: number }[] = [];
+  /** Each row's click target; a setting's row also has where its value sits (left of it turns it down, right up). */
+  private rects: { x: number; y: number; w: number; h: number; split?: number }[] = [];
   /** When the title menu first showed (music bars), for its entrance. */
   private shownAt = -1;
   private lastMx = -1;
@@ -452,7 +453,7 @@ export class GameMenu {
     // Options change with A/D, or a click on the left or right half of the row.
     if (it && it.id === 'hull') {
       let d = left ? -1 : right ? 1 : 0;
-      if (clickedItem >= 0) { const r = this.rects[clickedItem]; d = mx < r.x + r.w / 2 ? -1 : 1; }
+      if (clickedItem >= 0) { const r = this.rects[clickedItem]; d = mx < (r.split ?? r.x + r.w / 2) ? -1 : 1; }
       // Enter moves on down the form, as it does from the fields above.
       else if (choose) { move(1); return null; }
       if (d) { this.hullSel = (this.hullSel + d + this.hulls.length) % this.hulls.length; sfx('uiTab'); }
@@ -460,7 +461,7 @@ export class GameMenu {
     }
     if (SETTING_PAGES.includes(this.page) && it && it.value !== undefined) {
       let d = left ? -1 : right ? 1 : 0;
-      if (clickedItem >= 0) { const r = this.rects[clickedItem]; d = mx < r.x + r.w / 2 ? -1 : 1; }
+      if (clickedItem >= 0) { const r = this.rects[clickedItem]; d = mx < (r.split ?? r.x + r.w / 2) ? -1 : 1; }
       if (d) {
         if (it.id === 'sfx') this.opts.sfxStep(d * 0.1);
         else if (it.id === 'music') this.opts.musicStep(d * 0.1);
@@ -602,6 +603,10 @@ export class GameMenu {
       // By touch the whole row is the target: wide, and as tall as the gap to the next.
       if (this.touch) { const tw2 = Math.max(bw, W * 0.6), th = Math.max(bh, step * 0.96); this.rects.push({ x: x - tw2 / 2, y: y - th / 2 + (it.detail ? size * 0.3 : 0), w: tw2, h: th }); }
       else this.rects.push({ x: x - bw / 2, y: y - bh / 2, w: bw, h: bh + (it.detail ? size * 0.6 : 0) });
+      // A setting's row turns its value down or up by which side of the value is clicked: the middle of the
+      // whole row sat beside the < (the label takes the left), so a click on < turned it up.
+      if (it.value !== undefined && it.id !== 'code' && it.id !== 'name')
+        this.rects[this.rects.length - 1].split = x - tw / 2 + ctx.measureText(`${it.label}   <  `).width + ctx.measureText(String(it.value)).width / 2;
       if (on) {
         // The neon bar: a slanted plate, brighter on the kick.
         ctx.save();
