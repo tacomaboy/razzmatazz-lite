@@ -263,7 +263,8 @@ console.log('Haunts:');
   run(w4, 60 * 60, () => { me4.ship.hull = me4.ship.hullMax; me4.ship.x = 400; me4.ship.y = 400; me4.ship.vx = me4.ship.vy = 0; });
   const alive = raiders.filter((r) => r.alive);
   const nearMid = alive.filter((r) => Math.hypot(r.x - mid, r.y - mid) < 2500).length;
-  const spread = alive.map((r, i) => Math.hypot(r.x - corners[Math.floor(i / 2)][0], r.y - corners[Math.floor(i / 2)][1]));
+  // (Each against her own corner: a raider a patrol shot down drops out of the count, not out of step.)
+  const spread = raiders.flatMap((r, i) => (r.alive ? [Math.hypot(r.x - corners[Math.floor(i / 2)][0], r.y - corners[Math.floor(i / 2)][1])] : []));
   check(sec >= 0 && w4.sector.denIndex < 0, `sector ${sec} (${w4.sector.name}) has no den`);
   check(alive.length >= 6 && nearMid === 0, `after a minute idle the raiders are not gathered in the middle (${nearMid} of ${alive.length} near it)`);
   check(spread.every((d) => d < 1800), `each keeps near where she came in (at most ${Math.round(Math.max(...spread))} away)`);
