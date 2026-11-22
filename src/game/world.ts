@@ -2248,7 +2248,7 @@ export class World implements StoryHost {
 
   private fireMount(s: Ship, m: Mount, spec: WeaponSpec, mx: number, my: number, mz: number, by: Pilot | null = null, mul = 1): void {
     const laser = m.weapon === W_LASER;
-    sfx(laser ? 'laser' : 'cannon', { x: mx, y: my, size: s.length, at: this.sfxAt });
+    sfx(laser ? 'laser' : 'cannon', { x: mx, y: my, size: s.length, at: this.sfxAt, beam: laser });
     const a0 = s.heading + m.yaw;
     const muzzle = 5 * (m.inst ? m.inst.scale : s.scale);
     const faction = s.role === ROLE_PLAYER ? LASER_PLAYER : s.role >= ROLE_PIRATE ? LASER_PIRATE : LASER_LAWFUL;
@@ -7178,7 +7178,7 @@ export class World implements StoryHost {
       missile.x = x; missile.y = y; missile.z = z;
       sfx('missile', { x: s.x, y: s.y, size: s.length, at });
     } else if (k !== 6) {
-      if (k !== 4) sfx(k === 0 || k === 1 || beam ? 'laser' : 'cannon', { x: s.x, y: s.y, size: k === 2 ? s.length * 6 : s.length, at });
+      if (k !== 4) sfx(k === 0 || k === 1 || beam ? 'laser' : 'cannon', { x: s.x, y: s.y, size: k === 2 ? s.length * 6 : s.length, at, beam });
       const ux = beam ? vx / (Math.hypot(vx, vy) || 1) * 30 : vx * 0.05, uy = beam ? vy / (Math.hypot(vx, vy) || 1) * 30 : vy * 0.05;
       for (let i = 0; i < 3; i++)
         this.particles.spawn(ox, oy, z, ux + (this.rnd() - 0.5) * 20, uy + (this.rnd() - 0.5) * 20, (this.rnd() - 0.5) * 10, 0.12, 1.6, SPARK, 0, 6);

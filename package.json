@@ -31,6 +31,8 @@
     "test:titans": "rolldown tools/mp/titans.ts --file .gallery/titans.mjs --platform node && node .gallery/titans.mjs",
     "test:gear": "rolldown tools/mp/gear.ts --file .gallery/gear.mjs --platform node && node .gallery/gear.mjs",
     "test:net": "rolldown tools/mp/net.ts --file .gallery/net.mjs --platform node && node .gallery/net.mjs",
+    "test:musical": "rolldown tools/mp/musical.ts --file .gallery/musical.mjs --platform node && node .gallery/musical.mjs",
+    "render:musical": "rolldown tools/audio/combat.ts --file .gallery/combat.mjs --platform node && node .gallery/combat.mjs",
     "trace:sp": "rolldown tools/mp/trace.ts --file .gallery/trace.mjs --platform node && node .gallery/trace.mjs",
     "trace:board": "rolldown tools/mp/boardtrace.ts --file .gallery/boardtrace.mjs --platform node && node .gallery/boardtrace.mjs",
     "judge": "node tools/judge.mjs",

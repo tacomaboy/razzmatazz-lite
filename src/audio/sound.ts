@@ -10,7 +10,14 @@
  * screen is heard on the left, ahead in front), fade and lose their top end with distance,
  * and send some of themselves to a reverb. The pilot's engine and the ambience of ports, bars
  * and boarded ships are recorded loops.
+ *
+ * The guns are part of the music: each shot is asked for on the music's grid and starts exactly on its
+ * line (`at`). With MUSICAL WEAPONS on (the default) they are notes of the song too: pitched to the
+ * chord playing at that moment (music.harmonyAt), a little heavier on the downbeat and the snare, cut
+ * short so a burst is a run of notes, and the music dips under them like a sidechain.
  */
+
+import { music, type Chord } from './music';
 
 /** Every one-shot effect the game can ask for. */
 export type SfxName =
@@ -39,6 +46,8 @@ export interface SfxOpts {
   gain?: number;
   /** Start at this audio-clock time instead of now (to land exactly on the music's grid). */
   at?: number;
+  /** A warship laser turret's beam pulse (a 'laser'): with MUSICAL WEAPONS it rings a chord tone. */
+  beam?: boolean;
 }
 
 export type Ambience = 'none' | 'space' | 'port' | 'bar' | 'ship';
@@ -247,6 +256,144 @@ const EARSHOT = 4200;
 /** World units per metre of audio space (the panner's distance model works in these). */
 const METRE = 120;
 
+// ---- the guns as notes of the song ---------------------------------------------------------------
+
+/** What the music plays at a moment: its chord, and where in the bar (sixteenths, 0..16 with the fraction). */
+export interface Harmony { chord: Chord; step: number }
+const harmony = (t: number): Harmony | null => music.harmonyAt(t);
+const pump = (t: number, depth: number): void => music.pump(t, depth);
+const hz = (m: number): number => 440 * 2 ** ((m - 69) / 12);
+/** A playback rate moved to the nearest whole semitone, so a tuned sample stays in the key. */
+const semitone = (r: number): number => 2 ** (Math.round(12 * Math.log2(r)) / 12);
+
+/** Effects fired on a grid line: their sample's attack must land on it. */
+const GRID = new Set<SfxName>(['laser', 'cannon', 'missile', 'boost']);
+/** Effects MUSICAL WEAPONS makes notes of the chord. */
+const NOTED = new Set<SfxName>(['laser', 'cannon', 'missile', 'shieldHit', 'hullHit', 'explode']);
+/** The guns, whose bursts pump the music. */
+const GUNS = new Set<SfxName>(['laser', 'cannon', 'missile']);
+/** Recorded takes with a pitch of their own (the rest are noise and thump, and keep theirs). */
+const TONAL = new Set<SfxName>(['laser', 'shieldHit']);
+/**
+ * With MUSICAL WEAPONS, how each sits against the music: the note layer adds body, so the samples step back.
+ * (Rendered against the combat song, tools/audio/combat.ts: a fighter's held lasers sit about 10 dB under
+ * the music, a warship's beams and cannons on every half beat about 5 dB under; plain, her guns came
+ * within 1-2 dB of it.)
+ */
+const MUSICAL_MIX: Partial<Record<SfxName, number>> = { laser: 1.1, cannon: 1, missile: 0.8, explode: 0.9 };
+/**
+ * With MUSICAL WEAPONS, where each take is thinned from below (Hz), so its own pitch gives way to the note:
+ * the laser takes ring on C# and G of their own (C# fights A minor), the cannon's and the blast's bodies
+ * would muddy the tuned thump. What is left is each one's texture: the zap, the crack, the roar.
+ */
+const THIN: Partial<Record<SfxName, number>> = { laser: 1900, cannon: 260, shieldHit: 1400, hullHit: 200, explode: 110 };
+/** A beam pulse rings longer than a bolt's zap, and comes every half beat: it sits lower. */
+const BEAM_MIX = 0.8;
+
+/** One shot as a note. */
+export interface NotePlan {
+  /** The note it sounds (MIDI). */
+  midi: number;
+  /** Loudness for where in the bar it falls: the downbeat heaviest, then the snare's beats. */
+  accent: number;
+  /** The sample's transposition with the chord's root (0: it keeps its own pitch). */
+  rate: number;
+  /** Seconds the sample rings at full before it is cut short (0: it rings out). */
+  gate: number;
+}
+
+/**
+ * Which note a shot plays, for the chord sounding and where in the bar it lands: lasers climb the chord
+ * tones over a held burst (`arp` is the shot's place in it) and take the root on the downbeat; a beam
+ * pulse rings a chord tone; cannons hit the root, low; a missile starts on the root and swells to the
+ * fifth; shield hits ping the root high, hull hits and explosions thump it low.
+ */
+export function notePlan(name: SfxName, h: Harmony, size: number, arp: number, beam: boolean): NotePlan {
+  const { root, tones } = h.chord;
+  const near = Math.round(h.step), on = Math.abs(h.step - near) < 0.3, s = near % 16;
+  const accent = on && s === 0 ? 1.3 : on && (s === 4 || s === 12) ? 1.15 : 1;
+  // The samples move with the bass: the root's distance from A, the key's home, folded to within a fourth or so.
+  let semis = (((root - 33) % 12) + 12) % 12;
+  if (semis > 6) semis -= 12;
+  const rate = TONAL.has(name) ? 2 ** (semis / 12) : 0;
+  const n = tones.length, climb = tones[arp % n] + 12 * (Math.floor(arp / n) % 2);
+  switch (name) {
+    case 'laser':
+      if (beam) return { midi: climb + 24, accent, rate, gate: 0.07 };
+      // Small guns sing high, big ones an octave down; the downbeat lands on the root.
+      return { midi: (on && s === 0 ? tones[0] : climb) + (size < 60 ? 24 : 12), accent, rate, gate: 0.06 };
+    case 'cannon': return { midi: root + 12, accent, rate, gate: 0.12 };
+    case 'missile': return { midi: root + 24, accent, rate, gate: 0 };
+    case 'shieldHit': return { midi: root + 48, accent: 1, rate, gate: 0 };
+    case 'hullHit': return { midi: root + 24, accent: 1, rate, gate: 0 };
+    default: return { midi: root + 12, accent: 1, rate, gate: 0 };
+  }
+}
+
+/** A note: a glide from f0 onto f over `glide` seconds, then a held exponential decay. */
+function note(v: Voice, wave: Wave, f0: number, f: number, glide: number, dur: number, gain: number, attack = 0.003): void {
+  const { ac, t } = v;
+  const o = ac.createOscillator(), g = ac.createGain();
+  o.type = wave;
+  o.frequency.setValueAtTime(f0, t);
+  if (glide > 0 && f0 !== f) o.frequency.exponentialRampToValueAtTime(f, t + glide);
+  g.gain.setValueAtTime(0.0001, t);
+  g.gain.linearRampToValueAtTime(gain, t + attack);
+  g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+  o.connect(g).connect(v.out);
+  o.start(t);
+  o.stop(t + dur + 0.03);
+}
+
+/** The pitched layer each noted effect adds under its sample, at the note `f` (Hz) notePlan chose. */
+const NOTES: Partial<Record<SfxName, (v: Voice, f: number, beam: boolean) => void>> = {
+  laser: (v, f, beam) => {
+    if (beam) {
+      // A beam pulse rings: a struck tone with its octave, lit by a quick zap down onto it.
+      note(v, 'sine', f, f, 0, 0.5, 0.2, 0.002);
+      note(v, 'sine', f * 2, f * 2, 0, 0.22, 0.06, 0.002);
+      note(v, 'triangle', f * 4, f, 0.03, 0.12, 0.07);
+      return;
+    }
+    // The laser's zap, landing on its note: a fast fall from the octave, then a short pluck.
+    note(v, 'square', f * 2, f, 0.022, 0.14, 0.06);
+    note(v, 'triangle', f * 2, f, 0.018, 0.24, 0.32);
+  },
+  cannon: (v, f) => {
+    // A tuned thump on the root, under the blast: like a tom pitched to the bass.
+    note(v, 'sine', f * 2, f, 0.05, 0.34, 0.45, 0.002);
+    note(v, 'triangle', f * 2, f * 2, 0, 0.14, 0.14, 0.002);
+  },
+  missile: (v, f) => {
+    // The launch swells from the root up to the fifth as the motor lights.
+    const { ac, t } = v;
+    const lp = ac.createBiquadFilter(), g = ac.createGain();
+    lp.type = 'lowpass'; lp.Q.value = 2;
+    lp.frequency.setValueAtTime(400, t);
+    lp.frequency.exponentialRampToValueAtTime(2800, t + 0.3);
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.linearRampToValueAtTime(0.16, t + 0.26);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.7);
+    for (const [wave, k, lvl] of [['sawtooth', 1, 0.6], ['sine', 2, 0.5]] as [Wave, number, number][]) {
+      const o = ac.createOscillator(), og = ac.createGain();
+      o.type = wave; og.gain.value = lvl;
+      o.frequency.setValueAtTime(f * k, t);
+      o.frequency.exponentialRampToValueAtTime(f * k * 2 ** (7 / 12), t + 0.3);
+      o.connect(og).connect(lp);
+      o.start(t); o.stop(t + 0.75);
+    }
+    lp.connect(g).connect(v.out);
+  },
+  shieldHit: (v, f) => { note(v, 'sine', f, f, 0, 0.3, 0.12, 0.002); note(v, 'sine', f * 1.5, f * 1.5, 0, 0.18, 0.05, 0.002); },
+  hullHit: (v, f) => note(v, 'sine', f * 1.5, f, 0.04, 0.24, 0.22, 0.002),
+  explode: (v, f) => {
+    // The boom sits on the root: a deep drop onto it, longer for the bigger hulls.
+    const len = clamp(0.6 + v.size / 300, 0.6, 1.6);
+    note(v, 'sine', f * 2, f / 2, len * 0.5, len, 0.4, 0.004);
+    note(v, 'triangle', f, f, 0, 0.5, 0.08, 0.004);
+  },
+};
+
 type Loop = 'engineLoop' | 'ambPort' | 'ambBar' | 'ambShip';
 interface Manifest { [name: string]: { files: string[]; loop: boolean; score: number } }
 
@@ -260,7 +407,20 @@ class Engine {
   private noise: AudioBuffer | null = null;
   private buffers = new Map<string, AudioBuffer[]>();
   private turn = new Map<string, number>();
+  /** Where each sample's attack is (seconds from its start), so a shot on the grid starts with it on the line. */
+  private leads = new Map<AudioBuffer, number>();
   private lastAt = new Map<SfxName, number>();
+  /** MUSICAL WEAPONS: shots as notes of the chord (on by default). */
+  private tuned = true;
+  /** A held burst's place in its arpeggio, by kind of gun. */
+  private arp = new Map<string, { n: number; t: number }>();
+  /** How hard the guns have been firing lately (each shot adds one, gone in about a second), for the pump. */
+  private heat = 0;
+  private heatT = 0;
+  /** Sounds not played because too many were sounding (debug). */
+  dropped = 0;
+  /** Debug and the timing tests: every sound asked for, before anything else is decided. */
+  tap: ((name: SfxName, o: SfxOpts) => void) | null = null;
   private voices = 0;
   private lx = 0;
   private ly = 0;
@@ -280,9 +440,10 @@ class Engine {
 
   constructor() {
     try {
-      const s = JSON.parse(localStorage.getItem('razz.sound') ?? '{}') as { v?: number; off?: boolean };
+      const s = JSON.parse(localStorage.getItem('razz.sound') ?? '{}') as { v?: number; off?: boolean; musical?: boolean };
       if (typeof s.v === 'number') this.vol = clamp(s.v, 0, 1);
       this.off = !!s.off;
+      this.tuned = s.musical !== false;
     } catch { /* no storage: defaults */ }
   }
 
@@ -292,6 +453,9 @@ class Engine {
   /** The audio context, and where the music plays in: the same limiter, but not the effects' volume (each has its own). */
   get context(): AudioContext | null { return this.ac; }
   get output(): AudioNode | null { return this.bus; }
+  /** MUSICAL WEAPONS: on, the shots are pitched to the chord and accented with the bar; off, the plain sounds (on the same beat). */
+  get musical(): boolean { return this.tuned; }
+  musicalToggle(): boolean { this.tuned = !this.tuned; this.save(); return this.tuned; }
   /** How many effects have their recorded samples loaded. */
   get loaded(): number { return this.buffers.size; }
 
@@ -299,31 +463,42 @@ class Engine {
   unlock(): void {
     if (typeof AudioContext === 'undefined') return;
     if (!this.ac) {
-      const ac = this.ac = new AudioContext({ latencyHint: 'interactive' });
-      // Master: a gentle limiter keeps a pile-up of explosions from clipping.
-      const comp = ac.createDynamicsCompressor();
-      comp.threshold.value = -10; comp.knee.value = 8; comp.ratio.value = 6; comp.attack.value = 0.003; comp.release.value = 0.18;
-      this.bus = ac.createGain();
-      this.bus.connect(comp).connect(ac.destination);
-      // The effects' own volume; the music joins after it (it used to play through it, so turning the
-      // effects down turned the music down too).
-      this.master = ac.createGain();
-      this.master.gain.value = this.off ? 0 : this.vol;
-      this.master.connect(this.bus);
-      this.dry = ac.createGain();
-      this.dry.connect(this.master);
-      // A reverb tail from a made impulse: a short bright early part and a long dark decay, wide in stereo.
-      this.wet = ac.createConvolver();
-      this.wet.buffer = this.impulse(ac, 2.4);
-      const wg = ac.createGain();
-      wg.gain.value = 0.55;
-      this.wet.connect(wg).connect(this.master);
-      const n = ac.sampleRate * 2, buf = ac.createBuffer(1, n, ac.sampleRate), d = buf.getChannelData(0);
-      for (let i = 0; i < n; i++) d[i] = Math.random() * 2 - 1;
-      this.noise = buf;
+      this.open(new AudioContext({ latencyHint: 'interactive' }));
       void this.load();
     }
-    if (this.ac.state === 'suspended') void this.ac.resume();
+    if (this.ac!.state === 'suspended') void this.ac!.resume();
+  }
+
+  /** Build the effects' graph on `ac` (the browser's context, or an offline one for a render). */
+  open(ac: AudioContext): void {
+    this.ac = ac;
+    // Master: a gentle limiter keeps a pile-up of explosions from clipping.
+    const comp = ac.createDynamicsCompressor();
+    comp.threshold.value = -10; comp.knee.value = 8; comp.ratio.value = 6; comp.attack.value = 0.003; comp.release.value = 0.18;
+    this.bus = ac.createGain();
+    this.bus.connect(comp).connect(ac.destination);
+    // The effects' own volume; the music joins after it (it used to play through it, so turning the
+    // effects down turned the music down too).
+    this.master = ac.createGain();
+    this.master.gain.value = this.off ? 0 : this.vol;
+    this.master.connect(this.bus);
+    this.dry = ac.createGain();
+    this.dry.connect(this.master);
+    // A reverb tail from a made impulse: a short bright early part and a long dark decay, wide in stereo.
+    this.wet = ac.createConvolver();
+    this.wet.buffer = this.impulse(ac, 2.4);
+    const wg = ac.createGain();
+    wg.gain.value = 0.55;
+    this.wet.connect(wg).connect(this.master);
+    const n = ac.sampleRate * 2, buf = ac.createBuffer(1, n, ac.sampleRate), d = buf.getChannelData(0);
+    for (let i = 0; i < n; i++) d[i] = Math.random() * 2 - 1;
+    this.noise = buf;
+  }
+
+  /** Hand over decoded takes of an effect (the loader, and offline renders, which cannot fetch). */
+  addTakes(name: string, bufs: AudioBuffer[]): void {
+    this.buffers.set(name, bufs);
+    for (const b of bufs) this.leads.set(b, attackOf(b));
   }
 
   private impulse(ac: AudioContext, seconds: number): AudioBuffer {
@@ -351,7 +526,7 @@ class Engine {
     await Promise.all(Object.entries(man).map(async ([name, m]) => {
       try {
         const bufs = await Promise.all(m.files.map(async (f) => ac.decodeAudioData(await (await fetch(base + f)).arrayBuffer())));
-        this.buffers.set(name, bufs);
+        this.addTakes(name, bufs);
       } catch { /* that one stays synthesized */ }
     }));
     this.startLoops();
@@ -359,7 +534,7 @@ class Engine {
   }
 
   private save(): void {
-    try { localStorage.setItem('razz.sound', JSON.stringify({ v: this.vol, off: this.off })); } catch { /* ignore */ }
+    try { localStorage.setItem('razz.sound', JSON.stringify({ v: this.vol, off: this.off, musical: this.tuned })); } catch { /* ignore */ }
     if (this.master && this.ac) this.master.gain.setTargetAtTime(this.off ? 0 : this.vol, this.ac.currentTime, 0.03);
   }
 
@@ -386,7 +561,11 @@ class Engine {
     const ac = this.ac, dry = this.dry, wet = this.wet;
     if (!ac || !dry || !wet || this.off || ac.state !== 'running') return;
     const now = ac.currentTime;
-    if (now - (this.lastAt.get(name) ?? -1) < (GAP[name] ?? 0.04)) return;
+    // When it sounds: on its grid line if that is still to come (a shot is asked for a frame ahead), else
+    // at once. The repeat guard compares those times, not the moment of asking, so two shots asked in one
+    // frame for two lines both play, and two asked for one line make one sound.
+    const start = o.at !== undefined && o.at > now ? Math.min(o.at, now + 0.25) : now + 0.002;
+    if (Math.abs(start - (this.lastAt.get(name) ?? -1)) < (GAP[name] ?? 0.04)) return;
     let gain = (o.gain ?? 1) * (MIX[name] ?? 0.5), d = 0, side = 0, ahead = 0;
     const placed = o.x !== undefined && o.y !== undefined;
     if (placed) {
@@ -397,9 +576,18 @@ class Engine {
       ahead = dx * this.fx + dy * this.fy;
     }
     // Under a pile-up, distant ones go first.
-    if (this.voices > 28 && d > 900) return;
-    if (this.voices > 48) return;
-    this.lastAt.set(name, now);
+    if (this.voices > 28 && d > 900) { this.dropped++; return; }
+    if (this.voices > 48) { this.dropped++; return; }
+    this.lastAt.set(name, start);
+
+    // MUSICAL WEAPONS: the chord sounding at that moment makes the shot a note of the song.
+    const h = this.musical && NOTED.has(name) ? harmony(start) : null;
+    let plan: NotePlan | null = null;
+    if (h) {
+      plan = notePlan(name, h, o.size ?? 20, this.arpeggio(o.beam ? 'beam' : name, start), !!o.beam);
+      gain *= plan.accent * (MUSICAL_MIX[name] ?? 1) * (o.beam ? BEAM_MIX : 1);
+      if (GUNS.has(name)) this.pumpFor(start, placed ? clamp(1 - d / 1600, 0, 1) : 1);
+    }
 
     // The chain: source -> (distance low-pass) -> gain -> 3D panner -> dry, with a send to the reverb.
     const g = ac.createGain();
@@ -437,25 +625,68 @@ class Engine {
     this.voices++;
     let rate = o.pitch ?? 1;
     if (SIZED.has(name) && o.size) rate *= clamp(1.12 - Math.log2(Math.max(8, o.size) / 20) * 0.07, 0.68, 1.15);
-    if (VARY.has(name)) rate *= 0.95 + Math.random() * 0.1;
+    // (A tuned sample keeps to whole semitones, moved with the chord's root; the rest wander as they always did.)
+    if (plan && plan.rate) rate = semitone(rate) * plan.rate;
+    else if (VARY.has(name)) rate *= 0.95 + Math.random() * 0.1;
     let life = 3.2;
-    const start = o.at !== undefined && o.at > now ? Math.min(o.at, now + 0.25) : now + 0.002;
-    const bufs = this.buffers.get(name);
+    const all = this.buffers.get(name);
+    // A gun on the beat plays only the takes whose attack is at the front (one laser take swells for a
+    // sixteenth before it hits, and so landed late every third shot).
+    const tight = all && GRID.has(name) ? all.filter((b) => (this.leads.get(b) ?? 0) <= 0.03) : all;
+    const bufs = tight && tight.length ? tight : all;
     if (bufs && bufs.length) {
       // Several judged takes of the busy sounds: play them in turn, never the same one twice running.
       const k = ((this.turn.get(name) ?? Math.floor(Math.random() * bufs.length)) + 1) % bufs.length;
       this.turn.set(name, k);
-      const src = ac.createBufferSource();
-      src.buffer = bufs[k];
+      const src = ac.createBufferSource(), buf = bufs[k];
+      src.buffer = buf;
       src.playbackRate.value = rate;
-      src.connect(head);
-      src.start(start);
-      life = bufs[k].duration / rate + 0.3;
+      let into: AudioNode = head;
+      if (plan && plan.gate > 0) {
+        // Cut short, so a burst on the beat is a run of notes rather than one long smear.
+        const sg = ac.createGain();
+        sg.gain.setValueAtTime(1, start);
+        sg.gain.setTargetAtTime(0, start + plan.gate, plan.gate * 0.6);
+        sg.connect(head);
+        into = sg;
+      }
+      const thin = plan ? THIN[name] : undefined;
+      if (thin) {
+        const hp = ac.createBiquadFilter();
+        hp.type = 'highpass'; hp.frequency.value = thin; hp.Q.value = 0.7;
+        hp.connect(into);
+        into = hp;
+      }
+      src.connect(into);
+      // Line the sample's attack up with the line: start it that much early, or skip into it if that has passed.
+      const lead = GRID.has(name) ? (this.leads.get(buf) ?? 0) / rate : 0;
+      if (start - lead >= now) src.start(start - lead);
+      else src.start(now, (now - (start - lead)) * rate);
+      life = (plan && plan.gate > 0 ? plan.gate * 4 : buf.duration / rate) + 0.3;
     } else if (this.noise) {
       RECIPES[name]({ ac, out: head, t: start, p: rate, size: o.size ?? 20, noise: this.noise });
     }
+    if (plan && this.noise) NOTES[name]?.({ ac, out: head, t: start, p: 1, size: o.size ?? 20, noise: this.noise }, hz(plan.midi), !!o.beam);
     // Free the voice once it has rung out (and its reverb with it).
-    window.setTimeout(() => { this.voices--; try { g.disconnect(); if (tail !== g) tail.disconnect(); if (head !== g) head.disconnect(); } catch { /* gone */ } }, (life + 2.6) * 1000);
+    // (It counts against the pile-up only while it sounds: counted until its reverb had gone too, a warship's
+    // guns on the half beat kept thirty voices "playing" and her own shots began to be dropped.)
+    setTimeout(() => { this.voices--; }, (life + (start - now)) * 1000);
+    setTimeout(() => { try { g.disconnect(); if (tail !== g) tail.disconnect(); if (head !== g) head.disconnect(); } catch { /* gone */ } }, (life + 2.6 + (start - now)) * 1000);
+  }
+
+  /** A held burst climbs the chord: the count of shots in this run (a gap of most of a second starts a new run). */
+  private arpeggio(key: string, start: number): number {
+    const a = this.arp.get(key);
+    if (!a || start - a.t > 0.75 || start < a.t - 0.25) { this.arp.set(key, { n: 0, t: start }); return 0; }
+    if (start - a.t > 0.02) { a.n++; a.t = start; }
+    return a.n;
+  }
+
+  /** The guns pump the music: each shot dips it, deeper the more shots of late and the nearer they are. */
+  private pumpFor(start: number, near: number): void {
+    this.heat = this.heat * Math.exp(-Math.max(0, start - this.heatT) / 0.6) + 1;
+    this.heatT = Math.max(this.heatT, start);
+    pump(start, Math.min(0.16, 0.025 + this.heat * 0.018) * near);
   }
 
   // ---- loops ---------------------------------------------------------------------------------
@@ -591,11 +822,31 @@ class Engine {
   update(_dt: number): void { /* nothing per frame */ }
 }
 
+/**
+ * Where a take's attack is: the first moment its loudness (in 2 ms slices, over its first half second)
+ * reaches half its peak. Most takes hit within a few milliseconds; one laser take swells for 160 ms.
+ */
+export function attackOf(b: AudioBuffer): number {
+  const d = b.getChannelData(0), hop = Math.max(1, Math.round(b.sampleRate * 0.002));
+  const n = Math.min(Math.floor(d.length / hop), Math.round(0.5 / 0.002)), env: number[] = [];
+  let peak = 0;
+  for (let i = 0; i < n; i++) {
+    let e = 0;
+    for (let j = i * hop; j < (i + 1) * hop; j++) e += d[j] * d[j];
+    env.push(e);
+    if (e > peak) peak = e;
+  }
+  // (Half the loudness is a quarter of the energy.)
+  const i = env.findIndex((e) => e >= peak * 0.25);
+  return i > 0 ? i * hop / b.sampleRate : 0;
+}
+
 /** The one sound engine. In the headless tools it exists but never opens an audio context. */
 export const sound = new Engine();
 
 /** Ask for a sound. Safe to call from anywhere, any number of times a frame. */
 export function sfx(name: SfxName, o?: SfxOpts): void {
+  sound.tap?.(name, o ?? {});
   sound.play(name, o);
 }
 

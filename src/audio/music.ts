@@ -29,8 +29,8 @@ export type Song = 'title' | 'flight' | 'combat' | 'port' | 'bar' | 'boarding';
 
 // ---- harmony -------------------------------------------------------------------------------------
 
-/** A chord: the bass root (octave 1-2) and the voicing the keys play. */
-interface Chord { root: number; tones: number[] }
+/** A chord: the bass root (octave 1-2) and the voicing the keys play (MIDI note numbers). */
+export interface Chord { root: number; tones: number[] }
 
 const hz = (m: number): number => 440 * 2 ** ((m - 69) / 12);
 
@@ -800,6 +800,23 @@ const COMBAT: SongDef = {
 
 const SONGS: Record<Song, SongDef> = { title: TITLE, flight: FLIGHT, combat: COMBAT, port: PORT, bar: BAR_SONG, boarding: BOARDING };
 
+/** The chord `song` plays in its bar `local` (counted from the bar it came in on), as playStep reads it. */
+export function chordOf(song: Song, local: number): Chord {
+  const def = SONGS[song], L = Math.max(0, local - (def.intro ?? 0)), P = def.prog.length;
+  return def.prog[L % P];
+}
+
+/**
+ * How far ahead of the audio clock the world reads the beat grid, for a frame that takes `frame`
+ * seconds. A line is fired in the frame whose window reaches it, and its sound is scheduled for the
+ * line's own time, which must still be to come when the sound is asked for. The window is one frame
+ * (capped, so a slow machine does not fire visibly early) plus a slack for the audio clock, which
+ * moves in blocks (about 10 ms on Windows) and so can jump past a line the frame before read as ahead.
+ */
+export function lookAhead(frame: number): number {
+  return Math.min(0.05, Math.max(0, frame)) + 0.015;
+}
+
 /** Ask \`song\` for one sixteenth (live and offline renders share this). */
 function playStep(song: Song, k: Instruments, bus: Bus, bar: number, local: number, s: number, t: number): void {
   const def = SONGS[song], intro = def.intro ?? 0, L = local - intro, P = def.prog.length;
@@ -865,6 +882,8 @@ export class Music {
   private vol = 0.6;
   private off = false;
   private muffled = false;
+  /** The sidechain the guns pump: a gain on the whole music bus, dipped for a moment by each shot. */
+  private pumpG: GainNode | null = null;
 
   constructor() {
     try {
@@ -891,7 +910,8 @@ export class Music {
     this.master.type = 'lowpass'; this.master.frequency.value = 20000; this.master.Q.value = 0.8;
     const air = ac.createBiquadFilter();
     air.type = 'highshelf'; air.frequency.value = 6500; air.gain.value = 4;
-    this.master.connect(air).connect(comp).connect(this.out).connect(dest);
+    this.pumpG = ac.createGain();
+    this.master.connect(air).connect(comp).connect(this.pumpG).connect(this.out).connect(dest);
     this.k = new Instruments(ac);
     this.t0 = ac.currentTime + 0.12;
     this.step = 0;
@@ -1048,6 +1068,35 @@ export class Music {
     const bars = beats / 4;
     const bar = Math.floor(bars), b = beats - bar * 4;
     return { bar, beat: Math.floor(b), frac: b - Math.floor(b), bars };
+  }
+
+  /**
+   * What the music plays at audio time `time` (on the scheduling clock, like timeOfBeat): the chord,
+   * where in the bar it falls (`step`, sixteenths 0..16 with the fraction) and the song. Shots read it
+   * to sound as notes of the chord and to find the downbeat. Null before the music starts.
+   */
+  harmonyAt(time: number): { chord: Chord; step: number; bar: number; song: Song } | null {
+    if (!this.ac || !this.current) return null;
+    const steps = (time - this.t0) / STEP, bar = Math.floor(steps / 16);
+    // The song sounding in that bar: the newest one started by then and not yet stopped.
+    let song: Song = this.current, best = -Infinity;
+    for (const [n, b] of this.buses) if (b.startBar <= bar && b.startBar > best && time < b.until) { best = b.startBar; song = n; }
+    const b = this.buses.get(song);
+    return { chord: chordOf(song, bar - (b ? b.startBar : 0)), step: steps - bar * 16, bar, song };
+  }
+
+  /**
+   * The music breathes with the guns: at audio time `at` the whole music bus dips by `depth` (0..1)
+   * and comes back over a tenth of a second, like a sidechain from a kick. Subtle by design: a burst of
+   * fire pumps it, a lone shot barely does.
+   */
+  pump(at: number, depth: number): void {
+    const g = this.pumpG?.gain, ac = this.ac;
+    if (!g || !ac || depth <= 0.005) return;
+    const t = Math.max(at, ac.currentTime);
+    g.cancelScheduledValues(t);
+    g.setTargetAtTime(1 - Math.min(0.35, depth), t, 0.006);
+    g.setTargetAtTime(1, t + 0.035, 0.09);
   }
 
   /** Seconds per bar (for animations and the offline renderer). */
