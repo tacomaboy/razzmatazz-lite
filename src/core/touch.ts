@@ -354,8 +354,8 @@ export const DECK_RUN = 0.9;
 
 /**
  * The on-foot buttons: FIRE in the thumb's corner (larger, it is held most), USE above it, both clear of
- * the feed and the prompt along the foot and of the minimap at the top right; MENU (and CHAT in a
- * session) along the top between the status panel and the minimap.
+ * the feed and the prompt along the foot and of the minimap at the top right; VIEW (top-down or
+ * isometric), MENU (and CHAT in a session) along the top between the status panel and the minimap.
  */
 function deckButtons(W: number, H: number, r: number, o: TouchLayout): Btn[] {
   const b: Btn[] = [];
@@ -364,7 +364,7 @@ function deckButtons(W: number, H: number, r: number, o: TouchLayout): Btn[] {
   b.push({ id: 'fire', label: 'FIRE', x: x - rf, y: fy - rf, w: rf * 2, h: rf * 2, round: true, hold: true });
   const uy = fy - rf - 6 - r;
   b.push({ id: 'use', label: 'USE', x: x - r, y: uy - r, w: r * 2, h: r * 2, round: true, hold: false });
-  const tabs: [TouchButton, string][] = [...(o.chat ? [['chat', 'CHAT'] as [TouchButton, string]] : []), ['pause', 'MENU']];
+  const tabs: [TouchButton, string][] = [...(o.chat ? [['chat', 'CHAT'] as [TouchButton, string]] : []), ['view', 'VIEW'], ['pause', 'MENU']];
   const width = tabs.reduce((s, [, l]) => s + l.length * 4 + 7, 0) + (tabs.length - 1) * 3;
   let tx = Math.round((W - width) / 2);
   for (const [id, label] of tabs) {

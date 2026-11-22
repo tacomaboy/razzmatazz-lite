@@ -38,13 +38,13 @@ import { voxelFootprint } from './shipModels';
 import { MASSIVE_LOOT } from './titans';
 import {
   ACCENT, B_FREE, B_MACHINE, FLOOR_Z, K_AIRLOCK, K_ARMOURY, K_BRIDGE, K_CORRIDOR, K_ENGINES, K_REACTOR, K_SHIELDS, K_WEAPONS,
-  DECK_MASSIVE, T_DOOR, T_FLOOR, T_VOID, T_WALL, TILE, CHUNK_T, WALL_Z, accentColor, deckBackground, generateDeck, paintDeck,
+  DECK_MASSIVE, T_DOOR, T_FLOOR, T_VOID, T_WALL, TILE, CHUNK_T, WALL_Z, SUB, SUB_FULL, accentColor, cellOf, wallShape, deckBackground, generateDeck, paintDeck,
   type Deck, type DoorSpot, type Part,
 } from './boardingDeck';
 import {
   FX_ARC, FX_DEBRIS, FX_FIRE, FX_GOLD, FX_HEAL, FX_RED, FX_SMOKE, FX_SPARK, STYLES, buildCommandConsole, buildDoorLamp, buildDoorLeaf,
   buildEngine, buildFigureSet, buildLocker, buildCell, buildMedkit, buildReactor, buildShadow, buildPilotRing, buildCrewRing, buildCargoPod, buildItemCase, buildEmergencyLamp, GOOD_COLORS, buildShields, buildWeapons, mixRGB, muzzleOffset,
-  crewLook, pilotLook, scavLook, buildCredits, FIG_SCALE, STRIDE, WALK_FRAMES,
+  crewLook, pilotLook, scavLook, buildCredits, FIG_SCALE, FIG_SIZE, PERSON_SCALE, STRIDE, WALK_FRAMES,
   type FigureSet, type MachinePalette,
 } from './boardingArt';
 
@@ -152,9 +152,9 @@ export const FOOT_DEVICE_REST: FootDevice = { stick: null, run: false, aimAt: nu
 
 /** The deck's own hints, by the controls last used (the prompts' key is useKey). */
 const HINTS: Record<PromptMode, { use: string; title: string; log: string; hack: string }> = {
-  keys: { use: 'E', title: 'WASD MOVE  MOUSE AIM  LMB FIRE  E USE', log: 'E / ESC CLOSE', hack: 'ARROWS/WASD OR CLICK  ESC CANCEL' },
+  keys: { use: 'E', title: 'WASD MOVE  MOUSE AIM  LMB FIRE  E USE  C VIEW', log: 'E / ESC CLOSE', hack: 'ARROWS/WASD OR CLICK  ESC CANCEL' },
   touch: { use: 'USE', title: 'STICK WALK  PUSH IT FAR TO RUN  TAP OR FIRE  USE', log: 'MENU CLOSES', hack: 'TAP THE ARROWS  MENU CANCELS' },
-  pad: { use: 'X', title: 'LEFT STICK WALK  RIGHT STICK AIM  RT FIRE  X USE', log: 'X / B CLOSE', hack: 'D-PAD ARROWS  B CANCEL' },
+  pad: { use: 'X', title: 'LEFT STICK WALK  RIGHT STICK AIM  RT FIRE  X USE  Y VIEW', log: 'X / B CLOSE', hack: 'D-PAD ARROWS  B CANCEL' },
 };
 
 /** How far the aim assist looks for a crewman (world units), and how wide a pad's aim is pulled to one (radians either side). */
@@ -255,16 +255,38 @@ const SYS_LABEL = ['ENGINES', 'SHIELDS', 'WEAPONS', 'REACTOR', 'BRIDGE'];
 const SYS_HP = [160, 160, 160, 260];
 const SYS_MSG = ['ENGINES DESTROYED - SHE IS DEAD IN SPACE', 'SHIELD GENERATOR DESTROYED', 'FIRE CONTROL DESTROYED - HER GUNS ARE SILENT', 'REACTOR BREACHED - GET OUT!'];
 
-const PITCH = 65 * DEG;
+/**
+ * The deck's two views, picked with keys 1 and 2 (or C to swap), the touch VIEW button or the pad's Y:
+ * straight down, or isometric (turned 45 degrees and tilted). Walking stays screen-relative in both.
+ */
+export const DECK_VIEWS = ['TOP-DOWN', 'ISOMETRIC'];
+const VIEW_YAW = [0, 45 * DEG], VIEW_PITCH = [90 * DEG, 45 * DEG];
+const VIEW_STORE = 'razz.deckView';
+/** People are drawn as if seen from no higher than this (see Boarding.lean). */
+const LEAN_VIEW = 50 * DEG;
+/** The view last chosen: kept for the session, and across sessions where the browser keeps storage. */
+let deckView = -1;
+function savedView(): number {
+  if (deckView < 0) {
+    let v: string | null = null;
+    try { v = localStorage.getItem(VIEW_STORE); } catch { /* no storage (tests, private windows) */ }
+    deckView = v === '1' ? 1 : 0;
+  }
+  return deckView;
+}
 /** Screen pixels per voxel: fine enough that the deck reads as detail rather than blocks, with plenty of it in view. */
 const ZOOM = 2;
-const GUN_Z = FLOOR_Z + 7.5;
-const R_BODY = 2.2;
+/** Bolts fly at the guns' height; people (and so their bodies, reach and hit circles) are FIG_SIZE of their old size. */
+const GUN_Z = FLOOR_Z + 7.5 * FIG_SIZE;
+const R_BODY = 2.2 * FIG_SIZE;
 const SPEED = 34;
 const SEE = 14 * TILE, NOISE = 18 * TILE, ALARM = 25 * TILE;
 /** Crew only open fire within this range (the wide view would otherwise let them shoot from the far side of a hold). */
 const FIRE = 11 * TILE;
-const USE = 9.5;
+/** Use reach, from the middle of a locker, door or console: those did not shrink, so half a tile plus a smaller arm. */
+const USE = 7;
+/** How close two bodies may stand. */
+const SPACING = 4.4 * FIG_SIZE;
 /** Stamina a winded boarder must get back before they can sprint again. */
 const WIND = 0.35;
 /** The chance a locker with credits in it keeps a battery cell too. */
@@ -416,7 +438,7 @@ const VIEW_X = 115, VIEW_Y = 70;
 const B_INTERP = 100;
 const MEDKIT_HP = 40;
 /** Pickups are taken within this distance of the pilot; landed credits drift to her from MAGNET away. */
-const PICK_R = 4.5, MAGNET = 15;
+const PICK_R = 4.5 * FIG_SIZE, MAGNET = 15 * FIG_SIZE;
 
 interface Hack {
   /** Where the lock is (the boarder faces it). */
@@ -559,6 +581,8 @@ export class Boarding {
   private readonly dmgMul: number;
   private readonly race: number;
   private readonly deck: Deck;
+  /** The solid ninths of each wall tile (thin walls: see wallShape). */
+  private readonly shape: Uint16Array;
   private readonly rnd: () => number;
   /** For looks only (sparks off a hurt machine): kept apart from rnd, so the simulation's draws are as they were. */
   private readonly fxr = mulberry32(0x2f6b1d);
@@ -574,8 +598,12 @@ export class Boarding {
 
   // Rendering.
   private readonly cam = new Camera();
-  private readonly camP: CamParams = { tx: 0, ty: 0, tz: FLOOR_Z, yaw: 0, pitch: PITCH, fov: 0, zoom: 2 };
+  /** Which of DECK_VIEWS is up; the camera glides to it. */
+  private view = savedView();
+  private readonly camP: CamParams = { tx: 0, ty: 0, tz: FLOOR_Z, yaw: VIEW_YAW[this.view], pitch: VIEW_PITCH[this.view], fov: 0, zoom: 2 };
   private camReady = false;
+  /** When the last frame was drawn (for the view's glide). */
+  private drawT = 0;
   private camX = 0;
   private camY = 0;
   private shake = 0;
@@ -681,6 +709,7 @@ export class Boarding {
     // (A titan or a massive derelict gets the largest deck there is: generateDeck's class 10.)
     const d = (this.deck = generateDeck(setup.massive ? DECK_MASSIVE : cls, setup.seed >>> 0, clamp(setup.damage || 0, 0, 1), this.down, this.derelict, voxelFootprint(modelId(this.race, cls)), party));
     if (setup.sim) trainingDeck(d);
+    this.shape = wallShape(d);
     const st = STYLES[this.race];
     const N = d.W * d.H;
     this.prev = new Int32Array(N);
@@ -719,7 +748,7 @@ export class Boarding {
     }
     this.shadow = makeInstance(buildShadow(), 1000);
     this.shadow.z = FLOOR_Z;
-    this.shadow.scale = FIG_SCALE;
+    this.shadow.scale = PERSON_SCALE;
 
     // Doors.
 
@@ -848,7 +877,7 @@ export class Boarding {
     d.crew.forEach((c, i) => {
       const inst = makeInstance(sets[c.type].walk[0], 2000 + i);
       inst.z = FLOOR_Z;
-      inst.scale = FIG_SCALE;
+      inst.scale = PERSON_SCALE;
       const x = (c.tx + 0.5) * TILE, y = (c.ty + 0.5) * TILE;
       const cr: Crew = {
         type: c.type, x, y, yaw: this.rnd() * TAU, hp: this.crewHp(c.type), set: sets[c.type], inst, home: c.room, state: ST_IDLE,
@@ -860,7 +889,7 @@ export class Boarding {
       this.crew.push(cr);
       const ring = makeInstance(crewRings[c.type] ??= buildCrewRing(c.type), 1990);
       ring.z = FLOOR_Z;
-      ring.scale = FIG_SCALE;
+      ring.scale = PERSON_SCALE;
       this.crewRings.push(ring);
     });
 
@@ -899,13 +928,13 @@ export class Boarding {
     const set = figureFor(this.mode === SOLO ? 0 : color);
     const inst = makeInstance(set.walk[0], 1999 - (slot & 3));
     inst.z = FLOOR_Z;
-    inst.scale = FIG_SCALE;
+    inst.scale = PERSON_SCALE;
     inst.x = e.x;
     inst.y = e.y;
     inst.yaw = facing(e.yaw);
     const ring = makeInstance(ringFor(this.mode === SOLO ? 0 : color), 1000);
     ring.z = FLOOR_Z;
-    ring.scale = FIG_SCALE;
+    ring.scale = PERSON_SCALE;
     const n = this.crew.length;
     return {
       id, name, color, x: e.x, y: e.y, yaw: e.yaw, hp: 100, suit: 60, suitT: 99, stamina: 1, winded: false, sprinting: false, walk: 0, moving: false, fireCd: 0, noiseCd: 0,
@@ -1110,26 +1139,51 @@ export class Boarding {
     return -1;
   }
 
-  /** Whether a bolt stops in this tile. */
-  private shotStop(i: number): boolean {
-    if (i < 0) return true;
+  /** The tile a body at this point counts as standing on (a room reaches into the open ninths of its walls). */
+  private cellAt(x: number, y: number): number {
+    return cellOf(this.deck, this.shape, x, y);
+  }
+
+  /**
+   * What fills a point at body height: -2 wall or space, a door's index inside its leaves' line, -1 open.
+   * Thin walls are solid only in their ninths, and a door only along the line its leaves close on.
+   */
+  private wallAt(x: number, y: number): number {
+    const i = this.tileAt(x, y);
+    if (i < 0) return -2;
     const d = this.deck, t = d.tile[i];
-    if (t === T_WALL || t === T_VOID) return true;
-    if (t === T_DOOR) return this.doorOpen(d.doorAt[i]) < 0.6;
-    return d.cover[i] === 1;
+    if (t === T_VOID) return -2;
+    const lx = x - (i % d.W) * TILE, ly = y - ((i / d.W) | 0) * TILE;
+    if (t === T_WALL) {
+      const m = this.shape[i];
+      if (m === SUB_FULL) return -2;
+      const sx = clamp(Math.floor(lx / SUB), 0, 2), sy = clamp(Math.floor(ly / SUB), 0, 2);
+      return m & (1 << (sy * 3 + sx)) ? -2 : -1;
+    }
+    if (t === T_DOOR) {
+      const k = d.doorAt[i], u = d.doors[k].axis === 0 ? ly : lx;
+      return u >= SUB && u < 2 * SUB ? k : -1;
+    }
+    return -1;
+  }
+
+  /** Whether a bolt stops at this point. */
+  private shotStop(x: number, y: number): boolean {
+    const w = this.wallAt(x, y);
+    if (w === -2) return true;
+    if (w >= 0) return this.doorOpen(w) < 0.6;
+    const i = this.cellAt(x, y);
+    return i >= 0 && this.deck.tile[i] === T_FLOOR && this.deck.cover[i] === 1;
   }
 
   /** Line of sight on the tile grid (walls and closed doors block). */
   private los(x0: number, y0: number, x1: number, y1: number): boolean {
     const dx = x1 - x0, dy = y1 - y0, len = Math.hypot(dx, dy);
-    const n = Math.ceil(len / 2);
-    const d = this.deck;
+    // Steps of a voxel: a thin wall is only two thick.
+    const n = Math.ceil(len);
     for (let k = 1; k < n; k++) {
-      const i = this.tileAt(x0 + (dx * k) / n, y0 + (dy * k) / n);
-      if (i < 0) return false;
-      const t = d.tile[i];
-      if (t === T_WALL || t === T_VOID) return false;
-      if (t === T_DOOR && this.doorOpen(d.doorAt[i]) < 0.5) return false;
+      const w = this.wallAt(x0 + (dx * k) / n, y0 + (dy * k) / n);
+      if (w === -2 || (w >= 0 && this.doorOpen(w) < 0.5)) return false;
     }
     return true;
   }
@@ -1151,31 +1205,45 @@ export class Boarding {
           const i = tx < 0 || ty < 0 || tx >= this.deck.W || ty >= this.deck.H ? -1 : ty * this.deck.W + tx;
           const ins = this.solidInset(i);
           if (ins < 0) continue;
-          const x0 = tx * TILE + ins, x1 = (tx + 1) * TILE - ins, y0 = ty * TILE + ins, y1 = (ty + 1) * TILE - ins;
-          const cx = clamp(o.x, x0, x1), cy = clamp(o.y, y0, y1);
-          const ex = o.x - cx, ey = o.y - cy, d2 = ex * ex + ey * ey;
-          if (d2 >= r * r) continue;
-          if (d2 > 1e-8) {
-            const dd = Math.sqrt(d2);
-            o.x += (ex / dd) * (r - dd);
-            o.y += (ey / dd) * (r - dd);
-          } else {
-            // Centre inside the box: leave along the shortest axis.
-            const l = o.x - x0, rr = x1 - o.x, b = o.y - y0, tp = y1 - o.y;
-            const m = Math.min(l, rr, b, tp);
-            if (m === l) o.x = x0 - r;
-            else if (m === rr) o.x = x1 + r;
-            else if (m === b) o.y = y0 - r;
-            else o.y = y1 + r;
-          }
+          const bx = tx * TILE, by = ty * TILE, t = i < 0 ? T_VOID : this.deck.tile[i];
+          if (t === T_WALL && this.shape[i] !== SUB_FULL) {
+            // A thin wall: push out of each solid ninth.
+            const m = this.shape[i];
+            for (let s = 0; s < 9; s++)
+              if (m & (1 << s)) this.pushOut(o, r, bx + (s % 3) * SUB, by + ((s / 3) | 0) * SUB, bx + (s % 3 + 1) * SUB, by + (((s / 3) | 0) + 1) * SUB);
+          } else if (t === T_DOOR) {
+            // A shut door is only its leaves' line across the middle of the tile.
+            if (this.deck.doors[this.deck.doorAt[i]].axis === 0) this.pushOut(o, r, bx, by + SUB, bx + TILE, by + 2 * SUB);
+            else this.pushOut(o, r, bx + SUB, by, bx + 2 * SUB, by + TILE);
+          } else this.pushOut(o, r, bx + ins, by + ins, bx + TILE - ins, by + TILE - ins);
         }
+    }
+  }
+
+  /** Push a circle out of one box (sliding along it). */
+  private pushOut(o: { x: number; y: number }, r: number, x0: number, y0: number, x1: number, y1: number): void {
+    const cx = clamp(o.x, x0, x1), cy = clamp(o.y, y0, y1);
+    const ex = o.x - cx, ey = o.y - cy, d2 = ex * ex + ey * ey;
+    if (d2 >= r * r) return;
+    if (d2 > 1e-8) {
+      const dd = Math.sqrt(d2);
+      o.x += (ex / dd) * (r - dd);
+      o.y += (ey / dd) * (r - dd);
+    } else {
+      // Centre inside the box: leave along the shortest axis.
+      const l = o.x - x0, rr = x1 - o.x, b = o.y - y0, tp = y1 - o.y;
+      const m = Math.min(l, rr, b, tp);
+      if (m === l) o.x = x0 - r;
+      else if (m === rr) o.x = x1 + r;
+      else if (m === b) o.y = y0 - r;
+      else o.y = y1 + r;
     }
   }
 
   /** Breadth-first path over walkable tiles and unlocked doors; writes tile indices (next..goal) into `out`. */
   private findPath(x0: number, y0: number, x1: number, y1: number, out: Int32Array): number {
     const d = this.deck, W = d.W;
-    const s = this.tileAt(x0, y0), g = this.tileAt(x1, y1);
+    const s = this.cellAt(x0, y0), g = this.cellAt(x1, y1);
     if (s < 0 || g < 0) return 0;
     const pass = (i: number): boolean => {
       const t = d.tile[i];
@@ -1227,8 +1295,29 @@ export class Boarding {
     this.mx = mx;
     this.my = my;
     this.pointerIn = mx > -50 && my > -50;
+    if (!quiet && !this.hack) {
+      if (input.pressed('Digit1')) this.setView(0);
+      else if (input.pressed('Digit2')) this.setView(1);
+      else if (input.pressed('KeyC')) this.setView(1 - this.view);
+    }
     const cmd = quiet ? FOOT_REST : this.readInput(input);
     this.frame(dt, device && !quiet ? this.withDevice(cmd, device) : cmd);
+  }
+
+  /** Switch the deck's view (remembered for next time). */
+  setView(v: number): void {
+    if (v === this.view) return;
+    this.view = deckView = v;
+    try { localStorage.setItem(VIEW_STORE, String(v)); } catch { /* kept for the session only */ }
+    this.line(`VIEW: ${DECK_VIEWS[v]}`, DIM);
+  }
+
+  /** A walk on screen (x right, y up) as a direction on the deck, for the view's turn. */
+  private toDeck(c: { ix: number; iy: number }): void {
+    const yaw = this.camP.yaw, cs = Math.cos(yaw), sn = Math.sin(yaw), x = c.ix, y = c.iy;
+    // Screen right is (cos, -sin) on the deck and screen up (sin, cos).
+    c.ix = x * cs + y * sn;
+    c.iy = -x * sn + y * cs;
   }
 
   /**
@@ -1237,7 +1326,7 @@ export class Boarding {
    */
   withDevice(cmd: FootCommand, d: FootDevice): FootCommand {
     const c = { ...cmd };
-    if (d.stick && d.stick.push > 0) { c.ix = d.stick.x; c.iy = -d.stick.y; }
+    if (d.stick && d.stick.push > 0) { c.ix = d.stick.x; c.iy = -d.stick.y; this.toDeck(c); }
     if (d.run) c.sprint = true;
     if (d.use) c.use = true;
     if (d.back) c.esc = true;
@@ -1335,6 +1424,10 @@ export class Boarding {
       ix /= il;
       iy /= il;
     }
+    const walk = { ix, iy };
+    this.toDeck(walk);
+    ix = walk.ix;
+    iy = walk.iy;
     let key = -1;
     if (input.pressed('ArrowUp') || input.pressed('KeyW')) key = 0;
     else if (input.pressed('ArrowRight') || input.pressed('KeyD')) key = 1;
@@ -1391,7 +1484,7 @@ export class Boarding {
     this.camY = damp(this.camY, me.y + (useLead ? ly : 0), 7, dt);
 
     // Rooms are revealed on the minimap as they are entered and spotted.
-    const here = this.tileAt(me.x, me.y);
+    const here = this.cellAt(me.x, me.y);
     if (here >= 0 && this.deck.region[here] >= 0) {
       this.entered[this.deck.region[here]] = 1;
       this.seen[this.deck.region[here]] = 1;
@@ -1731,7 +1824,7 @@ export class Boarding {
     let n = 0;
     for (const c of this.crew) {
       if (c.state === ST_DEAD || c.state === ST_SURRENDER) continue;
-      const i = this.tileAt(c.x, c.y);
+      const i = this.cellAt(c.x, c.y);
       if (i >= 0 && this.deck.region[i] === br) n++;
     }
     return n;
@@ -2111,8 +2204,8 @@ export class Boarding {
         const b = this.crew[j];
         if (b.state === ST_DEAD) continue;
         const dx = b.x - a.x, dy = b.y - a.y, d2 = dx * dx + dy * dy;
-        if (d2 > 4.2 * 4.2 || d2 < 1e-6) continue;
-        const dd = Math.sqrt(d2), push = (4.2 - dd) * 0.5;
+        if (d2 > (4.2 * FIG_SIZE) ** 2 || d2 < 1e-6) continue;
+        const dd = Math.sqrt(d2), push = (4.2 * FIG_SIZE - dd) * 0.5;
         a.x -= (dx / dd) * push; a.y -= (dy / dd) * push;
         b.x += (dx / dd) * push; b.y += (dy / dd) * push;
         this.resolve(a, R_BODY);
@@ -2121,10 +2214,10 @@ export class Boarding {
       for (const av of this.avatars) {
         if (av.dead || av.out) continue;
         const dx = a.x - av.x, dy = a.y - av.y, d2 = dx * dx + dy * dy;
-        if (d2 < 4.4 * 4.4 && d2 > 1e-6) {
+        if (d2 < SPACING * SPACING && d2 > 1e-6) {
           const dd = Math.sqrt(d2);
-          a.x += (dx / dd) * (4.4 - dd);
-          a.y += (dy / dd) * (4.4 - dd);
+          a.x += (dx / dd) * (SPACING - dd);
+          a.y += (dy / dd) * (SPACING - dd);
           this.resolve(a, R_BODY);
         }
       }
@@ -2213,7 +2306,7 @@ export class Boarding {
       this.bdmg[i] = dmg;
       this.bfrom[i] = by;
       this.bgun[i] = gun;
-      if (this.shotStop(this.tileAt(x, y))) this.impact(i, x, y);
+      if (this.shotStop(x, y)) this.impact(i, x, y);
       return;
     }
   }
@@ -2223,11 +2316,11 @@ export class Boarding {
       if (this.blife[i] <= 0) continue;
       this.blife[i] -= dt;
       const vx = this.bvx[i], vy = this.bvy[i];
-      const n = Math.max(1, Math.ceil((Math.hypot(vx, vy) * dt) / 1.5));
+      const n = Math.max(1, Math.ceil(Math.hypot(vx, vy) * dt));
       const sx = (vx * dt) / n, sy = (vy * dt) / n;
       for (let k = 0; k < n && this.blife[i] > 0; k++) {
         const x = (this.bx[i] += sx), y = (this.by[i] += sy);
-        if (this.shotStop(this.tileAt(x, y))) {
+        if (this.shotStop(x, y)) {
           this.impact(i, x, y);
           break;
         }
@@ -2235,7 +2328,7 @@ export class Boarding {
           for (const c of this.crew) {
             if (c.state === ST_DEAD || c.state === ST_SURRENDER) continue;
             const ex = c.x - x, ey = c.y - y;
-            if (ex * ex + ey * ey < 2.7 * 2.7) {
+            if (ex * ex + ey * ey < 2.7 * 2.7 * FIG_SIZE * FIG_SIZE) {
               this.hitCrew(c, this.bdmg[i], this.bfrom[i]);
               this.blife[i] = 0;
               this.sparks(x, y, GUN_Z, 5, FX_GOLD);
@@ -2246,7 +2339,7 @@ export class Boarding {
           for (const av of this.avatars) {
             if (av.dead || av.out) continue;
             const ex = av.x - x, ey = av.y - y;
-            if (ex * ex + ey * ey < 2.4 * 2.4) {
+            if (ex * ex + ey * ey < 2.4 * 2.4 * FIG_SIZE * FIG_SIZE) {
               this.hitPlayer(av, this.bdmg[i]);
               this.blife[i] = 0;
               this.sparks(x, y, GUN_Z, 5, FX_RED);
@@ -2644,7 +2737,9 @@ export class Boarding {
   snapWire(id: number, shots: number[][], tick: number): unknown[] {
     const me = this.avatar(id);
     if (!me) return [];
-    const own = [me.ack, Math.round(me.held * 1000), r10(me.x), r10(me.y), Math.max(0, Math.round(me.hp)), Math.round(me.suit), Math.round(me.stamina * 100), (me.dead ? 1 : 0) | (me.blast ? 2 : 0) | (me.winded ? 4 : 0), me.tally.kills, me.tally.loot, Math.round(me.charge * 10)];
+    // (Their own place in hundredths: replayed from a tenth out, a small body grazing a corner slides round it
+    // a frame early or late on the guest's screen, and the correction shows.)
+    const own = [me.ack, Math.round(me.held * 1000), Math.round(me.x * 100), Math.round(me.y * 100), Math.max(0, Math.round(me.hp)), Math.round(me.suit), Math.round(me.stamina * 100), (me.dead ? 1 : 0) | (me.blast ? 2 : 0) | (me.winded ? 4 : 0), me.tally.kills, me.tally.loot, Math.round(me.charge * 10)];
     const others: number[][] = [];
     for (const av of this.avatars) {
       if (av === me) continue;
@@ -2867,7 +2962,7 @@ export class Boarding {
       if ((fl & 1) && !me.dead) this.kill(me, (fl & 2) !== 0);
       if (!me.dead) {
         while (this.pending.length && this.pending[0].seq < ack) this.pending.shift();
-        const o = { x: x / 10, y: y / 10 };
+        const o = { x: x / 100, y: y / 100 };
         for (const p of this.pending) {
           const dt = p.seq === ack ? p.dt - held / 1000 : p.dt;
           if (dt > 0.0005) this.move(o, p.vx * dt, p.vy * dt, R_BODY);
@@ -3044,10 +3139,26 @@ export class Boarding {
     // tile or so of the hull (centring the deck on an axis where it is smaller than the view).
     const sh = this.shake * 2.2;
     const zoom = H >= 200 ? ZOOM : 1.5;
-    const halfW = W / (2 * zoom), halfH = H / (2 * zoom * Math.sin(PITCH));
-    const dw = this.deck.W * TILE, dh = this.deck.H * TILE, mg = 0;
-    const tx = dw + 2 * mg <= 2 * halfW ? dw / 2 : clamp(this.camX, halfW - mg, dw + mg - halfW);
-    const ty = dh + 2 * mg <= 2 * halfH ? dh / 2 : clamp(this.camY, halfH - mg, dh + mg - halfH);
+    // Glide to the chosen view (a quarter of a second or so); the first frame starts there.
+    const k = this.camReady ? 1 - Math.exp(-14 * Math.min(0.1, Math.max(0, time - this.drawT))) : 1;
+    this.drawT = time;
+    p.yaw += (VIEW_YAW[this.view] - p.yaw) * k;
+    p.pitch += (VIEW_PITCH[this.view] - p.pitch) * k;
+    if (Math.abs(p.yaw - VIEW_YAW[this.view]) < 1e-3) p.yaw = VIEW_YAW[this.view];
+    if (Math.abs(p.pitch - VIEW_PITCH[this.view]) < 1e-3) p.pitch = VIEW_PITCH[this.view];
+    // Clamp in the view's own axes (turned with it): a = across the screen, b = up it.
+    const halfW = W / (2 * zoom), halfH = H / (2 * zoom * Math.sin(p.pitch));
+    const dw = this.deck.W * TILE, dh = this.deck.H * TILE;
+    const rx = Math.cos(p.yaw), ry = -Math.sin(p.yaw), fx = -ry, fy = rx;
+    const span = (ux: number, uy: number): [number, number] => {
+      const v = [0, dw * ux, dh * uy, dw * ux + dh * uy];
+      return [Math.min(...v), Math.max(...v)];
+    };
+    const [a0, a1] = span(rx, ry), [b0, b1] = span(fx, fy);
+    const ca = this.camX * rx + this.camY * ry, cb = this.camX * fx + this.camY * fy;
+    const a = a1 - a0 <= 2 * halfW ? (a0 + a1) / 2 : clamp(ca, a0 + halfW, a1 - halfW);
+    const b = b1 - b0 <= 2 * halfH ? (b0 + b1) / 2 : clamp(cb, b0 + halfH, b1 - halfH);
+    const tx = a * rx + b * fx, ty = a * ry + b * fy;
     p.tx = tx + (sh > 0 ? (this.rnd() - 0.5) * sh : 0);
     p.ty = ty + (sh > 0 ? (this.rnd() - 0.5) * sh : 0);
     p.zoom = zoom;
@@ -3088,6 +3199,7 @@ export class Boarding {
         ring.y = c.y;
         stacks.draw(ring);
       }
+      this.lean(c.inst, c.state !== ST_DEAD);
       stacks.draw(c.inst);
     }
     // The boarders, this machine's own last (each stands in a ring of their colour while on their feet).
@@ -3099,6 +3211,7 @@ export class Boarding {
           av.ring.y = av.y;
           stacks.draw(av.ring);
         }
+        this.lean(av.inst, !av.dead);
         stacks.draw(av.inst);
       }
     this.drawSpace(fb);
@@ -3137,6 +3250,23 @@ export class Boarding {
     this.drawAirlockPointer(fb, time);
   }
 
+  /**
+   * Seen from straight above a figure is only a helmet and shoulders, so a view steeper than LEAN_VIEW
+   * leans the people back toward the screen's top (about their feet, whichever way they face), as top-down
+   * games draw their people: they keep a body and a face. Bodies on the floor stay flat.
+   */
+  private lean(inst: StackInstance, standing: boolean): void {
+    const t = standing ? Math.max(0, this.camP.pitch - LEAN_VIEW) : 0;
+    if (t <= 0) {
+      inst.pitch = inst.roll = 0;
+      return;
+    }
+    // Model up must point along (sin t) * screen up + (cos t) * world up; worked out in the figure's own turn.
+    const rel = inst.yaw - this.camP.yaw, st = Math.sin(t);
+    inst.pitch = Math.asin(-st * Math.cos(rel));
+    inst.roll = Math.atan2(-st * Math.sin(rel), Math.cos(t));
+  }
+
   /** Whether a flickering emergency lamp is lit this frame. */
   private lampOn(phase: number, time: number): boolean {
     const n = Math.floor(time * 12 + phase);
@@ -3170,7 +3300,7 @@ export class Boarding {
     const d = this.deck;
     this.addLight(((d.hatch % d.W) + 0.5) * TILE, (((d.hatch / d.W) | 0) + 0.5) * TILE, 0, 2.5 * TILE, 0.55);
     if (this.item && !this.item.taken) this.addLight(this.item.x, this.item.y, 0, 2 * TILE, 0.55 + 0.15 * Math.sin(time * 4));
-    const iS = 1 / Math.sin(PITCH);
+    const iS = 1 / Math.sin(this.camP.pitch);
     for (let k = 0; k < L.length; k += 5) {
       const cx = L[k], cy = L[k + 1], ri = L[k + 2], ro = L[k + 3], pk = L[k + 4] * 255;
       const x0 = Math.max(0, Math.floor(cx - ro)), x1 = Math.min(W - 1, Math.ceil(cx + ro));
@@ -3220,7 +3350,7 @@ export class Boarding {
   private drawGlows(fb: FrameBuffer, time: number): void {
     const glow = (x: number, y: number, rad: number, rgb: number, k: number): void => {
       if (!projectPoint(this.cam, x, y, FLOOR_Z, this.pp)) return;
-      const W = fb.width, H = fb.height, R = rad * this.cam.zoom, iS = 1 / Math.sin(PITCH);
+      const W = fb.width, H = fb.height, R = rad * this.cam.zoom, iS = 1 / Math.sin(this.camP.pitch);
       const cx = this.pp.sx, cy = this.pp.sy, ry = R / iS;
       if (cx + R < 0 || cy + ry < 0 || cx - R > W || cy - ry > H) return;
       const cr = (rgb >> 16) & 255, cg = (rgb >> 8) & 255, cb = rgb & 255;
@@ -3349,26 +3479,33 @@ export class Boarding {
     const edge = hx + dir * TILE * 0.5;
     if (!projectPoint(this.cam, edge, hy, FLOOR_Z, pp)) return;
     const ox = pp.sx, oy = pp.sy;
-    projectPoint(this.cam, edge + 1, hy + 1, FLOOR_Z, pp);
-    // Screen pixels per world unit, across (x) and along (y) the deck.
-    const kx = pp.sx - ox, ky = pp.sy - oy;
-    if (!kx || !ky) return;
+    // Screen pixels per world unit along the deck's x and y (the view may be turned): inverted below to
+    // find the floor point under each pixel.
+    projectPoint(this.cam, edge + 1, hy, FLOOR_Z, pp);
+    const ax = pp.sx - ox, ay = pp.sy - oy;
+    projectPoint(this.cam, edge, hy + 1, FLOOR_Z, pp);
+    const bx = pp.sx - ox, by = pp.sy - oy, det = ax * by - ay * bx;
+    if (Math.abs(det) < 1e-6) return;
     const W = fb.width, H = fb.height, col = fb.color, depth = fb.depth;
     const SHIP = TUBE_LEN + 0.5, BEAM = 46, AFT = -70, FWD = 54, NOSE = 34;
     // The screen box the tube and ship can cover.
-    const xa = ox, xb = ox + dir * (SHIP + BEAM) * kx;
-    const ya = oy + (FWD + NOSE) * ky, yb = oy + (AFT - 8) * ky;
-    const x0 = Math.max(0, Math.floor(Math.min(xa, xb))), x1 = Math.min(W - 1, Math.ceil(Math.max(xa, xb)));
-    const y0 = Math.max(0, Math.floor(Math.min(ya, yb))), y1 = Math.min(H - 1, Math.ceil(Math.max(ya, yb)));
+    let x0 = W, x1 = -1, y0 = H, y1 = -1;
+    for (const u of [0, SHIP + BEAM])
+      for (const v of [FWD + NOSE, AFT - 8]) {
+        const sx = ox + dir * u * ax + v * bx, sy = oy + dir * u * ay + v * by;
+        x0 = Math.min(x0, sx); x1 = Math.max(x1, sx); y0 = Math.min(y0, sy); y1 = Math.max(y1, sy);
+      }
+    x0 = Math.max(0, Math.floor(x0)); x1 = Math.min(W - 1, Math.ceil(x1));
+    y0 = Math.max(0, Math.floor(y0)); y1 = Math.min(H - 1, Math.ceil(y1));
     if (x0 > x1 || y0 > y1) return;
     const P = DOCK_COLS;
     const flow = time * 14, beacon = Math.sin(time * 6) > 0, nav = (time * 1.3) % 1 < 0.25;
     for (let y = y0; y <= y1; y++) {
-      const v = (y - oy) / ky;
       let idx = y * W + x0;
       for (let x = x0; x <= x1; x++, idx++) {
         if (depth[idx] !== Infinity) continue;
-        const u = (dir * (x - ox)) / Math.abs(kx), av = Math.abs(v);
+        const ex = x - ox, ey = y - oy;
+        const u = (dir * (ex * by - ey * bx)) / det, v = (ax * ey - ay * ex) / det, av = Math.abs(v);
         let c = -1;
         if (u >= 0 && u < 2.4 && av < TUBE_HALF + 2.4) {
           // The collar: hazard stripes, a beacon on each side blinking in turn.
@@ -3472,9 +3609,8 @@ export class Boarding {
   /** The room the pilot has just walked into, by name, with what its machine does while it runs. */
   private drawRoomCard(fb: FrameBuffer, time: number): void {
     const d = this.deck, me = this.me;
-    const tx = Math.floor(me.x / TILE), ty = Math.floor(me.y / TILE);
-    if (tx < 0 || ty < 0 || tx >= d.W || ty >= d.H) return;
-    const k = ty * d.W + tx;
+    const k = this.cellAt(me.x, me.y);
+    if (k < 0) return;
     if (d.tile[k] === T_FLOOR) {
       const r = d.region[k];
       if (r !== this.roomAt) {
@@ -3562,12 +3698,12 @@ export class Boarding {
     }
     // The rest of the party: each under their name.
     for (const av of this.avatars) {
-      if (av === this.me || !projectPoint(this.cam, av.x, av.y, FLOOR_Z + (av.dead ? 6 : 17), pp)) continue;
+      if (av === this.me || !projectPoint(this.cam, av.x, av.y, FLOOR_Z + (av.dead ? 6 : 17) * FIG_SIZE, pp)) continue;
       drawText(fb, av.name, Math.round(pp.sx - textWidth(av.name) / 2), Math.round(pp.sy - 6), av.dead ? DIM : hex(av.color), INK);
     }
     for (const c of this.crew) {
       if (c.state === ST_DEAD || c.state === ST_SURRENDER) continue;
-      if (!projectPoint(this.cam, c.x, c.y, FLOOR_Z + 15, pp)) continue;
+      if (!projectPoint(this.cam, c.x, c.y, FLOOR_Z + 15 * FIG_SIZE, pp)) continue;
       // Health once hurt (a heavy's bar is longer: there is more of him), the alert mark above it.
       const max = this.crewHp(c.type);
       if (c.hp < max && (c.hitT < 4 || c.state === ST_COMBAT)) {
@@ -3613,7 +3749,7 @@ export class Boarding {
     }
     if (this.item && !this.item.taken && near(this.item.x, this.item.y) && at(this.item.x, this.item.y, FLOOR_Z + 12)) badge(fb, 'star', pp.sx, pp.sy + bob(1), GOLD, hex(0x806020));
     for (const c of this.crew) {
-      if (c.state === ST_DEAD || !near(c.x, c.y) || !at(c.x, c.y, FLOOR_Z + 22)) continue;
+      if (c.state === ST_DEAD || !near(c.x, c.y) || !at(c.x, c.y, FLOOR_Z + 22 * FIG_SIZE)) continue;
       if (c.state === ST_SURRENDER) { badge(fb, 'flag', pp.sx, pp.sy + bob(c.x), WHITE, DIM); continue; }
       // Guard, heavy, officer: their mark in the colour of their ring, so a heavy is known before he is shot at.
       const col = [hex(0xd0d4dc), hex(0xff9a50), GOLD][c.type] ?? WHITE;
