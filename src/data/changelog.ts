@@ -29,7 +29,23 @@ export interface ChangelogEntry {
 export const CHANGELOG: ChangelogEntry[] = [
   {
     date: '2026-11-22',
+    name: 'Steady guns',
+    changed: [
+      'Weapons keep a steady beat in every bar: lasers on each eighth note, cannons on each beat, a held missile rack every other beat.',
+      'In a session your pilot is kept by a key on this device: the same name on another device joins as a new pilot (NAME 2).',
+      'Trying to join a full session now ends with THE HOST DID NOT ANSWER.',
+      'The feedback form says when a session screenshot can show other pilots\' names and chat.',
+    ],
+    fixed: [
+      'Guns no longer speed up and slow down with the drums.',
+      'On the title, the save line under CONTINUE no longer runs into NEW GAME.',
+      'A session holds up against a guest who floods it or sends broken data.',
+    ],
+  },
+  {
+    date: '2026-11-22',
     name: 'Arcades',
+    build: 'Dl239cRw',
     added: [
       'Arcades at some ports: play STARHAND DELUXE again (FLIGHT, WARSHIP or BOARDING) and chase a best score.',
       'A LEAVE SIM button in the simulator.',
