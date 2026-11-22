@@ -9,7 +9,7 @@
  */
 import { Input } from '../../src/core/input';
 import { AIM_GAIN, TOUCH_KEYS, TouchPad, touchKeys, type TouchFrame } from '../../src/core/touch';
-import { PadReader, type PadLike } from '../../src/core/gamepad';
+import { PAD_HOLD, PadReader, type PadLike } from '../../src/core/gamepad';
 import { BRAKE_ANGLE, askToTurn, assistAim, fitScale, flickManeuver, noseError, pointToFly } from '../../src/core/controls';
 
 let failures = 0;
@@ -223,10 +223,22 @@ check(pf.stick === null, 'a stick at rest (inside the dead zone) is no command')
 pf = pads.poll([mk([0, 0, 1, 0], [7, 6, 2])], 2, true, input);
 check(!!pf.aim && near(pf.aim.x, 1) && pf.fire && pf.boost && pf.special, 'right stick aims; RT fires, LT boosts, X holds the special');
 pf = pads.poll([mk([0, 0, 0, 0], [1, 0, 3, 12])], 2.1, true, input);
-check(pf.missile && input.pressed('Enter') && input.pressed('KeyC') && input.pressed('KeyM'), 'B fires a missile; A is the prompt (Enter), Y the view, d-pad up the map');
+check(pf.missile && input.pressed('Enter') && !input.pressed('KeyC') && input.pressed('KeyM'), 'B fires a missile; A is the prompt (Enter), d-pad up the map');
 input.endFrame();
 pf = pads.poll([mk([0, 0, 0, 0], [1, 0, 3, 12])], 2.2, true, input);
 check(!pf.missile && !input.pressed('Enter'), 'held buttons press once');
+input.endFrame();
+pads.poll([mk([0, 0, 0, 0], [1, 0, 12])], 2.3, true, input);
+check(input.pressed('KeyC') && !input.pressed('KeyL'), 'Y, let go quickly, changes the view');
+input.endFrame();
+pads.poll([mk([0, 0, 0, 0], [3])], 3, true, input);
+pads.poll([mk([0, 0, 0, 0], [3])], 3 + PAD_HOLD + 0.05, true, input);
+check(input.pressed('KeyL') && !input.pressed('KeyC'), 'Y held launches the fighter wing (L)');
+input.endFrame();
+pads.poll([mk([0, 0, 0, 0], [3])], 3.8, true, input);
+pads.poll([mk([0, 0, 0, 0], [])], 3.9, true, input);
+check(!input.pressed('KeyL') && !input.pressed('KeyC'), 'and letting go of that hold changes nothing more');
+input.endFrame();
 pf = pads.poll([mk([0, 0, 0, 0], [4])], 2.3, true, input);
 check(pf.call?.kind === 'jink' && pf.call.dir === -1, 'LB jinks to port');
 pf = pads.poll([mk([0, 0, 0, 0], [10])], 2.4, true, input);

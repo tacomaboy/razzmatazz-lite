@@ -18,7 +18,8 @@
  *                                                          'chat' (a line), 'crew' (a friend's warship's id: join her crew),
  *                                                          'launch' (leave it, in one's own ship), 'board' (a ship to board:
  *                                                          World.shipRef), 'command' (a prize to take the helm of), 'bd' (aboard:
- *                                                          'use' with what and which, 'hackOk' or 'hackFail' with the lock)
+ *                                                          'use' with what and which, 'hackOk' or 'hackFail' with the lock),
+ *                                                          'wing' (L: a carrier or dreadnought launches her fighter wing)
  *   {t:'ping', c}                              unreliable  clock sync (clock.ts)
  *
  * Host to guest
@@ -42,7 +43,7 @@ import type { BoardEvent, BoardWire } from '../game/boarding';
 import type { PilotSave } from '../game/save';
 import type { BoltWire, DockWire, MissionsWire, OwnWire, PickupWire, PilotWire, PortWire, RockWire, SectorWire, ShipWire } from '../game/world';
 
-export const PROTOCOL = 11;
+export const PROTOCOL = 12;
 export const MAX_PILOTS = 4;
 /** Snapshots a second. */
 export const SNAP_HZ = 20;
@@ -104,7 +105,7 @@ export const SF_DOCK_Z = 16384;
 /**
  * The guest's own ship in a snapshot: [ack, held ms, x*100, y*100, vx*10, vy*10, heading*10000,
  * angVel*1000, boost*1000, flags, hull, shield, warp phase, warp t*100, warp dur*100, the special's
- * recharge*10, time in use*10 and charge*100 (-1: not charging)]. `ack` is
+ * recharge*10, time in use*10 and charge*100 (-1: not charging), the fighter wing's launch bay recharge*10]. `ack` is
  * the last frame of controls the host had applied and `held` how long it had flown on them, so the
  * guest can fly the rest again from here.
  */

@@ -317,7 +317,7 @@ export const HELP_PAGES: { tab: string; rows: [string, string][] }[] = [
     tab: 'FIGHT',
     rows: [
       ['MOUSE', 'AIM'], ['LMB / SPACE', 'FIRE'], ['MMB / RMB', 'SELECT A TARGET (RMB: NOT IN FREE CAMERA)'], ['T', 'NEXT TARGET, NEAREST FIRST'], ['F', 'MISSILE (ONCE LOCKED ON)'],
-      ['Z', "YOUR SHIP'S RACE SPECIAL"], ['ENTER', 'BOARD (SHIELDS DOWN, CLOSE, SLOW)'], ['ENTER', 'TAKE A CAPTURED SHIP'],
+      ['Z', "YOUR SHIP'S RACE SPECIAL"], ['L', 'LAUNCH FIGHTER WING (CARRIER, DREADNOUGHT)'], ['ENTER', 'BOARD (SHIELDS DOWN, CLOSE, SLOW)'], ['ENTER', 'TAKE A CAPTURED SHIP'],
     ],
   },
   {

@@ -22,7 +22,8 @@
  * in-sector warp drive (the original's WarpSystem) crosses the large sectors.
  */
 import { ROCK_SCALE, SECTOR, SECTORS, STATION_MODEL, Sector, type PlanetDef, type StationDef } from '../world/sector';
-import { LAYOUTS, TURRET_SIZE, WEAPONS, W_CANNON, W_FLAK, W_LASER, W_MISSILE, W_RAIL, mountPoints, turretFor, type Hardpoint, type WeaponSpec } from './weapons';
+import { LAYOUTS, TURRET_SIZE, WEAPONS, W_CANNON, W_FLAK, W_LASER, W_MISSILE, W_RAIL, mountPoints, titanLayout, turretFor, type Hardpoint, type WeaponSpec } from './weapons';
+import { MASSIVE_KEY, MASSIVE_WRECKS, TITAN, TITAN_NAMES, WING, massiveWreckSpot, titanLawful, titanRoll, wingSize } from './titans';
 import { ROCK_CRYSTAL, type Models, type RockModel } from './models';
 import { makeInstance, type StackInstance, type StackModel, type StackRenderer } from '../render/stack';
 import { Particles } from '../render/particles';
@@ -254,6 +255,18 @@ export class Ship {
   droneT = 0;
   /** Her finish (metal.ts): stock paint, GOLD or CHROME. Cosmetic by itself; World.elite makes a metal NPC tougher too. */
   finish = FIN_STOCK;
+  /** How much larger than her class she is drawn (Ship.grow): 1 for all but titans and massive derelicts. */
+  grown = 1;
+  /** A titan (titans.ts): a faction flagship on a slow loop of `route` (x, y pairs), making for waypoint `routeK`. */
+  titan = false;
+  route: number[] | null = null;
+  routeK = 0;
+  /** A fighter of the wing a pilot's carrier or dreadnought launched on command: out for `droneT` seconds, like a drone. */
+  wing = false;
+  /** A massive derelict (titans.ts): a dead capital hull, with a deck and a haul to match. */
+  massive = false;
+  /** A pilot's hull: seconds until her fighter wing can launch again (on a mirror, the host's word). */
+  wingCd = 0;
 
   constructor(public race: number, public cls: number, public role: number, model: StackModel, id: number) {
     this.def = CLASSES[cls];
@@ -286,16 +299,34 @@ export class Ship {
     // Turret battery, sitting on the hull's top surface.
     this.mounts = [];
     const layout = LAYOUTS[cls];
-    if (layout) {
-      const pts = mountPoints(model, layout);
-      layout.forEach((hp, k) => {
-        const tm = turretFor(WEAPONS[hp.weapon].turret);
-        // Turrets share the hull's id, so the outline pass treats them as one silhouette.
-        const inst = tm ? makeInstance(tm, id) : null;
-        if (inst) inst.scale = this.scale * TURRET_SIZE[cls];
-        this.mounts.push({ hp, weapon: hp.weapon, tier: 1, size: mountSize(hp.weapon), lx: pts[k * 3], ly: pts[k * 3 + 1], lz: pts[k * 3 + 2], yaw: hp.arc, cd: k * 0.37, target: null, retarget: 0, inst });
-      });
-    }
+    if (layout) this.arm(layout);
+  }
+
+  /** Seat a turret battery on the hull's top surface (a titan's is longer than her class's). */
+  arm(layout: Hardpoint[]): void {
+    this.mounts = [];
+    const pts = mountPoints(this.inst.model, layout);
+    layout.forEach((hp, k) => {
+      const tm = turretFor(WEAPONS[hp.weapon].turret);
+      // Turrets share the hull's id, so the outline pass treats them as one silhouette.
+      const inst = tm ? makeInstance(tm, this.inst.id) : null;
+      if (inst) inst.scale = this.scale * TURRET_SIZE[this.cls];
+      this.mounts.push({ hp, weapon: hp.weapon, tier: 1, size: mountSize(hp.weapon), lx: pts[k * 3], ly: pts[k * 3 + 1], lz: pts[k * 3 + 2], yaw: hp.arc, cd: k * 0.37, target: null, retarget: 0, inst });
+    });
+  }
+
+  /**
+   * Draw her `k` times her class's size (a titan, or a massive derelict). Only her scale changes, never
+   * her voxel model: her guns, engines and hardpoints are in model texels, so they grow with her.
+   */
+  grow(k: number): void {
+    this.grown *= k;
+    this.scale *= k;
+    this.inst.scale = this.scale;
+    this.length *= k;
+    this.half *= k;
+    this.rad *= k;
+    for (const m of this.mounts) if (m.inst) m.inst.scale = this.scale * TURRET_SIZE[this.cls];
   }
 
   /** Rebuild from stock so a saved fitting or repeated host update never compounds a bonus. */
@@ -694,8 +725,8 @@ export interface WorldTap {
 /** Sounds a mirror works out for itself as its pilot flies, so the host does not send them. */
 export const PREDICTED_SFX: ReadonlySet<SfxName> = new Set<SfxName>(['boost', 'lockTick', 'lockOn', 'lockLost']);
 
-/** A ship: id, race, class, role, pilot id (-1), mother's id (0), hull, hull max, shield, shield max, x, y, heading x100, label; then 1 if she is a swarm drone, and her finish (metal.ts) if she has one. */
-export type ShipWire = [number, number, number, number, number, number, number, number, number, number, number, number, number, string, number?, number?];
+/** A ship: id, race, class, role, pilot id (-1), mother's id (0), hull, hull max, shield, shield max, x, y, heading x100, label; then 1 if she is a swarm drone (2 a fighter of a pilot's wing), her finish (metal.ts), and how much larger than her class she is drawn x100 (a titan). */
+export type ShipWire = [number, number, number, number, number, number, number, number, number, number, number, number, number, string, number?, number?, number?];
 /** A rock: id, x, y, z, vx x10, vy x10, size, model, scale x1000. */
 export type RockWire = number[];
 /** A pickup: id, kind (0 crate, 1 ore, 2 weapon crate, 3 a job's pod), x, y, vx, vy. */
@@ -1425,6 +1456,7 @@ export class World implements StoryHost {
       const cls = [C_FREIGHTER, C_FRIGATE, C_FRIGATE, C_DESTROYER, C_DESTROYER, C_CRUISER][Math.floor(wr() * 6)];
       this.addWreck(k, Math.floor(wr() * RACES.length), cls, x, y, wr);
     }
+    this.addMassiveWreck(i);
     // Fresh traffic.
     this.trafficTimer = 2;
     this.raidTimer = viaGate ? 30 - def.threat * 4 : 35;
@@ -1482,6 +1514,7 @@ export class World implements StoryHost {
       });
       if (followers.length)
         this.say(followers.some((s) => s.tag === 'boss') ? 'THE ASHGRAVE FOLLOWED YOU THROUGH THE GATE' : 'HOSTILES FOLLOWED YOU THROUGH THE GATE', C.red);
+      this.maybeTitan();
     }
   }
 
@@ -1651,6 +1684,9 @@ export class World implements StoryHost {
     // Planets with a surface port: arrive inside the landing zone.
     for (const pl of this.sector.planets) out.push({ label: pl.port ? `${pl.name} (PORT)` : pl.name, x: pl.x, y: pl.y, stop: pl.port ? pl.r * 0.25 : planetStop(pl.r), kind: 'planet' });
     for (const w of this.wrecks) if (this.wreckKnown(w)) out.push({ label: w.label, x: w.x, y: w.y, stop: w.half + 450, kind: 'planet' });
+    // A titan: the drive drops out well short of her (her guns reach a long way; a hostile one's mass lock stops it anyway).
+    const ti = this.titanHere();
+    if (ti) out.push({ label: ti.label, x: ti.x, y: ti.y, stop: ti.half + 2600, kind: 'planet' });
     return out;
   }
 
@@ -1985,28 +2021,71 @@ export class World implements StoryHost {
       this.particles.spawn(x0, y0, z, fx * 30 + (this.rnd() - 0.5) * 20, fy * 30 + (this.rnd() - 0.5) * 20, (this.rnd() - 0.5) * 10, 0.12, 1.6 + s.scale, SPARK, 0, 6);
   }
 
-  /** Carriers launch fighters (up to four in the air) whenever they are in a fight. */
+  /**
+   * NPC carriers (and titans) launch fighters whenever they are in a fight: up to four in the air, a
+   * titan six. A pilot's carrier launches hers on command instead (launchWing).
+   */
   private carrierWing(s: Ship, dt: number): void {
     if (s.captured || s.down.includes('weapons')) return;
     s.launchCd -= dt;
     if (s.launchCd > 0) return;
-    s.launchCd = 6 + this.rnd() * 3;
-    const pilot = s.pilot, isPlayer = pilot !== null;
-    if (isPlayer ? pilot.berthed || !this.nearestHostile(s, 2400) : !s.target) return;
+    s.launchCd = (s.titan ? 4 : 6) + this.rnd() * 3;
+    if (!s.target) return;
     let wing = 0;
-    for (const o of this.ships) if (o.mother === s && o.alive && !o.drone) wing++;
-    if (wing >= 4) return;
-    const f = this.makeShip(s.race, C_FIGHTER, isPlayer ? ROLE_PATROL : s.role === ROLE_BOSS ? ROLE_PIRATE : s.role);
-    const side = wing % 2 ? 1 : -1;
-    this.stacks.localToWorld(s.inst, side * s.inst.model.radius * 0.3, s.texLen * 0.25, 0, this.tmp);
+    // (A titan's escorts fly with her too; only fighters count against the wing.)
+    for (const o of this.ships) if (o.mother === s && o.alive && !o.drone && o.cls === C_FIGHTER) wing++;
+    if (wing >= (s.titan ? TITAN.wing : 4)) return;
+    const f = this.launchFighter(s, wing, s.role === ROLE_BOSS ? ROLE_PIRATE : s.role);
+    f.home = s.home;
+    f.target = s.target;
+    f.label = `${RACES[s.race].name} FIGHTER (${s.titan ? 'TITAN' : 'CARRIER'} WING)`;
+  }
+
+  /** A fighter out of a ship's launch bay, the `k`th of her wing (they come out either side in turn). */
+  private launchFighter(s: Ship, k: number, role: number): Ship {
+    const f = this.makeShip(s.race, C_FIGHTER, role);
+    const side = k % 2 ? 1 : -1;
+    this.stacks.localToWorld(s.inst, side * s.inst.model.radius * 0.3, s.texLen * (0.25 - 0.06 * (k >> 1)), 0, this.tmp);
     this.placeShip(f, this.tmp.x, this.tmp.y, s.heading + side * 0.5);
     f.vx = s.vx + Math.sin(f.heading) * 90;
     f.vy = s.vy + Math.cos(f.heading) * 90;
     f.mother = s;
-    f.home = s.home;
-    f.target = isPlayer ? null : s.target;
-    f.label = `${RACES[s.race].name} FIGHTER (${isPlayer ? 'YOUR WING' : 'CARRIER WING'})`;
-    if (isPlayer) this.tell(pilot, 'FIGHTER LAUNCHED', C.cyan);
+    return f;
+  }
+
+  /**
+   * Why a pilot's ship cannot launch her fighter wing now ('' if she can). Carriers and dreadnoughts
+   * carry one; it launches on command (L), then the bay recharges (WING.cd).
+   */
+  wingBlock(pilot: Pilot): string {
+    const s = pilot.ship;
+    if (!wingSize(s.cls)) return 'NO LAUNCH BAY ON THIS HULL';
+    if (!s.alive || pilot.crewOf || pilot.berthed || pilot.boarding || this.jumping(pilot)) return 'NOT NOW';
+    if (s.down.includes('weapons')) return 'LAUNCH BAY DOWN';
+    if (s.wingCd > 0) return `LAUNCH BAY RECHARGING - ${Math.ceil(s.wingCd)}S`;
+    return '';
+  }
+
+  /**
+   * A pilot's carrier or dreadnought puts her fighter wing out (the carrier's is the bigger): they fight
+   * for her, going for what she has selected or locked, for WING.dur seconds, then come home. In a
+   * session the host decides; a guest's mirror only asks, and sees the fighters as the host's ships.
+   */
+  launchWing(pilot: Pilot): boolean {
+    if (this.mirror) { this.ask?.('wing'); return false; }
+    const why = this.wingBlock(pilot);
+    if (why) { this.tell(pilot, why, C.red); return false; }
+    const s = pilot.ship, n = wingSize(s.cls);
+    for (let k = 0; k < n; k++) {
+      const f = this.launchFighter(s, k, ROLE_PATROL);
+      f.wing = true;
+      f.droneT = WING.dur;
+      f.label = `${RACES[s.race].name} FIGHTER (${pilot.name}'S WING)`;
+    }
+    s.wingCd = WING.cd;
+    this.hear(pilot, 'launch');
+    this.tell(pilot, `FIGHTER WING LAUNCHED: ${n} FIGHTERS FOR ${WING.dur}S`, C.cyan);
+    return true;
   }
 
   /** One of a ship's swarm drones (specials.ts): a small fighter of her own wing, out for a short while. */
@@ -3274,7 +3353,7 @@ export class World implements StoryHost {
     const den = this.sector.denIndex >= 0 ? this.stations[this.sector.denIndex] : null;
     const pick: [Ship, Station][] = [];
     for (const s of this.ships) {
-      if (!s.alive || s.pilot || s.visit || s.target || s.fleeFrom || s.captured || s.mother || s.job || s.tag || s.escortOf || s.provoked > 0) continue;
+      if (!s.alive || s.pilot || s.visit || s.target || s.fleeFrom || s.captured || s.mother || s.titan || s.job || s.tag || s.escortOf || s.provoked > 0) continue;
       const st = s.role === ROLE_MERCHANT ? s.dest : s.role === ROLE_PATROL ? s.home : s.role === ROLE_PIRATE && !s.stalk ? den : null;
       if (st && this.visits(s.role, st) && Math.hypot(st.x - s.x, st.y - s.y) < st.dockRange + 1500
         && this.sparePoints(st, s.length >= CAPITAL_LEN) > 0) pick.push([s, st]);
@@ -3395,7 +3474,8 @@ export class World implements StoryHost {
 
   /** A prize a pilot can take the helm of: captured, still whole, her reactor not counting down. */
   commandable(s: Ship): boolean {
-    return s.alive && !s.pilot && s.captured && !s.derelict && s.overloadT < 0 && !s.raid;
+    // (Not a titan: a save keeps a hull by her class, and could not keep her size or her battery.)
+    return s.alive && !s.pilot && s.captured && !s.derelict && !s.titan && s.overloadT < 0 && !s.raid;
   }
 
   /**
@@ -3571,7 +3651,7 @@ export class World implements StoryHost {
     if (!s.derelict) {
       // In a session her crew musters to the party she sees: every friend's ship near her, or on its way aboard.
       const party = this.multiplayer ? clamp(this.pilots.filter((o) => o.boardSeq.ship === s || (o.ship.alive && Math.hypot(o.ship.x - s.x, o.ship.y - s.y) < 2500)).length, 1, 4) : 1;
-      return { race: s.race, cls: s.cls, label: s.label, seed: s.inst.id * 7919 + this.sectorIndex * 131 + 17, down: [...s.down], damage: clamp(1 - s.hull / s.hullMax, 0, 1), party };
+      return { race: s.race, cls: s.cls, label: s.label, seed: s.inst.id * 7919 + this.sectorIndex * 131 + 17, down: [...s.down], damage: clamp(1 - s.hull / s.hullMax, 0, 1), party, massive: s.titan || undefined };
     }
     // A wreck is the same wreck every visit: its deck comes from where it lies, not from this session's ids.
     const [sec, k] = s.wreckKey.split(':').map(Number);
@@ -3583,6 +3663,7 @@ export class World implements StoryHost {
       item: s.job && s.job.kind === 'salvage' && (s.job.stage ?? 0) === 0 ? 'BLACK BOX' : undefined,
       log: WRECK_LOGS[seed % WRECK_LOGS.length],
       stripped: this.wreckLoot.get(s.wreckKey) ?? 0,
+      massive: s.massive || undefined,
     };
   }
 
@@ -3733,7 +3814,8 @@ export class World implements StoryHost {
     s.target = null;
     s.provoked = 0;
     if (!s.down.includes('bridge')) s.down.push('bridge');
-    const prize = Math.round((s.def.price * 0.2) / 10) * 10;
+    // (A titan taken whole is worth twice the price on her head.)
+    const prize = Math.round((s.def.price * 0.2) / 10) * 10 + (s.titan && raider ? TITAN.bounty * 2 : 0);
     if (share.length <= 1) {
       pilot.credits += prize;
       this.hear(pilot, 'credits');
@@ -4296,6 +4378,122 @@ export class World implements StoryHost {
   // Wrecks
   // ------------------------------------------------------------------------------------------
 
+  // ------------------------------------------------------------------------------------------
+  // Titans (titans.ts)
+  // ------------------------------------------------------------------------------------------
+
+  /** Gate jumps since the last titan: one never follows close on another (nor turns up in the first few jumps). */
+  private titanJumps = 0;
+
+  /** A ship made a titan: drawn `k` times her class's size, with a titan's battery (the host on spawning her, a mirror on being told of her). */
+  private makeTitan(s: Ship, k: number): void {
+    s.titan = true;
+    s.grow(k);
+    s.arm(titanLayout(s.cls));
+  }
+
+  /** The titan in this sector, if one flies here. */
+  titanHere(): Ship | null {
+    return this.ships.find((s) => s.titan && s.alive) ?? null;
+  }
+
+  /** On coming through the gate: now and then the sector holds a titan for this visit. */
+  private maybeTitan(): void {
+    this.titanJumps++;
+    if (this.mirror || this.tutorial || this.ships.some((s) => s.alive && s.tag)) return;
+    if (this.titanJumps < TITAN.gap || !titanRoll(this.sector.def.threat, this.titanJumps, this.rnd())) return;
+    this.spawnTitan();
+  }
+
+  /**
+   * A titan and her escorts, on a slow loop through open space well clear of the gate and the bases.
+   * She flies for the law in home space and for a gang in the deep lanes; the comms announce her and
+   * the sector map marks her. (Public for the tests and the galleries.)
+   */
+  spawnTitan(lawful = titanLawful(this.sector.def.threat, this.rnd()), cls = this.rnd() < 0.35 ? C_CARRIER : C_DREADNOUGHT): Ship {
+    this.titanJumps = 0;
+    const def = this.sector.def, g = this.gate, threat = def.threat;
+    const bases = this.stations.filter((st) => st.lawful && !st.planet);
+    if (!bases.length) lawful = false;
+    const race = lawful ? bases[Math.floor(this.rnd() * bases.length)].def.race : def.pirates[Math.floor(this.rnd() * def.pirates.length)];
+    const role = lawful ? ROLE_PATROL : ROLE_PIRATE;
+    const s = this.makeShip(race, cls, role);
+    this.makeTitan(s, TITAN.grow[cls] ?? 1.7);
+    s.hullMax = s.hull = Math.round(s.def.hull * TITAN.hull);
+    s.shieldMax = s.shield = Math.round(s.def.shield * TITAN.shield);
+    // Her guns are a grade better than a stock hull's in all but home space.
+    for (const m of s.mounts) m.tier = threat >= 2 ? 2 : 1;
+    const name = TITAN_NAMES[Math.floor(this.rnd() * TITAN_NAMES.length)];
+    const who = lawful ? RACES[race].name : factionName(race, 'pirate').toUpperCase();
+    s.label = `${who} TITAN ${name}`;
+    // Her loop: a ring of waypoints about a point in open space.
+    let cx = SECTOR / 2, cy = SECTOR / 2;
+    for (let tries = 0; tries < 60; tries++) {
+      cx = 3600 + this.rnd() * (SECTOR - 7200);
+      cy = 3600 + this.rnd() * (SECTOR - 7200);
+      if (Math.hypot(cx - g.x, cy - g.y) > 5200 && !this.stations.some((st) => Math.hypot(cx - st.x, cy - st.y) < 3800)) break;
+    }
+    const route: number[] = [], a0 = this.rnd() * TAU, dir = this.rnd() < 0.5 ? -1 : 1;
+    for (let k = 0; k < TITAN.waypoints; k++) {
+      const a = a0 + (dir * k * TAU) / TITAN.waypoints, r = TITAN.loop * (0.8 + this.rnd() * 0.4);
+      route.push(clamp(cx + Math.sin(a) * r, 2000, SECTOR - 2000), clamp(cy + Math.cos(a) * r, 2000, SECTOR - 2000));
+    }
+    s.route = route;
+    s.routeK = 1;
+    this.placeShip(s, route[0], route[1], Math.atan2(route[2] - route[0], route[3] - route[1]));
+    s.hauntX = cx;
+    s.hauntY = cy;
+    // Her escorts keep station off her flanks.
+    const n = Math.min(TITAN.escorts.length, 2 + (threat >= 2 ? 1 : 0) + (threat >= 4 ? 1 : 0));
+    for (let k = 0; k < n; k++) {
+      const e = this.makeShip(race, TITAN.escorts[k], role);
+      const side = k % 2 ? 1 : -1, off = s.heading + side * (1.2 + 0.5 * (k >> 1)), d = s.half + 380 + e.half;
+      this.placeShip(e, s.x + Math.sin(off) * d, s.y + Math.cos(off) * d, s.heading);
+      e.mother = s;
+      e.label = `${who} ${e.def.name} (${name} ESCORT)`;
+      if (!lawful && e.cls >= C_DESTROYER) this.elite(e, FIN_CHROME);
+    }
+    const color = lawful ? hex(RACES[race].color) : C.red;
+    this.say(`TITAN SIGHTED: THE ${name}`, color);
+    this.say(`${lawful ? `A ${who} FLAGSHIP` : `${who} FLAGSHIP - HOSTILE`}, ${n} ESCORTS AND A FIGHTER WING. MARKED ON THE MAP`, color);
+    return s;
+  }
+
+  /** A titan's helm: round and round her loop, slowly, whatever comes at her (her batteries see to that). */
+  private titanCourse(s: Ship): [number, number] {
+    const r = s.route!;
+    let k = s.routeK % (r.length / 2);
+    if (Math.hypot(r[k * 2] - s.x, r[k * 2 + 1] - s.y) < TITAN.reach + s.half * 0.5) k = s.routeK = (k + 1) % (r.length / 2);
+    return [r[k * 2], r[k * 2 + 1]];
+  }
+
+  /** A titan's escort keeps station off her flank (she is too slow to circle, and too big to circle close). */
+  private escortStation(s: Ship, t: Ship): [number, number] {
+    const side = s.inst.id % 2 ? 1 : -1, off = t.heading + side * (1.2 + 0.5 * ((s.inst.id >> 1) % 2)), d = t.half + 380 + s.half;
+    return [t.x + Math.sin(off) * d, t.y + Math.cos(off) * d];
+  }
+
+  /** A sector's great dead hull, if it has one (titans.ts): the same one in the same place every visit. */
+  private addMassiveWreck(i: number): void {
+    const mw = MASSIVE_WRECKS.find((m) => m.sector === i);
+    if (!mw) return;
+    const g = this.gate, def = SECTORS[i];
+    const [x, y] = massiveWreckSpot(def.seed, SECTOR, (px, py) => Math.hypot(px - g.x, py - g.y) > 4500
+      && !this.stations.some((st) => Math.hypot(px - st.x, py - st.y) < 3500) && !this.wrecks.some((w) => Math.hypot(px - w.x, py - w.y) < 2500)
+      // (Out of the rock fields too: she should stand alone against the stars.)
+      && !this.rocks.some((q) => Math.hypot(px - q.x, py - q.y) < 1600));
+    const r = mulberry32(def.seed * 97 + 5);
+    this.addWreck(MASSIVE_KEY, mw.race, mw.cls, x, y, r);
+    const s = this.wrecks[this.wrecks.length - 1];
+    s.grow(mw.grow);
+    s.massive = true;
+    s.label = `WRECK OF THE ${mw.name}`;
+    // A slower tumble than the small ones, all her lights out.
+    s.spin = (r() < 0.5 ? -1 : 1) * (0.006 + r() * 0.006);
+    s.inst.bright = 0.62;
+    for (const m of s.mounts) if (m.inst) m.inst.bright = 0.4;
+  }
+
   /** A dead hull adrift: dark, tumbling slowly, boardable by anyone who comes alongside. */
   private addWreck(k: number, race: number, cls: number, x: number, y: number, r: () => number): void {
     const id = modelId(race, cls);
@@ -4315,6 +4513,17 @@ export class World implements StoryHost {
     s.label = `WRECK OF THE ${WRECK_NAMES[(this.sector.def.seed + k * 7 + race) % WRECK_NAMES.length]}`;
     for (const m of s.mounts) if (m.inst) m.inst.bright = 0.55;
     this.wrecks.push(s);
+  }
+
+  /** One piece of a dead hull's plating, drifting slowly off her in her own colours. */
+  private shed(s: Ship): void {
+    const m = s.inst.model, r = this.rnd;
+    const vi = Math.floor(r() * m.count);
+    this.stacks.localToWorld(s.inst, m.vx[vi], m.vy[vi], m.vz[vi], this.tmp);
+    const c = shade(m.shades[m.col[vi] * 6 + 3], 0.75);
+    const ramp = Uint32Array.of(c, c, c, c, shade(c, 0.7), shade(c, 0.45));
+    const dx = this.tmp.x - s.x, dy = this.tmp.y - s.y, dd = Math.hypot(dx, dy) || 1, out = 10 + r() * 22;
+    this.particles.spawn(this.tmp.x, this.tmp.y, this.tmp.z, (dx / dd) * out + (r() - 0.5) * 8, (dy / dd) * out + (r() - 0.5) * 8, (r() - 0.5) * 10, 12 + r() * 8, 6 + r() * 9, ramp, 0, 0);
   }
 
   /** How much is still worth taking from a wreck (1 = untouched, 0 = stripped bare). */
@@ -4342,13 +4551,15 @@ export class World implements StoryHost {
         this.stacks.localToWorld(s.inst, m.vx[vi], m.vy[vi], m.vz[vi], this.tmp);
         this.sparks(this.tmp.x, this.tmp.y, this.tmp.z, 3, SPARK);
       }
+      // A massive derelict sheds her hull: slow plates drifting off her, for whoever is near enough to see (a few dozen at most).
+      if (s.massive && d < 4500 && this.rnd() < dt * 6) this.shed(s);
       // One pilot's sensors finding her puts her on everyone's chart.
       if (this.wreckFound.has(s.wreckKey) || this.mirror) continue;
       for (const pilot of this.pilots) {
         const p = pilot.ship;
         if (!p.alive || Math.hypot(p.x - s.x, p.y - s.y) >= (pilot.jammed ? 700 : 1700) + s.half) continue;
         this.wreckFound.add(s.wreckKey);
-        this.say(`DERELICT ON SENSORS: ${s.label}`, hex(0xb0a0ff));
+        this.say(`${s.massive ? 'MASSIVE DERELICT' : 'DERELICT'} ON SENSORS: ${s.label}`, hex(0xb0a0ff));
         break;
       }
     }
@@ -4764,6 +4975,7 @@ export class World implements StoryHost {
     for (const pilot of this.pilots) {
       this.updateWarp(pilot, dt);
       pilot.warpCool = Math.max(0, pilot.warpCool - dt);
+      pilot.ship.wingCd = Math.max(0, pilot.ship.wingCd - dt);
       this.updateLock(pilot, dt);
       if (pilot.selected && (!pilot.selected.alive || this.veiled(pilot.selected) === 2)) pilot.selected = null;
     }
@@ -4788,7 +5000,8 @@ export class World implements StoryHost {
         if (s.overloadT >= 0) this.overload(s, dt);
       }
       if (s.alive && s.mounts.length) this.updateMounts(s, dt);
-      if (s.alive && s.cls === C_CARRIER) this.carrierWing(s, dt);
+      // (A pilot's carrier launches her wing on command: launchWing.)
+      if (s.alive && !pilot && (s.cls === C_CARRIER || s.titan)) this.carrierWing(s, dt);
     }
     for (const pilot of this.pilots) if (pilot.crewOf) { this.stow(pilot); pilot.crewMissile -= dt; }
     this.specials.update(dt);
@@ -5514,8 +5727,11 @@ export class World implements StoryHost {
     if (s.aiTimer <= 0) {
       s.aiTimer = 0.5 + this.rnd() * 0.5;
       if (this.rnd() < 0.15) s.orbit = -s.orbit;
-      if (s.drone && s.mother) {
-        // A swarm drone: what the ship that called her is after, else whatever is hostile near that ship.
+      if (s.titan) {
+        // A titan takes on whatever hostile comes in reach (her wing goes for it too); she never leaves her loop for it.
+        s.target = this.nearestHostile(s, 2600 + s.length);
+      } else if ((s.drone || s.wing) && s.mother) {
+        // A swarm drone (or a fighter of a pilot's wing): what the ship that called her is after, else whatever is hostile near that ship.
         if (!s.mother.alive) s.mother = null;
         else {
           const want = this.specials.droneTarget(s.mother);
@@ -5546,7 +5762,9 @@ export class World implements StoryHost {
     if (s.target && !s.target.alive) s.target = null;
 
     let tx: number, ty: number, mode: 'go' | 'fight' | 'flee' = 'go';
-    if (s.role === ROLE_MERCHANT) {
+    if (s.titan && s.route) {
+      [tx, ty] = this.titanCourse(s);
+    } else if (s.role === ROLE_MERCHANT) {
       const dest = s.dest ?? this.stations[0];
       tx = dest.x; ty = dest.y;
       if (s.fleeFrom || (s.target && s.target.role >= ROLE_PIRATE)) mode = 'flee';
@@ -5580,6 +5798,8 @@ export class World implements StoryHost {
       const a = this.time * 0.15 * s.orbit + s.inst.id;
       tx = s.stalk.x + Math.sin(a) * 1300;
       ty = s.stalk.y + Math.cos(a) * 1300;
+    } else if (s.mother && s.mother.titan && s.cls !== C_FIGHTER) {
+      [tx, ty] = this.escortStation(s, s.mother);
     } else if (s.mother) {
       const a = this.time * 0.4 * s.orbit + s.inst.id;
       const r = s.mother.half + 160;
@@ -5743,7 +5963,7 @@ export class World implements StoryHost {
       // A pilot can shoot anyone (and live with it), except another pilot or another pilot's wing: no friendly fire.
       const theirs = s.pilot ?? s.mother?.pilot ?? null;
       // (Nor their own swarm drones, which fly in among what they are shooting at.)
-      return theirs === null || (theirs === owner.pilot && !s.drone);
+      return theirs === null || (theirs === owner.pilot && !s.drone && !s.wing);
     }
     return this.hostile(owner, s);
   }
@@ -5868,7 +6088,7 @@ export class World implements StoryHost {
    */
   private grief(s: Ship, by: Pilot, dmg: number): void {
     // (A swarm drone holds no grudges of her own.)
-    if ((s.role !== ROLE_MERCHANT && s.role !== ROLE_PATROL) || s.drone) return;
+    if ((s.role !== ROLE_MERCHANT && s.role !== ROLE_PATROL) || s.drone || s.wing) return;
     if (s.provoked > 0 && s.provokedBy === by) {
       // Already fighting: every hit keeps it going, and costs.
       s.provoked = 20;
@@ -5936,10 +6156,10 @@ export class World implements StoryHost {
       return;
     }
     // A swarm drone is nobody's prize: no bounty, no grudge, no tally.
-    if (s.drone) return;
+    if (s.drone || s.wing) return;
     // The kill, its bounty and what the locals think of it belong to the pilot whose shot it was.
     // (A swarm drone's kill is the pilot's who called her.)
-    const pilot = gunner ?? (killer ? killer.pilot ?? (killer.drone ? killer.mother?.pilot ?? null : null) : null);
+    const pilot = gunner ?? (killer ? killer.pilot ?? (killer.drone || killer.wing ? killer.mother?.pilot ?? null : null) : null);
     const byPlayer = pilot !== null;
     const hostileShip = s.role >= ROLE_PIRATE;
     if (hostileShip && (byPlayer || s.tag)) this.story.onKill(s.tag, 'destroyed');
@@ -5955,12 +6175,19 @@ export class World implements StoryHost {
     if (s.job) this.jobShipLost(s, byPlayer);
     if (!pilot) return;
     if (hostileShip) {
-      const bounty = (s.role === ROLE_BOSS ? 4000 : 30 + s.cls * 25 + (s.length >= CAPITAL_LEN ? Math.round(s.def.hull * 0.15) : 0)) * (s.finish ? ELITE_BOUNTY : 1);
+      const bounty = (s.role === ROLE_BOSS ? 4000 : 30 + s.cls * 25 + (s.length >= CAPITAL_LEN ? Math.round(s.def.hull * 0.15) : 0)) * (s.finish ? ELITE_BOUNTY : 1) + (s.titan ? TITAN.bounty : 0);
       pilot.kills++;
       this.waveKills++;
       pilot.credits += bounty;
       this.hear(pilot, 'credits');
       this.tell(pilot, `${s.label} DESTROYED  +${bounty} CR`, C.gold);
+      // A titan takes a party: the rest of it near her share the price on her head.
+      if (s.titan) for (const o of this.pilots) if (o !== pilot && o.ship.alive && Math.hypot(o.ship.x - s.x, o.ship.y - s.y) < 6000) {
+        const share = Math.round(TITAN.bounty / 2);
+        o.credits += share;
+        this.hear(o, 'credits');
+        this.tell(o, `A SHARE OF THE TITAN BOUNTY  +${share} CR`, C.gold);
+      }
       for (const m of pilot.missions) if (m.kind === 'bounty' && !m.done) m.progress++;
       // Grateful locals.
       let near: Station | null = null, nd = Infinity;
@@ -5970,7 +6197,7 @@ export class World implements StoryHost {
         if (d < nd) { nd = d; near = st; }
       }
       if (near) this.adjustStanding(pilot, near.def.race, 3, '');
-      const drops = s.cls >= C_DESTROYER ? 3 : this.rnd() < 0.6 ? 1 : 0;
+      const drops = s.titan ? 8 : s.cls >= C_DESTROYER ? 3 : this.rnd() < 0.6 ? 1 : 0;
       for (let i = 0; i < drops; i++) {
         const g = this.rnd() < 0.5 ? -1 : this.rnd() < 0.5 ? G_WEAPONS : this.rnd() < 0.5 ? G_TECH : G_CONTRABAND;
         this.dropPickup(s.x, s.y, s.vx, s.vy, g, 2 + Math.floor(this.rnd() * 3), 15 + Math.floor(this.rnd() * 30));
@@ -6158,8 +6385,10 @@ export class World implements StoryHost {
 
   shipWire(s: Ship): ShipWire {
     const w: ShipWire = [s.inst.id, s.race, s.cls, s.role, s.pilot ? s.pilot.id : -1, s.mother ? s.mother.inst.id : 0, Math.round(s.hull), s.hullMax, Math.round(s.shield), s.shieldMax, Math.round(s.x), Math.round(s.y), Math.round(s.heading * 100), s.label];
-    if (s.drone || s.finish) w.push(s.drone ? 1 : 0);
-    if (s.finish) w.push(s.finish);
+    const big = s.titan ? Math.round(s.grown * 100) : 0;
+    if (s.drone || s.wing || s.finish || big) w.push(s.drone ? 1 : s.wing ? 2 : 0);
+    if (s.finish || big) w.push(s.finish);
+    if (big) w.push(big);
     return w;
   }
 
@@ -6416,8 +6645,10 @@ export class World implements StoryHost {
     const had = this.mShips.get(id);
     if (had) return had;
     const s = this.makeShip(race, cls, role);
-    if (w[14]) makeDrone(s);
+    if (w[14] === 1) makeDrone(s);
+    if (w[14] === 2) s.wing = true;
     if (w[15]) this.paintShip(s, w[15]);
+    if (w[16]) this.makeTitan(s, w[16] / 100);
     s.netId = id;
     s.label = label;
     s.hullMax = hullMax;

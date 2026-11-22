@@ -34,9 +34,10 @@ import { sfx, type SfxName } from '../audio/sound';
 import { modelId } from './races';
 import { ARMORS, CELL_PICKUP, GUNS, SUIT_DRAW, battCap, defaultGear, type Gear } from './gear';
 import { voxelFootprint } from './shipModels';
+import { MASSIVE_LOOT } from './titans';
 import {
   ACCENT, B_FREE, B_MACHINE, FLOOR_Z, K_AIRLOCK, K_ARMOURY, K_BRIDGE, K_CORRIDOR, K_ENGINES, K_REACTOR, K_SHIELDS, K_WEAPONS,
-  T_DOOR, T_FLOOR, T_VOID, T_WALL, TILE, CHUNK_T, WALL_Z, accentColor, deckBackground, generateDeck, paintDeck,
+  DECK_MASSIVE, T_DOOR, T_FLOOR, T_VOID, T_WALL, TILE, CHUNK_T, WALL_Z, accentColor, deckBackground, generateDeck, paintDeck,
   type Deck, type DoorSpot, type Part,
 } from './boardingDeck';
 import {
@@ -70,6 +71,8 @@ export interface BoardingSetup {
    * musters to match: more of them, more heavies, a little tougher (generateDeck, crewHp).
    */
   party?: number;
+  /** A titan or a massive derelict (titans.ts): the largest deck there is, and (a derelict) richer pickings. */
+  massive?: boolean;
   /** Single player: the boarder's gear (gear.ts; omitted: the default). In a session each boarder brings theirs (join). */
   gear?: Gear;
   /**
@@ -626,9 +629,12 @@ export class Boarding {
     // The deck follows the boarded ship's own hull when her voxel model is loaded.
     const cls = clamp(Math.round(setup.cls) || 4, 4, 9);
     const party = this.derelict ? 1 : clamp(Math.round(setup.party ?? 1), 1, 4);
-    this.hpMul = this.derelict ? 1 : [1, 1, 1.25, 1.35, 1.35, 1.5][cls - 4] * (1 + 0.1 * (party - 1));
-    this.dmgMul = this.derelict ? 1 : [1, 1, 1.15, 1.2, 1.2, 1.3][cls - 4];
-    const d = (this.deck = generateDeck(cls, setup.seed >>> 0, clamp(setup.damage || 0, 0, 1), this.down, this.derelict, voxelFootprint(modelId(this.race, cls)), party));
+    this.hpMul = this.derelict ? 1 : (setup.massive ? 1.6 : [1, 1, 1.25, 1.35, 1.35, 1.5][cls - 4]) * (1 + 0.1 * (party - 1));
+    this.dmgMul = this.derelict ? 1 : setup.massive ? 1.35 : [1, 1, 1.15, 1.2, 1.2, 1.3][cls - 4];
+    // A massive derelict was a great ship's stores: her lockers and pods hold more.
+    const haul = this.derelict && setup.massive ? MASSIVE_LOOT : 1;
+    // (A titan or a massive derelict gets the largest deck there is: generateDeck's class 10.)
+    const d = (this.deck = generateDeck(setup.massive ? DECK_MASSIVE : cls, setup.seed >>> 0, clamp(setup.damage || 0, 0, 1), this.down, this.derelict, voxelFootprint(modelId(this.race, cls)), party));
     if (setup.sim) trainingDeck(d);
     const st = STYLES[this.race];
     const N = d.W * d.H;
@@ -752,7 +758,7 @@ export class Boarding {
       inst.y = (l.ty + 0.5) * TILE + [-1.2, 1.2, 0, 0][l.side];
       inst.z = FLOOR_Z;
       inst.yaw = SIDE_YAW[l.side];
-      const credits = setup.sim ? 0 : this.rnd() < 0.7 ? Math.max(10, Math.round((40 + Math.floor(this.rnd() * 22) * 10) * (1 - 0.6 * stripped) / 10) * 10) : 0;
+      const credits = setup.sim ? 0 : this.rnd() < 0.7 ? Math.max(10, Math.round((40 + Math.floor(this.rnd() * 22) * 10) * haul * (1 - 0.6 * stripped) / 10) * 10) : 0;
       if (!gone) this.lockers.push({ x: inst.x, y: inst.y, inst, open: false, credits, good: -1 });
       else this.wreckage.push(inst);
     });
@@ -769,7 +775,7 @@ export class Boarding {
       inst.y = (l.ty + 0.5) * TILE + [-0.8, 0.8, 0, 0][l.side];
       inst.z = FLOOR_Z;
       inst.yaw = SIDE_YAW[l.side];
-      const qty = Math.max(1, Math.round((2 + this.rnd() * 6) * (1 - 0.5 * stripped)));
+      const qty = Math.max(1, Math.round((2 + this.rnd() * 6) * (haul > 1 ? 1.6 : 1) * (1 - 0.5 * stripped)));
       this.pods.push({ x: inst.x, y: inst.y, inst, open: false, credits: qty, good });
     });
     this.podOpenModel = podOpen;

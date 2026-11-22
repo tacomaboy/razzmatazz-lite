@@ -7,7 +7,8 @@
  *   left stick  point to fly (direction on screen = heading, push = throttle, pull back = brake);
  *               a flick sideways rolls, a flick back flips 180
  *   right stick aim          RT fire        LT boost
- *   A  the prompt (dock, land, board, jump...)    B missile    X special (held)    Y change view
+ *   A  the prompt (dock, land, board, jump...)    B missile    X special (held)
+ *   Y  change view (a tap); held, a carrier or dreadnought launches her fighter wing
  *   LB / RB jink left / right (flares)    L3 reverse kick
  *   d-pad: up map, down journal, left / right turn the camera
  *   START pause    BACK chat (in a session)
@@ -48,7 +49,9 @@ export interface PadFrame {
 export const PAD_DEAD = 0.2;
 const B = { A: 0, B: 1, X: 2, Y: 3, LB: 4, RB: 5, LT: 6, RT: 7, BACK: 8, START: 9, L3: 10, R3: 11, UP: 12, DOWN: 13, LEFT: 14, RIGHT: 15 };
 /** In flight, the buttons that stand for keys. */
-const FLIGHT_KEYS: [number, string][] = [[B.A, 'Enter'], [B.Y, 'KeyC'], [B.UP, 'KeyM'], [B.DOWN, 'KeyJ'], [B.LEFT, 'KeyQ'], [B.RIGHT, 'KeyE'], [B.START, 'Escape'], [B.BACK, 'KeyY'], [B.R3, 'KeyT']];
+const FLIGHT_KEYS: [number, string][] = [[B.A, 'Enter'], [B.UP, 'KeyM'], [B.DOWN, 'KeyJ'], [B.LEFT, 'KeyQ'], [B.RIGHT, 'KeyE'], [B.START, 'Escape'], [B.BACK, 'KeyY'], [B.R3, 'KeyT']];
+/** Y held this long launches the fighter wing (L) instead of changing the view (C) on release. */
+export const PAD_HOLD = 0.45;
 const MENU_KEYS: [number, string][] = [[B.A, 'Enter'], [B.B, 'Escape'], [B.START, 'Escape'], [B.LB, 'ArrowLeft'], [B.RB, 'ArrowRight']];
 const MENU_HOLD: [number, string][] = [[B.UP, 'ArrowUp'], [B.DOWN, 'ArrowDown'], [B.LEFT, 'ArrowLeft'], [B.RIGHT, 'ArrowRight']];
 
@@ -65,6 +68,8 @@ export class PadReader {
   /** The left stick as menu arrows: which way, and when it next repeats. */
   private navDir = '';
   private navNext = 0;
+  /** When Y went down in flight (-1: it is up, or its hold has already launched the wing). */
+  private yDown = -1;
 
   /** `flight`: the ship is being flown (else the pad works the menus). `t` in seconds. */
   poll(pads: ArrayLike<PadLike | null> | null, t: number, flight: boolean, keys: KeySink): PadFrame {
@@ -81,6 +86,11 @@ export class PadReader {
     const left = stickOf(ax(0), ax(1));
     if (flight) {
       for (const [i, code] of FLIGHT_KEYS) if (edge(i)) keys.tapKey(code);
+      // Y: a tap changes the view, a hold launches the fighter wing (there is no button left for it of its own).
+      if (edge(B.Y)) this.yDown = t;
+      if (now[B.Y] && this.yDown >= 0 && t - this.yDown >= PAD_HOLD) { keys.tapKey('KeyL'); this.yDown = -1; }
+      if (!now[B.Y] && this.was[B.Y] && this.yDown >= 0) keys.tapKey('KeyC');
+      if (!now[B.Y]) this.yDown = -1;
       out.stick = left;
       const right = stickOf(ax(2), ax(3));
       out.aim = right && right.push > 0.15 ? { x: right.x, y: right.y } : null;

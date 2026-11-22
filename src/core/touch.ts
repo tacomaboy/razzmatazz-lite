@@ -20,7 +20,7 @@
 import { DOUBLE_GAP, FLICK_TIME, TAP_TIME } from './controls';
 import type { KeySink } from './gamepad';
 
-export type TouchButton = 'boost' | 'missile' | 'special' | 'context' | 'view' | 'map' | 'journal' | 'chat' | 'mute' | 'pause';
+export type TouchButton = 'boost' | 'missile' | 'special' | 'wing' | 'context' | 'view' | 'map' | 'journal' | 'chat' | 'mute' | 'pause';
 export interface Btn { id: TouchButton; x: number; y: number; w: number; h: number; round: boolean; label: string; hold: boolean }
 
 type Role = 'stick' | 'aim' | 'button' | 'pinch' | 'spent';
@@ -60,8 +60,11 @@ const MAP_BOX = 80, PANEL_H = 63;
 /** How far down the stats (top right) and the view tabs (top left) reach, and how wide each is. */
 const STATS_H = 30, TABS_W = 76, STATS_W = 44;
 
-/** `muted`: sound and music are both off (the MUTE button reads SOUND, to turn them back on). */
-export interface TouchLayout { lefty: boolean; chat: boolean; context: string; contextY: number; muted?: boolean }
+/**
+ * `muted`: sound and music are both off (the MUTE button reads SOUND, to turn them back on). `wing`: the
+ * WING button's label on a carrier or dreadnought (WING, or the seconds until the launch bay is ready); '' none.
+ */
+export interface TouchLayout { lefty: boolean; chat: boolean; context: string; contextY: number; muted?: boolean; wing?: string }
 
 export class TouchPad {
   W = 320;
@@ -96,7 +99,7 @@ export class TouchPad {
       const kx = W / this.W, ky = H / this.H;
       for (const f of this.fingers.values()) { f.x *= kx; f.x0 *= kx; f.ox *= kx; f.y *= ky; f.y0 *= ky; f.oy *= ky; }
     }
-    const key = `${W}x${H}:${o.lefty}:${o.chat}:${o.context}:${o.contextY}:${!!o.muted}`;
+    const key = `${W}x${H}:${o.lefty}:${o.chat}:${o.context}:${o.contextY}:${!!o.muted}:${o.wing ?? ''}`;
     this.W = W;
     this.H = H;
     this.lefty = o.lefty;
@@ -119,6 +122,8 @@ export class TouchPad {
       round('special', 'SPEC', x, y0 - step, true);
       if (y0 - 2 * step - r >= STATS_H) round('missile', 'MSL', x, y0 - 2 * step, false);
       else round('missile', 'MSL', x + dir * step, y0, false);
+      // A carrier's or dreadnought's fighter wing, beside SPECIAL (inward, where the thumb reaches it).
+      if (o.wing) round('wing', o.wing, x + dir * step, y0 - step, false);
     }
     // Along the top, between the view tabs and the stats.
     const wide: [TouchButton, string, string][] = [['view', 'VIEW', 'VIEW'], ['map', 'MAP', 'MAP'], ['journal', 'JOURNAL', 'LOG'], ...(o.chat ? [['chat', 'CHAT', 'CHAT'] as [TouchButton, string, string]] : []), o.muted ? ['mute', 'SOUND', 'SND'] : ['mute', 'MUTE', 'MUTE'], ['pause', 'PAUSE', 'II']];
@@ -292,7 +297,7 @@ export class TouchPad {
 
 /** The touch buttons and the keys they stand for (the game already reads those keys everywhere). */
 export const TOUCH_KEYS: Record<TouchButton, string> = {
-  boost: 'ShiftLeft', missile: 'KeyF', special: 'KeyZ', context: 'Enter', view: 'KeyC', map: 'KeyM', journal: 'KeyJ', chat: 'KeyY', mute: 'KeyU', pause: 'Escape',
+  boost: 'ShiftLeft', missile: 'KeyF', special: 'KeyZ', wing: 'KeyL', context: 'Enter', view: 'KeyC', map: 'KeyM', journal: 'KeyJ', chat: 'KeyY', mute: 'KeyU', pause: 'Escape',
 };
 
 /** Press the keys a frame's buttons stand for (null: none). `held` keeps the keys held down from frame to frame. */
