@@ -196,12 +196,15 @@ export class CameraRig {
       p.tz = s.z;
       if (mode === VIEW_TOP) {
         p.yaw = rot;
-        p.pitch = tilt(90 * DEG, 20 * DEG);
+        // (Top-down and isometric see without perspective, which only reads from high up: tilted low, a
+        // station far off behind the ship would loom over her at full size. The free camera goes no lower
+        // here than the isometric view; the chase view, with perspective, is the one for low angles.)
+        p.pitch = tilt(90 * DEG, 30 * DEG);
         p.fov = 34 * DEG;
         p.zoom = clamp(1.15 * Math.pow(fit, 0.75), 0.14, 1.4) * this.zoomMul;
       } else {
         p.yaw = 45 * DEG + rot;
-        p.pitch = tilt(30 * DEG, 10 * DEG);
+        p.pitch = tilt(30 * DEG, 30 * DEG);
         p.fov = 0;
         p.zoom = clamp(1.15 * Math.pow(fit, 0.75), 0.14, 1.4) * this.zoomMul;
       }

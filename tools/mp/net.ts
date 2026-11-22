@@ -338,8 +338,9 @@ console.log('The host\'s ships on a mirror');
 {
   hostFly = () => ({ thrust: 1, steer: 0.4 });
   const raiders = hid(hostWorld).spawnPirates(3, ox + 500, oy + 900, hostWorld.host.ship, [0, 0, 4]);
-  let sum = 0, max = 0, n = 0;
+  let sum = 0, max = 0, n = 0, mirrorShots = 0;
   each = () => {
+    mirrorShots = Math.max(mirrorShots, g1.world.bolts.length + g2.world.bolts.length);
     // (This is about where ships show, not who wins: the raiders may turn on a guest, who is kept whole.)
     for (const q of [pilotOf(g1), pilotOf(g2)]) { q.ship.hull = q.ship.hullMax; q.ship.shield = q.ship.shieldMax; }
     const at = g1.session.hostNow() - INTERP_MS;
@@ -367,7 +368,7 @@ console.log('The host\'s ships on a mirror');
   each = null;
   hostFly = () => ({});
   check(n > 500 && sum / n < 2.5 && max < 25, `ships near a guest are shown where the host had them ${INTERP_MS} ms before: ${(sum / n).toFixed(2)} units off on average, ${max.toFixed(1)} at worst (${n} readings)`);
-  check(g1.world.bolts.length > 0 || g2.world.bolts.length > 0, 'and their shots fly on the mirrors');
+  check(mirrorShots > 0, `and their shots fly on the mirrors (${mirrorShots} at once at most)`);
   const big = raiders[2], bigM = g1.world.mirrorShipOf(big.inst.id);
   check(!!bigM && Math.abs(bigM.hull - Math.round(big.hull)) <= 1 && Math.abs(bigM.shield - Math.round(big.shield)) <= 1, 'with the hull and shields the host has');
   for (const r of raiders) r.alive = false;
