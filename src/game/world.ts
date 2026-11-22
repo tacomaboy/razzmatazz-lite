@@ -2353,8 +2353,9 @@ export class World implements StoryHost {
   private lockCandidate(pilot: Pilot, p: Ship, aimX: number, aimY: number, aimValid: boolean): Ship | null {
     let cand: Ship | null = null;
     if (!pilot.jammed) {
-      const reach = 2200 + p.length;
       const sel = pilot.selected;
+      // (A lock that holds keeps a while further out than it takes to make one.)
+      const reach = (2200 + p.length) * (sel && sel === pilot.lock ? 1.5 : 1);
       if (sel && sel.alive && !sel.cloaked && this.hostile(p, sel) && Math.hypot(sel.x - p.x, sel.y - p.y) < reach && this.sector.nebulaAt(sel.x, sel.y) <= 70) cand = sel;
       else {
         let best = 160 + p.length * 0.5;
@@ -2407,7 +2408,8 @@ export class World implements StoryHost {
     pilot.spHeld = pilot.spWant;
     // Missile lock candidate: the selected ship if it is hostile and in reach, else the
     // hostile nearest the cursor. Nebulae jam it. The lock itself builds up in update().
-    const cand = this.lockCandidate(pilot, p, aimX, aimY, aimValid);
+    // (Only with something to fire a missile from: no launcher, no lock.)
+    const cand = this.missileArmed(pilot) ? this.lockCandidate(pilot, p, aimX, aimY, aimValid) : null;
     if (cand !== pilot.lockOn) {
       if (pilot.lock) this.hear(pilot, 'lockLost');
       pilot.lockOn = cand;
@@ -2630,7 +2632,7 @@ export class World implements StoryHost {
     const s = pilot.crewOf!, owner = s.pilot;
     pilot.pfire = pilot.pmissile = false;
     if (!s.alive || !owner || this.jumping(owner) || (owner.warp.phase > 0 && owner.warp.phase < 4)) return false;
-    const cand = this.lockCandidate(pilot, s, c.aimX, c.aimY, c.aimValid);
+    const cand = this.missileArmed(pilot) ? this.lockCandidate(pilot, s, c.aimX, c.aimY, c.aimValid) : null;
     if (cand !== pilot.lockOn) {
       if (pilot.lock) this.hear(pilot, 'lockLost');
       pilot.lockOn = cand;
@@ -4437,7 +4439,13 @@ export class World implements StoryHost {
         const d = this.hullDist(s, x, y);
         if (d < bd) { bd = d; best = s; }
       }
-    pilot.selected = best && bd < 70 + pilot.ship.length * 0.2 ? best : null;
+    this.pick(pilot, best && bd < 70 + pilot.ship.length * 0.2 ? best : null);
+  }
+
+  /** A pilot's target is now this ship (or none): a lock they held on another lets go (a guest's pick comes this way too). */
+  pick(pilot: Pilot, s: Ship | null): void {
+    pilot.selected = s;
+    if (pilot.lock && s !== pilot.lock) { this.hear(pilot, 'lockLost'); pilot.lock = pilot.lockOn = null; pilot.lockT = 0; }
   }
 
   /** Razz (the host) answered a contact on the comms channel; some replies carry consequences. */
@@ -4735,6 +4743,19 @@ export class World implements StoryHost {
     }
   }
 
+  /**
+   * Whether a pilot has a missile to lock for: a light hull's own launchers (or the flight sim's training
+   * one), a launcher fitted in a gun's place, a warship's launchers at her helm, or at a gunner's seat the
+   * launchers in their battery. (A launcher a friend is working is theirs to lock for, not the helm's.)
+   */
+  missileArmed(pilot: Pilot): boolean {
+    const s = pilot.crewOf;
+    if (s) return s.mounts.some((m) => m.weapon === W_MISSILE && gunnerOf(s, m) === pilot);
+    const p = pilot.ship;
+    if (p.mounts.length) return p.mounts.some((m) => m.weapon === W_MISSILE && !gunnerOf(p, m));
+    return p.def.missiles > 0 || (!!this.tutorial?.launcher && pilot === this.host) || p.fixed.some((f) => f?.weapon === W_MISSILE);
+  }
+
   /** A pilot's missile lock builds on its candidate (chosen in control), ticking, until it holds. */
   private updateLock(pilot: Pilot, dt: number): void {
     const lc = pilot.lockOn;
@@ -4745,6 +4766,9 @@ export class World implements StoryHost {
       pilot.lockT = Math.min(1, pilot.lockT + dt / need);
       if (pilot.lockT >= 1) {
         pilot.lock = lc;
+        // A lock made by pointing becomes the pilot's target, so it holds wherever the cursor goes next:
+        // it lets go when they pick another ship, or clear their pick (selectAt).
+        if (!pilot.selected) pilot.selected = lc;
         if (before < 1) { this.hear(pilot, 'lockOn'); this.tell(pilot, `MISSILE LOCK: ${lc.label}`, C.red); }
       } else {
         pilot.lockTickT -= dt;

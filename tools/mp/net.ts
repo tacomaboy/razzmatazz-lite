@@ -516,14 +516,23 @@ console.log('The beat');
   };
   const before = offBar();
   const barsBefore = gm.pos().bars;
+  // What the estimate's own steps leave the transport behind by: each alignment closes 30% or more of
+  // the gap, so a step k alignments ago still counts 0.7^k of itself.
+  let lastEst = NaN, owed = 0;
   for (let k = 0; k < 40; k++) {
-    gm.alignEpoch(hostEpoch - g1.session.clock.offset);
+    const est = hostEpoch - g1.session.clock.offset;
+    owed = owed * 0.7 + (lastEst === lastEst ? Math.abs(est - lastEst) : 0);
+    lastEst = est;
+    gm.alignEpoch(est);
     run(0.25);
   }
   const clockErr = Math.abs(g1.session.clock.offset - (HOST_CLOCK - g1.clock));
   check(Math.abs(off()) < 8 && Math.abs(offBar()) < 8, `the guest's music lands on the host's grid: bar lines ${Math.abs(offBar()).toFixed(2)} ms apart (they were ${Math.abs(before).toFixed(0)} ms), sixteenths ${Math.abs(off()).toFixed(2)} ms`);
+  // (The estimate keeps the quickest of the last few round trips: when that one ages out it steps, and the
+  // transport, which follows the estimate, takes a few alignments to close the step.)
+  const step = owed * 0.7 + Math.abs(hostEpoch - g1.session.clock.offset - lastEst);
   const resid = Math.abs(gm.alignEpoch(hostEpoch - g1.session.clock.offset));
-  check(resid < 0.5, `that is the clock estimate's error (${clockErr.toFixed(2)} ms out just now on this line; half the jitter at worst): the transport sits ${resid.toFixed(3)} ms from where the estimate puts it`);
+  check(resid < 0.5 + step, `that is the clock estimate's error (${clockErr.toFixed(2)} ms out just now on this line; half the jitter at worst): the transport sits ${resid.toFixed(3)} ms from where the estimate puts it (its recent steps account for ${step.toFixed(3)} ms)`);
   check(gm.pos().bars > barsBefore, 'without the guest\'s bar count ever going back');
   hm.stop(); gm.stop();
 }

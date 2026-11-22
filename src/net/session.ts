@@ -325,7 +325,7 @@ export class HostSession implements WorldTap {
       w.startWarp(pilot, { label: String(m[2] ?? '').slice(0, 40), x: num(m[3]), y: num(m[4]), stop: Math.max(100, num(m[5])), kind });
     } else if (m[1] === 'sel') {
       const id = num(m[2]);
-      pilot.selected = id ? this.knownShips.get(id) ?? w.wrecks.find((s) => s.inst.id === id) ?? null : null;
+      w.pick(pilot, id ? this.knownShips.get(id) ?? w.wrecks.find((s) => s.inst.id === id) ?? null : null);
     } else if (m[1] === 'dock') {
       // Enter at a station: the host docks the pilot, if they are where they say (the mirror runs a little ahead).
       const st = w.stations[num(m[2])], s = pilot.ship;

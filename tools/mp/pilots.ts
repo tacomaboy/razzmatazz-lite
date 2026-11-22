@@ -18,7 +18,7 @@ import { Camera } from '../../src/render/camera';
 import { StackRenderer } from '../../src/render/stack';
 import { addVoxelFile } from '../../src/game/shipModels';
 import { buildModels } from '../../src/game/models';
-import { C_DESTROYER, C_FIGHTER, R_HELIOS } from '../../src/game/races';
+import { C_DESTROYER, C_FIGHTER, C_SHUTTLE, R_HELIOS } from '../../src/game/races';
 import { ST_DEN, ST_MILITARY, ST_SENSOR } from '../../src/game/economy';
 import { B_PD, B_PORT, B_STARBOARD, B_HELM, ROLE_MERCHANT, ROLE_PATROL, ROLE_PIRATE, World, crewSeats, gunBatteries, gunnerOf, mountBattery, seatOf, type Controls, type Pilot, type Ship } from '../../src/game/world';
 import { journalEntries } from '../../src/game/quests';
@@ -274,9 +274,32 @@ const [mark] = hid(w).spawnPirates(1, a.ship.x, a.ship.y + 300, null, [0]);
 put(mark, a.ship.x, a.ship.y + 300);
 w.selectAt(a, mark.x, mark.y);
 check(a.selected === mark && b.selected === null, 'a target pilot 1 selects is their selection only');
-run(w, 200, () => null, () => { put(mark, a.ship.x, a.ship.y + 300); mark.hull = mark.hullMax; a.ship.hull = a.ship.hullMax; a.ship.shield = a.ship.shieldMax; });
+// No launcher, no lock: a hull without missiles only marks what it selects.
+const hullAs = (cls: number): void => { const c = a.credits; a.credits = 1e8; w.buyShip(a, a.ship.race, cls); a.credits = c; w.selectAt(a, mark.x, mark.y); };
+const keepMark = (): void => { put(mark, a.ship.x, a.ship.y + 300); mark.hull = mark.hullMax; a.ship.hull = a.ship.hullMax; a.ship.shield = a.ship.shieldMax; };
+hullAs(C_SHUTTLE);
+run(w, 200, () => null, keepMark);
+check(a.selected === mark && !w.missileArmed(a) && a.lockOn === null && a.lock === null && a.lockT === 0, 'in a shuttle, with no launcher, the selected raider is marked but never locked');
+hullAs(C_FIGHTER);
+check(w.missileArmed(a), 'a fighter carries missiles');
+run(w, 200, () => null, keepMark);
 check(a.lock === mark && a.lockT >= 1, 'pilot 1\'s missile lock builds and holds');
 check(b.lock === null && b.lockOn === null && b.lockT === 0, 'pilot 2 has no lock');
+// A lock made by pointing (nothing selected) holds once made, wherever the cursor goes; picking nothing lets it go.
+{
+  const at = (dx: number, dy: number) => (p: Pilot): Partial<Controls> | null => (p === a ? { aimX: a.ship.x + dx, aimY: a.ship.y + dy, aimValid: true } : null);
+  w.selectAt(a, a.ship.x - 900, a.ship.y - 700);
+  check(a.selected === null && a.lock === null && a.lockT === 0, 'clearing the target lets the lock go');
+  run(w, 200, at(0, 300), keepMark);
+  check(a.lock === mark && a.selected === mark, 'pointing at the raider locks it, and the lock makes it pilot 1\'s target');
+  run(w, 120, at(-900, -700), keepMark);
+  check(a.lock === mark && a.lockT >= 1, 'the cursor moves well away: the lock holds');
+  w.selectAt(a, a.ship.x - 900, a.ship.y - 700);
+  run(w, 2, at(-900, -700), keepMark);
+  check(a.selected === null && a.lock === null, 'a right click on empty space clears the target, and the lock with it');
+  w.selectAt(a, mark.x, mark.y);
+  run(w, 200, () => null, keepMark);
+}
 hid(w).kill(mark, a.ship);
 run(w, 2);
 check(a.lock === null && a.selected === null, 'and it clears when the target is gone');
