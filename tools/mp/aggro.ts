@@ -12,6 +12,7 @@ import { StackRenderer } from '../../src/render/stack';
 import { addVoxelFile } from '../../src/game/shipModels';
 import { buildModels } from '../../src/game/models';
 import { ROLE_MERCHANT, ROLE_PATROL, World, type Controls, type Pilot, type Ship } from '../../src/game/world';
+import { SECTOR, SECTORS } from '../../src/world/sector';
 
 class NodeImageData { data: Uint8ClampedArray; constructor(public width: number, public height: number) { this.data = new Uint8ClampedArray(width * height * 4); } }
 (globalThis as unknown as { ImageData: unknown }).ImageData = NodeImageData;
@@ -245,6 +246,28 @@ check(me.ship.hull + me.ship.shield >= before - 1, 'and does not shoot at her');
 hurt(pir, 2);
 check(pir.fleeFrom === me.ship && pir.fleeing > 10, 'a raider hit by something far stronger breaks off');
 pir.alive = false;
+
+console.log('Haunts:');
+{
+  // In a sector with no pirate den, raiders with nothing to chase keep to where they came in: they used to
+  // all make for the middle of the map, every raider in the sector in one brawl there (a player's report).
+  const sec = SECTORS.findIndex((d) => !d.stations.some((t) => t.type === 7) && d.pirates.length > 0);
+  const w4 = new World(models, stacks);
+  if (sec > 0) w4.loadSector(sec, true);
+  hid(w4).raidTimer = 1e9; hid(w4).distressTimer = 1e9;
+  for (const q of w4.ships) if (q.role >= 3 && !q.pilot) q.alive = false;
+  const me4 = w4.host;
+  me4.ship.x = 400; me4.ship.y = 400; // out of the way, in a corner
+  const mid = SECTOR / 2, corners = [[3000, 3000], [SECTOR - 3000, 3000], [3000, SECTOR - 3000], [SECTOR - 3000, SECTOR - 3000]];
+  const raiders = corners.flatMap(([x, y]) => hid(w4).spawnPirates(2, x, y, null, [0, 0]));
+  run(w4, 60 * 60, () => { me4.ship.hull = me4.ship.hullMax; me4.ship.x = 400; me4.ship.y = 400; me4.ship.vx = me4.ship.vy = 0; });
+  const alive = raiders.filter((r) => r.alive);
+  const nearMid = alive.filter((r) => Math.hypot(r.x - mid, r.y - mid) < 2500).length;
+  const spread = alive.map((r, i) => Math.hypot(r.x - corners[Math.floor(i / 2)][0], r.y - corners[Math.floor(i / 2)][1]));
+  check(sec >= 0 && w4.sector.denIndex < 0, `sector ${sec} (${w4.sector.name}) has no den`);
+  check(alive.length >= 6 && nearMid === 0, `after a minute idle the raiders are not gathered in the middle (${nearMid} of ${alive.length} near it)`);
+  check(spread.every((d) => d < 1800), `each keeps near where she came in (at most ${Math.round(Math.max(...spread))} away)`);
+}
 
 console.log(failures === 0 ? 'OK' : `${failures} FAILED`);
 process.exit(failures === 0 ? 0 : 1);

@@ -201,6 +201,9 @@ export class Ship {
   fleeSaid = false;
   /** A pirate keeping her distance from a pilot too strong to charge. */
   stalk: Ship | null = null;
+  /** Where a raider with nothing to chase lurks, in a sector with no den: where she came in (NaN: not set yet). */
+  hauntX = NaN;
+  hauntY = NaN;
   /** Story tag: 'tail' | 'enforcer' | 'boss' | 'hauler' | 'vip' (a ship Razz escorts) | ''. */
   tag = '';
   /** The escort contract this freighter flies under (null = none). */
@@ -5282,6 +5285,9 @@ export class World implements StoryHost {
       // A captain's hull.
       if (cls >= C_DESTROYER) this.elite(s, FIN_CHROME);
       s.target = prey;
+      // (Their haunt, once there is nothing to chase: where the raid came in, not the middle of the map.)
+      s.hauntX = clamp(x, 1500, SECTOR - 1500);
+      s.hauntY = clamp(y, 1500, SECTOR - 1500);
       out.push(s);
     }
     return out;
@@ -5567,9 +5573,11 @@ export class World implements StoryHost {
       tx = s.job.x + Math.sin(a) * 320;
       ty = s.job.y + Math.cos(a) * 320;
     } else {
-      // Idle pirates drift back toward the den.
+      // Idle pirates drift back toward the den. Where there is none, each keeps to her own haunt, where she
+      // came in: they used to make for the middle of the map, every raider in the sector in one brawl there.
       const den = this.sector.denIndex >= 0 ? this.stations[this.sector.denIndex] : null;
-      const hx = den ? den.x : SECTOR / 2, hy = den ? den.y : SECTOR / 2;
+      if (!den && s.hauntX !== s.hauntX) { s.hauntX = clamp(s.x, 1500, SECTOR - 1500); s.hauntY = clamp(s.y, 1500, SECTOR - 1500); }
+      const hx = den ? den.x : s.hauntX, hy = den ? den.y : s.hauntY;
       tx = hx + Math.sin(s.inst.id) * 700; ty = hy + Math.cos(s.inst.id) * 700;
     }
 
