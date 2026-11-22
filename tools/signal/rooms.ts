@@ -13,6 +13,8 @@
  * bulk), a few new rooms and a steady rate of calls. What the rooms hold is capped too (an offer's size,
  * how many wait in a room, and how much all rooms hold together), so the object's memory cannot be filled.
  */
+import { addressKey } from './address';
+
 interface Room { opened: number; touched: number; n: number; token: string; offers: { n: number; id: string; sdp: string; t: number }[]; answers: Map<string, { sdp: string; t: number }> }
 
 export interface Reply { status: number; json?: unknown }
@@ -69,7 +71,8 @@ export class Rooms {
   handle(method: string, op: string, q: URLSearchParams, body: unknown, now = Date.now(), caller: Caller = {}): Reply {
     this.sweep(now);
     // (No address: a test, or the dev server on this machine. One shared budget.)
-    const who = this.budget(caller.ip || '-', now);
+    // (An IPv6 caller is held by its /64 network: tools/signal/address.ts.)
+    const who = this.budget(addressKey(caller.ip || '-'), now);
     if (++who.calls > CALLS.n) return { status: 429, json: { error: 'too many calls' } };
     if (who.misses >= MISSES.n) return { status: 429, json: { error: 'too many tries' } };
     const code = q.get('code') ?? '';

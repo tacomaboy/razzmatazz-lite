@@ -257,7 +257,7 @@ the email they would send instead of sending it.
   it. A code that is in use cannot be opened again, so nobody can take over a live session; the one
   exception is its own host, presenting that token (a reloaded page takes its session's code back,
   and what was waiting for the old page is dropped).
-- **Limits per caller address** (`tools/signal/rooms.ts`): 30 lookups of codes that do not exist per
+- **Limits per caller address** (`tools/signal/rooms.ts`; an IPv6 caller counts by its /64 network, `tools/signal/address.ts`): 30 lookups of codes that do not exist per
   10 minutes (guessing among about a billion codes gets nowhere), 20 new rooms per 10 minutes, 900
   calls a minute. At most 5,000 rooms, 8 offers and 8 answers waiting per room (a session has at most
   three guests), and about 4 million characters of them in all rooms together (503 "busy" past that);
@@ -275,14 +275,23 @@ the email they would send instead of sending it.
 - Player names and chat are filtered to letters, digits and punctuation and drawn on the canvas, so
   they cannot inject anything into the page.
 
-Recommended extra layer (security check, 22 Nov 2026): Cloudflare's free plan includes one WAF
-rate-limiting rule. One on the path `/signal/` (for example 60 requests per 10 seconds per IP; a host
-polls about 15 and a joining guest about 20 in that time) stops floods before they reach the Worker.
+Extra layer, set up 22 Nov 2026 (security check): the free plan's one WAF rate-limiting rule,
+"Signal API flood guard" (Security > Security rules): a path starting with `/signal/`, more than 120
+requests in 10 seconds from one IP, blocked for 10 seconds. A host polls about 15 times in 10 seconds
+and a joining guest about 20, so a household with a host and three guests joining at once still fits.
+It stops floods before they reach the Worker.
 That matters because the limits above answer 429 from inside the Worker, and every such answer still
 counts against the 100,000 requests a day. A rule slows a flood down (a single address then needs
 hours, not minutes, to use up the day's requests) but cannot make the day's budget unreachable;
 only the Workers Paid plan (10 million a month) does that. WAF rules belong to a domain (zone) on your Cloudflare account;
 the workers.dev address is in Cloudflare's own zone, where they cannot be added.
+
+Also set on 22 Nov 2026 (SSL/TLS > Edge Certificates; DNS > Settings; Email > DMARC Management):
+minimum TLS 1.2; HSTS on (6 months, include subdomains, no preload; turning HTTPS off now locks
+visitors out for up to six months); DNSSEC on (Cloudflare Registrar adds the DS record itself); a
+DMARC record `p=none` whose reports go to Cloudflare's DMARC Management (not a personal address,
+since the record is public). Once those reports show the feedback emails passing, the policy can go to
+`quarantine`.
 
 ## The free plan's budget
 

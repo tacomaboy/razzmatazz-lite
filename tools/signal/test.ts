@@ -5,6 +5,7 @@
  */
 import { MAX_SDP, ROOM_BODY_MAX, Rooms, type Caller } from './rooms';
 import { readCapped } from './body';
+import { addressKey } from './address';
 import { pulseTests } from './pulsetest';
 import { feedbackTests } from './feedbacktest';
 
@@ -144,6 +145,23 @@ const GUEST = 'abcdef0123456789', OTHER = 'ffffffffffffffffffffffffffffffff';
   const c = fresh();
   handle('POST', 'open', { code: c }, undefined, { ip: '10.9.99.1' });
   check(handle('POST', 'offer', { code: c }, { id: guest(0), sdp: big }, { ip: '10.9.99.1' }).status === 200, 'once the offers go stale (two minutes), new ones are taken again');
+}
+
+// An IPv6 caller is held by its /64 network, since one home can use any address in it (tools/signal/address.ts).
+{
+  check(addressKey('203.0.113.7') === '203.0.113.7' && addressKey('::ffff:192.0.2.1') === '192.0.2.1' && addressKey('-') === '-',
+    'an IPv4 address is its own key (also when written as IPv6)');
+  const k = addressKey('2001:db8:1:2:aaaa::1');
+  check(k === '2001:db8:1:2::/64' && addressKey('2001:DB8:0001:0002:bbbb:cccc:dddd:eeee') === k && addressKey('2001:db8:1:2::9%eth0') === k,
+    'every address in one /64 has the same key, however it is written');
+  check(addressKey('2001:db8:1:3::1') !== k && addressKey('::1') === '0:0:0:0::/64' && addressKey('1:2:3') === '1:2:3' && addressKey('1::2::3') === '1::2::3',
+    'the next /64 is another key, and what does not parse is its own');
+  const v6 = (i: number) => ({ ip: `2001:db8:5:6:${i.toString(16)}::1` });
+  let opened = 0;
+  for (let i = 0; i < 20; i++) if (handle('POST', 'open', { code: fresh() }, undefined, v6(i)).status === 200) opened++;
+  check(opened === 20 && handle('POST', 'open', { code: fresh() }, undefined, v6(99)).status === 429
+    && handle('POST', 'open', { code: fresh() }, undefined, { ip: '2001:db8:5:7::1' }).status === 200,
+  'twenty new rooms from one /64, however many addresses it uses; the next /64 is not held up');
 }
 
 // Request bodies are read no further than a limit (tools/signal/body.ts): what the Worker, the rooms
