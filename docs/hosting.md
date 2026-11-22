@@ -91,6 +91,10 @@ Deploy only committed work: if `git status` shows changes in `src/` or `public/`
 build from the last commit instead (for example `git archive HEAD` into a temporary folder that links
 to the project's `node_modules`, then build and deploy from there).
 
+Each deploy adds its entry to the in-game CHANGELOG first: a new top entry in `src/data/changelog.ts`
+(date, a short name, what was added, changed and fixed, in plain words for players; its rules are at
+the top of that file), committed with the build that goes live; `npm run test:changelog` checks it.
+
 `npx wrangler deployments list` shows past deployments, and `npx wrangler rollback` puts the previous
 one back.
 
@@ -255,7 +259,14 @@ the email they would send instead of sending it.
   and what was waiting for the old page is dropped).
 - **Limits per caller address** (`tools/signal/rooms.ts`): 30 lookups of codes that do not exist per
   10 minutes (guessing among about a billion codes gets nowhere), 20 new rooms per 10 minutes, 900
-  calls a minute. At most 5,000 rooms, 32 guests waiting per room; stale rooms and messages expire.
+  calls a minute. At most 5,000 rooms, 8 offers and 8 answers waiting per room (a session has at most
+  three guests), and about 4 million characters of them in all rooms together (503 "busy" past that);
+  stale rooms and messages expire.
+- **Size limits, checked before anything is read** (`tools/signal/body.ts`): a room call's body at
+  most 33 KB (an offer is 16 KB at most; a real one is about 1 KB), a play report 4 KB, feedback 1 MB.
+  A body that says it is bigger is refused unread (413), and one with no stated size stops being read
+  the moment it passes the limit. The rooms object only ever gets a copy cut to size, so one huge
+  request (Cloudflare accepts up to 100 MB) cannot fill its memory and drop every waiting room.
 - **Same site only.** The API refuses calls made from other websites' pages.
 - **Security headers** on every page (`public/_headers`): a content security policy that allows only
   the game's own files, no framing, no camera, microphone or location, no referrer.
@@ -264,9 +275,13 @@ the email they would send instead of sending it.
 - Player names and chat are filtered to letters, digits and punctuation and drawn on the canvas, so
   they cannot inject anything into the page.
 
-Optional extra layer, once the game is on your own domain: Cloudflare's free plan includes one WAF
-rate-limiting rule. One on the path `/signal/` (for example 300 requests per 10 seconds per IP) stops
-floods before they reach the Worker. WAF rules belong to a domain (zone) on your Cloudflare account;
+Recommended extra layer (security check, 22 Nov 2026): Cloudflare's free plan includes one WAF
+rate-limiting rule. One on the path `/signal/` (for example 60 requests per 10 seconds per IP; a host
+polls about 15 and a joining guest about 20 in that time) stops floods before they reach the Worker.
+That matters because the limits above answer 429 from inside the Worker, and every such answer still
+counts against the 100,000 requests a day. A rule slows a flood down (a single address then needs
+hours, not minutes, to use up the day's requests) but cannot make the day's budget unreachable;
+only the Workers Paid plan (10 million a month) does that. WAF rules belong to a domain (zone) on your Cloudflare account;
 the workers.dev address is in Cloudflare's own zone, where they cannot be added.
 
 ## The free plan's budget

@@ -13,7 +13,8 @@
  * Static files get their security headers from public/_headers; the API's replies get theirs here.
  * See docs/hosting.md.
  */
-import { Rooms } from './rooms';
+import { ROOM_BODY_MAX, Rooms } from './rooms';
+import { readCapped } from './body';
 import { PULSE_MAX, pulseLog, pulsePoint, type DataPoint } from './pulse';
 import { statsResponse, type StatsEnv } from './stats';
 import { STATS_STYLE } from './statsStyle';
@@ -64,8 +65,9 @@ export class SignalRooms {
     }
     let body: unknown;
     if (req.method === 'POST') {
-      const text = await req.text();
-      if (text.length > 256 * 1024) return reply(413);
+      // (The Worker has already cut the body to size; this object checks again, as it may never read a large one.)
+      const text = await readCapped(req, ROOM_BODY_MAX);
+      if (text === null) return reply(413, { error: 'too long' });
       try { body = text ? JSON.parse(text) : undefined; } catch { body = undefined; }
     }
     const r = this.rooms.handle(req.method, op, url.searchParams, body, Date.now(), {
@@ -79,8 +81,8 @@ export class SignalRooms {
 /** POST /signal/pulse: one play report, checked, then kept (204), or refused whole (400). */
 async function pulse(req: Request, env: Env): Promise<Response> {
   if (req.method !== 'POST') return reply(405, { error: 'no such call' });
-  const text = await req.text();
-  if (text.length > PULSE_MAX) return reply(413);
+  const text = await readCapped(req, PULSE_MAX);
+  if (text === null) return reply(413, { error: 'too long' });
   let body: unknown;
   try { body = JSON.parse(text); } catch { return reply(400, { error: 'bad report' }); }
   const cf = (req as Request & { cf?: { country?: string } }).cf;
@@ -98,10 +100,9 @@ async function pulse(req: Request, env: Env): Promise<Response> {
 /** POST /signal/feedback: checked, limited, logged, then emailed (204), or why not (400/413/429/503/502). */
 async function feedback(req: Request, env: Env): Promise<Response> {
   if (req.method !== 'POST') return reply(405, { error: 'no such call' });
-  // (A screenshot makes a body up to about a megabyte: refused before it is read when it says it is bigger.)
-  if (Number(req.headers.get('content-length') ?? 0) > FEEDBACK_MAX) return reply(413, { error: 'too long' });
-  const raw = await req.text();
-  if (raw.length > FEEDBACK_MAX) return reply(413, { error: 'too long' });
+  // (A screenshot makes a body of up to about a megabyte; anything bigger is refused unread.)
+  const raw = await readCapped(req, FEEDBACK_MAX);
+  if (raw === null) return reply(413, { error: 'too long' });
   let body: unknown;
   try { body = JSON.parse(raw); } catch { return reply(400, { error: 'bad feedback' }); }
   const fb = parseFeedback(body);
@@ -138,7 +139,20 @@ export default {
       // Only the Worker itself asks the rooms object about the feedback quota.
       if (url.pathname.split('/').filter(Boolean).pop() === 'feedback-quota') return reply(404, { error: 'no such call' });
       if (req.method !== 'GET' && req.method !== 'POST') return reply(405, { error: 'no such call' });
-      return await env.ROOMS.get(env.ROOMS.idFromName('rooms')).fetch(req);
+      // The rooms object gets a copy of the call cut to size (a body over the limit never reaches it),
+      // with only the headers it reads.
+      let text: string | undefined;
+      if (req.method === 'POST') {
+        const t = await readCapped(req, ROOM_BODY_MAX);
+        if (t === null) return reply(413, { error: 'too long' });
+        text = t;
+      }
+      const headers = new Headers();
+      for (const k of ['x-razz-host', 'cf-connecting-ip']) {
+        const v = req.headers.get(k);
+        if (v !== null) headers.set(k, v);
+      }
+      return await env.ROOMS.get(env.ROOMS.idFromName('rooms')).fetch(new Request(req.url, { method: req.method, headers, body: text }));
     } catch (e) {
       // The service's own failures, in Workers Logs.
       console.error(`worker: ${req.method} ${url.pathname}: ${e instanceof Error ? e.stack ?? e.message : String(e)}`);
