@@ -5,7 +5,7 @@ core in an open cage above a long instrument spire.
 
 Moving parts: a sensor ring turning slowly round the lower spindle, the domes' lights blinking on
 the beat, and the core crystal turning and bobbing in its cage."""
-from math import cos, pi, sin
+from math import cos, pi, radians, sin
 
 from kit import TAU
 
@@ -86,8 +86,9 @@ def build(k, S):
         k.cyl(1, -10, 0, 'core', r1=8, n=6)
         k.cyl(8, 0, 10, 'core', r1=1, n=6)
 
-    # Docking: two pads on the deck, flown in from either side; a berth outside the ring on each.
-    k.pad('pad1', 14, 0, DECK, 0)
-    k.pad('pad2', -14, 0, DECK, pi)
-    k.berth('berth1', 107, 0, 35.5, pi/2)
-    k.berth('berth2', -107, 0, 35.5, -pi/2)
+    # Docking, fitted 2026-11-21 to the half-size station (STATION_SCALE 2.25): each pad takes anything up to
+    # a frigate; the berths stand 2 texels off the ring so a cruiser lies clear alongside.
+    k.pad('pad1', -25, 13.2, DECK, 0)
+    k.pad('pad2', 25, 13.2, DECK, 0)
+    k.berth('berth1', -95.8, 58.3, 58, radians(-125))
+    k.berth('berth2', 95.8, 58.3, 58, radians(125))

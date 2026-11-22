@@ -5,7 +5,7 @@ capsule tanks hanging under it, fat pipe runs to the column, and two flare stack
 
 Moving parts: a centrifuge turning on the spine, the flare flames flickering (with flame
 emitters), and warning lights blinking on the beat."""
-from math import cos, pi, sin
+from math import cos, pi, radians, sin
 
 from kit import TAU
 
@@ -95,9 +95,10 @@ def build(k, S):
         x1, y1 = 74*cos(a)*1.02, 74*sin(a)*1.02
         k.fx('flame', x1, y1, DECK - 10 - 6*i + 3, cos(a)*.3, sin(a)*.3, 1, rate=18)
 
-    # Docking: two pads on the deck, flown in from either end; two berths against the pipe ring just
-    # under the deck (lower down, the tanks and flare stacks are in the way).
-    k.pad('pad1', 14, 0, DECK, 0)
-    k.pad('pad2', -14, 0, DECK, pi)
-    k.berth('berth1', 33.5, 1.25, DECK - 3.5, pi/2)
-    k.berth('berth2', -3.7, -33.5, DECK - 3.5, 0)
+    # Docking, fitted 2026-11-21 to the half-size station (STATION_SCALE 2.25): each pad takes anything up to
+    # a frigate; the berths stand 3 texels off the hull, one low under the tanks, so a cruiser lies
+    # clear alongside.
+    k.pad('pad1', -25.7, -2.8, DECK, 0)
+    k.pad('pad2', 6.3, 25.3, DECK, 0)
+    k.berth('berth1', -3.7, -81.8, 6, 0)
+    k.berth('berth2', -80.4, 8, 52, radians(-95))

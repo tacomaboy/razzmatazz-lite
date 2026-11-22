@@ -6,7 +6,7 @@ barges are docked at the collar's sides, their mooring lights pulsing.
 
 Moving parts: the drill bit spinning, the two barges riding gently at their moorings, and the
 mooring lights pulsing on the beat; ore dust sprays from the drill."""
-from math import cos, pi, sin
+from math import cos, pi, radians, sin
 
 from kit import TAU, rock
 
@@ -105,8 +105,9 @@ def build(k, S):
                     k.light(x, s*(CR + 9.5), COL + 5, 'ore', 3)
     k.fx('dust', CR - 12, 0, COL, 1, 0, .4, rate=10)
 
-    # Docking: a pad each side of the deck, flown in along the long axis; berths off the collar ring.
-    k.pad('pad1', 20, 0, DECK, 0)
-    k.pad('pad2', -20, 0, DECK, pi)
-    k.berth('berth1', 0, 55, COL, 0)
-    k.berth('berth2', 0, -55, COL, pi)
+    # Docking, fitted 2026-11-21 to the half-size station (STATION_SCALE 2.25): each pad takes anything up to
+    # a frigate; the berths stand 3 texels off the hull so a cruiser lies clear alongside.
+    k.pad('pad1', 18.9, -11, DECK, 0)
+    k.pad('pad2', -17.1, -11, DECK, 0)
+    k.berth('berth1', -84.8, -7.8, 6, radians(-85))
+    k.berth('berth2', 80.2, 20.4, 10, radians(105))
