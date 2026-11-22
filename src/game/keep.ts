@@ -59,7 +59,7 @@ export function cleanStored(raw: unknown): StoredPilot | null {
 const num = (v: unknown, lo: number, hi: number, d = lo): number => (typeof v === 'number' && Number.isFinite(v) ? Math.max(lo, Math.min(hi, v)) : d);
 const int = (v: unknown, lo: number, hi: number, d = lo): number => Math.round(num(v, lo, hi, d));
 const isInt = (v: unknown, lo: number, hi: number): v is number => typeof v === 'number' && Number.isInteger(v) && v >= lo && v <= hi;
-const KINDS = ['deliver', 'bounty', 'escort', 'salvage', 'hunt', 'survey', 'recover', 'distress'];
+const KINDS = ['deliver', 'bounty', 'escort', 'salvage', 'hunt', 'survey', 'recover', 'distress', 'patrol'];
 
 function cleanFit(f: unknown): Fit | null {
   const g = f as Fit | null;

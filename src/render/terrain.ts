@@ -16,7 +16,7 @@ import type { FrameBuffer } from './framebuffer';
 import { hex, mix, shade } from './color';
 import { BAYER4 } from '../core/math';
 import { Noise2D } from '../core/noise';
-import { BANDS, BAND_Z, CELL, CELLS, SURFACE_SPAN, Surface, type Weather } from '../world/surface';
+import { BANDS, BAND_Z, CELL, CELLS, SURFACE_SPAN, Surface, type SurfaceDef, type Weather } from '../world/surface';
 import type { PlanetKind } from '../world/sector';
 
 /** Ground colours per kind, lowest band first (band 0 is the sea on garden and ocean worlds). */
@@ -25,7 +25,7 @@ const GROUND: Partial<Record<PlanetKind, number[]>> = {
   ocean: [0x1e5c98, 0xd8c890, 0x58a860, 0x2f7c48, 0xa09a8c],
   desert: [0xe0d2a8, 0xdcae68, 0xc89052, 0xa86a42, 0x8a4c32],
   industrial: [0xff7a30, 0x6c645e, 0x8a5c40, 0x7c7674, 0x4c4648],
-  crystal: [0x2c2454, 0x564a88, 0x8676c0, 0xae9eff, 0xe2dcff],
+  crystal: [0x2c2454, 0x4c4280, 0x6e62a8, 0x9484d0, 0xc4b4ff],
   rock: [0x4e4a46, 0x6e6862, 0x8a847c, 0xa49e94, 0xc8c2b8],
 };
 /** Bands drawn unlit (molten slag channels; the crystal planet's glowing peaks). */
@@ -52,6 +52,8 @@ const OFF = 3145728;
 /** What the ground pass may cost a frame (ms; the plan budgets about 2 on a mid phone). */
 const BUDGET_MS = 2;
 const ray = { ox: 0, oy: 0, oz: 0, dx: 0, dy: 0, dz: 0 };
+/** A ship's shadow is offset at most this much per unit of height (see shadow). */
+const SHADOW_SLOPE = 0.34;
 
 /** The cell under a world point, mirroring past the bounds so the ground runs on to the horizon. */
 function cellOf(x: number, y: number): number {
@@ -112,15 +114,17 @@ export class TerrainRenderer {
             const f = n.fbmPeriodic(u / 16 + b * 3.1, v / 16 + tc * 1.7, 4, P, P) * 0.5 + 0.5;
             // Flat light bands (no dithering on the lighting): a few shades of the ground colour.
             const q = f < 0.36 ? 0.86 : f < 0.5 ? 0.95 : f < 0.66 ? 1.0 : 1.07;
-            let c = unlit ? shade(base, q * (0.94 + 0.1 * Math.sin(u * 0.2 + v * 0.15))) : shade(base, q * tone * top);
+            // (Glowing bands: their own light, the noise's facets, and a scatter of bright glints.)
+            let c = unlit ? shade(base, ((u * 7 + v * 13) % 89 === 0 ? 1.35 : q * 0.94) * (0.97 + tc * 0.03)) : shade(base, q * tone * top);
             if (water) {
               // Long swell lines and the odd glint.
-              const s = Math.sin((u + v * 0.35) * 0.5 + f * 6);
+              // (Whole waves across the tile both ways, so the swell tiles without a seam.)
+              const s = Math.sin(((u * 10 + v * 4) / TILE) * Math.PI * 2 + f * 6);
               c = shade(base, (s > 0.92 ? 1.18 : s < -0.6 ? 0.9 : 1) * top);
               if (((u * 7 + v * 13) % 211) === 0) c = shade(base, 1.4);
             } else if (wood) {
               // Woods: dark crowns in clumps, a lit edge on the sun's side.
-              const g = n.fbmPeriodic(u / 6 + 40, v / 6 - 7, 2, TILE / 6, TILE / 6) * 0.5 + 0.5;
+              const g = n.fbmPeriodic(u / 8 + 40, v / 8 - 8, 2, TILE / 8, TILE / 8) * 0.5 + 0.5;
               if (g > 0.6) c = shade(base, (g > 0.68 ? 0.66 : 0.78) * top);
             }
             t[v * TILE + u] = c;
@@ -329,9 +333,16 @@ export class TerrainRenderer {
   shadow(fb: FrameBuffer, cam: Camera, x: number, y: number, z: number, r: number): void {
     const s = this.sunDir;
     if (s[2] <= 0.05) return;
-    const gz = BAND_Z[this.cells[cellOf(x, y)] >> 2];
-    const run = (z - gz) / s[2];
-    const sx = x - s[0] * run, sy = y - s[1] * run;
+    // The shadow falls along the sun's bearing, but steeper than the sun itself: the ground lies 400
+    // to 560 below the flight plane, and a true low-sun shadow would land off the screen. Its offset
+    // is held to a third of the height, enough to read how high she is without losing it.
+    let kx = s[0] / s[2], ky = s[1] / s[2];
+    const kl = Math.hypot(kx, ky);
+    if (kl > SHADOW_SLOPE) { kx *= SHADOW_SLOPE / kl; ky *= SHADOW_SLOPE / kl; }
+    let gz = BAND_Z[this.cells[cellOf(x, y)] >> 2];
+    // (Once more from where it lands: the ground there may be another band.)
+    gz = BAND_Z[this.cells[cellOf(x - kx * (z - gz), y - ky * (z - gz))] >> 2];
+    const sx = x - kx * (z - gz), sy = y - ky * (z - gz);
     const dx = sx - cam.tx, dy = sy - cam.ty, dz = gz - cam.tz;
     const zc = dx * cam.fx + dy * cam.fy + dz * cam.fz;
     const w = 1 + cam.k * zc;
@@ -348,10 +359,13 @@ export class TerrainRenderer {
       for (let px = x0; px <= x1; px++) {
         const i = py * W + px, t = depth[i];
         if (ids[i] !== 0 || t === Infinity) continue;
-        const pz = oz0 + ozu * px + ozv * py + (dz0 + dzu * px + dzv * py) * t;
-        if (Math.abs(pz - gz) > 2) continue;
-        const ex = ox0 + oxu * px + oxv * py + (dx0 + dxu * px + dxv * py) * t - sx;
-        const ey = oy0 + oyu * px + oyv * py + (dy0 + dyu * px + dyv * py) * t - sy;
+        // This pixel's own ray meets the shadow's plane at tg; the ground drawn here is that plane if its depth agrees.
+        const dz = dz0 + dzu * px + dzv * py;
+        if (dz >= -1e-9) continue;
+        const tg = (gz - (oz0 + ozu * px + ozv * py)) / dz;
+        if (Math.abs(t - tg) > 1 + tg * 1e-3) continue;
+        const ex = ox0 + oxu * px + oxv * py + (dx0 + dxu * px + dxv * py) * tg - sx;
+        const ey = oy0 + oyu * px + oyv * py + (dy0 + dyu * px + dyv * py) * tg - sy;
         if (ex * ex + ey * ey > r2) continue;
         const c = color[i];
         color[i] = (0xff000000 | ((((c >> 16) & 255) * 0.55) << 16) | ((((c >> 8) & 255) * 0.55) << 8) | ((c & 255) * 0.58)) >>> 0;
@@ -406,6 +420,20 @@ export class TerrainRenderer {
     }
     this.skyMs = performance.now() - t0;
   }
+}
+
+/**
+ * Into a planet's air and out of it: the view whites out to the haze as the party dives (descent
+ * phase 2) or climbs (-1), and the new place comes up out of it in the phase after.
+ */
+export function drawDescentHaze(fb: FrameBuffer, d: { phase: number; t: number; dur: number }, sd: SurfaceDef | null): void {
+  const k = Math.min(1, d.t / Math.max(0.01, d.dur));
+  const f = d.phase === 2 || d.phase === -1 ? Math.max(0, Math.min(1, (k - 0.4) / 0.38)) : Math.max(0, 1 - k * 1.7);
+  if (f <= 0) return;
+  const haze = mix(hex(sd && sd.atmo >= 0 ? sd.atmo : 0xb8c0cc), hex(0xffffff), 0.5);
+  const W = fb.width, color = fb.color;
+  for (let y = 0; y < fb.height; y++)
+    for (let x = 0; x < W; x++) if (BAYER4[((y & 3) << 2) | (x & 3)] < f * 1.05) color[y * W + x] = haze;
 }
 
 /**

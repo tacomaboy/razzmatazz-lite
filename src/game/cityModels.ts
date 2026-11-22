@@ -55,7 +55,13 @@ export function towerModel(tint: number): StackModel {
     for (let z = 6; z < TOWER_H - 8; z += 5)
       for (let k = -6; k <= 5; k += 2) { c.set(m + k, m - 8, z, WINDOW); c.set(m + k, m + 7, z, WINDOW); c.set(m - 8, m + k, z, WINDOW); c.set(m + 7, m + k, z, WINDOW); }
     c.cone(m, m, TOWER_H - 16, TOWER_H - 3, 7, DECK_HALF - 4, TRIM);
-    c.box(1, 1, TOWER_H - 3, S - 2, S - 2, TOWER_H - 1, DARK);
+    c.box(1, 1, TOWER_H - 3, S - 2, S - 2, TOWER_H - 2, DARK);
+    // The deck's top: pale paving in a grid, a striped hazard edge (it reads as a landing deck from above).
+    for (let y = 1; y <= S - 2; y++)
+      for (let x = 1; x <= S - 2; x++) {
+        const edge = x <= 2 || y <= 2 || x >= S - 3 || y >= S - 3;
+        c.set(x, y, TOWER_H - 1, edge ? (((x + y) >> 2) & 1 ? WARM : DARK) : (x - 1) % 10 === 0 || (y - 1) % 10 === 0 ? WALL : ROOF);
+      }
     for (const [px, py] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
       const cx = m + px * PAD, cy = m + py * PAD;
       // A pad: a lit ring round a pale plate.

@@ -52,7 +52,7 @@ import { SAVE_VERSION, type PilotSave, type SaveData, type SessionPilot, type Se
 import type { PortActions, PortResult, PortVerb } from './port';
 import { Boarding, type BoardWire, type BoardingSetup, type ShipSystem, type Tally } from './boarding';
 import { sfx, type SfxName, type SfxOpts } from '../audio/sound';
-import { WRECK_LOGS, WRECK_NAMES, bearingText, compass, jobPos, rollJobs } from './quests';
+import { PATROL_PASS, WRECK_LOGS, WRECK_NAMES, bearingText, compass, jobPos, rollJobs, surfacePatrol } from './quests';
 
 export { Pilot, type Controls } from './pilot';
 
@@ -709,6 +709,22 @@ export function dockPose(stacks: StackRenderer, inst: StackInstance, q: DockPoin
   out.ex = out.x + ex * run; out.ey = out.y + ey * run;
   out.eh = Math.atan2(ex, ey);
 }
+/**
+ * A contract as a save keeps it. A patrol's raiders are not saved, so one flown to its last marker
+ * keeps that marker to fly again, rather than paying out the moment the save loads.
+ */
+function savedMission(m: Mission): Mission {
+  const c = { ...m };
+  if (m.points) c.points = m.points.map((q) => ({ ...q }));
+  if (c.kind === 'patrol' && c.points && c.points.every((q) => q.done)) {
+    const last = c.points[c.points.length - 1];
+    last.done = false;
+    c.progress = Math.max(0, c.progress - 1);
+    c.x = last.x; c.y = last.y;
+  }
+  return c;
+}
+
 /** How long each phase of the descent (1..3) and the climb (-1, -2) runs, in seconds (a mirror times its own from these). */
 const DESCENT_DUR: Record<number, number> = { 1: 1.1, 2: 2.6, 3: 2, [-1]: 2.6, [-2]: 1.6 };
 const poseTmp = { x: 0, y: 0, z: 0 };
@@ -1192,7 +1208,7 @@ export class World implements StoryHost {
       lastDock: pilot.lastDock ? pilot.lastDock.index : -1,
       lastDockSector: pilot.lastDockSector,
       // Escorts and distress calls hang on ships that only exist while they fly: they are not kept.
-      missions: pilot.missions.filter((m) => !m.done && !m.failed && m.kind !== 'escort' && m.kind !== 'distress').map((m) => ({ ...m })),
+      missions: pilot.missions.filter((m) => !m.done && !m.failed && m.kind !== 'escort' && m.kind !== 'distress').map((m) => savedMission(m)),
       fits: pilot.fitsState(),
       armory: pilot.armory.map((f) => ({ ...f })),
       // (Stock paint is not written: a save from before paint shops saves again as it was.)
@@ -1927,10 +1943,11 @@ export class World implements StoryHost {
     }
     const job = pilot.tracked ? jobPos(this, pilot, pilot.tracked) : null;
     if (job) out.push({ label: `JOB: ${job.label}`, x: job.x, y: job.y, stop: 650, kind: 'objective' });
-    out.push({ label: 'JUMP GATE', x: this.gate.x, y: this.gate.y, stop: 900, kind: 'gate' });
-    for (const st of this.stations) if (st.lawful && !st.planet) out.push({ label: st.def.name, x: st.x, y: st.y, stop: stationStop(st), kind: 'station' });
-    // Planets with a surface port: arrive inside the landing zone.
-    for (const pl of this.sector.planets) out.push({ label: pl.port ? `${pl.name} (PORT)` : pl.name, x: pl.x, y: pl.y, stop: pl.port ? pl.r * 0.25 : planetStop(pl.r), kind: 'planet' });
+    // (On a planet's surface there is no gate; its cities are the stations. The drive will not fold air, but the list is the chart's.)
+    if (!this.surface) out.push({ label: 'JUMP GATE', x: this.gate.x, y: this.gate.y, stop: 900, kind: 'gate' });
+    for (const st of this.stations) if (st.lawful && !st.planet) out.push({ label: st.city ? `${st.def.name} (CITY)` : st.def.name, x: st.x, y: st.y, stop: stationStop(st), kind: 'station' });
+    // Planets with a surface port: arrive inside the landing zone. One with only a surface: over it, to go down.
+    for (const pl of this.sector.planets) out.push({ label: pl.port ? `${pl.name} (PORT)` : surfaceIndexOf(this.sectorIndex, pl.name) >= 0 ? `${pl.name} (SURFACE)` : pl.name, x: pl.x, y: pl.y, stop: pl.port ? pl.r * 0.25 : planetStop(pl.r), kind: 'planet' });
     for (const w of this.wrecks) if (this.wreckKnown(w)) out.push({ label: w.label, x: w.x, y: w.y, stop: w.half + 450, kind: 'planet' });
     // A titan: the drive drops out well short of her (her guns reach a long way; a hostile one's mass lock stops it anyway).
     const ti = this.titanHere();
@@ -3051,6 +3068,11 @@ export class World implements StoryHost {
     if (st.missionClock < 0 || this.time - st.missionClock > 90) {
       const list = this.stations.map((q) => ({ name: q.def.name, x: q.x, y: q.y, type: q.def.type }));
       st.missions = generateMissions(st.index, list, 777 + st.index * 13 + Math.floor(this.time) + this.sectorIndex * 1000, this.sectorIndex);
+      // Over a planet's cities the bounty board is a patrol: a beat flown over the country between them.
+      if (this.surface) {
+        const rnd = mulberry32(913 + st.index * 31 + Math.floor(this.time));
+        for (const m of st.missions) if (m.kind === 'bounty') surfacePatrol(this, st, m, rnd);
+      }
       st.missionClock = this.time;
     }
     // Deliveries due here.
@@ -4829,7 +4851,31 @@ export class World implements StoryHost {
   private updateJobs(pilot: Pilot, dt: number): void {
     const p = pilot.ship;
     for (const m of pilot.missions) {
-      if (!m.side || m.done || m.failed || m.sector !== this.sectorIndex) continue;
+      if ((!m.side && m.kind !== 'patrol') || m.done || m.failed || m.sector !== this.sectorIndex) continue;
+      if (m.kind === 'patrol' && m.points) {
+        const k = m.points.findIndex((q) => !q.done);
+        if (k < 0) {
+          // The beat is flown: paid once the pack waiting on it is down.
+          if (!this.ships.some((s) => s.alive && s.job === m)) this.completeMission(m);
+          continue;
+        }
+        const pt = m.points[k];
+        if (this.rnd() < dt * 3) this.particles.spawn(pt.x, pt.y, 0, 0, 0, 14, 0.5, 2.6, SALVAGE, 0, 0);
+        if (!p.alive || pilot.berthed || Math.hypot(p.x - pt.x, p.y - pt.y) > PATROL_PASS) continue;
+        pt.done = true;
+        m.progress++;
+        this.hear(pilot, 'scan');
+        const next = m.points[k + 1];
+        if (next) { m.x = next.x; m.y = next.y; }
+        this.tell(pilot, `MARKER ${m.progress}/${m.count} FLOWN`, C.cyan);
+        // Passing the second marker flushes the raiders out at the third.
+        if (k === 1 && next) {
+          const n = 2 + Math.min(2, Math.floor(this.sector.def.threat / 2)) + this.partyExtra;
+          for (const r of this.spawnPirates(n, next.x, next.y, p)) r.job = m;
+          this.tell(pilot, 'RAIDERS RISING AT THE NEXT MARKER', C.orange);
+        }
+        continue;
+      }
       if (m.kind === 'survey' && m.points) {
         const pt = m.points.find((q) => !q.done);
         if (!pt) continue;

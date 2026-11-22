@@ -176,6 +176,41 @@ check(job.done && me.credits > credits0, `the delivery pays (${me.credits - cred
   check(m.done, 'an orbit delivery to VELLARA PRIME is delivered at its main port, CROWNPORT');
 }
 
+// ---- a patrol over the surface, and an escort between cities --------------------------------------
+console.log('Surface contracts:');
+{
+  const st = w.stations[3];
+  w.undock(me);
+  run(w, 12, () => !me.berthed);
+  check(landAt(st), `landed at ${st.def.name}`);
+  const board = st.missions.map((m) => m.kind);
+  check(board.includes('patrol') && !board.includes('bounty') && board.includes('escort'), `a city's board: ${st.missions.map((m) => m.title).join('; ')}`);
+  const esc = st.missions.find((m) => m.kind === 'escort')!;
+  check(!!w.stations[esc.target]?.city && esc.target !== st.index, 'the escort runs a freighter to a sister city');
+  const pi = st.missions.findIndex((m) => m.kind === 'patrol');
+  const job = st.missions[pi];
+  check((job.points?.length ?? 0) === 4 && job.points!.every((q) => q.x > 0 && q.y > 0 && q.x < w.span && q.y < w.span), 'the patrol is four markers inside the storm wall');
+  const c0 = me.credits;
+  w.acceptMission(me, st, pi);
+  w.undock(me);
+  run(w, 12, () => !me.berthed);
+  for (const s of w.ships) if (s.role === ROLE_PIRATE) s.alive = false;
+  let raiders = 0;
+  for (let k = 0; k < 4; k++) {
+    const pt = job.points![k];
+    put(p, pt.x + 100, pt.y);
+    run(w, 0.2);
+    if (k === 1) raiders = w.ships.filter((s) => s.alive && s.job === job).length;
+  }
+  check(job.progress === 4 && said(me, 'MARKER 4/4'), 'each marker is flown over in turn');
+  check(raiders >= 2 && !job.done, `raiders rise at the third (${raiders}), and the job waits on them`);
+  for (const s of w.ships) if (s.job === job) s.alive = false;
+  run(w, 0.5);
+  check(job.done && me.credits > c0, `with them down the patrol pays (${me.credits - c0} CR)`);
+  // (Abandon the escort's freighter, and back to the main port for the save that follows.)
+  landAt(w.stations[0]);
+}
+
 // ---- saved on the surface ------------------------------------------------------------------------
 console.log('Saving on the surface:');
 {

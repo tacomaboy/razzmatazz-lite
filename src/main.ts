@@ -41,7 +41,7 @@ import { clearHosting, exportSaves, importSaves, pilotName, readHosting, readPil
 import { sharpTextBegin, sharpTextDraw, sharpTextOn, sharpTextResolve, sharpTextToggle } from './ui/font';
 import { SECTORS, STATION_MODEL } from './world/sector';
 import { isSurface, parentSector, sectorDef, surfaceDefOf } from './world/surface';
-import { TerrainRenderer, buildSurfaceImage } from './render/terrain';
+import { TerrainRenderer, buildSurfaceImage, drawDescentHaze } from './render/terrain';
 import { buildSectorImage } from './render/sectorImage';
 import { buildModels } from './game/models';
 import { BATTERY_NAMES, BATTERY_SHORT, B_HELM, B_PD, B_PORT, B_STARBOARD, ROLE_MERCHANT, ROLE_PATROL, BEAM_LIFE, World, gunBatteries, gunnerOf, isBeam, mountBattery, mountReload, seatOf } from './game/world';
@@ -1346,7 +1346,7 @@ async function boot(): Promise<void> {
     if (terrain) {
       // On a planet: the ground under everything, and each ship's shadow on it (what reads her height).
       terrain.draw(fb, cam, world.time);
-      for (const s of world.ships) if (s.alive && !s.stowed && !(s.pilot && s.pilot.landed) && world.veiled(s) !== 2) terrain.shadow(fb, cam, s.x, s.y, s.z, s.rad * 0.8);
+      for (const s of world.ships) if (s.alive && !s.stowed && !(s.pilot && s.pilot.landed) && world.veiled(s) !== 2) terrain.shadow(fb, cam, s.x, s.y, s.z, Math.max(s.rad, s.length * 0.45));
     } else {
       gfx.planets.draw(fb, cam);
       // Keep a clear window in the gas around the player's ship.
@@ -1505,16 +1505,7 @@ async function boot(): Promise<void> {
     // and the new place comes up out of it.
     const dq0 = world.descent;
     if (world.surface) lastSurface = world.sectorIndex;
-    if (dq0.phase !== 0) {
-      const k = Math.min(1, dq0.t / Math.max(0.01, dq0.dur));
-      const f = dq0.phase === 2 || dq0.phase === -1 ? Math.max(0, Math.min(1, (k - 0.4) / 0.38)) : Math.max(0, 1 - k * 1.7);
-      const sdA = surfaceDefOf(dq0.phase > 0 ? dq0.dest : lastSurface);
-      const haze = mix(hex(sdA && sdA.atmo >= 0 ? sdA.atmo : 0xb8c0cc), hex(0xffffff), 0.5);
-      const W = fb.width;
-      if (f > 0)
-        for (let y = 0; y < fb.height; y++)
-          for (let x = 0; x < W; x++) if (BAYER4[((y & 3) << 2) | (x & 3)] < f * 1.05) fb.color[y * W + x] = haze;
-    }
+    if (dq0.phase !== 0) drawDescentHaze(fb, dq0, surfaceDefOf(dq0.phase > 0 ? dq0.dest : lastSurface));
 
     // Just launched from a station: the view dissolves in from black.
     if (cutFade > 0) {

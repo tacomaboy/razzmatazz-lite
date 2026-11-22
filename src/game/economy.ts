@@ -83,7 +83,7 @@ export class Market {
 // --------------------------------------------------------------------------------------------
 
 /** Station contracts (deliver, bounty, escort) and side jobs (the rest: see quests.ts). */
-export type MissionKind = 'deliver' | 'bounty' | 'escort' | 'salvage' | 'hunt' | 'survey' | 'recover' | 'distress';
+export type MissionKind = 'deliver' | 'bounty' | 'escort' | 'salvage' | 'hunt' | 'survey' | 'recover' | 'distress' | 'patrol';
 
 export interface Mission {
   kind: MissionKind;
@@ -120,7 +120,7 @@ export interface Mission {
   key?: string;
   /** Hunt: the quarry's [race, class]. */
   hull?: [number, number];
-  /** Survey: the points to scan, and seconds scanned at the current one. */
+  /** Survey: the points to scan, and seconds scanned at the current one. Patrol (a city's, over a planet's surface): the markers to overfly. */
   points?: { x: number; y: number; done: boolean }[];
   scan?: number;
   /** Distress: seconds until the call goes quiet. */

@@ -16,7 +16,7 @@ import { addVoxelFile } from '../../src/game/shipModels';
 import { buildModels } from '../../src/game/models';
 import { World, type Ship } from '../../src/game/world';
 import { CameraRig, VIEW_FIRST, VIEW_ISO, VIEW_NAMES, VIEW_THIRD, VIEW_TOP } from '../../src/game/cameraRig';
-import { TerrainRenderer, buildSurfaceImage } from '../../src/render/terrain';
+import { TerrainRenderer, buildSurfaceImage, drawDescentHaze } from '../../src/render/terrain';
 import { SURFACES, SURFACE_BASE, sectorDef } from '../../src/world/surface';
 
 class NodeImageData { data: Uint8ClampedArray; constructor(public width: number, public height: number) { this.data = new Uint8ClampedArray(width * height * 4); } }
@@ -57,7 +57,7 @@ function frame(w: World, rig: CameraRig, follow: Ship, settle = 2): void {
   for (const inst of list) if (stacks.visible(inst)) stacks.draw(inst);
   const t = terrainOf(w);
   t.draw(fb, cam, w.time);
-  for (const s of w.ships) if (s.alive) t.shadow(fb, cam, s.x, s.y, s.z, s.rad * 0.8);
+  for (const s of w.ships) if (s.alive) t.shadow(fb, cam, s.x, s.y, s.z, Math.max(s.rad, s.length * 0.45));
   outlinePass(fb, cam);
   w.particles.draw(fb, cam);
   t.drawSky(fb, cam, w.time);
@@ -102,10 +102,12 @@ for (let k = 0; k < SURFACES.length; k++) {
   }
   // Each city from the air, close over its landing tower.
   for (const st of w.stations) {
-    p.x = st.x - 420; p.y = st.y - 420; p.heading = Math.PI / 4;
-    p.inst.x = p.x; p.inst.y = p.y; p.inst.yaw = p.heading;
     for (const v of [VIEW_TOP, VIEW_ISO, VIEW_THIRD]) {
       if (st !== w.stations[0] && v === VIEW_THIRD) continue;
+      // Close over the tower's flank from above; from further out, flying in, behind the ship.
+      const off = v === VIEW_THIRD ? 1000 : 220;
+      p.x = st.x - off * 0.7; p.y = st.y - off * 0.7; p.heading = Math.PI / 4;
+      p.inst.x = p.x; p.inst.y = p.y; p.inst.yaw = p.heading;
       rig.setMode(v);
       frame(w, rig, p);
       const name = `city_${st.def.name.toLowerCase().replace(/ /g, '_')}_${v}`;
@@ -133,10 +135,11 @@ for (let k = 0; k < SURFACES.length; k++) {
   for (let f = 0; f < 60 * 7 && n < 10; f++) {
     d.update(1 / 60);
     t += 1 / 60;
-    if (d.surface && f % 18 === 0) {
+    if (d.surface && f % 9 === 0) {
       stacks.setSun(...sectorDef(d.sectorIndex).sun.travel);
       frame(d, rig, p, 0);
       // The haze white-out main.ts lays over the cut.
+      drawDescentHaze(fb, d.descent, d.surface!.def);
       savePng(SET, `descent_${n}`, fb.color, W, H, 2);
       shots.push({ name: `descent_${n}`, what: `the descent, ${t.toFixed(1)} s in (phase ${d.descent.phase}): out of the cloud deck over the ground`, tags: { set: 'descent' } });
       n++;
