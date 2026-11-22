@@ -299,7 +299,7 @@ check(b.lock === null && b.lockOn === null && b.lockT === 0, 'pilot 2 has no loc
   check(a.selected === null && a.lock === null, 'a right click on empty space clears the target, and the lock with it');
   w.selectAt(a, mark.x, mark.y);
   run(w, 200, () => null, keepMark);
-  // F waits for the beat: a single frame's press, and the missile leaves on the next hi-hat it may. One
+  // F waits for the beat: a single frame's press, and the missile leaves on the next beat it may. One
   // press is one missile; the order lapses rather than firing again on the beat after.
   type Mis = { owner: Ship; missile: unknown };
   const seen = new Set<object>();
@@ -326,7 +326,7 @@ check(b.lock === null && b.lockOn === null && b.lockT === 0, 'pilot 2 has no loc
   run(w, 200, () => null, keepMark);
   seen.clear();
   run(w, 300, (p) => (p === a ? { missile: true } : null), () => { keepMark(); count(a.ship); });
-  check(seen.size >= 3, `and a fighter's rack, held, as fast as it reloads, on the hi-hats (${seen.size} missiles in 5 s)`);
+  check(seen.size >= 3, `and a fighter's rack, held, as fast as it reloads, on the beat (${seen.size} missiles in 5 s)`);
   run(w, 200, () => null, keepMark);
 }
 hid(w).kill(mark, a.ship);

@@ -45,6 +45,10 @@ export function feedbackTests(check: (cond: boolean, what: string) => void): voi
   for (let i = 0; n < 40; i++) if (q.take(`10.0.0.${i}`, t) === 'ok') n++;
   check(q.take('9.9.9.9', t) === 'day', 'forty a day from everyone together, then no more');
   check(q.take('9.9.9.9', Date.parse('2026-11-22T00:00:01Z')) === 'ok', 'and the next day it starts again');
+  const q6 = new FeedbackQuota();
+  const sent6 = [1, 2, 3, 4, 5].every((i) => q6.take(`2001:db8:7:8::${i}`, t) === 'ok');
+  check(sent6 && q6.take('2001:db8:7:8:ffff:ffff:ffff:ffff', t) === 'address' && q6.take('2001:db8:7:9::1', t) === 'ok',
+    'an IPv6 sender is held by its /64: five an hour, whichever addresses in it they use');
 
   // ---- Screenshots with bug reports.
   const image = (head: number[], size: number): string => Buffer.concat([Buffer.from(head), Buffer.alloc(size - head.length, 7)]).toString('base64');

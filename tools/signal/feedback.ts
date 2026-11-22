@@ -18,6 +18,7 @@
  * Everything here is pure (no Workers APIs), so the dev server and `npm run test:signal` use it too.
  */
 import { CONTROLS, MODES, SCENES } from './pulse';
+import { addressKey } from './address';
 
 export const FEEDBACK_KINDS = ['BUG', 'IDEA', 'OTHER'] as const;
 export type FeedbackKind = typeof FEEDBACK_KINDS[number];
@@ -172,11 +173,13 @@ export class FeedbackQuota {
   take(ip: string, now: number): 'ok' | 'address' | 'day' {
     const d = new Date(now).toISOString().slice(0, 10);
     if (d !== this.day) { this.day = d; this.today = 0; }
-    const recent = (this.byIp.get(ip) ?? []).filter((t) => now - t < FeedbackQuota.PER_HOUR_MS);
-    if (recent.length >= FeedbackQuota.PER_IP) { this.byIp.set(ip, recent); return 'address'; }
+    // (An IPv6 sender is held by its /64 network: tools/signal/address.ts.)
+    const key = addressKey(ip);
+    const recent = (this.byIp.get(key) ?? []).filter((t) => now - t < FeedbackQuota.PER_HOUR_MS);
+    if (recent.length >= FeedbackQuota.PER_IP) { this.byIp.set(key, recent); return 'address'; }
     if (this.today >= FeedbackQuota.PER_DAY) return 'day';
     recent.push(now);
-    this.byIp.set(ip, recent);
+    this.byIp.set(key, recent);
     this.today++;
     // (Forget addresses that have gone quiet, so the map stays small.)
     if (this.byIp.size > 5000) for (const [k, ts] of this.byIp) if (ts.every((t) => now - t >= FeedbackQuota.PER_HOUR_MS)) this.byIp.delete(k);

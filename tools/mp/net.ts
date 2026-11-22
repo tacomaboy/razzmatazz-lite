@@ -50,9 +50,9 @@ import { FIN_CHROME, FIN_GOLD, FIN_STOCK } from '../../src/render/metal';
 import { jobPos, journalEntries } from '../../src/game/quests';
 import { surfaceIndexOf } from '../../src/world/surface';
 import { describeSession, readSave, readSession, writeSession, type SessionSave } from '../../src/game/save';
-import { MemoryNet } from '../../src/net/memory';
+import { MemoryNet, memoryTotals } from '../../src/net/memory';
 import { cleanPilot, exportSaves, importSaves, type StoredPilot } from '../../src/game/keep';
-import { hostRtc } from '../../src/net/transport';
+import { MAX_MESSAGE, hostRtc } from '../../src/net/transport';
 import { CodeInUse, type Signal } from '../../src/net/signal';
 import { Rooms } from '../signal/rooms';
 import { GuestSession, HostSession } from '../../src/net/session';
@@ -133,11 +133,13 @@ let host = new HostSession(hostWorld, net.host('TESTAB'), { now: hostNow, epoch:
 
 interface G { /** The pilot this machine keeps, as the host last sent it, and how many times it was sent. */ keep: StoredPilot | null; keeps: number; name: string; clock: number; world: World; session: GuestSession; link: ReturnType<MemoryNet['join']>; fly: () => Partial<Controls>; /** Aboard a boarded ship: the frame's command on foot. */ foot: (b: Boarding) => FootCommand; ended: string | null; launched: boolean; /** Frames to each of the host's (a faster display). */ rate: number }
 const guests: G[] = [];
+/** The key each name's machine holds (as main.ts keeps it beside the pilot: game/keep.ts), offered on joining. */
+const keys = new Map<string, string>();
 function addGuest(name: string, clock: number, hull = 0, rate = 1, kept: StoredPilot | null = null): G {
   const world = new World(models, stacks, { mirror: true });
   const link = net.join();
   const g: G = { keep: null, keeps: 0, name, clock, world, link, fly: () => ({}), foot: () => FOOT_REST, ended: null, launched: false, rate, session: null as unknown as GuestSession };
-  g.session = new GuestSession(world, link, { name, hull, now: () => T + clock, kept, onKeep: (s) => { g.keep = s; g.keeps++; } });
+  g.session = new GuestSession(world, link, { name, hull, now: () => T + clock, kept, key: keys.get(name) ?? '', onKeep: (s, key) => { g.keep = s; g.keeps++; if (key) keys.set(name, key); } });
   g.session.onEnd = (why) => { g.ended = why; };
   g.session.onLaunch = () => { g.launched = true; };
   world.beatClock = () => { const b = g.session.hostBeatAt(T + clock); return Number.isFinite(b) ? b : null; };
@@ -1540,6 +1542,11 @@ console.log('Boarding together');
     const hx = hp.ship.x, hy = hp.ship.y;
     const [raider] = hid(w).spawnPirates(1, hx, hy + 320, hp.ship, [0]);
     const cr = hp.credits, t0 = w.time, hull0 = raider.hull + raider.shield;
+    // (The boarded destroyer's turrets fire at the host all through the scene, and one rail shot is more than
+    // a shuttle's hull and shields together: refilling the hull each frame cannot save it from that. For this
+    // scene the host's hull runs deep, so the host is never shot down and respawned at a cost.)
+    const hullMax0 = hp.ship.hullMax;
+    hp.ship.hullMax = hp.ship.hull = 1e5;
     hostFly = () => ({ fire: raider.alive, aimX: hx, aimY: hy + 320, aimValid: true });
     const ct = crewTrack(g1, R2);
     const sp1 = spots(mb(g1));
@@ -1568,6 +1575,7 @@ console.log('Boarding together');
     run(Math.max(0, 10 - (fno - f0) / 60));
     const secs = (fno - f0) / 60;
     look = null;
+    hp.ship.hullMax = hp.ship.hull = hullMax0;
     hostFly = () => ({});
     g1.foot = g2.foot = () => FOOT_REST;
     const s1 = net.stats(g1.link, 'host'), u1 = net.stats(g1.link, 'guest');
@@ -1656,11 +1664,12 @@ console.log('Boarding together');
       run(0.5);
       g2.foot = (b) => botFrame(b, spots(b).lockers[li], fno, false);
       const open = until(() => R3.lockers[li].open, 6);
-      // (They walk over what spilled: the credits nearest the locker, not some fallen crewman's across the deck.)
+      // (They walk over what spilled: the credits nearest the locker and in sight of it, not some fallen crewman's
+      // across the deck, nor a pile just the other side of a thin wall.)
       const lk = sp.lockers[li];
       g2.foot = (b) => {
         let pk: { x: number; y: number } | null = null, bd = Infinity;
-        for (const q of (b as any).pickups) if (q.kind === 0 && !q.taken) { const d = Math.hypot(q.x - lk.x, q.y - lk.y); if (d < bd) { bd = d; pk = q; } }
+        for (const q of (b as any).pickups) if (q.kind === 0 && !q.taken && (b as any).los(lk.x, lk.y, q.x, q.y)) { const d = Math.hypot(q.x - lk.x, q.y - lk.y); if (d < bd) { bd = d; pk = q; } }
         return botFrame(b, pk ? { x: pk.x, y: pk.y } : null, fno, false);
       };
       until(() => av(p2).tally.loot >= 120, 10);
@@ -2034,6 +2043,9 @@ console.log('Keeping the session code');
   check(h4.code !== 'KEEPME', `a code that is someone else's gives another (${h4.code})`);
   for (const h of [h1, h2, h3, h4]) h.close();
 }
+
+// Nothing the game sends is too long for a link to take in (transport.ts drops it unread).
+check(memoryTotals.dropped === 0 && memoryTotals.biggest <= MAX_MESSAGE, `every message fits a link (the longest ${memoryTotals.biggest} characters of ${MAX_MESSAGE}; ${memoryTotals.dropped} too long)`);
 
 if (failures) { console.error(`\n${failures} FAILED`); process.exit(1); }
 console.log('\nOK: a hosted session runs, headless, over a bad line.');

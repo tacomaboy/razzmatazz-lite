@@ -1,0 +1,232 @@
+/**
+ * The CHANGELOG screen's entries (ui/changelog.ts, from the title and pause menus): each build that
+ * went live, newest first, and what it ADDED, CHANGED and FIXED, in words for players.
+ *
+ * EACH DEPLOY ADDS ITS ENTRY HERE, at the top, in the commit that goes live:
+ * - `date`: the day it went live, YYYY-MM-DD, in the maker's time (US Central). Small deploys on
+ *   the same day can share one entry; a short `name` tells a day's builds apart.
+ * - Short, plain lines a player understands: what they will see or feel. No commit hashes, file or
+ *   code names, and nothing server-only (play reports, the stats page, email plumbing).
+ * - Leave `build` out of the new entry: its id is the hash in the game script's name
+ *   (assets/index-XXXXXXXX.js), known only once it is built, and filling it in would change it. The
+ *   next deploy may fill it in for the entry below its own. The screen marks the entry whose `build`
+ *   is the running one, or else the newest entry if it has no `build` (that is this build).
+ * `npm run test:changelog` checks the entries.
+ */
+
+export interface ChangelogEntry {
+  /** The day it went live: YYYY-MM-DD (US Central). */
+  date: string;
+  /** A few words that tell this build from the others of its day (optional). */
+  name?: string;
+  /** The build: the hash Vite puts in the game script's name; filled in after the build went live. */
+  build?: string;
+  added?: string[];
+  changed?: string[];
+  fixed?: string[];
+}
+
+export const CHANGELOG: ChangelogEntry[] = [
+  {
+    date: '2026-11-22',
+    name: 'Boarding views',
+    added: [
+      'Two views aboard a boarded ship: TOP-DOWN and ISOMETRIC (keys 1 and 2, or C to swap; VIEW on touch; Y on a pad).',
+    ],
+    changed: [
+      'Aboard, people are smaller and the walls are thin partitions, so the rooms read as rooms.',
+    ],
+  },
+  {
+    date: '2026-11-22',
+    name: 'Steady guns',
+    build: 'D0Yi2bQ8',
+    changed: [
+      'Weapons keep a steady beat: lasers on each eighth note, cannons on each beat, a held missile rack every other beat.',
+      'In a session your pilot is kept by a key on this device: the same name on another device joins as a new pilot (NAME 2).',
+      'Trying to join a full session now ends with THE HOST DID NOT ANSWER.',
+      'The feedback form says when a session screenshot can show other pilots\' names and chat.',
+    ],
+    fixed: [
+      'Guns no longer speed up and slow down with the drums.',
+      'On the title, the save line under CONTINUE no longer runs into NEW GAME.',
+      'A session holds up against a guest who floods it or sends broken data.',
+    ],
+  },
+  {
+    date: '2026-11-22',
+    name: 'Arcades',
+    build: 'Dl239cRw',
+    added: [
+      'Arcades at some ports: play STARHAND DELUXE again (FLIGHT, WARSHIP or BOARDING) and chase a best score.',
+      'A LEAVE SIM button in the simulator.',
+      'Musical weapons: shots play in the song\'s key, lasers climbing the chord (Options > Sound).',
+      'CHANGELOG in the title and pause menus: what each build added, changed and fixed.',
+    ],
+    fixed: [
+      'Weapons land right on the beat, for guests too, and a busy fight no longer drops your own shots\' sounds.',
+      'A guest joining with a broken pilot can no longer freeze the session.',
+    ],
+  },
+  {
+    date: '2026-11-22',
+    name: 'Planets',
+    build: 'T_m6Qchc',
+    added: [
+      'Planets: fly down to seven inhabited worlds and Lumen Shard, with 23 cities to fly between.',
+      'Cities with goods of their own, contracts and shuttles, a patrol contract, and a chart of the surface.',
+      'In a session the party goes down to a planet and back up together.',
+    ],
+    changed: [
+      "Missiles leave a warship ahead or abeam and turn for the target: no need to face it.",
+      'Hold F (MSL by touch, B on a pad) to keep missiles firing on the beat; a tap fires one salvo.',
+    ],
+    fixed: [
+      'A missile press between beats is no longer lost: it launches on the next beat.',
+      'Warship guns sound on their own beat.',
+    ],
+  },
+  {
+    date: '2026-11-21',
+    name: 'Titans',
+    build: 'DyTKeq-e',
+    added: [
+      'Titans: rare faction flagships that travel with escorts and a fighter wing.',
+      'Three massive derelicts out in the sectors.',
+      'Carriers and dreadnoughts launch a fighter wing (L).',
+      'Boarding by touch: a move stick, FIRE with aim assist, tap to fire, USE, MENU and finger-sized hack pads.',
+      'Boarding with a gamepad: move and aim on the sticks, everything else on the buttons.',
+      'Flight school: a warship lesson (helm, turrets, targeting, locks) and a short boarding lesson.',
+    ],
+    fixed: [
+      'Music and sound effects volumes are separate again: each setting stands alone.',
+      "Clicking a setting's < turns it down and > turns it up.",
+      'Big ships partly off the edge of the screen no longer vanish.',
+    ],
+  },
+  {
+    date: '2026-11-21',
+    name: 'Guns and gear',
+    added: [
+      'Ship upgrades: shields, engines and boost, in three Marks at the shipyard.',
+      'Warship guns keep the beat: cannons, missile launchers and laser turrets that fire pulsing beams.',
+      "The warship helm shows each battery's arc, and the HUD lists the guns aboard.",
+      'Boarding gear: personal kit and an arms shop, with batteries for suits and energy guns.',
+      "Razz's skin tone: six to choose from at a new game or in OPTIONS > RAZZ.",
+      'Free camera on desktop: drag with the right mouse button to swing the view (OPTIONS > DISPLAY).',
+      'Depth of field: the scene softens around your ship as the camera zooms in (OPTIONS > DISPLAY).',
+      'A BUG report in FEEDBACK can include a screenshot of the game.',
+    ],
+    changed: [
+      'Targeting: the middle mouse button picks a target and T steps through them, nearest first. Chat moved to Y (or /).',
+      'Cruisers and bigger warships carry more guns, and cannons fire faster.',
+      'A missile lock needs a launcher, and it stays your target until you pick another.',
+      'Boarding: clearer decks; hold the bridge and defeat the last of the crew to capture a ship.',
+      'Stations are half the size, and their docks are busier: ships in port from the start, staying longer.',
+      'Turrets are smaller.',
+      'Idle raiders stay near where they came in.',
+    ],
+    fixed: [
+      'Boarding: sprint no longer flickers on and off when you are out of breath.',
+    ],
+  },
+  {
+    date: '2026-11-21',
+    name: 'Feedback',
+    build: 'DEwPvLF2',
+    added: [
+      'FEEDBACK on the title menu and in OPTIONS: send a bug, an idea or anything else straight to the maker.',
+      "Choose Razz's look: male or female.",
+      'Razz walks between the ship and the port.',
+      'Gold and chrome ships: rare elite enemies, and a paint job at the shipyard.',
+      'Docking points: ships fly to pads and berths of their own, and other ships dock too.',
+    ],
+    changed: [
+      'Sectors are more spread out: no station sits on a planet, and nothing crowds the map.',
+      'The sector map is calmer, with whole labels and the key when you want it.',
+      'OPTIONS is split into short pages.',
+      'Boarding: a docking port you cannot miss, and rooms and fights that are easier to read.',
+    ],
+    fixed: [
+      "Boarding: when it is time to go, the airlock's LEAVE comes first, not a locked door beside it.",
+    ],
+  },
+  {
+    date: '2026-11-21',
+    name: 'Cockpits',
+    added: [
+      'Cockpit and bridge views: a wider view, cleaner surfaces and instruments you can read.',
+      'MUTE on the touch controls, and U on a keyboard, to silence everything.',
+      'Stations float in space, with moving parts.',
+      'Razz is in every port room, and the repair bay is at true scale.',
+    ],
+    changed: [
+      'Help (H) has tabbed pages, one control a line on keycaps, and it pauses a single-player game.',
+      'Touch: BOOST, SPECIAL and MISSILE stand up the right edge, clear of the comms and chat.',
+      "Saves: CONTINUE hosts your session again after a reload, and guests keep their pilot.",
+    ],
+  },
+  {
+    date: '2026-11-21',
+    name: 'Flight school',
+    added: [
+      'Play on phones and foldables: hold the phone sideways and fly by touch, with aim assist.',
+      'Gamepads: fly and work the menus with a controller.',
+      'Flight school: a new game opens with an arcade flight sim that teaches the controls.',
+      'The pause menu shows your session code, with SHARE INVITE to send friends a link.',
+    ],
+    changed: [
+      'All eight space stations are rebuilt.',
+      'Boarding is harder: capital ships carry bigger crews, and they muster against a bigger party.',
+      'Warp: hostile ships nearby slow the drive instead of blocking it.',
+      'Gunners pick the battery they crew; the helm keeps the forward guns.',
+    ],
+    fixed: [
+      'A friend can always join you aboard a ship you have boarded.',
+    ],
+  },
+  {
+    date: '2026-11-21',
+    name: 'New fleet',
+    added: [
+      "A new fleet: 90 ships of the game's own, sleek and colourful.",
+      "Race specials: every race's ships carry a device of their own, used with Z: a cloak, an EMP, drones and more.",
+      'The mouse pointer shows over the title and pause menus.',
+    ],
+    changed: [
+      'The game is now called Razzmatazz.',
+      'Every sound effect is a new take.',
+    ],
+  },
+  {
+    date: '2026-11-21',
+    name: 'Launch',
+    added: [
+      'The first public build of Razzmatazz.',
+      'Fly, trade, fight and board ships across five sectors joined by jump gates.',
+      "Razz's branching story, The Inheritance, with an opening and a starter ship.",
+      "Co-op for up to four pilots: host a session, share its code, and fly together.",
+      "Crew a friend's warship as a gunner, or board a ship together.",
+      'Session chat, and a panel that shows how your teammates are doing.',
+      'Evasive moves: a barrel roll, a fast 180, a reverse kick and a jink that drops flares.',
+      'Lawful ships let a stray shot go, but keep firing and they fight back; weak ships run.',
+      'A new jump gate, with a turning ring.',
+    ],
+  },
+];
+
+/** Which entry the running build is: the one with its build id, else the newest if it has none; -1 if neither. */
+export function currentEntry(build: string, log: ChangelogEntry[] = CHANGELOG): number {
+  const i = log.findIndex((e) => e.build === build);
+  if (i >= 0) return i;
+  return log.length > 0 && !log[0].build ? 0 : -1;
+}
+
+const MONTHS = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
+
+/** '2026-11-21' as '21 NOV 2026' (read from the string, so no time zone can move the day). */
+export function showDate(date: string): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(date);
+  if (!m) return date;
+  return `${+m[3]} ${MONTHS[+m[2] - 1] ?? '?'} ${m[1]}`;
+}

@@ -19,6 +19,10 @@
  * hosting finds CONTINUE on the title hosting that session again (game/keep.ts).
  *
  * OPTIONS has EXPORT SAVES and IMPORT SAVES: every save in one file, and back (main.ts does the file).
+ *
+ * CHANGELOG (ui/changelog.ts) lists what each build added, changed and fixed: a row of the pause
+ * menu, and on the title (whose column has no room for another row) a smaller entry in the bottom-left
+ * corner that the keys and a pad still reach, after FEEDBACK.
  */
 import type { Input } from '../core/input';
 import type { MusicPos } from '../audio/music';
@@ -28,6 +32,8 @@ import { drawRazzPreview } from './razzPreview';
 import { SESSION_SLOTS, SLOTS, describe, describeSession, latestSave, readSave, readSession, type SessionSave, type SessionSlot, type SlotId } from '../game/save';
 import { latestSession, readHosting } from '../game/keep';
 import { CODE_ALPHABET, CODE_LENGTH } from '../net/code';
+import { ChangelogView, drawButton } from './changelog';
+import { CHANGELOG, showDate } from '../data/changelog';
 
 export type MenuAction =
   | { type: 'continue' } | { type: 'new' } | { type: 'load'; slot: SlotId } | { type: 'save'; slot: SlotId }
@@ -101,7 +107,7 @@ export interface MenuOptions {
   razzToneStep(d: number): void;
 }
 
-type Page = 'main' | 'load' | 'save' | 'options' | 'sound' | 'display' | 'input' | 'razz' | 'saves' | 'credits' | 'quit' | 'new' | 'mp' | 'host' | 'hostload' | 'hostnew' | 'join' | 'lobby';
+type Page = 'main' | 'load' | 'save' | 'options' | 'sound' | 'display' | 'input' | 'razz' | 'saves' | 'credits' | 'quit' | 'new' | 'mp' | 'host' | 'hostload' | 'hostnew' | 'join' | 'lobby' | 'changelog';
 /** The pages under OPTIONS (back from them goes to OPTIONS), and their titles. */
 const OPTION_PAGES: Partial<Record<Page, string>> = { sound: 'SOUND', display: 'DISPLAY', input: 'CONTROLS', razz: 'RAZZ', saves: 'SAVES', credits: 'CREDITS' };
 /** The pages whose rows are settings changed with A/D (or a tap on either side). */
@@ -118,7 +124,8 @@ function wasHosting(): SessionSave | null {
   const h = readHosting(), d = h ? readSession('auto') : null;
   return h && d && d.code === h.code ? d : null;
 }
-interface Item { id: string; label: string; detail?: string; value?: string; off?: boolean }
+/** `corner`: drawn small in the bottom-left corner, not in the column (the title's CHANGELOG; always the last item). */
+interface Item { id: string; label: string; detail?: string; value?: string; off?: boolean; corner?: boolean }
 
 /** Whose game it is: on the title screen and the credits. */
 export const COPYRIGHT = '© 2026 JASON DIAZ. ALL RIGHTS RESERVED.';
@@ -153,6 +160,8 @@ export class GameMenu {
   /** The starter ships a pilot may pick for a session (their names), and the one picked. */
   hulls: string[] = [];
   hullSel = 0;
+  /** The CHANGELOG page. */
+  private log = new ChangelogView();
   /** In a session (the pause menu then offers leaving it rather than saving and loading). */
   session: 'host' | 'guest' | null = null;
   /** The session's code, shown on the pause menu so it can be read out to friends ('' if none). */
@@ -194,15 +203,15 @@ export class GameMenu {
         const share: Item[] = this.sessionCode ? [{ id: 'share', label: 'SHARE INVITE', detail: this.shareNote || 'A LINK THAT JOINS THIS SESSION' }] : [];
         if (this.mode === 'pause' && this.session === 'host') return [
           { id: 'resume', label: 'RESUME' }, ...launch, ...share, { id: 'save', label: 'SAVE GAME', detail: 'THE WHOLE SESSION: THE WORLD AND EVERY PILOT' },
-          { id: 'options', label: 'OPTIONS' }, { id: 'quit', label: 'CLOSE SESSION' },
+          { id: 'options', label: 'OPTIONS' }, { id: 'changelog', label: 'CHANGELOG' }, { id: 'quit', label: 'CLOSE SESSION' },
         ];
         if (this.mode === 'pause' && this.session) return [
-          { id: 'resume', label: 'RESUME' }, ...launch, ...share, { id: 'options', label: 'OPTIONS' }, { id: 'quit', label: 'LEAVE SESSION' },
+          { id: 'resume', label: 'RESUME' }, ...launch, ...share, { id: 'options', label: 'OPTIONS' }, { id: 'changelog', label: 'CHANGELOG' }, { id: 'quit', label: 'LEAVE SESSION' },
         ];
         const sim: Item[] = this.sim ? [{ id: 'leave-sim', label: 'LEAVE THE SIMULATOR', detail: 'SKIP THE FLIGHT SCHOOL AND START THE GAME' }] : [];
         if (this.mode === 'pause') return [
           { id: 'resume', label: 'RESUME' }, ...sim, { id: 'save', label: 'SAVE GAME', off: this.aboard, detail: this.aboard ? 'NOT ABOARD ANOTHER SHIP' : undefined }, { id: 'load', label: 'LOAD GAME' },
-          { id: 'options', label: 'OPTIONS' }, { id: 'quit', label: 'QUIT TO TITLE' },
+          { id: 'options', label: 'OPTIONS' }, { id: 'changelog', label: 'CHANGELOG' }, { id: 'quit', label: 'QUIT TO TITLE' },
         ];
         const last = latestSave(), hosted = wasHosting();
         const out: Item[] = [];
@@ -210,6 +219,8 @@ export class GameMenu {
         if (hosted) out.push({ id: 'continue-host', label: 'CONTINUE', detail: `HOST YOUR SESSION AGAIN  -  ${sessionLine(hosted)}` });
         else if (last) { const d = describe(last.data); out.push({ id: 'continue', label: 'CONTINUE', detail: `${d.title}  -  ${d.detail}` }); }
         out.push({ id: 'new', label: 'NEW GAME' }, { id: 'load', label: 'LOAD GAME', off: !last }, { id: 'mp', label: 'MULTIPLAYER' }, { id: 'options', label: 'OPTIONS' }, { id: 'feedback', label: 'FEEDBACK' });
+        // (In the corner: the column is full. Its line says when the newest build went live.)
+        out.push({ id: 'changelog', label: 'CHANGELOG', detail: CHANGELOG.length ? `UPDATED ${showDate(CHANGELOG[0].date)}` : undefined, corner: true });
         return out;
       }
       case 'mp': return [
@@ -329,6 +340,8 @@ export class GameMenu {
       ];
       // (The credits themselves are text over the menu: see `draw`.)
       case 'credits': return [{ id: 'back', label: 'BACK' }];
+      // (The changelog is a page of its own: its keys, pointer and drawing are in ui/changelog.ts.)
+      case 'changelog': return [{ id: 'back', label: 'BACK' }];
       case 'quit': return [
         this.session === 'host' ? { id: 'quit-yes', label: 'CLOSE SESSION', detail: 'THE SESSION ENDS FOR EVERYONE IN IT' }
           : this.session === 'guest' ? { id: 'quit-yes', label: 'LEAVE SESSION', detail: 'YOUR PILOT LEAVES; THE OTHERS PLAY ON' }
@@ -399,6 +412,18 @@ export class GameMenu {
    * `clicked`: the pointer was pressed this frame.
    */
   handle(input: Input, mx: number, my: number, clicked: boolean): MenuAction | null {
+    // The changelog has the keys and the pointer to itself; back from it, CHANGELOG is still chosen.
+    if (this.page === 'changelog') {
+      // (The pointer is followed meanwhile, so one resting on a row does not pick it on the way back.)
+      this.lastMx = mx;
+      this.lastMy = my;
+      if (this.log.handle(input, mx, my, clicked) === 'back') {
+        sfx('uiBack');
+        this.go('main');
+        this.sel = Math.max(0, this.items().findIndex((q) => q.id === 'changelog'));
+      }
+      return null;
+    }
     const items = this.items();
     const n = items.length;
     if (this.sel >= n) this.sel = n - 1;
@@ -507,6 +532,7 @@ export class GameMenu {
       case 'opt:razz': this.go('razz'); return null;
       case 'opt:saves': this.go('saves'); return null;
       case 'credits': this.go('credits'); return null;
+      case 'changelog': this.log.open(); this.go('changelog'); return null;
       case 'resume': return { type: 'resume' };
       case 'crew-launch': return { type: 'crew-launch' };
       case 'quit': this.go('quit'); return null;
@@ -550,6 +576,7 @@ export class GameMenu {
     const kick = Math.exp(-pos.frac * 7);
     const size = H * 0.042, gap = H * 0.072, cx = W / 2;
     this.flashT = Math.max(0, this.flashT - dt);
+    if (this.page === 'changelog') { this.log.draw(ctx, kick, dt, this.touch, (t, x, y, s) => this.chrome(ctx, t, x, y, s)); return; }
     ctx.save();
     if (this.mode === 'pause') {
       // A dark glass panel over the paused game.
@@ -588,29 +615,59 @@ export class GameMenu {
     }
     this.caretT += dt;
     this.rects.length = 0;
-    // Rows spread further when they carry a detail line, and close up so the last fits above the hint.
-    let step = gap * (items.some((q) => q.detail) ? 1.45 : 1);
-    if (items.length > 1) step = Math.min(step, (H * 0.9 - H * top) / (items.length - 1));
+    // A row with a detail line takes the room for it under its label. When the column must close up to fit
+    // above the hint, every row gives some room back, but never so much that a detail line runs into the
+    // label under it (on a full title it did: CONTINUE's line sat on NEW GAME); past that the labels shrink.
+    // (A corner item is not one of the column's rows.)
+    const column = items.filter((q) => !q.corner);
+    const want = (q: Item): number => (q.detail ? 1.45 : 1) * gap;
+    const need = (q: Item): number => (q.detail ? 1.8 : 1.25) * size;
+    const rows = column.slice(0, -1), room = H * 0.9 - H * top;
+    const wantSum = rows.reduce((n, q) => n + want(q), 0), needSum = rows.reduce((n, q) => n + need(q), 0);
+    // (1: all the room they want; 0: the least that keeps them clear.)
+    const mix = wantSum <= room ? 1 : needSum < room ? (room - needSum) / (wantSum - needSum) : 0;
+    const shrink = needSum > room ? room / needSum : 1, sz = size * shrink;
+    const rowStep = (q: Item): number => (need(q) + mix * (want(q) - need(q))) * shrink;
+    const ys: number[] = [];
+    for (let i = 0, yy = H * top; i < items.length; i++) { ys.push(yy); if (!items[i].corner) yy += rowStep(items[i]); }
     items.forEach((it, i) => {
-      const y = H * top + i * step;
+      const y = ys[i];
       // On the title, items slide in from the right, one per beat.
       const since = this.mode === 'title' ? (pos.bars - this.shownAt) * 4 - i * 0.5 : 9;
       const p = Math.max(0, Math.min(1, since));
       if (p <= 0) { this.rects.push({ x: 0, y: 0, w: 0, h: 0 }); return; }
+      if (it.corner) {
+        // Small, in the bottom-left corner, its detail under it; by touch a finger-sized target round it.
+        ctx.globalAlpha = p;
+        const cs = H * (this.touch ? 0.036 : 0.03), cy = H * 0.9, on = i === this.sel;
+        ctx.font = `italic 900 ${cs.toFixed(0)}px "Arial Black", "Segoe UI Black", Impact, sans-serif`;
+        const bx = H * 0.03 + ctx.measureText(it.label).width / 2 + cs * 1.1;
+        const b = drawButton(ctx, it.label, bx, cy, cs, on, kick);
+        if (it.detail) {
+          ctx.font = `bold ${(cs * 0.6).toFixed(0)}px Consolas, "Cascadia Mono", ui-monospace, monospace`;
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillStyle = on ? '#bff4ff' : 'rgba(190,220,255,0.6)';
+          ctx.fillText(it.detail, bx, cy + cs * 1.1);
+        }
+        if (this.touch) this.rects.push({ x: 0, y: cy - H * 0.06, w: bx + b.w / 2 + H * 0.02, h: H * 0.12 });
+        else this.rects.push({ x: bx - b.w / 2, y: cy - b.h / 2, w: b.w, h: b.h + cs * 1.2 });
+        return;
+      }
       const slide = (1 - (1 - p) ** 3) * 1;
       const x = cx + (1 - slide) * W * 0.6;
       const on = i === this.sel;
       ctx.globalAlpha = p;
-      ctx.font = `italic 900 ${size.toFixed(0)}px "Arial Black", "Segoe UI Black", Impact, sans-serif`;
+      ctx.font = `italic 900 ${sz.toFixed(0)}px "Arial Black", "Segoe UI Black", Impact, sans-serif`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       // Text fields read LABEL  value; options LABEL  < value >.
       const text = it.value === undefined ? it.label : it.id === 'code' || it.id === 'name' ? `${it.label}   ${it.value}` : `${it.label}   <  ${it.value}  >`;
       const tw = ctx.measureText(text).width;
-      const bw = Math.max(tw + size * 2.2, W * 0.28), bh = size * 1.45;
+      const bw = Math.max(tw + sz * 2.2, W * 0.28), bh = sz * 1.45;
       // By touch the whole row is the target: wide, and as tall as the gap to the next.
-      if (this.touch) { const tw2 = Math.max(bw, W * 0.6), th = Math.max(bh, step * 0.96); this.rects.push({ x: x - tw2 / 2, y: y - th / 2 + (it.detail ? size * 0.3 : 0), w: tw2, h: th }); }
-      else this.rects.push({ x: x - bw / 2, y: y - bh / 2, w: bw, h: bh + (it.detail ? size * 0.6 : 0) });
+      if (this.touch) { const tw2 = Math.max(bw, W * 0.6), th = Math.max(bh, rowStep(it) * 0.96); this.rects.push({ x: x - tw2 / 2, y: y - th / 2 + (it.detail ? sz * 0.3 : 0), w: tw2, h: th }); }
+      else this.rects.push({ x: x - bw / 2, y: y - bh / 2, w: bw, h: bh + (it.detail ? sz * 0.6 : 0) });
       // A setting's row turns its value down or up by which side of the value is clicked: the middle of the
       // whole row sat beside the < (the label takes the left), so a click on < turned it up.
       if (it.value !== undefined && it.id !== 'code' && it.id !== 'name')
@@ -627,25 +684,25 @@ export class GameMenu {
         g.addColorStop(1, 'rgba(120,40,255,0)');
         ctx.fillStyle = g;
         ctx.shadowColor = '#ff2fd0';
-        ctx.shadowBlur = size * (0.6 + kick * 0.6);
+        ctx.shadowBlur = sz * (0.6 + kick * 0.6);
         ctx.fillRect(-bw / 2, -bh / 2, bw, bh);
         ctx.restore();
       }
       // The label: chrome when chosen, pale violet otherwise, grey when unavailable.
       ctx.lineJoin = 'round';
-      ctx.lineWidth = size * 0.14;
+      ctx.lineWidth = sz * 0.14;
       ctx.strokeStyle = '#0a0418';
       ctx.strokeText(text, x, y);
       if (on) {
-        const g = ctx.createLinearGradient(0, y - size * 0.5, 0, y + size * 0.5);
+        const g = ctx.createLinearGradient(0, y - sz * 0.5, 0, y + sz * 0.5);
         g.addColorStop(0, '#ffffff'); g.addColorStop(0.45, '#9ad4ff'); g.addColorStop(0.5, '#2a1a5a'); g.addColorStop(0.58, '#ff6ab8'); g.addColorStop(1, '#ffe6a8');
         ctx.fillStyle = g;
       } else ctx.fillStyle = it.off ? 'rgba(150,140,170,0.45)' : '#d8c8ff';
       ctx.fillText(text, x, y);
       if (it.detail) {
-        ctx.font = `bold ${(size * 0.5).toFixed(0)}px Consolas, "Cascadia Mono", ui-monospace, monospace`;
+        ctx.font = `bold ${(sz * 0.5).toFixed(0)}px Consolas, "Cascadia Mono", ui-monospace, monospace`;
         ctx.fillStyle = on ? '#bff4ff' : 'rgba(190,220,255,0.6)';
-        ctx.fillText(it.detail, x, y + size * 1.05);
+        ctx.fillText(it.detail, x, y + sz * 1.05);
       }
     });
     ctx.globalAlpha = 1;

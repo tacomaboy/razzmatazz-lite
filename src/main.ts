@@ -355,8 +355,8 @@ async function boot(): Promise<void> {
   };
   const autosaveSession = (): void => { if (hostS && hostS.launched) keepSession(hostS); };
   /** A guest's own pilot as the host last sent it, and the name it is kept under (game/keep.ts). */
-  let guestKeep: { name: string; s: StoredPilot } | null = null;
-  const keepGuest = (): void => { if (guestKeep) writePilot(guestKeep.name, guestKeep.s); };
+  let guestKeep: { name: string; s: StoredPilot; code: string; key: string } | null = null;
+  const keepGuest = (): void => { if (guestKeep) writePilot(guestKeep.name, guestKeep.s, guestKeep.code, guestKeep.key); };
   const hullName = (i: number): string => `${RACES[STARTERS[i].race].name} ${CLASSES[STARTERS[i].cls].name}`;
   /** Every new or loaded world autosaves when the pilot docks or arrives in a sector. */
   const adopt = (w: typeof world): void => {
@@ -364,8 +364,6 @@ async function boot(): Promise<void> {
     // Guns and the boost refill keep time with the music (as heard).
     world.beatClock = () => music.beatsAhead(lookAhead(frameAhead));
     world.beatTime = (b: number) => music.timeOfBeat(b);
-    world.hatAt = (t: number) => music.hatNear(t);
-    world.hatsActive = (t: number) => music.hatsLately(t);
     // (A session autosaves into a slot of its own, on its host: never over the single player's.)
     world.onAutosave = () => {
       // (A combat test's world is thrown away: it never writes over a save.)
@@ -521,16 +519,18 @@ async function boot(): Promise<void> {
       adopt(w);
       opening = null;
       // The pilot this machine kept from a session before is offered: a host that does not know it
-      // (a new session, another host) brings it in as it was. What the host sends back is kept.
-      const keepAs = pilotName(name);
+      // (a new session, another host) brings it in as it was. What the host sends back is kept, with
+      // the key this session gave the pilot: offered on rejoining, it has them back (nobody else can).
+      const keepAs = pilotName(name), kept = readPilot(keepAs);
       const s = new GuestSession(w, link, {
         name: name || 'PILOT', hull, now: () => performance.now(),
-        kept: readPilot(keepAs),
-        onKeep: (k) => { guestKeep = { name: keepAs, s: k }; keepGuest(); },
+        kept,
+        key: kept?.keys?.[code] ?? '',
+        onKeep: (k, key) => { guestKeep = { name: keepAs, s: k, code, key }; keepGuest(); },
         beat: {
           beatAt: (ms) => music.beatOfTime(music.timeOfPerf(ms)),
           msOf: (b) => music.perfOfTime(music.timeOfBeat(b)),
-          soundAt: (b) => { if (!music.started) return undefined; const t = music.timeOfBeat(b); return music.hatNear(t) ?? t; },
+          soundAt: (b) => (music.started ? music.timeOfBeat(b) : undefined),
         },
         // The host's bar lines, on this machine's clock: the music moves onto them.
         onEpoch: (ms) => { music.alignEpoch(ms); },
