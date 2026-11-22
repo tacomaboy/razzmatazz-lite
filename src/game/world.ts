@@ -589,6 +589,11 @@ const SIXTEENTH = 1 / (BEAT_HZ * 4);
  * beat: cannons on every half beat, launchers on every other beat. Each shot carries the damage its old reload
  * gave it over that time, so the guns hit as hard a second as ever, only in step with the song.
  */
+/**
+ * Which way a warship's launcher throws a missile, for a target at bearing `rel` off the nose: straight
+ * ahead if she is within 45 degrees of it, else out of the side she is on; the missile turns for her.
+ */
+const launchBearing = (rel: number): number => (Math.abs(rel) < Math.PI / 4 ? 0 : rel > 0 ? Math.PI / 2 : -Math.PI / 2);
 /** How long a launch order (F) waits for the beat its missiles may leave on: past every other beat at 116 BPM. */
 const MISSILE_ASK = 1.25;
 const BEAT_GUNS: Partial<Record<number, number>> = { [W_LASER]: 0.5, [W_CANNON]: 0.5, [W_MISSILE]: 2 };
@@ -1944,13 +1949,15 @@ export class World implements StoryHost {
       const beats = gunner || isPlayer ? BEAT_GUNS[m.weapon] ?? 0 : 0;
       const ready = m.cd <= 0 && (beats ? this.onGrid(1 / beats) >= 0 : !!mshot);
       if (want && !silent && ready && Math.abs(off) <= half) {
-        const onTarget = Math.abs(wrapAngle(rel - m.yaw)) < (m.weapon === W_MISSILE ? 0.6 : 0.05);
+        // (A launcher need not be laid on the target: its missile goes out ahead or abeam and turns.)
+        const onTarget = m.weapon === W_MISSILE || Math.abs(wrapAngle(rel - m.yaw)) < 0.05;
         const inRange = isPlayer || Math.hypot(tx - mx, ty - my) < spec.range * s.rangeMul;
         if (onTarget && inRange) {
           m.cd = beats ? mountReload(m) : spec.cd * (isPlayer ? 1 : s.role === ROLE_BOSS ? 1.1 : 1.5) * (0.85 + this.rnd() * 0.3);
           const mul = (beats ? beatShare(m.weapon) : 1) * (gunner ? CREW_DMG : 1);
           if (m.weapon === W_MISSILE) {
-            this.fireMissile(s, tgt, m, gunner, mul);
+            m.yaw = launchBearing(rel);
+            this.fireMissile(s, tgt, m, gunner, mul, s.heading + m.yaw);
             // (Every launcher on this beat line goes: the order was read for the frame before the update.)
             if (gunner) gunner.crewMissile = 0; else if (pilot) pilot.missileAsk = 0;
           }
@@ -5949,15 +5956,15 @@ export class World implements StoryHost {
       this.particles.spawn(this.tmp.x, this.tmp.y, this.tmp.z, vx * 0.05 + (this.rnd() - 0.5) * 20, vy * 0.05 + (this.rnd() - 0.5) * 20, (this.rnd() - 0.5) * 10, 0.12, 1.6, SPARK, 0, 6);
   }
 
-  private fireMissile(s: Ship, target: Ship | null, from?: Mount, by: Pilot | null = null, mul = 1): void {
+  private fireMissile(s: Ship, target: Ship | null, from?: Mount, by: Pilot | null = null, mul = 1, dir?: number): void {
     sfx('missile', { x: s.x, y: s.y, size: s.length, at: this.sfxAt });
     if (from) this.stacks.localToWorld(s.inst, from.lx, from.ly, from.lz + 2, this.tmp);
     else this.stacks.localToWorld(s.inst, 0, s.texLen * 0.1, -2, this.tmp);
     const inst = makeInstance(this.models.missile, this.id());
     inst.scale = from ? Math.min(3, 1 + s.scale * 0.6) : 1;
-    // Launchers throw the missile out along the turret's bearing; a light hull's rack throws it straight at
-    // her lock, wherever that is (all round, not only out of the nose).
-    const a = from ? s.heading + from.yaw : target ? Math.atan2(target.x - s.x, target.y - s.y) : s.heading;
+    // A light hull's rack throws the missile out of the nose, a warship's launcher out along its bearing
+    // (`dir`: ahead or abeam, launchBearing); either way the missile then turns for its target.
+    const a = dir ?? (from ? s.heading + from.yaw : s.heading);
     const fx = Math.sin(a), fy = Math.cos(a);
     this.bolts.push({
       x: this.tmp.x, y: this.tmp.y, z: this.tmp.z,
