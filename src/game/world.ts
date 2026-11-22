@@ -41,14 +41,14 @@ import { FINISH_NAMES, FIN_CHROME, FIN_GOLD, FIN_STOCK } from '../render/metal';
 import { dockPointsOf, emitParts, makeParts, poseParts, type DockPointDef, type StationPart } from './stationParts';
 import { GOODS, G_CONTRABAND, G_FUEL, G_MINERALS, G_TECH, G_WEAPONS, Market, ST_DEN, ST_MILITARY, ST_MINING, ST_REFINERY, ST_RESEARCH, ST_SENSOR, ST_SHIPYARD, ST_TRADING, generateMissions, type Mission } from './economy';
 import { Story, spawnTag, type Spawn, type StoryHost } from './story';
-import { Tutorial } from './tutorial';
+import { Tutorial, type Lesson } from './tutorial';
 import { MANEUVER_COST, MANEUVER_DUR, MANEUVER_NAME, type ManeuverKind } from './maneuvers';
 import { SPECIALS, Specials, makeDrone, specialOf, type SpecialDef } from './specials';
 import { ARMORY_MAX, FIXED, MAX_TIER, SIZE_NAMES, TIER_DMG, arcOf, fits, gunName, gunPrice, mountSize, paintPrice, resale, stockAt, type Fit } from './outfit';
 import { BOOST_PULSE, TIER_NAMES, UPGRADE_NAMES, cleanUpgrades, upgradePrice, upgradeStats, type Upgrades } from './outfit';
 import { cleanGear, isDefault, rechargeGear, sellsArms, shopGear, type Gear } from './gear';
 import { PILOT_COLORS, Pilot, SCAN_TIME, noseArcFor, type Controls } from './pilot';
-import { SAVE_VERSION, type PilotSave, type SaveData, type SessionPilot, type SessionSave } from './save';
+import { SAVE_VERSION, type ArcadeScores, type PilotSave, type SaveData, type SessionPilot, type SessionSave } from './save';
 import type { PortActions, PortResult, PortVerb } from './port';
 import { Boarding, type BoardWire, type BoardingSetup, type ShipSystem, type Tally } from './boarding';
 import { sfx, type SfxName, type SfxOpts } from '../audio/sound';
@@ -856,6 +856,7 @@ export class World implements StoryHost {
   readonly story: Story;
   /** A new game's flight school while it runs (tutorial.ts): this world is then a simulation, thrown away when it ends. */
   tutorial: Tutorial | null = null;
+  arcadeScores: ArcadeScores = {};
   wave = 1;
   waveKills = 0;
   time = 0;
@@ -1308,6 +1309,7 @@ export class World implements StoryHost {
     const { name: _name, ...own } = this.pilotState(this.host);
     return {
       v: SAVE_VERSION,
+      ...(Object.keys(this.arcadeScores).length ? { arcadeScores: { ...this.arcadeScores } } : {}),
       at: Date.now(),
       ...own,
       sector: this.sectorIndex,
@@ -1323,6 +1325,7 @@ export class World implements StoryHost {
 
   /** Restore a saved game into this (freshly made) world. */
   loadState(d: SaveData): void {
+    this.arcadeScores = { ...d.arcadeScores };
     const host = this.host;
     host.messages.length = 0;
     this.restorePilot(host, d);
@@ -2604,11 +2607,10 @@ export class World implements StoryHost {
   }
 
   /**
-   * Make this (fresh, single-player) world a new game's flight sim (tutorial.ts): Razz in the hull
-   * picked, the real start kept aside as the checkpoint a save writes, Mara's call held, and the
-   * range cleared of traffic. When the sim ends main.ts drops this world for a fresh one.
+   * Load the cabinet in a fresh single-player world. Hold Mara's call and clear the range of traffic.
+   * The opening plays the whole course. Port cabinets can start and finish at a lesson boundary.
    */
-  startSim(race: number, cls: number, flags: string[], log: string[]): void {
+  startSim(race: number, cls: number, flags: string[], log: string[], lesson: Lesson = 'all'): void {
     const host = this.host;
     this.chooseStarter(host, race, cls);
     this.story.begin(flags, log);
@@ -2631,7 +2633,7 @@ export class World implements StoryHost {
     };
     // The sim's warship: swapped in for Razz's hull for the warship lessons (this world is thrown away after).
     const hull = (r: number, c: number): void => this.setPilotShip(host, r, c);
-    this.tutorial = new Tutorial(this, { race, cls }, flags, log, checkpoint, { drone, target, hull });
+    this.tutorial = new Tutorial(this, { race, cls }, flags, log, checkpoint, { drone, target, hull }, lesson);
   }
 
   // ------------------------------------------------------------------------------------------

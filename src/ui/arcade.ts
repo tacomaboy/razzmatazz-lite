@@ -26,11 +26,10 @@ import { drawFigure } from './scenes/figures';
 import { RAZZ_H, RazzPen, drawCase } from './scenes/razz';
 import { robotDJ } from './scenes/rooms';
 import type { OpeningInput, Starter } from './opening';
+import { NEON, cabinetArt, attractArt } from './scenes/arcadeArt';
 
 const H_ = hex;
 const WHITE = H_(0xeef2f6), GOLD = H_(0xf2d36b), PINK = H_(0xff4fa8), CYAN = H_(0x5ff0ff), DIM = H_(0x6b7288);
-/** The attract screens' and marquees' colours, cabinet by cabinet. */
-const NEON = [0xff4fa8, 0x5ff0ff, 0xffd84a, 0x7aff7a, 0xff8a3a, 0xb27aff].map(H_);
 const C = {
   ceil: H_(0x07060e), wall: H_(0x110d20), wallLo: H_(0x0d0a19), seam: H_(0x1a1530), floor: H_(0x0c0d26), floorLo: H_(0x090a1c),
   cab: H_(0x1e1838), cabLo: H_(0x141026), cabHi: H_(0x2e2654), glass: H_(0x05060c), metal: H_(0x5a5e70),
@@ -152,77 +151,9 @@ export class Arcade {
     poly(s, [dx, fl, dx + 30, fl, dx + 48, H, dx - 14, H], mix(C.floor, H_(0x8a8aa0), 0.22));
     // The cabinets along the back wall (every other one has a marquee colour of its own).
     this.cabs = [-188, -158, -128, -2, 28, 196, 226].map((o, k) => ({ x: cx + o, k }));
-    for (const c of this.cabs) this.cabinet(s, c.x, fl + 2, c.k);
+    for (const c of this.cabs) cabinetArt(s, c.x, fl + 2, c.k);
     // The cocktail table the robots play at.
     // (Painted per frame: they stand behind it.)
-  }
-
-  /** An upright cabinet, 26 wide, feet at `by`: side panel, marquee, screen bezel, control deck, coin door. */
-  private cabinet(s: Surf, x: number, by: number, k: number): void {
-    const w = 26, h = 56, top = by - h, col = NEON[k % NEON.length];
-    rect(s, x - 1, top - 1, w + 2, h + 1, INK);
-    rect(s, x, top, w, h, C.cab);
-    rect(s, x, top, 3, h, C.cabLo);
-    rect(s, x + w - 2, top, 2, h, C.cabHi);
-    // Marquee.
-    rect(s, x + 1, top + 1, w - 2, 8, shade(col, 0.75));
-    rect(s, x + 3, top + 3, w - 6, 1, mix(col, WHITE, 0.6));
-    rect(s, x + 5, top + 5, w - 10, 2, shade(col, 0.45));
-    // Screen bezel (the picture is drawn per frame).
-    rect(s, x + 3, top + 11, w - 6, 18, INK);
-    // Control deck: a sloped ledge with a stick and buttons.
-    rect(s, x - 2, top + 31, w + 4, 5, C.cabHi);
-    rect(s, x - 2, top + 36, w + 4, 1, INK);
-    rect(s, x + 6, top + 29, 1, 3, C.metal);
-    disc(s, x + 6, top + 28, 1, H_(0xd04040));
-    for (let b = 0; b < 3; b++) put(s, x + 12 + b * 3, top + 32, NEON[(k + b + 1) % NEON.length]);
-    // Coin door, two lit slots.
-    rect(s, x + 8, by - 14, 10, 9, C.cabLo);
-    put(s, x + 11, by - 11, H_(0xff7a2a));
-    put(s, x + 15, by - 11, H_(0xff7a2a));
-  }
-
-  /** An attract-mode picture, on an 20x16 screen at (x, y): every cabinet shows something of its own. */
-  private attract(s: Surf, x: number, y: number, k: number, t: number): void {
-    const w = 20, h = 16, col = NEON[k % NEON.length];
-    rect(s, x, y, w, h, C.glass);
-    const kind = k % 5, f = Math.floor(t * 12);
-    if (kind === 0) {
-      // A starfield streaming by, a ship weaving through it.
-      for (let i = 0; i < 9; i++) put(s, x + ((i * 7 + f * (1 + (i % 3))) % w), y + ((i * 5) % h), DIM);
-      const sy = y + 8 + Math.round(Math.sin(t * 3) * 4);
-      rect(s, x + 6, sy, 3, 1, col); put(s, x + 9, sy, WHITE);
-    } else if (kind === 1) {
-      // Bricks dropping and stacking, cleared every few seconds.
-      const n = f % 40;
-      for (let i = 0; i < n; i++) put(s, x + 1 + ((i * 7) % (w - 2)), y + h - 1 - Math.floor(i / (w - 2) * 3) - (i % 2), NEON[i % NEON.length]);
-      put(s, x + 1 + (((n + 1) * 7) % (w - 2)), y + (f * 2) % h, WHITE);
-    } else if (kind === 2) {
-      // A ball bouncing about with its trail.
-      for (let i = 4; i >= 0; i--) {
-        const tt = t - i * 0.05;
-        const bx = Math.abs(((tt * 23) % (2 * (w - 2))) - (w - 2)), by = Math.abs(((tt * 17) % (2 * (h - 2))) - (h - 2));
-        put(s, x + 1 + Math.round(bx), y + 1 + Math.round(by), i ? shade(col, 0.5) : WHITE);
-      }
-    } else if (kind === 3) {
-      // HI SCORE, the digits rolling.
-      rect(s, x + 2, y + 3, w - 4, 1, col);
-      for (let i = 0; i < 5; i++) rect(s, x + 3 + i * 3, y + 7, 2, 3, (f + i) % 4 ? col : WHITE);
-      if (f % 6 < 3) rect(s, x + 4, y + 12, w - 8, 1, GOLD);
-    } else {
-      // A road rushing at the viewer.
-      for (let i = 0; i < 6; i++) {
-        const yy = y + 4 + ((i * 3 + f) % 12);
-        const half = Math.round((yy - y - 3) * 0.7);
-        put(s, x + 10 - half, yy, col); put(s, x + 10 + half, yy, col);
-        if ((i + f) % 2) put(s, x + 10, yy, WHITE);
-      }
-    }
-    // Scanlines.
-    for (let yy = y + 1; yy < y + h; yy += 2) for (let xx = x; xx < x + w; xx++) {
-      const i = yy * s.width + xx;
-      if (xx >= 0 && xx < s.width && yy >= 0 && yy < s.height) s.color[i] = shade(s.color[i], 0.7);
-    }
   }
 
   private drawRoom(fb: FrameBuffer): void {
@@ -245,7 +176,7 @@ export class Arcade {
       const top = fl + 2 - 56;
       glow(s, c.x + 13, fl + 8, 22, 6, NEON[c.k % NEON.length], 0.4);
       glow(s, c.x + 13, top + 20, 18, 14, NEON[c.k % NEON.length], 0.2);
-      this.attract(s, c.x + 3, top + 12, c.k, all + c.k * 1.7);
+      attractArt(s, c.x + 3, top + 12, c.k, all + c.k * 1.7);
     }
     // Regulars at two of the cabinets, backs to us.
     drawFigure(s, this.cabs[1].x + 13, fl + 12, { race: 2, role: 'spacer', h: 34, view: 'back', dir: 1, pose: 'tap', t: all, tone: 1 });

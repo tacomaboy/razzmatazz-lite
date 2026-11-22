@@ -21,6 +21,7 @@ import { buildMining } from './scenes/sets/mining';
 import { buildPirate } from './scenes/sets/pirate';
 import { buildPlanet } from './scenes/sets/planet';
 import { standRazz, type Floor } from './scenes/razz';
+import { arcadeDoor } from './scenes/arcadeArt';
 
 export type { ServiceId, SceneContext, Hotspot };
 
@@ -55,6 +56,7 @@ export class BaseScene {
     const st = new Stage(this.ctx, W, H);
     if (this.ctx.kind === 'planet') buildPlanet(st);
     else (SETS[this.ctx.type] ?? SETS[0])(st);
+    arcadeDoor(st);
     placeRazz(st);
     this.rep = new Replay(st);
     this.hotspots.length = 0;

@@ -8,14 +8,18 @@ import type { Camera } from '../render/camera';
 import { projectPoint } from '../render/particles';
 import { hex, mix, shade } from '../render/color';
 import { drawTextScaled, fillRect, textWidth } from './font';
-import { border, region, text, wrap } from './menus';
+import { border, button, region, text, wrap } from './menus';
 import { PH, PW } from './portraits';
-import { SIM_NAME, SIM_VOICE, STEPS, type Tutorial } from '../game/tutorial';
+import { SIM_NAME, SIM_VOICE, type Tutorial } from '../game/tutorial';
 import { bayer, disc, put, rect, type Surf } from './scenes/kit';
 
 const WHITE = hex(0xeef2f6), GOLD = hex(0xf2d36b), PINK = hex(0xff4fa8), CYAN = hex(0x5ff0ff), GREEN = hex(0x7aff7a), RED = hex(0xff4040);
 const BEZEL = hex(0x120e20);
 const proj = { sx: 0, sy: 0, zc: 0, scale: 0 };
+
+export function handleSimClick(sim: Tutorial | null, clicked: string | null): void {
+  if (sim?.phase === 'run' && clicked === 'simleave') sim.leave();
+}
 
 /** Three quarters as bright (a scanline). */
 const dim = (c: number): number => (((c >>> 1) & 0x7f7f7f) + ((c >>> 2) & 0x3f3f3f)) | 0xff000000;
@@ -85,6 +89,10 @@ export function drawSimHud(fb: FrameBuffer, sim: Tutorial, time: number, panel: 
   if (Math.floor(time * 2) % 2 === 0) disc(s, tx + 5, ty + 5, 1, RED);
   text(fb, tag, tx + 10, ty + 3, WHITE);
   if (sim.phase !== 'run') return;
+  if (panel) {
+    button(fb, 'LEAVE SIM', tx + tw + 4, ty, 'simleave', CYAN);
+    if (sim.mode === 'pad') text(fb, 'START: MENU', tx - textWidth('START: MENU') - 4, ty + 3, CYAN);
+  }
   // The step, what to do, and how (in the words of the controls last used).
   const o = sim.objective;
   const clear = sim.clear >= 0;
@@ -104,7 +112,7 @@ export function drawSimHud(fb: FrameBuffer, sim: Tutorial, time: number, panel: 
     hl.forEach((l, i) => text(fb, l, (W - textWidth(l)) >> 1, 24 + top + i * 7, CYAN));
   }
   // Progress pips under the tag's foot.
-  for (let i = 0; i < STEPS.length; i++) rect(s, (W >> 1) - STEPS.length * 2 + i * 4, 13 + top, 3, 1, i < sim.step || (i === sim.step && clear) ? GREEN : i === sim.step ? GOLD : hex(0x3a3450));
+  for (let i = 0; i < sim.stepCount; i++) rect(s, (W >> 1) - sim.stepCount * 2 + i * 4, 13 + top, 3, 1, i + 1 < sim.stepNumber || (i + 1 === sim.stepNumber && clear) ? GREEN : i + 1 === sim.stepNumber ? GOLD : hex(0x3a3450));
   // The announcer, while the line types out and for a few seconds after.
   if (!panel || !sim.say || sim.sayT > sim.say.length / 48 + 5) return;
   // (`keep`: a column at each side left clear, for the touch buttons on foot.)
@@ -158,12 +166,13 @@ export function drawSimCard(fb: FrameBuffer, sim: Tutorial, time: number, touch:
     `SCORE  ${String(sim.score).padStart(6, '0')}`,
   ];
   if (t > 0.9) rows.forEach((r, i) => at(y0 + 68 + i * 9, r, WHITE));
-  const quip = sim.left ? `LEFT AT STEP ${Math.min(sim.step + 1, STEPS.length)} OF ${STEPS.length}. THE CABINET SAVED YOUR SEAT.`
+  const quip = sim.left ? `LEFT AT STEP ${sim.stepNumber} OF ${sim.stepCount}. THE CABINET SAVED YOUR SEAT.`
     : sim.rank === 'ACE' ? 'THE CABINET HAS NOTHING LEFT TO TEACH YOU.'
     : sim.rank === 'HOTSHOT' ? 'SOLID FLYING. THE CABINET IS QUIETLY IMPRESSED.'
     : 'EVERYONE STARTS SOMEWHERE. USUALLY RIGHT HERE.';
   if (t > 1.2) wrap(quip, fw - 12).forEach((l, i) => at(y0 + 100 + i * 8, l, CYAN));
-  const go = touch ? 'TAP - LAUNCH FOR REAL' : 'ENTER - LAUNCH FOR REAL';
+  const key = sim.mode === 'pad' ? 'A' : touch ? 'TAP' : 'ENTER';
+  const go = `${key} - ${sim.lesson === 'all' ? 'LAUNCH FOR REAL' : 'RETURN TO ARCADE'}`;
   if (t > 1.5 && Math.floor(time * 2.5) % 2 === 0) at(H - 22, go, GOLD);
   region(0, 0, W, H, 'simcard');
   // Scanlines over the lot.

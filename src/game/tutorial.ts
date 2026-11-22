@@ -9,9 +9,8 @@
  * frigate on foot (BoardingSetup.sim: two crewmen, one locked door, nobody hurt), out at her airlock.
  * The world it runs in is a throwaway: World.startSim makes it a simulation (no traffic, Mara's call
  * held, nothing hurt and nothing earned), and when the sim ends main.ts drops it and starts the real
- * game in a fresh world exactly as a new game always began (beginReal). So nothing the sim did can
- * leak into the game (the destroyer included), and a save written during the sim is the clean start
- * (`checkpoint`).
+ * game in a fresh world exactly as a new game always began (beginReal). At a port the cabinet can
+ * load one lesson set and return Razz to the docked world when the game ends.
  *
  * The world calls in here from a few places: update (each step's evidence), absorb (every hit),
  * dockAsked (Enter at a dock prompt), launcher (the training launcher), target (the waypoint), and for
@@ -96,6 +95,15 @@ export const STEPS: StepId[] = [
 const at = (id: StepId): number => STEPS.indexOf(id);
 /** The first step in the sim's warship. */
 export const WARSHIP_FROM = at('warship');
+const BOARDING_FROM = at('board');
+export type Lesson = 'all' | 'flight' | 'warship' | 'boarding';
+// End is exclusive. Deck shots never hit the flight hologram, so boarding grades use time alone.
+const COURSES = {
+  all: { start: 0, end: STEPS.length, aceTime: 330, parTime: 600, aceHits: 6 },
+  flight: { start: 0, end: WARSHIP_FROM, aceTime: 150, parTime: 270, aceHits: 1 },
+  warship: { start: WARSHIP_FROM, end: BOARDING_FROM, aceTime: 90, parTime: 150, aceHits: 6 },
+  boarding: { start: BOARDING_FROM, end: STEPS.length, aceTime: 90, parTime: 180, aceHits: 0 },
+};
 
 /** What the world hands the sim to build its scenes with (World.startSim). */
 export interface SimHooks {
@@ -185,14 +193,17 @@ export class Tutorial {
     readonly ship: { race: number; cls: number },
     readonly flags: string[],
     readonly log: string[],
-    /** The real game as it will begin: what a save written during the sim holds. */
+    /** A clean opening snapshot, without training progress. */
     readonly checkpoint: SaveData,
     private hooks: SimHooks,
+    readonly lesson: Lesson = 'all',
   ) {
-    this.enter(0);
+    this.enter(COURSES[lesson].start);
   }
 
   get id(): StepId { return STEPS[Math.min(this.step, STEPS.length - 1)]; }
+  get stepNumber(): number { return this.step - COURSES[this.lesson].start + 1; }
+  get stepCount(): number { return COURSES[this.lesson].end - COURSES[this.lesson].start; }
 
   /** Only a hull without missiles gets the training launcher, and only for the launch step. */
   get launcher(): boolean {
@@ -201,7 +212,7 @@ export class Tutorial {
 
   /** The objective line and the hint under it. */
   get objective(): { head: string; title: string; hint: string } {
-    const head = `STEP ${Math.min(this.step, STEPS.length - 1) + 1}/${STEPS.length}`;
+    const head = `STEP ${this.stepNumber}/${this.stepCount}`;
     const P = PROMPTS[this.mode];
     const sp = specialOf(this.ship.race);
     const ev = this.ev, b = this.w.host.boarding, drill = b?.drill;
@@ -436,7 +447,7 @@ export class Tutorial {
   private done(): void {
     if (this.clear >= 0) return;
     sfx('objective');
-    if (this.step + 1 >= STEPS.length) { this.finish(false); return; }
+    if (this.step + 1 >= COURSES[this.lesson].end) { this.finish(false); return; }
     this.clear = CLEAR_PAUSE;
   }
 
@@ -623,13 +634,16 @@ export class Tutorial {
   /** The arcade's verdict, by time and hits. */
   get rank(): string {
     if (this.left) return 'ROOKIE';
-    if (this.time <= 330 && this.hits >= 6) return 'ACE';
-    if (this.time <= 600 || this.hits >= 6) return 'HOTSHOT';
+    const { aceTime, parTime, aceHits } = COURSES[this.lesson];
+    if (this.time <= aceTime && this.hits >= aceHits) return 'ACE';
+    if (this.time <= parTime || (aceHits > 0 && this.hits >= aceHits)) return 'HOTSHOT';
     return 'ROOKIE';
   }
 
   get score(): number {
-    return this.hits * 100 + (this.left ? 0 : 1000 + Math.max(0, Math.round(600 - this.time)) * 10);
+    // The replay board rewards finishing quickly. Camping a practice drone stops paying after six hits.
+    const hits = this.lesson === 'all' ? this.hits : Math.min(6, this.hits);
+    return hits * 100 + (this.left ? 0 : 1000 + Math.max(0, Math.round(COURSES[this.lesson].parTime - this.time)) * 10);
   }
 }
 

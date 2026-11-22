@@ -44,6 +44,10 @@ import { jobPos, jobRisk, jobStatus } from '../game/quests';
 import type { Mission } from '../game/economy';
 import { ARMORS, BATTS, GUNS, battCap, chargeCost, sellsArms } from '../game/gear';
 
+import { BEST_PRIZE, CABINET_COURSES, PLAY_COST, hasArcade, type CabinetCourse } from '../game/arcadePlay';
+import { C_FRIGATE } from '../game/races';
+import { STARTERS } from './opening';
+
 const INK = hex(PAL.ink), GOLD = hex(PAL.gold), WHITE = hex(PAL.white), CYAN = hex(PAL.cyan), ALERT = hex(PAL.alert), PANEL = hex(PAL.panel);
 const DIM = hex(0x6b7288), SEL = hex(0x2a3150), HOVER = hex(0x222842), GREEN = hex(0x8fe08a);
 const TABS = ['MARKET', 'SHIPYARD', 'OUTFIT', 'CONTRACTS', 'REPAIR', 'INFO', 'ARMS'];
@@ -54,9 +58,9 @@ const TAB_ARMS = 6;
 const FADE_IN = 0.45;
 /** Seconds a walk through a door takes (the picture dissolves from one place to the other). */
 const DOOR = 0.28;
-const ROOM_TAB: Record<RoomId, number> = { market: TAB_MARKET, shipyard: TAB_YARD, contracts: TAB_CONTRACTS, repair: TAB_REPAIR, bar: TAB_MARKET, armory: TAB_ARMS };
-const ROOM_NAME: Record<RoomId, string> = { market: 'THE MARKET', shipyard: 'THE SHIPYARD OFFICE', contracts: 'THE MISSION ROOM', repair: 'THE REPAIR BAY', bar: 'THE BAR', armory: 'THE WEAPONS SHOP' };
-const ROOM_USE: Record<RoomId, string> = { market: 'TRADE', shipyard: 'SEE THE HULLS', contracts: 'SEE THE CONTRACTS', repair: 'REPAIRS AND FUEL', bar: 'TALK', armory: 'SEE THE GEAR' };
+const ROOM_TAB: Record<RoomId, number> = { market: TAB_MARKET, shipyard: TAB_YARD, contracts: TAB_CONTRACTS, repair: TAB_REPAIR, bar: TAB_MARKET, armory: TAB_ARMS, arcade: TAB_MARKET };
+const ROOM_NAME: Record<RoomId, string> = { market: 'THE MARKET', shipyard: 'THE SHIPYARD OFFICE', contracts: 'THE MISSION ROOM', repair: 'THE REPAIR BAY', bar: 'THE BAR', armory: 'THE WEAPONS SHOP', arcade: 'THE ARCADE' };
+const ROOM_USE: Record<RoomId, string> = { market: 'TRADE', shipyard: 'SEE THE HULLS', contracts: 'SEE THE CONTRACTS', repair: 'REPAIRS AND FUEL', bar: 'TALK', armory: 'SEE THE GEAR', arcade: 'USE CABINET' };
 const THREAT_COLORS = [0x8fe08a, 0xc8e070, 0xf2d36b, 0xff9a4a, 0xff5d5d];
 const GATE = hex(0xc890ff);
 /** Risk colours, low to severe. */
@@ -211,7 +215,9 @@ export class DockMenu {
    * 'panel': a service screen (market, shipyard, contracts, repairs, info) over the room;
    * 'bar': in the bar, talking to the barkeep.
    */
-  view: 'scene' | 'room' | 'panel' | 'bar' = 'scene';
+  view: 'scene' | 'room' | 'panel' | 'bar' | 'cabinet' = 'scene';
+  play: CabinetCourse | null = null;
+  starter = 1;
   tab = 0;
   sel = 0;
   yardRace = 0;
@@ -259,6 +265,7 @@ export class DockMenu {
 
   open(world: World, st: Station): void {
     this.view = 'scene';
+    this.play = null;
     this.tab = 0;
     this.sel = 0;
     this.yardRace = 0;
@@ -329,6 +336,7 @@ export class DockMenu {
     const s: ServiceId[] = ['market'];
     if (st.def.yard.length) s.push('shipyard');
     s.push('contracts', 'repair', 'bar');
+    if (hasArcade(st)) s.push('arcade');
     if (sellsArms(st)) s.push('armory');
     return s;
   }
@@ -339,17 +347,36 @@ export class DockMenu {
    */
   handle(input: Input, world: World, st: Station, _ptr: Pointer, clicked: string | null): boolean {
     const esc = input.pressed('Escape') || input.pressed('Backspace');
-    if (this.view === 'scene') return this.handleScene(input, st, clicked, esc);
+    if (this.view === 'scene') return this.handleScene(input, world, st, clicked, esc);
+    if (this.view === 'cabinet') {
+      if (esc || clicked === 'cabinet:back') { this.view = 'room'; return false; }
+      const n = CABINET_COURSES.length;
+      if (input.pressed('KeyW') || input.pressed('ArrowUp')) this.sel = (this.sel + n - 1) % n;
+      if (input.pressed('KeyS') || input.pressed('ArrowDown')) this.sel = (this.sel + 1) % n;
+      if (world.local.ship.cls >= C_FRIGATE) {
+        if (input.pressed('KeyA') || input.pressed('ArrowLeft')) this.starter = (this.starter + STARTERS.length - 1) % STARTERS.length;
+        if (input.pressed('KeyD') || input.pressed('ArrowRight') || clicked === 'cabinet:hull') this.starter = (this.starter + 1) % STARTERS.length;
+      }
+      const pick = CABINET_COURSES.findIndex(course => clicked === `cabinet:${course}`);
+      if (pick >= 0) this.sel = pick;
+      if (pick >= 0 || input.pressed('Enter') || input.pressed('Space')) {
+        if (world.multiplayer) this.flash('CABINET OUT OF ORDER');
+        else if (world.local.credits < PLAY_COST) this.flash('NOT ENOUGH CREDITS');
+        else { this.play = CABINET_COURSES[this.sel]; this.view = 'room'; }
+      }
+      return false;
+    }
     if (this.view === 'bar') {
       this.handleBar(input, world, st, clicked, esc);
       return false;
     }
     if (this.view === 'room') {
       // In a room: the keeper (ENTER, or a click) opens the service; the door (ESC) leads back out.
-      if (esc || clicked === 'room:exit') { sfx('uiBack'); this.leave(); }
+      if (esc || clicked === 'room:exit') {
+        sfx('uiBack'); this.leave(); }
       else if (this.room && (input.pressed('Enter') || input.pressed('Space') || input.pressed('KeyE') || clicked === 'room:use')) {
         sfx('uiSelect');
-        this.view = 'panel';
+        this.view = this.room === 'arcade' ? 'cabinet' : 'panel';
         this.tab = ROOM_TAB[this.room];
         this.sel = 0;
       }
@@ -472,7 +499,7 @@ export class DockMenu {
   }
 
   /** The scene: pick a door with the mouse, 1-6, or A/D and ENTER. */
-  private handleScene(input: Input, st: Station, clicked: string | null, esc: boolean): boolean {
+  private handleScene(input: Input, world: World, st: Station, clicked: string | null, esc: boolean): boolean {
     if (esc) return true;
     const spots = this.scene?.hotspots ?? [];
     const n = spots.length;
@@ -488,6 +515,8 @@ export class DockMenu {
     if (clicked && clicked.startsWith('spot:')) go = clicked.slice(5) as ServiceId;
     if (!go) return false;
     if (go === 'launch') return true;
+    if (go === 'arcade' && !hasArcade(st)) return false;
+    if (go === 'arcade' && world.multiplayer) { this.flash('ARCADE - CABINET OUT OF ORDER'); return false; }
     // Through the door, into the room behind it.
     sfx('door');
     this.room = go;
@@ -504,6 +533,12 @@ export class DockMenu {
     this.tab = ROOM_TAB[go];
     this.sel = 0;
     return false;
+  }
+
+  backFromCabinet(record: boolean): void {
+    this.view = 'room';
+    this.room = 'arcade';
+    if (record) this.flash(`NEW BEST! WON ${BEST_PRIZE} CR`);
   }
 
   /** Back out of the room onto the concourse. */
@@ -647,6 +682,10 @@ export class DockMenu {
     }
     const scene = this.scene;
     const spots = scene.hotspots;
+    if (world.multiplayer) {
+      const door = spots.find(s => s.id === 'arcade');
+      if (door) door.label = 'CABINET OUT OF ORDER';
+    }
     // The bottom row of service buttons mirrors the doors (and lights the same door).
     const labels = spots.map((h, i) => `${i + 1} ${h.id === 'launch' ? 'LAUNCH' : h.id === 'repair' ? 'REPAIR' : h.id.toUpperCase()}`);
     const total = labels.reduce((a, l) => a + textWidth(l) + 6, 0) + (labels.length - 1) * 4;
@@ -673,7 +712,27 @@ export class DockMenu {
       this.drawParked(fb, world, stacks, scene.shipSpot);
     }
 
-    if (this.view === 'panel') {
+    if (this.view === 'cabinet') {
+      const w = 208, h = 111, x = Math.floor((W - w) / 2), y = Math.floor((H - h) / 2);
+      fillRect(fb, x, y, w, h, PANEL);
+      border(fb, x, y, w, h, CYAN);
+      text(fb, 'STARHAND DELUXE', x + 8, y + 7, GOLD);
+      text(fb, `PLAY ${PLAY_COST} CR   WALLET ${world.local.credits} CR`, x + 8, y + 19, WHITE);
+      const heavy = own.cls >= C_FRIGATE, hull = heavy ? STARTERS[this.starter] : own;
+      const name = `${RACES[hull.race].name} ${CLASSES[hull.cls].name}`.toUpperCase();
+      if (heavy) button(fb, `< ${name} >`, x + 8, y + 30, 'cabinet:hull', CYAN);
+      else text(fb, name, x + 8, y + 32, CYAN);
+      text(fb, 'LESSON', x + 8, y + 46, WHITE);
+      text(fb, 'PERSONAL BEST', x + 107, y + 46, WHITE);
+      CABINET_COURSES.forEach((course, i) => {
+        const row = y + 57 + 12 * i;
+        const score = world.arcadeScores[course];
+        button(fb, `${i === this.sel ? '>' : ' '} ${course.toUpperCase()}`, x + 8, row, `cabinet:${course}`, i === this.sel ? GOLD : CYAN);
+        text(fb, score === undefined ? '---' : String(score), x + 107, row + 2, GOLD);
+      });
+      button(fb, 'BACK', x + 8, y + 96, 'cabinet:back');
+      text(fb, `NEW BEST WINS ${BEST_PRIZE} CR`, x + 76, y + 98, GOLD);
+    } else if (this.view === 'panel') {
       // The service screen, over the dimmed scene.
       for (let y = 0; y < H; y++) for (let x = y & 1; x < W; x += 2) fb.color[y * W + x] = INK;
       this.drawPanel(fb, world, st, stacks, dt);
