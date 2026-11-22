@@ -359,14 +359,17 @@ export class StackRenderer {
     const cz = inst.z;
     const dx = inst.x - c.tx, dy = inst.y - c.ty, dz = cz - c.tz;
     const zc = dx * c.fx + dy * c.fy + dz * c.fz;
-    const w = 1 + c.k * (zc - r);
-    if (w <= c.nearW && 1 + c.k * (zc + r) <= c.nearW) return false;
-    const ww = Math.max(w, c.nearW + 1e-3);
+    const w = 1 + c.k * (zc - r), wf = 1 + c.k * (zc + r);
+    if (w <= c.nearW && wf <= c.nearW) return false;
+    // The sphere's screen bounds, taken at its near side and its far side alike: in perspective a big hull
+    // close to the camera spreads from where its near side lands to where its far side does, and the near
+    // side's scale alone threw a hull hanging off the screen's edge right off the screen.
+    const wn = Math.max(w, c.nearW + 1e-3), wb = Math.max(wf, c.nearW + 1e-3);
     const xc = dx * c.rx + dy * c.ry;
     const yc = dx * c.ux + dy * c.uy + dz * c.uz;
-    const sx = c.cx + (c.zoom * xc) / ww, sy = c.cy - (c.zoom * yc) / ww;
-    const rp = (c.zoom * r) / ww + 2;
-    return sx + rp >= 0 && sx - rp <= c.W && sy + rp >= 0 && sy - rp <= c.H;
+    const x0 = Math.min((xc - r) / wn, (xc - r) / wb), x1 = Math.max((xc + r) / wn, (xc + r) / wb);
+    const y0 = Math.min((yc - r) / wn, (yc - r) / wb), y1 = Math.max((yc + r) / wn, (yc + r) / wb);
+    return c.cx + c.zoom * x1 + 2 >= 0 && c.cx + c.zoom * x0 - 2 <= c.W && c.cy - c.zoom * y0 + 2 >= 0 && c.cy - c.zoom * y1 - 2 <= c.H;
   }
 
   draw(inst: StackInstance): void {
