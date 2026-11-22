@@ -50,9 +50,9 @@ import { FIN_CHROME, FIN_GOLD, FIN_STOCK } from '../../src/render/metal';
 import { jobPos, journalEntries } from '../../src/game/quests';
 import { surfaceIndexOf } from '../../src/world/surface';
 import { describeSession, readSave, readSession, writeSession, type SessionSave } from '../../src/game/save';
-import { MemoryNet } from '../../src/net/memory';
+import { MemoryNet, memoryTotals } from '../../src/net/memory';
 import { cleanPilot, exportSaves, importSaves, type StoredPilot } from '../../src/game/keep';
-import { hostRtc } from '../../src/net/transport';
+import { MAX_MESSAGE, hostRtc } from '../../src/net/transport';
 import { CodeInUse, type Signal } from '../../src/net/signal';
 import { Rooms } from '../signal/rooms';
 import { GuestSession, HostSession } from '../../src/net/session';
@@ -133,11 +133,13 @@ let host = new HostSession(hostWorld, net.host('TESTAB'), { now: hostNow, epoch:
 
 interface G { /** The pilot this machine keeps, as the host last sent it, and how many times it was sent. */ keep: StoredPilot | null; keeps: number; name: string; clock: number; world: World; session: GuestSession; link: ReturnType<MemoryNet['join']>; fly: () => Partial<Controls>; /** Aboard a boarded ship: the frame's command on foot. */ foot: (b: Boarding) => FootCommand; ended: string | null; launched: boolean; /** Frames to each of the host's (a faster display). */ rate: number }
 const guests: G[] = [];
+/** The key each name's machine holds (as main.ts keeps it beside the pilot: game/keep.ts), offered on joining. */
+const keys = new Map<string, string>();
 function addGuest(name: string, clock: number, hull = 0, rate = 1, kept: StoredPilot | null = null): G {
   const world = new World(models, stacks, { mirror: true });
   const link = net.join();
   const g: G = { keep: null, keeps: 0, name, clock, world, link, fly: () => ({}), foot: () => FOOT_REST, ended: null, launched: false, rate, session: null as unknown as GuestSession };
-  g.session = new GuestSession(world, link, { name, hull, now: () => T + clock, kept, onKeep: (s) => { g.keep = s; g.keeps++; } });
+  g.session = new GuestSession(world, link, { name, hull, now: () => T + clock, kept, key: keys.get(name) ?? '', onKeep: (s, key) => { g.keep = s; g.keeps++; if (key) keys.set(name, key); } });
   g.session.onEnd = (why) => { g.ended = why; };
   g.session.onLaunch = () => { g.launched = true; };
   world.beatClock = () => { const b = g.session.hostBeatAt(T + clock); return Number.isFinite(b) ? b : null; };
@@ -2034,6 +2036,9 @@ console.log('Keeping the session code');
   check(h4.code !== 'KEEPME', `a code that is someone else's gives another (${h4.code})`);
   for (const h of [h1, h2, h3, h4]) h.close();
 }
+
+// Nothing the game sends is too long for a link to take in (transport.ts drops it unread).
+check(memoryTotals.dropped === 0 && memoryTotals.biggest <= MAX_MESSAGE, `every message fits a link (the longest ${memoryTotals.biggest} characters of ${MAX_MESSAGE}; ${memoryTotals.dropped} too long)`);
 
 if (failures) { console.error(`\n${failures} FAILED`); process.exit(1); }
 console.log('\nOK: a hosted session runs, headless, over a bad line.');
