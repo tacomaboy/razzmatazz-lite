@@ -19,7 +19,7 @@ import { StackRenderer, stackStats, type StackInstance } from './render/stack';
 import { Backdrop, SpaceDust } from './render/backdrop';
 import { PlanetRenderer } from './render/planets';
 import { NebulaGas } from './render/nebula';
-import { outlinePass } from './render/post';
+import { outlinePass, depthOfField, dofStrength } from './render/post';
 import { drawBeam, projectPoint } from './render/particles';
 import { drawBarrier, drawShieldAlarm } from './render/barrier';
 import { drawSpecialFx } from './render/specialFx';
@@ -234,6 +234,7 @@ async function boot(): Promise<void> {
     music: () => music.level, musicStep: (d: number) => { music.volume(d); },
     sharp: sharpTextOn, sharpToggle: () => { sharpTextToggle(); },
     outlines: () => outlines, outlinesToggle: () => { outlines = !outlines; },
+    dof: () => prefs.dof ?? !touchUi, dofToggle: () => { prefs.dof = !(prefs.dof ?? !touchUi); savePrefs(prefs); },
     controls: () => PREF_NAMES[prefs.controls],
     controlsStep: (d: number) => { const i = PREF_ORDER.indexOf(prefs.controls); prefs.controls = PREF_ORDER[(i + d + PREF_ORDER.length) % PREF_ORDER.length]; savePrefs(prefs); },
     lefty: () => prefs.lefty, leftyToggle: () => { prefs.lefty = !prefs.lefty; savePrefs(prefs); },
@@ -1305,6 +1306,13 @@ async function boot(): Promise<void> {
     gfx.sun.drawGlare(fb, cam, performance.now() / 1000);
     // The specials' rings, beams, tethers and shells.
     drawSpecialFx(fb, cam, world, performance.now() / 1000);
+    // Depth of field: the camera focuses on the ship, more the closer in it is zoomed. Before the arcs and HUD, so those stay sharp;
+    // not in the cockpit (the eye is inside the hull: nothing to focus on).
+    if ((prefs.dof ?? !touchUi) && fpw < 0.5) {
+      const zf = (pl.x - cam.tx) * cam.fx + (pl.y - cam.ty) * cam.fy + (pl.z - cam.tz) * cam.fz;
+      const len = pl.alive ? pl.length : 46;
+      depthOfField(fb, zf, len * 0.7, dofStrength(rig.closeness) * (1 - fpw * 2));
+    }
     // The arcs the pilot's fixed guns can bear on: a dotted line either side of the nose, out where the
     // shots go (the widest bright, a narrower gun's sparser and dimmer).
     const arcs = me.gunArcs;
