@@ -28,7 +28,8 @@ import { generateDeck } from '../../src/game/boardingDeck';
 import type { BoardingSetup } from '../../src/game/boarding';
 import type { SaveData } from '../../src/game/save';
 import { ELITE_ODDS } from '../../src/game/world';
-import { paintPrice } from '../../src/game/outfit';
+import { TIER_DMG, paintPrice, upgradePrice } from '../../src/game/outfit';
+import { WEAPONS, W_CANNON } from '../../src/game/weapons';
 import { C_FREIGHTER, C_FRIGATE } from '../../src/game/races';
 import { FIN_CHROME, FIN_GOLD, FIN_STOCK } from '../../src/render/metal';
 import { SECTORS } from '../../src/world/sector';
@@ -476,6 +477,33 @@ console.log('Crewing a friend\'s warship:');
   byAnn = 0;
   run(cw, 120, (p) => (p === ann ? { fire: true, aimX: x + 500, aimY: y, aimValid: true } : null), count);
   check(byAnn === 0, 'aimed to starboard, outside its arc, the port battery holds its fire');
+  // On the beat: the helm's bow cannon fires every beat, as hard a second as its old reload; a friend at a
+  // battery lays their gun by hand and hits twice as hard as the same gun at the helm.
+  {
+    type Hit = Shot & { dmg: number; thick: boolean };
+    const seen = new Set<object>();
+    let cannon = 0, cannonDmg = 0, annDmg = 0, helmLaser = 0;
+    const tally = (): void => {
+      for (const b of shots() as Hit[]) {
+        if (b.owner !== cap.ship || seen.has(b)) continue;
+        seen.add(b);
+        if (b.by === ann) annDmg = Math.max(annDmg, b.dmg);
+        else if (b.thick) { cannon++; cannonDmg = b.dmg; }
+        else helmLaser = Math.max(helmLaser, b.dmg);
+      }
+    };
+    run(cw, 150, (p) => (p === ann ? { fire: true, aimX: x - 400, aimY: y - 150, aimValid: true } : p === cap ? { fire: true, aimX: x + 400, aimY: y + 150, aimValid: true } : null), tally);
+    check(helmLaser > 0 && Math.abs(annDmg - helmLaser * 2) < 1e-6, `a friend's port laser hits twice as hard as the helm's starboard one (${annDmg.toFixed(1)} against ${helmLaser.toFixed(1)})`);
+    cannon = 0;
+    const h = cap.ship.heading, ahead = (): Partial<Controls> => ({ fire: true, aimX: cap.ship.x + Math.sin(h) * 900, aimY: cap.ship.y + Math.cos(h) * 900, aimValid: true });
+    run(cw, 30, (p) => (p === cap ? ahead() : null)); // (the turret swings round)
+    for (const b of shots()) seen.add(b);
+    run(cw, 300, (p) => (p === cap ? ahead() : null), tally);
+    const beats = 5 * 116 / 60, cannonSpec = WEAPONS[W_CANNON];
+    check(Math.abs(cannon - beats) <= 1.5, `the bow cannon fires on every beat: ${cannon} shots in 5 s (${beats.toFixed(1)} beats; it used to fire 5)`);
+    const old = cannonSpec.dmg * TIER_DMG[helmMounts[0].tier];
+    check(Math.abs(cannonDmg - old * (60 / 116) / cannonSpec.cd) < 1e-6, `each shot weighs what a beat of the old reload did (${cannonDmg.toFixed(1)} a shot, ${old} once a second before)`);
+  }
 
   // Launching: the ship is back alongside, going her way, as it was.
   run(cw, 90, (p) => (p === cap ? { thrust: 1 } : null));
@@ -1061,6 +1089,61 @@ console.log('Single-player saves:');
     const inside = s4.sector.planets.some((pl) => Math.hypot(q.x - pl.x, q.y - pl.y) < pl.r) || s4.stations.some((st) => !st.planet && Math.hypot(q.x - st.x, q.y - st.y) < st.dockRange - 1);
     check(!inside && Math.hypot(q.x - at.x, q.y - at.y) < 3000, `a save from inside ${at.name} is set down just outside it`);
   }
+}
+
+console.log('Hull upgrades:');
+{
+  const yard = new World(models, stacks);
+  quiet(yard);
+  talk(yard);
+  const p = yard.host, ship = p.ship;
+  const other = yard.addPilot({ name: 'STOCK', race: ship.race, cls: ship.cls });
+  const stock = other.ship;
+  const station = yard.stations.find((s) => s.def.yard.length)!;
+  const buy = (line: number, level: number) => yard.portDo(p, 'upgradeHull', [line, level, ship.cls]);
+  check(!buy(0, 1).ok, 'hardware must be fitted in port');
+  p.docked = station;
+  p.credits = upgradePrice(ship.cls, 1) - 1;
+  const broke = p.credits;
+  const refusal = buy(0, 1);
+  check(!refusal.ok && !!refusal.text && p.credits === broke && same(ship.upgrades, [0, 0, 0]), 'one credit short gets a refusal and keeps the purse and hull untouched');
+  p.credits = 1e6;
+  check(!yard.portDo(p, 'upgradeHull', [0, 1, C_DESTROYER]).ok && p.credits === 1e6, 'a quote for another hull class cannot charge the pilot');
+  for (let level = 1; level <= 3; level++) {
+    const price = upgradePrice(ship.cls, level);
+    check(price > 0 && (level === 1 || price > upgradePrice(ship.cls, level - 1))
+      && upgradePrice(C_DESTROYER, level) > upgradePrice(C_FIGHTER, level), `MK ${level} scales with hull and level`);
+    for (let line = 0; line < 3; line++) {
+      const purse = p.credits;
+      check(buy(line, level).ok && ship.upgrades[line] === level && p.credits === purse - price,
+        `system ${line} fits MK ${level} at the quoted price`);
+      check(!buy(line, level).ok && p.credits === purse - price, 'a repeated order cannot charge for the following level');
+    }
+  }
+  check(!buy(1, 4).ok && same(ship.upgrades, [3, 3, 3]), 'MK III is the last fitting');
+  check(ship.shieldMax > stock.shieldMax && ship.boostMax > stock.boostMax && same(stock.upgrades, [0, 0, 0]),
+    'shield and boost capacity rise on the fitted hull alone');
+  const saved = JSON.parse(JSON.stringify(yard.saveState())) as SaveData;
+  const loaded = new World(models, stacks);
+  loaded.loadState(saved);
+  const restored = loaded.host.ship;
+  check(same(restored.upgrades, ship.upgrades) && restored.shieldMax === ship.shieldMax && restored.boostMax === ship.boostMax
+    && restored.def.accel === ship.def.accel && restored.def.turn === ship.def.turn, 'all three installed systems fly again after a save and load');
+  loaded.buyShip(loaded.host, restored.race, C_FRIGATE);
+  check(loaded.host.ship.cls === C_FRIGATE && same(loaded.host.ship.upgrades, [0, 0, 0]) && !('upgrades' in loaded.saveState()),
+    'trading the hull leaves the new one stock and its save uses the old format');
+  p.docked = null;
+  const [x, y] = openSpace(yard);
+  put(ship, x, y);
+  put(stock, x + 500, y);
+  ship.shield = stock.shield = ship.boost = stock.boost = 0;
+  run(yard, 60, () => ({ thrust: 1 }));
+  check(ship.shield > stock.shield && ship.boost > stock.boost && stock.boost > 0,
+    'the upgraded shields and boost recover faster in flight');
+  run(yard, 300, () => ({ thrust: 1 }));
+  check(Math.hypot(ship.vx, ship.vy) > Math.hypot(stock.vx, stock.vy), 'at full throttle the upgraded hull pulls ahead');
+  run(yard, 30, () => ({ steer: 1 }));
+  check(ship.angVel > stock.angVel && stock.angVel > 0, 'the upgraded hull turns faster on the same helm input');
 }
 
 console.log('Gold and chrome:');

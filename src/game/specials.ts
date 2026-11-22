@@ -537,7 +537,8 @@ export class Specials {
   private incoming(s: Ship): number {
     let n = 0;
     for (const b of this.w.bolts) {
-      if (b.missile || b.owner === s) continue;
+      // (Nor a laser turret's beam pulse, len 1: it hit, or missed, as it fired.)
+      if (b.missile || b.owner === s || b.len >= 1) continue;
       const dx = s.x - b.x, dy = s.y - b.y;
       if (Math.abs(dx) > 280 || Math.abs(dy) > 280 || !this.h.canHit(b.owner, s)) continue;
       const t = (dx * b.vx + dy * b.vy) / (b.vx * b.vx + b.vy * b.vy || 1);

@@ -42,6 +42,7 @@ import { Tutorial } from './tutorial';
 import { MANEUVER_COST, MANEUVER_DUR, MANEUVER_NAME, type ManeuverKind } from './maneuvers';
 import { SPECIALS, Specials, makeDrone, specialOf, type SpecialDef } from './specials';
 import { ARMORY_MAX, FIXED, MAX_TIER, SIZE_NAMES, TIER_DMG, arcOf, fits, gunName, gunPrice, mountSize, paintPrice, resale, stockAt, type Fit } from './outfit';
+import { BOOST_PULSE, TIER_NAMES, UPGRADE_NAMES, cleanUpgrades, upgradePrice, upgradeStats, type Upgrades } from './outfit';
 import { PILOT_COLORS, Pilot, SCAN_TIME, noseArcFor, type Controls } from './pilot';
 import { SAVE_VERSION, type PilotSave, type SaveData, type SessionPilot, type SessionSave } from './save';
 import type { PortActions, PortResult, PortVerb } from './port';
@@ -159,6 +160,10 @@ export class Ship {
   /** Light hulls: what is fitted in each nose hardpoint (null: empty). Only the pilot's are used; others fire their class guns. */
   fixed: (Fit | null)[] = [];
   alive = true;
+  upgrades: Upgrades = [0, 0, 0];
+  boostMax = 1;
+  boostPulse = BOOST_PULSE;
+  private fittedShieldRegen = 0;
   boost = 1;
   boosting = false;
   // AI
@@ -287,6 +292,26 @@ export class Ship {
         this.mounts.push({ hp, weapon: hp.weapon, tier: 1, size: mountSize(hp.weapon), lx: pts[k * 3], ly: pts[k * 3 + 1], lz: pts[k * 3 + 2], yaw: hp.arc, cd: k * 0.37, target: null, retarget: 0, inst });
       });
     }
+  }
+
+  /** Rebuild from stock so a saved fitting or repeated host update never compounds a bonus. */
+  setUpgrades(levels?: Upgrades): void {
+    const next = cleanUpgrades(levels);
+    if (next.every((v, i) => v === this.upgrades[i])) return;
+    const stats = upgradeStats(this.cls, next), stock = CLASSES[this.cls];
+    this.upgrades = next;
+    this.def = next.some(Boolean) ? { ...stock, shield: stats.shield, accel: stats.accel, turn: stats.turn } : stock;
+    this.shield = clamp(this.shield + (stats.shield - this.shieldMax), 0, stats.shield);
+    this.shieldMax = stats.shield;
+    this.fittedShieldRegen = stats.shieldRegen;
+    this.boost = clamp(this.boost + (stats.boostMax - this.boostMax), 0, stats.boostMax);
+    this.boostMax = stats.boostMax;
+    this.boostPulse = stats.boostPulse;
+  }
+
+  get shieldRegen(): number {
+    // Elites and mission ships can have their own shield capacity.
+    return this.upgrades[0] ? this.fittedShieldRegen : Math.min(this.shieldMax * 0.12, 30);
   }
 
   get speed(): number {
@@ -524,8 +549,32 @@ const MISSILE_SMOKE = ramp(0xffe8a0, 0xc8c8d0, 0x9a9aa8, 0x6c6c7c);
 /** The music's tempo (src/audio/music.ts): beats a second, and a sixteenth in seconds. */
 const BEAT_HZ = 116 / 60;
 const SIXTEENTH = 1 / (BEAT_HZ * 4);
-/** The boost refills this much on every beat (two pulses light a spent boost again: a bar-long cycle). */
-const BOOST_PULSE = 0.12;
+/**
+ * A warship's guns a pilot works (the helm's, or a friend's at a battery) that fire on the music's
+ * beat: cannons on every beat, launchers on every other. Each shot carries the damage its old reload
+ * gave it over that time, so the guns hit as hard a second as ever, only in step with the song.
+ */
+const BEAT_GUNS: Partial<Record<number, number>> = { [W_LASER]: 0.5, [W_CANNON]: 1, [W_MISSILE]: 2 };
+/**
+ * A warship's laser turret fires a beam, not bolts: each pulse reaches at once to the first thing in its
+ * way and shows for this long (a pilot's pulse on every half beat, so it flickers to the music). It goes
+ * in the shot list as a bolt that never moves, from its end back to the muzzle (`len` 1: see isBeam).
+ */
+export const BEAM_LIFE = 0.18;
+/** A laser turret's beam pulse, among the shots (it neither flies nor hits anything: it hit as it fired). */
+export const isBeam = (b: { len: number }): boolean => b.len >= 1;
+/** A friend at a battery lays the guns by hand: their shots hit twice as hard as the automatics'. */
+export const CREW_DMG = 2;
+/** A player-worked mount's reload, as the world sets it once it fires (main.ts draws it filling). */
+export function mountReload(m: Mount): number {
+  const beats = BEAT_GUNS[m.weapon];
+  return beats ? beats / BEAT_HZ / 2 : WEAPONS[m.weapon].cd;
+}
+/** What a beat gun's shot carries, against its weapon's own damage. */
+function beatShare(weapon: number): number {
+  const beats = BEAT_GUNS[weapon];
+  return beats ? beats / BEAT_HZ / WEAPONS[weapon].cd : 1;
+}
 const EXHAUST_COOL = ramp(0xffffff, 0xaef8ff, 0x6fd8ff, 0x3a8fd8, 0x2a4f8a);
 const EXHAUST_WARM = ramp(0xffffff, 0xffd080, 0xff7a3a, 0xc23a2a, 0x5a2a2a);
 /** Manoeuvring thrusters: cold gas, a pale puff rather than a flame (the original's "wind puff"). */
@@ -653,9 +702,9 @@ export interface SectorWire { i: number; t: number; wave: number; yaws: number[]
  * A pilot: id, name, colour, their ship's id, the id of the friend's warship they crew (0: none) and
  * their place among her gunners; then their boarding as it stands: the phase (BoardSeq), the ship
  * (World.shipRef; 0: none), the flank they are latched to and where along her keel; and the battery
- * they work aboard the warship they crew.
+ * they work aboard the warship they crew. Their own hull's upgrade levels follow.
  */
-export type PilotWire = [number, string, number, number, number, number, number, number, number, number, number];
+export type PilotWire = [number, string, number, number, number, number, number, number, number, number, number, Upgrades];
 /** What is a pilot's own and changes now and then (their purse, hold, standing, guns). */
 export interface OwnWire { credits: number; kills: number; fuel: number; warpCool: number; cargo: number[]; cargoCost: number[]; standing: number[]; armory: Fit[]; fits: (Fit | null)[]; paint: number }
 /**
@@ -1092,6 +1141,7 @@ export class World implements StoryHost {
       armory: pilot.armory.map((f) => ({ ...f })),
       // (Stock paint is not written: a save from before paint shops saves again as it was.)
       ...(p.finish ? { paint: p.finish } : {}),
+      ...(p.upgrades.some(Boolean) ? { upgrades: [...p.upgrades] as Upgrades } : {}),
     };
   }
 
@@ -1124,6 +1174,7 @@ export class World implements StoryHost {
     // (Saves from before paint shops: stock paint.)
     const paint = d.paint === FIN_GOLD || d.paint === FIN_CHROME ? d.paint : FIN_STOCK;
     if (pilot.ship.finish !== paint) this.paintShip(pilot.ship, paint);
+    pilot.ship.setUpgrades(d.upgrades);
   }
 
   /** The rest, once their sector is loaded: where they were (or the base they were docked at), hull damage, fittings, armory, fuel. */
@@ -1834,13 +1885,17 @@ export class World implements StoryHost {
       } else m.yaw = m.hp.arc;
       const mshot = this.hatShot();
       this.sfxAt = mshot?.at;
-      if (want && !silent && m.cd <= 0 && Math.abs(off) <= half && mshot) {
+      // (A beat gun fires as the beat line passes; its short reload keeps a frame's substeps to one shot.)
+      const beats = gunner || isPlayer ? BEAT_GUNS[m.weapon] ?? 0 : 0;
+      const ready = m.cd <= 0 && (beats ? this.onGrid(1 / beats) >= 0 : !!mshot);
+      if (want && !silent && ready && Math.abs(off) <= half) {
         const onTarget = Math.abs(wrapAngle(rel - m.yaw)) < (m.weapon === W_MISSILE ? 0.6 : 0.05);
         const inRange = isPlayer || Math.hypot(tx - mx, ty - my) < spec.range * s.rangeMul;
         if (onTarget && inRange) {
-          m.cd = spec.cd * (isPlayer ? 1 : s.role === ROLE_BOSS ? 1.1 : 1.5) * (0.85 + this.rnd() * 0.3);
-          if (m.weapon === W_MISSILE) this.fireMissile(s, tgt, m, gunner);
-          else this.fireMount(s, m, spec, mx, my, mz, gunner);
+          m.cd = beats ? mountReload(m) : spec.cd * (isPlayer ? 1 : s.role === ROLE_BOSS ? 1.1 : 1.5) * (0.85 + this.rnd() * 0.3);
+          const mul = (beats ? beatShare(m.weapon) : 1) * (gunner ? CREW_DMG : 1);
+          if (m.weapon === W_MISSILE) this.fireMissile(s, tgt, m, gunner, mul);
+          else this.fireMount(s, m, spec, mx, my, mz, gunner, mul);
         }
       }
       // The turret model rides the hull.
@@ -1854,26 +1909,65 @@ export class World implements StoryHost {
     }
   }
 
-  private fireMount(s: Ship, m: Mount, spec: WeaponSpec, mx: number, my: number, mz: number, by: Pilot | null = null): void {
-    sfx('cannon', { x: mx, y: my, size: s.length, at: this.sfxAt });
+  private fireMount(s: Ship, m: Mount, spec: WeaponSpec, mx: number, my: number, mz: number, by: Pilot | null = null, mul = 1): void {
+    const laser = m.weapon === W_LASER;
+    sfx(laser ? 'laser' : 'cannon', { x: mx, y: my, size: s.length, at: this.sfxAt });
     const a0 = s.heading + m.yaw;
     const muzzle = 5 * (m.inst ? m.inst.scale : s.scale);
     const faction = s.role === ROLE_PLAYER ? LASER_PLAYER : s.role >= ROLE_PIRATE ? LASER_PIRATE : LASER_LAWFUL;
     const core = spec.core === null ? faction[0] : hex(spec.core);
     const glow = spec.glow === null ? faction[1] : hex(spec.glow);
     const x0 = mx + Math.sin(a0) * muzzle, y0 = my + Math.cos(a0) * muzzle;
+    if (laser) { this.fireBeam(s, m, spec, x0, y0, mz, a0, core, glow, spec.dmg * TIER_DMG[m.tier] * this.gunMul(s) * mul, by); return; }
     for (let k = 0; k < spec.pellets; k++) {
       const a = a0 + (this.rnd() - 0.5) * 2 * spec.spread;
       const sp = spec.speed * (spec.pellets > 1 ? 0.85 + this.rnd() * 0.3 : 1);
       this.bolts.push({
         x: x0, y: y0, z: mz, vx: Math.sin(a) * sp + s.vx, vy: Math.cos(a) * sp + s.vy, vz: -mz * 0.8,
-        life: (spec.range * s.rangeMul) / spec.speed, dmg: spec.dmg * TIER_DMG[m.tier] * this.gunMul(s), pen: spec.pen, thick: spec.thick, len: spec.len,
+        life: (spec.range * s.rangeMul) / spec.speed, dmg: spec.dmg * TIER_DMG[m.tier] * this.gunMul(s) * mul, pen: spec.pen, thick: spec.thick, len: spec.len,
         owner: s, core, glow, missile: null, target: null, k: k === 0 ? 3 : 4,
       });
       if (by) this.bolts[this.bolts.length - 1].by = by;
     }
     for (let i = 0; i < (spec.thick ? 6 : 3); i++)
       this.particles.spawn(x0, y0, mz, Math.sin(a0) * 40 + (this.rnd() - 0.5) * 30, Math.cos(a0) * 40 + (this.rnd() - 0.5) * 30, (this.rnd() - 0.5) * 20, 0.15, 2 + s.scale, SPARK, 0, 6);
+  }
+
+  /**
+   * One pulse of a laser turret's beam from (x0, y0) along bearing a: it stops at the first hull or rock
+   * in its way (a prism ward only drinks it) and does its damage there and then.
+   */
+  private fireBeam(s: Ship, m: Mount, spec: WeaponSpec, x0: number, y0: number, z: number, a: number, core: number, glow: number, dmg: number, by: Pilot | null): void {
+    const fx = Math.sin(a), fy = Math.cos(a);
+    let reach = spec.range * s.rangeMul, hit: Ship | null = null, rock: Rock | null = null;
+    for (const r of this.rocks) {
+      // Where the beam first meets the rock's circle, if it does before what it meets already.
+      const dx = r.x - x0, dy = r.y - y0, t = dx * fx + dy * fy;
+      if (t + r.r < 0 || t - r.r > reach) continue;
+      const d2 = dx * dx + dy * dy - t * t;
+      if (d2 > r.r * r.r) continue;
+      const at = Math.max(0, t - Math.sqrt(r.r * r.r - d2));
+      if (at < reach) { reach = at; rock = r; }
+    }
+    for (const o of this.ships) {
+      if (!this.canHit(s, o)) continue;
+      const dx = o.x - x0, dy = o.y - y0, t = dx * fx + dy * fy, span = o.half + o.rad;
+      if (t + span < 0 || t - span > reach || Math.abs(dx * fy - dy * fx) > span) continue;
+      // In along the beam through her bounds until it meets her hull.
+      for (let u = Math.max(0, t - span), end = Math.min(reach, t + span); u <= end; u += 3)
+        if (this.hullDist(o, x0 + fx * u, y0 + fy * u) <= 0) { reach = u; hit = o; rock = null; break; }
+    }
+    const ex = x0 + fx * reach, ey = y0 + fy * reach;
+    if (hit && hit.warded) this.sparks(ex, ey, z, 4, SPARK);
+    else if (hit) this.damage(hit, dmg, ex, ey, z, s, spec.pen, by);
+    else if (rock) { this.damageRock(rock, dmg, s.pilot !== null); this.sparks(ex, ey, z, 3, DUST); }
+    this.bolts.push({
+      x: ex, y: ey, z, vx: ex - x0, vy: ey - y0, vz: 0, life: BEAM_LIFE, dmg, pen: spec.pen, thick: m.tier >= 3, len: 1,
+      owner: s, core, glow, missile: null, target: hit, k: 3,
+    });
+    if (by) this.bolts[this.bolts.length - 1].by = by;
+    for (let i = 0; i < 2; i++)
+      this.particles.spawn(x0, y0, z, fx * 30 + (this.rnd() - 0.5) * 20, fy * 30 + (this.rnd() - 0.5) * 20, (this.rnd() - 0.5) * 10, 0.12, 1.6 + s.scale, SPARK, 0, 6);
   }
 
   /** Carriers launch fighters (up to four in the air) whenever they are in a fight. */
@@ -2075,7 +2169,7 @@ export class World implements StoryHost {
     p.alive = true;
     p.hull = p.hullMax;
     p.shield = p.shieldMax;
-    p.boost = 1;
+    p.boost = p.boostMax;
     pilot.fuel = pilot.fuelMax;
     pilot.warpCool = 0;
     // Each pilot has a place of their own there (the host's is where the single player's always was).
@@ -2590,7 +2684,7 @@ export class World implements StoryHost {
     p.vx = p.vy = 0;
     // Shields and boost recharge while docked; hull repairs are a paid service (repair()).
     p.shield = p.shieldMax;
-    p.boost = 1;
+    p.boost = p.boostMax;
     if (st.missionClock < 0 || this.time - st.missionClock > 90) {
       const list = this.stations.map((q) => ({ name: q.def.name, x: q.x, y: q.y, type: q.def.type }));
       st.missions = generateMissions(st.index, list, 777 + st.index * 13 + Math.floor(this.time) + this.sectorIndex * 1000, this.sectorIndex);
@@ -3897,6 +3991,20 @@ export class World implements StoryHost {
     return finish ? `PAINTED ${FINISH_NAMES[finish]}` : 'STOCK PAINT';
   }
 
+  private upgradeHull(pilot: Pilot, line: number, next: number): string {
+    const p = pilot.ship, name = UPGRADE_NAMES[line];
+    if (!name) return '';
+    if (p.upgrades[line] === MAX_TIER) return `${name} ALREADY AT ${TIER_NAMES[MAX_TIER]}`;
+    if (next !== p.upgrades[line] + 1) return 'PLEASE CHECK THE CURRENT FITTING';
+    const cost = upgradePrice(p.cls, next);
+    if (pilot.credits < cost) return `NEED ${cost - pilot.credits} MORE CR`;
+    const levels: Upgrades = [...p.upgrades];
+    levels[line] = next;
+    p.setUpgrades(levels);
+    pilot.credits -= cost;
+    return `${name} ${TIER_NAMES[next]} FITTED`;
+  }
+
   acceptMission(pilot: Pilot, st: Station, i: number): string {
     const m = st.missions[i];
     if (!m) return '';
@@ -3991,6 +4099,9 @@ export class World implements StoryHost {
       case 'sell': if (good) text = this.sell(pilot, n(0), clamp(n(1), 1, 100)); break;
       case 'buyShip': if (st.def.yard.includes(n(0)) && CLASSES[n(1)]) text = this.buyShip(pilot, n(0), n(1)); break;
       case 'paint': if (st.def.yard.length && n(0) >= FIN_STOCK && n(0) <= FIN_CHROME) text = this.paintHull(pilot, n(0)); break;
+      case 'upgradeHull':
+        if (st.def.yard.length) text = n(2) === pilot.ship.cls ? this.upgradeHull(pilot, n(0), n(1)) : 'PLEASE CHECK THE NEW HULL PRICE';
+        break;
       case 'fitGun': if (sells(n(1), n(2))) text = this.fitGun(pilot, n(0), { weapon: n(1), tier: n(2) }); break;
       case 'buySpare': if (sells(n(0), n(1))) text = this.buySpare(pilot, { weapon: n(0), tier: n(1) }); break;
       case 'fitSpare': text = this.fitSpare(pilot, n(0), n(1)); break;
@@ -4761,8 +4872,8 @@ export class World implements StoryHost {
       const line = this.onGrid(1);
       if (line >= 0 && line !== pilot.boostPaidLine) {
         pilot.boostPaidLine = line;
-        if (s.boost < 1) pilot.boostPulse = this.time;
-        s.boost = Math.min(1, s.boost + BOOST_PULSE);
+        if (s.boost < s.boostMax) pilot.boostPulse = this.time;
+        s.boost = Math.min(s.boostMax, s.boost + s.boostPulse);
       }
     } else {
       s.boost = Math.min(1, s.boost + 0.18 * dt);
@@ -4844,7 +4955,7 @@ export class World implements StoryHost {
     s.throttle = damp(s.throttle, Math.max(0, thrust) * (s.boosting ? 1.5 : 1), 6, dt);
     const shieldWas = s.shield;
     if (s.shieldDelay > 0) s.shieldDelay -= dt;
-    else if (!this.mirror && s.shield < s.shieldMax) s.shield = Math.min(s.shieldMax, s.shield + Math.min(s.shieldMax * 0.12, 30) * dt);
+    else if (!this.mirror && s.shield < s.shieldMax) s.shield = Math.min(s.shieldMax, s.shield + s.shieldRegen * dt);
     if (pilot && shieldWas <= 0 && s.shield > 0) this.hear(pilot, 'shieldUp');
     s.hitT += dt;
     this.shipFx(s, steer, thrust, dt);
@@ -5339,8 +5450,10 @@ export class World implements StoryHost {
     let desired = toT;
     if (mode === 'flee') {
       const fx = s.target!.x - s.x, fy = s.target!.y - s.y;
-      // A merchant bends her run toward port; everyone else just gets away.
-      desired = s.role === ROLE_MERCHANT ? Math.atan2(-fx, -fy) * 0.6 + toT * 0.4 : Math.atan2(-fx, -fy);
+      // A merchant bends her run toward port; everyone else just gets away. (Bent round the short way:
+      // averaging the two angles as plain numbers turned her the wrong way where they straddle due south.)
+      const away = Math.atan2(-fx, -fy);
+      desired = s.role === ROLE_MERCHANT ? away + wrapAngle(toT - away) * 0.4 : away;
       s.boosting = s.boost > 0.2;
     } else if (mode === 'fight') {
       if (s.hull < s.hullMax * 0.2 && s.role === ROLE_PIRATE && !s.tag && s.fleeing <= 0) s.fleeing = 3;
@@ -5438,7 +5551,7 @@ export class World implements StoryHost {
       this.particles.spawn(this.tmp.x, this.tmp.y, this.tmp.z, vx * 0.05 + (this.rnd() - 0.5) * 20, vy * 0.05 + (this.rnd() - 0.5) * 20, (this.rnd() - 0.5) * 10, 0.12, 1.6, SPARK, 0, 6);
   }
 
-  private fireMissile(s: Ship, target: Ship | null, from?: Mount, by: Pilot | null = null): void {
+  private fireMissile(s: Ship, target: Ship | null, from?: Mount, by: Pilot | null = null, mul = 1): void {
     sfx('missile', { x: s.x, y: s.y, size: s.length, at: this.sfxAt });
     if (from) this.stacks.localToWorld(s.inst, from.lx, from.ly, from.lz + 2, this.tmp);
     else this.stacks.localToWorld(s.inst, 0, s.texLen * 0.1, -2, this.tmp);
@@ -5450,7 +5563,7 @@ export class World implements StoryHost {
     this.bolts.push({
       x: this.tmp.x, y: this.tmp.y, z: this.tmp.z,
       vx: fx * 160 + s.vx, vy: fy * 160 + s.vy, vz: 0,
-      life: from ? 6 : 3.6, dmg: 45, pen: 0.04, thick: false, len: 0, owner: s, core: 0, glow: 0, missile: inst, target, k: 5,
+      life: from ? 6 : 3.6, dmg: 45 * mul, pen: 0.04, thick: false, len: 0, owner: s, core: 0, glow: 0, missile: inst, target, k: 5,
     });
     if (by) this.bolts[this.bolts.length - 1].by = by;
   }
@@ -5477,6 +5590,8 @@ export class World implements StoryHost {
     for (let i = this.bolts.length - 1; i >= 0; i--) {
       const b = this.bolts[i];
       b.life -= dt;
+      // (A beam pulse hit as it fired: it only shows until it fades.)
+      if (isBeam(b)) { if (b.life <= 0) this.bolts.splice(i, 1); continue; }
       if (b.missile) {
         const sp = Math.hypot(b.vx, b.vy);
         let ang = Math.atan2(b.vx, b.vy);
@@ -5918,7 +6033,7 @@ export class World implements StoryHost {
     return this.pilots.map((q) => [
       q.id, q.name, q.color, q.ship.inst.id, q.crewOf ? q.crewOf.inst.id : 0, q.crewOf ? q.crewOf.crew.indexOf(q) : 0,
       q.boardSeq.ship ? q.boardSeq.phase : 0, q.boardSeq.ship ? this.shipRef(q.boardSeq.ship) : 0, q.boardSeq.side, Math.round(q.boardSeq.along),
-      q.crewOf ? q.battery : B_HELM,
+      q.crewOf ? q.battery : B_HELM, [...q.ship.upgrades],
     ]);
   }
 
@@ -6085,7 +6200,8 @@ export class World implements StoryHost {
   /** Who is in the session, the host first; `localId` is the pilot at this machine. */
   mirrorPilots(list: PilotWire[], localId: number): void {
     const next: Pilot[] = [];
-    for (const [id, name, color, shipId] of [...list].sort((a, b) => a[0] - b[0])) {
+    for (const entry of [...list].sort((a, b) => a[0] - b[0])) {
+      const [id, name, color, shipId] = entry;
       const ship = this.mShips.get(shipId);
       let q = this.mPilots.get(id);
       if (!q) {
@@ -6101,6 +6217,7 @@ export class World implements StoryHost {
         q.ship = ship;
         ship.pilot = q;
       }
+      ship?.setUpgrades(entry[11]);
       next.push(q);
     }
     for (const [id, q] of this.mPilots) if (!next.includes(q)) { this.mPilots.delete(id); if (q.ship.pilot === q) q.ship.pilot = null; q.crewOf = null; }
@@ -6270,18 +6387,20 @@ export class World implements StoryHost {
     // (A gunner's shot from the local pilot's own warship is not one the mirror fired.)
     // (Nor is one its prism ward turned back.)
     if (!s || (s === this.local.ship && !by && k !== 6)) return;
+    // (A beam pulse comes as its far end and the way back to the muzzle: isBeam.)
+    const beam = len >= 1000, ox = beam ? x - vx : x, oy = beam ? y - vy : y;
     // The mount it came from: reloading now, and (if the host does not say how it is turned) swung onto the shot.
     if (k >= 3 && k !== 6 && s.mounts.length) {
       let best: Mount | null = null, bd = Infinity;
       for (const m of s.mounts) {
-        if (m.weapon < 0 || (m.weapon === W_MISSILE) !== (k === 5)) continue;
+        if (m.weapon < 0 || (m.weapon === W_MISSILE) !== (k === 5) || (beam && m.weapon !== W_LASER)) continue;
         this.stacks.localToWorld(s.inst, m.lx, m.ly, m.lz, this.tmp);
-        const d = Math.hypot(this.tmp.x - x, this.tmp.y - y);
+        const d = Math.hypot(this.tmp.x - ox, this.tmp.y - oy);
         if (d < bd) { bd = d; best = m; }
       }
       if (best) {
-        if (k === 3 || k === 5) best.cd = WEAPONS[best.weapon].cd;
-        if (k !== 5 && best.want === undefined) best.yaw = wrapAngle(Math.atan2(vx - s.vx, vy - s.vy) - s.heading);
+        if (k === 3 || k === 5) best.cd = s.pilot ? mountReload(best) : WEAPONS[best.weapon].cd;
+        if (k !== 5 && best.want === undefined) best.yaw = wrapAngle(Math.atan2(beam ? vx : vx - s.vx, beam ? vy : vy - s.vy) - s.heading);
       }
     }
     let missile: StackInstance | null = null;
@@ -6291,9 +6410,13 @@ export class World implements StoryHost {
       missile.x = x; missile.y = y; missile.z = z;
       sfx('missile', { x: s.x, y: s.y, size: s.length, at });
     } else if (k !== 6) {
-      if (k !== 4) sfx(k === 0 || k === 1 ? 'laser' : 'cannon', { x: s.x, y: s.y, size: k === 2 ? s.length * 6 : s.length, at });
+      if (k !== 4) sfx(k === 0 || k === 1 || beam ? 'laser' : 'cannon', { x: s.x, y: s.y, size: k === 2 ? s.length * 6 : s.length, at });
+      const ux = beam ? vx / (Math.hypot(vx, vy) || 1) * 30 : vx * 0.05, uy = beam ? vy / (Math.hypot(vx, vy) || 1) * 30 : vy * 0.05;
       for (let i = 0; i < 3; i++)
-        this.particles.spawn(x, y, z, vx * 0.05 + (this.rnd() - 0.5) * 20, vy * 0.05 + (this.rnd() - 0.5) * 20, (this.rnd() - 0.5) * 10, 0.12, 1.6, SPARK, 0, 6);
+        this.particles.spawn(ox, oy, z, ux + (this.rnd() - 0.5) * 20, uy + (this.rnd() - 0.5) * 20, (this.rnd() - 0.5) * 10, 0.12, 1.6, SPARK, 0, 6);
+      // A beam that met a hull: the hit shows where it ends (the host keeps the score).
+      const hit = beam ? this.mShips.get(tid) : undefined;
+      if (hit) { hit.inst.flash = hit.length >= CAPITAL_LEN ? 0.35 : 1; this.sparks(x, y, z, 4, SPARK); }
     }
     this.bolts.push({
       x, y, z, vx, vy, vz, life: life / 100, dmg: 0, pen: 0, thick: thick === 1, len: len / 1000, owner: s,

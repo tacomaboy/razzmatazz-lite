@@ -42,7 +42,7 @@ import type { BoardEvent, BoardWire } from '../game/boarding';
 import type { PilotSave } from '../game/save';
 import type { BoltWire, DockWire, MissionsWire, OwnWire, PickupWire, PilotWire, PortWire, RockWire, SectorWire, ShipWire } from '../game/world';
 
-export const PROTOCOL = 10;
+export const PROTOCOL = 11;
 export const MAX_PILOTS = 4;
 /** Snapshots a second. */
 export const SNAP_HZ = 20;
@@ -134,7 +134,7 @@ export type Event =
   | ['c', string, number, string, number?] // chat: sender (empty for session news), RGB, text; original world time on joining
   | ['v', number, number]                 // teammate id, warp phase or negative whole seconds until respawn
   | ['a', string]                         // a sound for this pilot (their own ship or interface)
-  | ['P', PilotWire[]]                    // who is in the session
+  | ['P', PilotWire[]]                    // who is in the session, their ships and hull upgrades
   | ['me', OwnWire]                       // this pilot's purse, hold, standing and guns
   | ['mi', MissionsWire]                  // this pilot's contracts and side jobs, with their progress
   | ['pv', number, PilotSave]             // this pilot as a save keeps it, and when (host's ms since 1970), for the guest's machine to keep
