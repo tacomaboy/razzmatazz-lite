@@ -245,7 +245,7 @@ console.log('Saves:');
   check(Math.hypot(l.local.ship.x - plain.local.ship.x, l.local.ship.y - plain.local.ship.y) < 1 && l.local.ship.race === st.race, 'at the clean launch position, in the hull picked');
   const mp = new World(models, stacks, { multiplayer: true });
   check(mp.tutorial === null, 'a multiplayer world is never a sim');
-  const menu = new GameMenu('pause', { sfx: () => 0, sfxStep: () => {}, music: () => 0, musicStep: () => {}, sharp: () => false, sharpToggle: () => {}, outlines: () => true, outlinesToggle: () => {}, controls: () => 'AUTO', controlsStep: () => {}, lefty: () => false, leftyToggle: () => {} } as unknown as ConstructorParameters<typeof GameMenu>[1]);
+  const menu = new GameMenu('pause', { sfx: () => 0, sfxStep: () => {}, music: () => 0, musicStep: () => {}, sharp: () => false, sharpToggle: () => {}, outlines: () => true, outlinesToggle: () => {}, dof: () => false, dofToggle: () => {}, controls: () => 'AUTO', controlsStep: () => {}, lefty: () => false, leftyToggle: () => {} } as unknown as ConstructorParameters<typeof GameMenu>[1]);
   const labels = (): string[] => (menu as unknown as { items(): { label: string }[] }).items().map((q) => q.label);
   check(!labels().includes('LEAVE THE SIMULATOR'), 'the pause menu has no LEAVE THE SIMULATOR outside the sim');
   menu.sim = true;

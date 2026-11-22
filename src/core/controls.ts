@@ -80,14 +80,14 @@ export class Flick {
 // ---- the controls setting ------------------------------------------------------------------
 
 export type ControlsPref = 'auto' | 'touch' | 'keyboard';
-/** `freeCam`: on a desktop, dragging with the right mouse button swings the camera round the ship. */
-export interface ControlPrefs { controls: ControlsPref; lefty: boolean; freeCam?: boolean }
+/** `dof`: the depth-of-field blur when zoomed in (unset = on, except by touch). `freeCam`: on a desktop, dragging with the right mouse button swings the camera round the ship. */
+export interface ControlPrefs { controls: ControlsPref; lefty: boolean; freeCam?: boolean; dof?: boolean }
 const PREFS_KEY = 'razz.controls';
 
 export function loadPrefs(): ControlPrefs {
   try {
     const p = JSON.parse(localStorage.getItem(PREFS_KEY) ?? '{}') as Partial<ControlPrefs>;
-    return { controls: p.controls === 'touch' || p.controls === 'keyboard' ? p.controls : 'auto', lefty: p.lefty === true, ...(p.freeCam ? { freeCam: true } : {}) };
+    return { controls: p.controls === 'touch' || p.controls === 'keyboard' ? p.controls : 'auto', lefty: p.lefty === true, ...(p.freeCam ? { freeCam: true } : {}), ...(typeof p.dof === 'boolean' ? { dof: p.dof } : {}) };
   } catch { return { controls: 'auto', lefty: false }; }
 }
 export function savePrefs(p: ControlPrefs): void {

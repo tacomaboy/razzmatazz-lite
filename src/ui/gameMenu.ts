@@ -88,6 +88,9 @@ export interface MenuOptions {
   /** The free camera (a desktop's: a right-button drag swings the view round). */
   freeCam(): boolean;
   freeCamToggle(): void;
+  /** Depth of field: things nearer or farther than the ship blur when the camera is zoomed in. */
+  dof(): boolean;
+  dofToggle(): void;
   /** RAZZ (in a game, not on the title): the look and the skin tone, changed on the spot and saved with the pilot. */
   razzLook(): 'm' | 'f';
   razzLookToggle(): void;
@@ -296,6 +299,7 @@ export class GameMenu {
       case 'display': return [
         { id: 'sharp', label: 'TEXT', value: this.opts.sharp() ? 'SHARP' : 'PIXEL' },
         { id: 'outlines', label: 'SHIP OUTLINES', value: this.opts.outlines() ? 'ON' : 'OFF' },
+        { id: 'dof', label: 'DEPTH OF FIELD', value: this.opts.dof() ? 'ON' : 'OFF', detail: 'BLURS WHAT IS NEARER OR FARTHER THAN YOUR SHIP WHEN ZOOMED IN' },
         // (A mouse's: on a touch screen two fingers already turn the view.)
         ...(this.touch ? [] : [{ id: 'freecam', label: 'FREE CAMERA', value: this.opts.freeCam() ? 'ON' : 'OFF', detail: 'RIGHT MOUSE DRAG SWINGS THE VIEW - MIDDLE BUTTON TARGETS' }]),
         { id: 'back', label: 'BACK' },
@@ -462,6 +466,7 @@ export class GameMenu {
         else if (it.id === 'music') this.opts.musicStep(d * 0.1);
         else if (it.id === 'sharp') this.opts.sharpToggle();
         else if (it.id === 'outlines') this.opts.outlinesToggle();
+        else if (it.id === 'dof') this.opts.dofToggle();
         else if (it.id === 'freecam') this.opts.freeCamToggle();
         else if (it.id === 'controls') this.opts.controlsStep(d);
         else if (it.id === 'hand') this.opts.leftyToggle();

@@ -94,6 +94,15 @@ export class CameraRig {
     this.followYaw = start.heading;
   }
 
+  /**
+   * How close in the camera is, for the depth-of-field blur: 1 is the default top/iso framing at no zoom,
+   * and the chase view counts double (it starts nearer the hull). Blends across a view change.
+   */
+  get closeness(): number {
+    const w = this.weight, z = this.zoomMul;
+    return (w[VIEW_TOP] + w[VIEW_ISO]) * z + w[VIEW_THIRD] * 2 * Math.min(z, this.thirdCap);
+  }
+
   /** 0..1: how settled the camera is on the selected view (HUD progress bar). */
   get progress(): number {
     return clamp(this.weight[this.mode], 0, 1);

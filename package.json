@@ -12,6 +12,7 @@
     "build": "tsc --noEmit && vite build",
     "typecheck": "tsc --noEmit",
     "preview": "vite preview",
+    "gallery:dof": "rolldown tools/gallery/dof.ts --file .gallery/dof.mjs --platform node && node .gallery/dof.mjs",
     "gallery:sky": "rolldown tools/gallery/sky.ts --file .gallery/sky.mjs --platform node && node .gallery/sky.mjs",
     "gallery:boarding": "rolldown tools/gallery/boarding.ts --file .gallery/boarding.mjs --platform node && node .gallery/boarding.mjs",
     "gallery:cockpits": "rolldown tools/gallery/cockpits.ts --file .gallery/cockpits.mjs --platform node && node .gallery/cockpits.mjs",
