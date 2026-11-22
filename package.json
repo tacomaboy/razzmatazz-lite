@@ -23,6 +23,7 @@
     "gallery:opening": "rolldown tools/gallery/opening.ts --file .gallery/opening.mjs --platform node && node .gallery/opening.mjs",
     "test:story": "rolldown tools/story/routes.ts --file .gallery/routes.mjs --platform node && node .gallery/routes.mjs && rolldown tools/story/world.ts --file .gallery/storyworld.mjs --platform node && node .gallery/storyworld.mjs && rolldown tools/story/razz.ts --file .gallery/storyrazz.mjs --platform node && node .gallery/storyrazz.mjs",
     "test:tutorial": "rolldown tools/story/tutorial.ts --file .gallery/tutorial.mjs --platform node && node .gallery/tutorial.mjs",
+    "test:changelog": "rolldown tools/changelog/test.ts --file .gallery/changelog.mjs --platform node && node .gallery/changelog.mjs",
     "gallery:tutorial": "rolldown tools/gallery/tutorial.ts --file .gallery/gallerytutorial.mjs --platform node && node .gallery/gallerytutorial.mjs",
     "test:aggro": "rolldown tools/mp/aggro.ts --file .gallery/aggro.mjs --platform node && node .gallery/aggro.mjs",
     "test:specials": "rolldown tools/mp/specials.ts --file .gallery/specials.mjs --platform node && node .gallery/specials.mjs",
