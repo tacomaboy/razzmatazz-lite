@@ -604,6 +604,16 @@ const SIXTEENTH = 1 / (BEAT_HZ * 4);
 const launchBearing = (rel: number): number => (Math.abs(rel) < Math.PI / 4 ? 0 : rel > 0 ? Math.PI / 2 : -Math.PI / 2);
 /** How long a launch order (F) waits for the beat its missiles may leave on: past every other beat at 116 BPM. */
 const MISSILE_ASK = 1.25;
+/** A light hull's nose guns, flown by the AI: her reload (x the class's) and her shell's weight (x its gun's). */
+/**
+ * A light hull's nose guns as the AI flies them (second balance pass). Her reload is the class's times LIGHT_CD
+ * against a light foe, LIGHT_CD_CAP against a warship; her shell is the class's times LIGHT_DMG against a player's
+ * hull, LIGHT_DMG_AI against another NPC's (AI duels were running long), LIGHT_DMG_CAP against a warship;
+ * her missile comes every LIGHT_MIS seconds. Warships keep 2.6 / 0.8 / 4.5.
+ */
+const LIGHT_CD = 0.35, LIGHT_CD_CAP = 1.2, LIGHT_DMG = 1.3, LIGHT_DMG_AI = 2.34, LIGHT_DMG_CAP = 1.0, LIGHT_MIS = 12;
+/** How hard a nose-gunned hull turns off her foe when too close (radians off the line to it). */
+const BREAK = 1.6;
 const BEAT_GUNS: Partial<Record<number, number>> = { [W_LASER]: 0.5, [W_CANNON]: 0.5, [W_MISSILE]: 2 };
 /** A light hull's nose cannon fires on every beat (its shells lighter to match: the same damage a second). */
 const FIXED_PACE: Partial<Record<number, number>> = { [W_LASER]: 2, [W_CANNON]: 4 };
@@ -6237,7 +6247,7 @@ export class World implements StoryHost {
       } else if (dist < standoff) {
         // Too close: a nose-gunned hull breaks away at full burn and comes round for another pass
         // (circling her foe nose to tail, she never bore).
-        desired = toT + s.orbit * 1.6;
+        desired = toT + s.orbit * BREAK;
       } else if (dist < standoff * 2) {
         // Sliding past inside her own 0.3 rad firing arc.
         desired = toT + s.orbit * 0.18;
@@ -6275,14 +6285,14 @@ export class World implements StoryHost {
     const nshot = this.gridShot();
     this.sfxAt = nshot?.at;
     if (s.cd1 <= 0 && (turreted || aimErr < 0.3) && nshot) {
-      s.cd1 = s.def.gunCd * (s.role === ROLE_BOSS ? 1.6 : (s.def.guns > 0 && s.def.guns < 3 ? 0.9 : 2.6)) * (0.8 + this.rnd() * 0.4);
+      s.cd1 = s.def.gunCd * (s.role === ROLE_BOSS ? 1.6 : (s.def.guns > 0 && s.def.guns < 3 ? (t.mounts.length ? LIGHT_CD_CAP : LIGHT_CD) : 2.6)) * (0.8 + this.rnd() * 0.4);
       const lead = tdist / 420;
       const ax = t.x + t.vx * lead - s.x, ay = t.y + t.vy * lead - s.y;
       const ang = Math.atan2(ax, ay) + (this.rnd() - 0.5) * 0.07;
-      this.fireGun(s, Math.sin(ang), Math.cos(ang), 420, s.def.gunDmg * (s.role === ROLE_BOSS ? 1.2 : 0.8), colors, 0);
+      this.fireGun(s, Math.sin(ang), Math.cos(ang), 420, s.def.gunDmg * (s.role === ROLE_BOSS ? 1.2 : s.def.guns < 3 ? (t.mounts.length ? LIGHT_DMG_CAP : t.pilot ? LIGHT_DMG : LIGHT_DMG_AI) : 0.8), colors, 0);
     }
     if (s.def.missiles > 0 && s.cd2 <= 0 && tdist > 160 && nshot && this.rnd() < 0.5) {
-      s.cd2 = (s.role === ROLE_BOSS ? 2.2 : 4.5) / s.def.missiles;
+      s.cd2 = (s.role === ROLE_BOSS ? 2.2 : s.def.guns < 3 ? LIGHT_MIS : 4.5) / s.def.missiles;
       this.fireMissile(s, t);
     }
     this.sfxAt = undefined;
