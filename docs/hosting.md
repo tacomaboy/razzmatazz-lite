@@ -163,15 +163,29 @@ once:
 
    and paste the token when asked. It is stored encrypted with the Worker; it is never in the
    repository.
-2. **Cloudflare Access in front of `/stats`.** Dashboard > Zero Trust (the first time: pick a team name
-   and the Free plan) > Access > Applications > Add an application > Self-hosted. Domain
-   `razzmatazzgame.com`, path `stats`. Policy: Allow, Include > Emails > your own email. Login method:
-   One-time PIN (a code by email). Save.
-3. **Tell the Worker which Access application to trust.** Put the team's domain
-   (`<team>.cloudflareaccess.com`, under Zero Trust > Settings) and the application's *Application
-   Audience (AUD) Tag* (on the application's page) in `wrangler.toml` as `ACCESS_TEAM` and `ACCESS_AUD`
-   under `[vars]`, commit, and deploy. The page checks Access's signed pass itself as well, so it stays
-   shut even if Access is ever switched off.
+2. **Cloudflare Access in front of `/stats`.** Dashboard > Zero Trust (the first time: choose the Free
+   plan, $0 for up to 50 users; the checkout asks to accept the terms and keeps the card on file for
+   use beyond the free limits) > Access controls > Applications > Create new application > Self-hosted.
+   Domain `razzmatazzgame.com`, path `stats`. Policy: Allow, Include > Emails > your own email. The
+   sign-in is a one-time code by email. Save.
+3. **Tell the Worker which Access application to trust:** the team's domain and the application's
+   *Application Audience (AUD) Tag* (the application's Additional settings), as Worker secrets so no
+   code deploy is needed:
+
+   ```
+   npx wrangler secret put ACCESS_TEAM
+   npx wrangler secret put ACCESS_AUD
+   ```
+
+   Neither is really secret; secrets simply apply to the live Worker at once and survive every
+   deploy. (Never also define them under `[vars]` in `wrangler.toml`: the names would clash.) The
+   page checks Access's signed pass itself as well, so it stays shut even if Access is ever switched
+   off.
+
+   As set up on 21 November 2026: the Access application "Razzmatazz stats page" with the policy
+   "Only Jason (stats page)", team domain `wandering-forest-f468.cloudflareaccess.com` (the name
+   Cloudflare gave the team; it can be renamed under Zero Trust settings, and then `ACCESS_TEAM`
+   must follow).
 
 Each view of the page makes six queries and it refreshes every five minutes: an open tab uses about
 1,700 of the 10,000 reads a day the free plan allows.

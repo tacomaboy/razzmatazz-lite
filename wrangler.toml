@@ -50,7 +50,8 @@ invocation_logs = false
 
 # The stats page's settings (tools/signal/stats.ts). None is secret: the API token it reads with is,
 # and is kept as a Worker secret (`npx wrangler secret put STATS_TOKEN`), never here.
-# ACCESS_TEAM and ACCESS_AUD come from Cloudflare Access once /stats is put behind it.
+# ACCESS_TEAM and ACCESS_AUD (Cloudflare Access, in front of /stats) are Worker secrets, like STATS_TOKEN:
+# never define them here as well (docs/hosting.md, "Watching the live game").
 [vars]
 ACCOUNT_ID = "e4f5c07171f99671edfd3e96b1bfe269"
 # Player feedback (tools/signal/feedback.ts) is sent from this address on the game's own domain. Where

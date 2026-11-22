@@ -5,7 +5,7 @@
  *
  * Who may see it: Cloudflare Access stands in front of /stats (only Jason's email gets through), and
  * this page checks Access's signed pass itself as well, so it stays shut if Access is ever switched
- * off. It needs, as Worker settings (wrangler.toml [vars], or secrets):
+ * off. It needs, as Worker settings (ACCOUNT_ID in wrangler.toml [vars], the rest Worker secrets):
  *   ACCOUNT_ID    the Cloudflare account (the SQL API's address);
  *   STATS_TOKEN   secret: an API token with Account Analytics Read, nothing else;
  *   ACCESS_TEAM   the Access team's domain, <team>.cloudflareaccess.com;
