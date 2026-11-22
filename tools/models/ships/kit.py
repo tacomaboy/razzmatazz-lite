@@ -15,6 +15,7 @@ that must read at least ~1.5 voxels thick at the class's length (`vox(s, n)` is 
   shard     a pointed hexagonal prism at any angle; bipyramid, a crystal core
   truss     a girder that draws as open bays where the class is long enough, banded where not
   limb      a jointed leg; tendril, a curling tapered tube
+  bay       a launch bay seen from above: a dark mouth in a deck with a lit sill (carriers)
   exhaust   the glowing outlet the game reads as an engine (must face aft with nothing behind it)
   rng       a seeded random source per ship, so a rebuild gives the same wreck (Morvak)
 """
@@ -416,6 +417,16 @@ def exhaust(s, x1, y, z, ry, rz, mirror=False, sides=8, case='dark', depth=None)
                                      (x1-depth, 1.0, x1, .92, 'engine')):
         rings = [[(x, y + u*ry*k, z + w*rz*k) for u, w, _ in sec] for x, k in ((x_a, k_a), (x_b, k_b))]
         mesh(s, 'exhaust', rings, lambda j, k: role, role, role, mirror)
+
+
+def bay(s, x0, x1, y0, y1, z, sill='glass', mirror=False, inboard=False):
+    """A launch bay seen from above: a dark mouth let into a deck whose top is at z (it stands a
+    little proud, so the voxelizer keeps it), with a lit sill along its outboard (or inboard)
+    edge. Not emissive: lit paint in the aft third would be read as an engine."""
+    v = vox(s)
+    box(s, 'bay', x0, x1, y0, y1, z-v, z+v*.6, 'dark', mirror=mirror)
+    a, b = (y0, y0+1.4*v) if inboard else (y1-1.4*v, y1)
+    box(s, 'bay sill', x0, x1, a, b, z-v, z+v*1.3, sill, mirror=mirror)
 
 
 def dome(s, name, c, r, paint='glass', mirror=False, sides=10):

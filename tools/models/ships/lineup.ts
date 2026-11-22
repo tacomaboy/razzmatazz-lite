@@ -41,16 +41,34 @@ const LANGUAGE: Record<string, string> = {
 /** The same for the small hulls (fighter, shuttle, transport): REDESIGN.md gives each race a small
  * form, because a 20-voxel hull cannot carry a capital's cranes, tiers or tentacle mass, and a
  * judge told to look for them marks a good small ship down for lacking them. */
-const SMALL: Record<string, string> = {
-  helios: 'sun-cult craft in gold, ivory and orange: a spear carried inside a crescent wing whose horns sweep forward, a sun disc on the spine, a spear-point bow',
-  nadir: 'void lander in lilac-grey with violet lights: a pressure-sphere cabin behind a blunt docking collar, a short spine through a square radiator pair, an engine block',
-  vex: 'ambusher in red and black: a claw, one long curved blade on the port side curling forward past the nose, only a short stub to starboard',
-  ossar: 'yard tug in cyan and hazard yellow: a short wide body with a cab, two push-arms reaching forward either side of an open notch',
-  thyren: 'living ship in purple with green bioluminescence: a small ray, a flat kite-shaped mantle with soft corners, a rounded front lip with glowing eyes, two thin tails',
-  kaelos: 'grown crystal in ice blue and white: a small star of faceted shards round a glowing core, the longest shard pointing forward, a blunt drive prism astern',
-  morvak: 'scrap-built scavenger in orange, rust and teal: a patched block of hull with two mismatched jaws flaring open at the bow, a tank lashed to one side, two engines of different sizes',
-  dreyne: 'art-deco sports yacht in cream, gold and burgundy: a rounded teardrop hull, full at the bow and fine at the tail, one tall burgundy tail fin, a small gold tailplane',
-  ixara: 'hive insect in mint, teal and gold: a wasp, a head with mandibles, a thorax, a ringed abdomen and swept wings',
+const SMALL: Record<string, string[]> = {
+  helios: ['sun-cult craft in gold, ivory and orange: a spear carried inside a crescent wing whose horns sweep forward, a sun disc on the spine, a spear-point bow',
+    'sun-cult craft in gold, ivory and orange: a fat spear passing through a small round halo ring, a sun disc on the spine, a spear-point bow',
+    'sun-cult craft in gold, ivory and orange: a spear inside a crescent wing whose horns sweep forward, a cargo drum under each wing, an orange tail fin, a spear-point bow'],
+  nadir: ['void lander in lilac-grey with violet lights: a pressure-sphere cabin behind a blunt docking collar, a short spine through a square radiator pair, an engine block',
+    'void lander in lilac-grey with violet lights: a blunt docking collar, a pressure-sphere cabin, one fat passenger drum on a short spine, small square radiators, an engine block',
+    'void lander in lilac-grey with violet lights: a blunt docking collar, a pressure-sphere cabin, a spine carrying a pair of cargo cylinders and a square radiator pair, an engine block'],
+  vex: ['ambusher in red and black: a claw, one long curved blade on the port side curling forward past the nose, only a short stub to starboard',
+    'ambusher in red and black: a claw, one broad curved blade on the port side curling forward past the nose of a stubby hull, a short stub with a pod to starboard',
+    'ambusher in red and black: a sickle, one long curved blade to port curling forward past the nose of a fat hull, a black barb inside it, a stub and drive pod to starboard'],
+  ossar: ['yard tug in cyan and hazard yellow: a short wide body with a cab, two push-arms reaching forward either side of an open notch',
+    'yard tug in cyan and hazard yellow: a short U, two stubby pontoons either side of an open notch, a yellow crew cabin carried between them aft, a cab on the engine block',
+    'yard tug in cyan and hazard yellow: a U-shaped lighter, two pontoons with hazard-banded bows either side of an open well, cargo containers in the well, a cab aft'],
+  thyren: ['living ship in purple with green bioluminescence: a small ray, a flat kite-shaped mantle with soft corners, a rounded front lip with glowing eyes, two thin tails',
+    'living ship in purple with green bioluminescence: a small round skate, a nearly circular flat mantle with a humped back, glowing eyes on a rounded lip, two thin tails',
+    'living ship in purple with green bioluminescence: a small cuttlefish-like ray, an oval mantle with a scalloped fin down each side, glowing eyes on a rounded lip, two tails with a siphon between'],
+  kaelos: ['grown crystal in ice blue and white: a small star of faceted shards round a glowing core, the longest shard pointing forward, a blunt drive prism astern',
+    'grown crystal in ice blue and white: a small faceted cross, a fat glowing core, a long bow shard, stubby side shards and two raked aft, a blunt drive prism astern',
+    'grown crystal in ice blue and white: a long hexagonal crystal bar with a glowing core at its middle, the bow end drawn to a long point, two pairs of side shards, a blunt drive prism astern'],
+  morvak: ['scrap-built scavenger in orange, rust and teal: a patched block of hull with two mismatched jaws flaring open at the bow, a tank lashed to one side, two engines of different sizes',
+    'scrap-built scavenger in orange, rust and teal: a salvaged round cabin pod bolted off-centre onto a patched block, two mismatched jaws flaring open at the bow, a drum on one side, two engines of different sizes',
+    'scrap-built scavenger in orange, rust and teal: two patched hull blocks joined out of line, two mismatched jaws flaring open at the bow, a teal tank on one flank and a girder rack on the other, engines of different sizes'],
+  dreyne: ['art-deco sports yacht in cream, gold and burgundy: a rounded teardrop hull, full at the bow and fine at the tail, one tall burgundy tail fin, a small gold tailplane',
+    'art-deco sports yacht in cream, gold and burgundy: a rounded teardrop launch, full at the bow and fine at the tail, a glazed cabin band, twin burgundy tail fins in a V',
+    'art-deco sports yacht in cream, gold and burgundy: a small liner, a rounded teardrop hull with a glazed promenade deck, one tall burgundy tail fin, a small engine pod on a gold tailplane each side'],
+  ixara: ['hive insect in mint, teal and gold: a wasp, a head with mandibles, a thorax, a ringed abdomen and swept wings',
+    'hive insect in mint, teal and gold: a ladybird-like beetle, a small head with mandibles, a thorax and a big round abdomen under domed wing covers split by a dark seam',
+    'hive insect in mint, teal and gold: a scarab beetle, a head with mandibles, a broad shield of a thorax, long oval wing covers split by a seam, short legs'],
 };
 
 const BG = 0xff201412, PAPER = 0xffe8e4dc, INK = 0xff2a2420;
@@ -135,7 +153,7 @@ for (const { name: sheetName, scale, cells } of sheets) {
     // A small hull fills a third of its tile, so its picture is the middle of the tile enlarged
     // five times: the same pixels, big enough for the model to see a 20-pixel ship at all.
     const small = i < 3, k = small ? 0.6 : 1, zoom = small ? 5 : 3;
-    const what = `a ${cls} of the ${race[0].toUpperCase() + race.slice(1)} (${(small ? SMALL : LANGUAGE)[race]}), ` +
+    const what = `a ${cls} of the ${race[0].toUpperCase() + race.slice(1)} (${small ? SMALL[race][i] : LANGUAGE[race]}), ` +
       (small ? `only about ${[20, 22, 30][i]} pixels long before it was enlarged five times, so judge its shape, not fine detail` : 'enlarged three times');
     for (const [name, full, fullH, seen] of [['quarter', quarter, ROWS.quarter, 'seen from behind and above'],
       ['top', top, ROWS.top, 'seen from directly above, bow at the top']] as const) {

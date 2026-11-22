@@ -250,4 +250,45 @@ Changes to the tools while building:
   dreadnoughts, so thin parts (halo, sickle, legs) will be drawn very large.
 - The exhaust and layer-boundary lessons above apply hardest to the shuttle and transport.
 
-PHASE 2 READY FOR REVIEW
+PHASE 2 READY FOR REVIEW (the user: "Yes, build the rest.")
+
+## Phase 3 (in progress): the other 63 ships
+
+State (update as it moves; on restart carry on from here):
+- All ten classes of all nine races are written in `v2/` and `node tools/models/ships/wip.mjs lineup`
+  passes: 90 ships checked, 405 mounts, 212 exhausts, 0 failed (work in progress, in
+  `tools/models/out/ships/vox`). Every race's sheet (`gallery/ships/wip/race-<race>.png`) looked at.
+- Lineup sheets for all ten classes (`gallery/ships/lineup-<class>.png`) and `gallery/ships/overlap.md`
+  are written. Plan overlap, mean / highest pair, per class from fighter to dreadnought:
+  .44/.60, see overlap.md for shuttle and transport, freighter .45/.60, frigate .39/.56, destroyer
+  .38/.53, cruiser .38/.59, battlecruiser .38/.59, carrier .36/.57, dreadnought .37/.54
+  (today .67-.77 mean, .82-.93 highest).
+- Judged: the full run (180 pictures, 60 pairs) is `gallery/ships/judge/judge.md`: overall 7.0,
+  identity 7.5, family 7.7, bow 6.6 (targets: overall and identity at least 7). The phase 2 report is
+  kept as `judge-phase2.md`. Its fix list led to: gun sponsons instead of a gantry at every battery on
+  the Ossar battlecruiser, carrier and dreadnought ("a generic ladder"), broader wings on the Thyren
+  freighter and dreadnought, a bigger flanged collar on every Nadir capital ("bow indistinct"),
+  shorter side arms on the Kaelos battlecruiser and dreadnought. Those four races and the Ixara
+  shuttle are judged again into `judge-fix-<race>_.md` (if a file is missing, run
+  `node tools/judge.mjs --dir gallery/ships/judge --rubric ships --only <race>_ --report judge-fix-<race>_`).
+- Published (`redesign.json` "published"): helios, vex, morvak, dreyne. To publish a race: add it to
+  "published" (so `check.mjs` holds it to its race's rules), then `wip.mjs <race> --publish`.
+  Next: ixara, ossar, nadir, thyren, kaelos once their second judging is in.
+- Then phase 4 (see the brief in REDESIGN.md), and the frame-time question below.
+
+Tools added for this phase:
+- `kit.py` `bay` (a launch bay seen from above: a dark mouth with a lit sill, not emissive).
+- `loose.mjs <id>`: where a hull's disconnected parts are, in the generators' coordinates.
+- `frametime.ts`: a busy capital fight (90 ships of all races) drawn from the game's camera.
+  Before, on the published sleek fleet: 5.68 / 6.37 / 7.07 ms a frame at zoom 1 / .5 / .3
+  (surface texels 547364).
+- `lineup.ts` SMALL now has a form per race for the shuttle and the transport as well.
+- Scratch scripts live in `tools/models/out/tmp` (untracked): `patch.py`, `rep.py`, `sock.mjs`.
+
+Lessons:
+- On hulls over 120 voxels an exhaust's collar starts behind .975: end the hull, block or pod behind
+  an exhaust at `1 - plug(s)`, or the outlet hangs loose.
+- A part swept along an arc is wider than its path: a blade that starts near x = 1 pokes past the
+  stern and the voxelizer makes the hull a row too long ("incorrect length").
+- Surface voxels are the binding budget on every class (rings, radiators and open trusses cost
+  double); solid never is.

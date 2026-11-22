@@ -5,7 +5,7 @@ cockpit, a sun disc on the spine. Capitals close the crescent into a halo round 
 section, joined to the nave by buttress rays, with pinnacles along the spine and a spire."""
 from math import cos, pi, sin
 
-from kit import bands, blob, exhaust, loft, ring, slab, sweep, vox, wall
+from kit import bands, bay, blob, box, exhaust, loft, plug, ring, slab, sweep, vox, wall
 
 NAVE = {'spine': 'light', 'deck': 'hull', 'strake': 'accent', 'side': 'hull', 'belly': 'dark'}
 HALO = {'top': 'hull', 'side': 'light', 'belly': 'dark', 'end': 'accent'}
@@ -107,5 +107,182 @@ def cruiser(s):
     exhaust(s, 1.0, .075, .002, .017, .016, mirror=True)
 
 
+DRIVE = {'deck': 'hull', 'strake': 'light', 'side': 'hull', 'belly': 'dark'}
+UPPER = {'spine': 'accent', 'deck': 'light', 'strake': 'hull', 'side': 'light', 'belly': 'hull'}
+
+
+def clerestory(s, x0, x1, w, z0, z1, stripe=.006):
+    """An upper nave: a deck stepping up out of the spear."""
+    d = (x1-x0)*.2
+    loft(s, 'clerestory', x0, x1, [(x0, .004), (x0+d, w), (x1, w*.86)],
+         [(x0, z0), (x0+d, z1), (x1, z1*.92)], z0-.004, UPPER, 'blade', stripe=stripe)
+
+
+def drives(s, y, x0, r, z=.002):
+    """A pair of drive nacelles beside the nave."""
+    x1 = 1 - plug(s)
+    for sign in (-1, 1):
+        loft(s, 'drive', x0, x1, [(x0, r*.3), (x0+.07, r*1.1), (x1, r)], z+r*1.1, z-r,
+             bands(DRIVE, (.89, .92, 'accent')), 'round', y=sign*y)
+    box(s, 'drive strut', x0+.05, x0+.09, 0, y, z-r*.5, z+r*.5, 'dark', mirror=True)
+    exhaust(s, 1.0, y, z, r*.95, r*.9, mirror=True)
+
+
+def lances(s, y, x0, x1, r, z=0.0):
+    """Spears carried either side of the prow, and the arm that holds each to the nave."""
+    sweep(s, 'lance', [(x1, y, z), (x0+(x1-x0)*.35, y, z), (x0, y, z)], [r, r*.85, vox(s, .4)],
+          {'top': 'light', 'side': 'accent', 'belly': 'dark', 'end': 'accent'}, 6, mirror=True)
+    box(s, 'lance arm', x1-.035, x1-.012, 0, y, z-r*.6, z+r*.6, RAY, mirror=True)
+
+
+def shuttle(s):
+    # A pilgrim boat: a fuller nave, and the crescent closed into a small halo round the stern.
+    nave(s, .93, .085, .07, .04, peak=.45)
+    blob(s, 'canopy', (.27, 0, .062), (.12, .05, .04), 'glass')
+    ring(s, 'halo', (.60, 0, 0), .31, .31, .10, .05, HALO, n=20)
+    sun_disc(s, .62, .062, .075)
+    exhaust(s, 1.0, 0, .01, .055, .045)
+
+
+def transport(s):
+    # The fighter's crescent on a longer nave, a reliquary drum under each wing.
+    nave(s, .95, .07, .06, .04, peak=.5)
+    blob(s, 'canopy', (.25, 0, .05), (.09, .04, .035), 'glass')
+    ring(s, 'crescent', (.52, 0, 0), .32, .30, [(0, .045), (.5, .085), (1, .045)], .034, HALO, a0=-140, a1=140, n=28)
+    for sign in (-1, 1):
+        loft(s, 'reliquary', .54, .82, [(.54, .02), (.60, .04), (.82, .036)], .034, -.03,
+             bands(DRIVE, (.60, .66, 'accent')), 'round', y=sign*.125)
+    sun_disc(s, .60, .052, .06)
+    wall(s, 'tail ray', [(.74, .03), (.94, .03), (.96, .13), (.88, .13)], -.015, .015, RAY)
+    exhaust(s, 1.0, 0, .008, .045, .04)
+
+
+def freighter(s):
+    # A reliquary ship: the nave passes through a full halo, four drums of cargo inside it.
+    nave(s, .96, .058, .052, .036)
+    blob(s, 'canopy', (.23, 0, .042), (.06, .026, .022), 'glass')
+    c = (.56, 0, 0)
+    ring(s, 'halo', c, .29, .29, .036, .02, HALO, n=44)
+    rays(s, c, .04, .27, .27, (50, 130), .012, 0, .014)
+    for x0 in (.36, .58):
+        for sign in (-1, 1):
+            loft(s, 'reliquary', x0, x0+.16, [(x0, .02), (x0+.04, .040), (x0+.16, .034)], .032, -.028,
+                 bands(DRIVE, (x0+.07, x0+.10, 'accent')), 'round', y=sign*.105)
+    sun_disc(s, .56, .05, .05)
+    pinnacle(s, .80, .04, .014, .075)
+    exhaust(s, 1.0, 0, .008, .036, .03)
+
+
+def destroyer(s):
+    nave(s, .965, .056, .05, .034)
+    clerestory(s, .30, .84, .026, .03, .062)
+    blob(s, 'canopy', (.30, 0, .05), (.05, .018, .018), 'glass')
+    c = (.56, 0, 0)
+    ring(s, 'crescent', c, .31, .32, [(0, .02), (.5, .058), (1, .02)], .024, HALO, a0=-142, a1=142, n=46)
+    ring(s, 'crescent fire', c, .30, .31, [(0, .010), (.5, .022), (1, .010)], .030, 'accent', a0=-80, a1=80, n=28)
+    rays(s, c, .04, .285, .295, (55, 131), .010, 0, .013)
+    # A small transept crescent forward: the fighter's wing in miniature.
+    ring(s, 'transept', (.27, 0, 0), .10, .15, [(0, .012), (.5, .036), (1, .012)], .018, HALO, a0=-125, a1=125, n=24)
+    sun_disc(s, .56, .060, .046)
+    for x in (.42, .72):
+        pinnacle(s, x, .056, .011, .07)
+    wall(s, 'tail ray', [(.78, .03), (.96, .03), (.98, .12), (.91, .12)], -.007, .007, RAY)
+    exhaust(s, 1.0, 0, .008, .032, .030)
+    drives(s, .09, .78, .023)
+
+
+def battlecruiser(s):
+    # A war cathedral: lances beside the prow, a double halo, a row of pinnacles.
+    nave(s, .985, .050, .044, .032, peak=.5)
+    clerestory(s, .22, .88, .030, .03, .060)
+    clerestory(s, .40, .80, .017, .056, .078, stripe=.004)
+    blob(s, 'canopy', (.28, 0, .052), (.03, .013, .012), 'glass')
+    lances(s, .088, .07, .46, .013)
+    c = (.70, 0, .004)
+    ring(s, 'halo', c, .23, .275, .028, .018, HALO, n=90)
+    ring(s, 'halo fire', c, .23, .275, .012, .025, 'accent', n=90)
+    rays(s, c, .03, .22, .265, (35, 90, 145), .008, .004, .011)
+    ring(s, 'transept', (.33, 0, 0), .12, .19, [(0, .012), (.5, .040), (1, .012)], .016, HALO, a0=-128, a1=128, n=40)
+    sun_disc(s, .70, .076, .040)
+    for x in (.44, .52, .60, .86):
+        pinnacle(s, x, .074 if x < .8 else .03, .008, .055)
+    sweep(s, 'spire', [(.70, 0, .07), (.70, 0, .11), (.70, 0, .15)], [.014, .010, vox(s, .4)], {'*': 'light'}, 6)
+    for y in (-.035, 0, .035):
+        wall(s, 'sunburst fin', [(.87, 0), (.96, 0), (.985, .095 - abs(y)*.6), (.93, .095 - abs(y)*.6)],
+             y-.004, y+.004, RAY)
+    exhaust(s, 1.0, 0, .006, .028, .026)
+    drives(s, .075, .80, .018)
+
+
+def carrier(s):
+    # Twin crescent flight decks: an arc either side of the nave, bays let into each.
+    nave(s, .985, .046, .040, .030, peak=.5)
+    clerestory(s, .22, .86, .028, .028, .054)
+    clerestory(s, .42, .70, .016, .050, .068, stripe=.004)
+    blob(s, 'canopy', (.27, 0, .046), (.024, .011, .010), 'glass')
+    c = (.52, 0, 0)
+    for sign in (-1, 1):
+        ring(s, 'flight deck', c, .40, .255, [(0, .026), (.5, .092), (1, .026)], .012, HALO,
+             a0=sign*38, a1=sign*142, n=60)
+        ring(s, 'runway', c, .40, .262, [(0, .004), (.5, .010), (1, .004)], .017, 'accent',
+             a0=sign*50, a1=sign*130, n=44)
+    rays(s, c, .03, .385, .235, (42, 138), .009, 0, .012)
+    for x in (.30, .52, .70):
+        box(s, 'buttress', x-.008, x+.008, 0, .21, -.006, .006, RAY, mirror=True)
+    # Launch bays along the inboard half of each deck.
+    for x, y0 in ((.36, .205), (.44, .215), (.52, .218), (.60, .215), (.68, .205)):
+        bay(s, x-.024, x+.024, y0, y0+.034, .006, mirror=True, inboard=True)
+    sun_disc(s, .52, .066, .034)
+    sweep(s, 'spire', [(.52, 0, .06), (.52, 0, .10), (.52, 0, .135)], [.012, .008, vox(s, .4)], {'*': 'light'}, 6)
+    for x in (.34, .44, .60, .76):
+        pinnacle(s, x, .05, .006, .045)
+    for y in (-.03, 0, .03):
+        wall(s, 'sunburst fin', [(.88, 0), (.96, 0), (.985, .085 - abs(y)*.6), (.94, .085 - abs(y)*.6)],
+             y-.003, y+.003, RAY)
+    exhaust(s, 1.0, 0, .005, .026, .024)
+    drives(s, .07, .82, .017)
+
+
+def dreadnought(s):
+    # The cathedral: nave, transept arms, a great double halo round the drives, a spire.
+    nave(s, .987, .048, .042, .030, peak=.48)
+    clerestory(s, .18, .90, .030, .028, .056)
+    clerestory(s, .34, .84, .019, .052, .074, stripe=.004)
+    clerestory(s, .50, .78, .010, .070, .088, stripe=.003)
+    blob(s, 'canopy', (.24, 0, .046), (.02, .010, .008), 'glass')
+    lances(s, .082, .05, .40, .011)
+    # The transept: straight arms out to a crescent at each end.
+    box(s, 'transept arm', .345, .375, 0, .23, -.008, .010, HALO, mirror=True)
+    box(s, 'transept fire', .354, .366, .05, .22, .008, .014, 'accent', mirror=True)
+    ring(s, 'transept', (.36, 0, 0), .10, .245, [(0, .010), (.5, .034), (1, .010)], .014, HALO, a0=-125, a1=125, n=56)
+    c = (.70, 0, .004)
+    ring(s, 'halo', c, .215, .275, .024, .014, HALO, n=140)
+    ring(s, 'halo fire', c, .215, .275, .009, .019, 'accent', n=140)
+    ring(s, 'inner halo', c, .12, .15, .010, .012, 'light', n=80)
+    rays(s, c, .03, .205, .265, (30, 70, 110, 150), .0065, .004, .009)
+    # The sunburst: short rays standing off the halo's after half.
+    for a in (20, 40, 60):
+        ca, sa = cos(a*pi/180), sin(a*pi/180)
+        sweep(s, 'sunburst', [(c[0]+.215*ca, .275*sa, .004), (c[0]+.262*ca, .335*sa, .004)],
+              [(.008, .008), (vox(s, .5), vox(s, .5))], RAY, 4, mirror=True)
+    sun_disc(s, .70, .086, .036)
+    sweep(s, 'spire', [(.70, 0, .08), (.70, 0, .115), (.70, 0, .15)], [.012, .008, vox(s, .4)], {'*': 'light'}, 6)
+    for x in (.26, .42, .47, .56, .61, .86, .92):
+        pinnacle(s, x, .07 if .4 < x < .8 else .03, .006, .05)
+    for y in (.11, .19):
+        sweep(s, 'transept pinnacle', [(.36, y, .008), (.36, y, .03), (.36, y, .055)], [.006, .004, vox(s, .35)],
+              {'*': 'light'}, 4, mirror=True)
+    for y in (-.036, -.018, 0, .018, .036):
+        wall(s, 'sunburst fin', [(.90, 0), (.96, 0), (.985, .09 - abs(y)*.8), (.945, .09 - abs(y)*.8)],
+             y-.003, y+.003, RAY)
+    exhaust(s, 1.0, 0, .005, .026, .024)
+    drives(s, .072, .82, .017)
+
+
+ALL = dict(fighter=fighter, shuttle=shuttle, transport=transport, freighter=freighter, frigate=frigate,
+           destroyer=destroyer, cruiser=cruiser, battlecruiser=battlecruiser, carrier=carrier,
+           dreadnought=dreadnought)
+
+
 def build(s):
-    {'fighter': fighter, 'frigate': frigate, 'cruiser': cruiser}[s.cls](s)
+    ALL[s.cls](s)
