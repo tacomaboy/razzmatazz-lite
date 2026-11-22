@@ -52,6 +52,8 @@ export class Pilot {
   auto: 'wingman' | null = null;
   /** How Razz looks (picked at the start of a new game; none is today's look). Saved with the pilot. */
   razzLook?: 'm' | 'f';
+  /** Razz's skin tone, an index into razz.ts RAZZ_TONES (none is the default tone). Saved with the pilot. */
+  razzTone?: number;
   credits = 1500;
   kills = 0;
   /** Standing with each race, -100..100 (hostile at -50). */

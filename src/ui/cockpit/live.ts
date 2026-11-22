@@ -10,6 +10,7 @@ import { hex, mix, shade } from '../../render/color';
 import { drawText, textWidth } from '../font';
 import type { CockpitView } from '../cockpit';
 import { BAYER4 } from '../../core/math';
+import { RAZZ } from '../scenes/razz';
 import { MARGIN, h32, type Built, type Style, type Widget } from './kit';
 
 interface Pal {
@@ -119,6 +120,8 @@ const tintPx = (x: number, y: number, c: number, t: number): void => {
 export function drawLive(fb: FrameBuffer, v: CockpitView, b: Built, st: Style, offX: ArrayLike<number>, offY: ArrayLike<number>): void {
   OUT = fb.color; OW = fb.width; OH = fb.height; FB = fb; T = v.time; OX = 0; OY = 0;
   P = palFor(v.race, st);
+  // The pilot in a Helios cockpit is Razz, in the skin tone picked for them.
+  if (v.race === 0) P.skin = RAZZ.skin;
   ALARM = v.hull < v.hullMax * 0.3;
   const flash = Math.floor(T * 4) % 2 === 1;
   // Glass tints first (they blend with the view behind), then lamps and glows over the frame.

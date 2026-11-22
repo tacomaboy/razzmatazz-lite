@@ -30,7 +30,7 @@ import { voxelModelFinish } from '../game/shipModels';
 import { FINISH_NAMES, FIN_CHROME, FIN_GOLD, FIN_STOCK } from '../render/metal';
 import { CONTACTS, chapterOfStage, clockText } from '../game/story';
 import { SECTORS } from '../world/sector';
-import { CONTACT_LOOKS, Portrait, PH, PW, RACE_LOOKS } from './portraits';
+import { CONTACT_LOOKS, Portrait, PH, PW, RACE_LOOKS, personLook } from './portraits';
 import { TRADER_VOICES, pickLine } from './traderLines';
 import { BaseScene, type SceneContext, type ServiceId } from './baseScene';
 import { RoomScene, type RoomId } from './roomScene';
@@ -296,7 +296,7 @@ export class DockMenu {
   private trader(race: number): Portrait {
     let p = this.traders.get(race);
     if (!p) {
-      p = new Portrait(RACE_LOOKS[race]);
+      p = new Portrait(personLook(RACE_LOOKS[race], 1));
       this.traders.set(race, p);
     }
     return p;
@@ -305,7 +305,7 @@ export class DockMenu {
   private keeper(race: number): Portrait {
     let p = this.keepers.get(race);
     if (!p) {
-      p = new Portrait(barLook(race));
+      p = new Portrait(personLook(barLook(race), 2));
       this.keepers.set(race, p);
     }
     return p;

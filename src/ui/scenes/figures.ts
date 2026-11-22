@@ -9,7 +9,7 @@
  * figures that face left.
  */
 import { hex, mix, shade } from '../../render/color';
-import { INK, RC, SKIN, disc, ell, line, poly, put, rect, type Surf } from './kit';
+import { INK, RC, SKIN, skinOf, disc, ell, line, poly, put, rect, type Surf } from './kit';
 
 export type Role = 'civilian' | 'spacer' | 'barkeep' | 'trader' | 'agent' | 'officer' | 'mechanic' | 'yardmaster' | 'merc';
 export type Pose = 'idle' | 'polish' | 'tap' | 'wrench' | 'point' | 'walk' | 'arms' | 'read';
@@ -65,7 +65,7 @@ const DARK = H(0x15161e), BOOT = H(0x24242c), GLASS = H(0xc8f0ff), STEEL = H(0x9
 interface Clothes { top: number; legs: number; boots: number; trim: number; sleeves: number; glove: number }
 
 function clothes(f: Figure): Clothes {
-  const rc = RC[f.race], tone = f.tone ?? 0, sk = SKIN[f.race];
+  const rc = RC[f.race], tone = f.tone ?? 0, sk = skinOf(f.race, f.tone ?? 0);
   const c: Clothes = { top: rc, legs: shade(rc, 0.45), boots: BOOT, trim: GOLDC, sleeves: rc, glove: sk };
   switch (f.role) {
     case 'barkeep': c.top = H(0x2e2a34); c.sleeves = H(0xddd8cc); c.legs = H(0x2a2a32); c.trim = rc; break;
@@ -114,7 +114,7 @@ function head(f: Figure, b: Build, cx: number, chin: number, face: number, look:
   const { hw, hh } = b, u = b.u;
   const r = (v: number) => Math.round(v * u);
   const top = chin - hh, cy = chin - (hh >> 1);
-  const sk = SKIN[f.race], sh = shade(sk, 0.72);
+  const sk = skinOf(f.race, f.tone ?? 0), sh = shade(sk, 0.72);
   const eyeY = cy - Math.max(1, r(1)), ex = Math.max(2, r(2.6)), es = u > 0.85 ? 2 : 1;
   const lk = face === 2 ? Math.max(1, r(2)) : look;
   const skull = (c: number, s: number, rx = hw, ry = hh >> 1): void => { E(cx, cy, rx, ry, s); E(cx - 1, cy, rx - 1, ry, c); };
@@ -317,7 +317,7 @@ function dress(f: Figure, b: Build, c: Clothes, front: boolean): void {
       // A long coat with a sash and a purse.
       G([-ww - 1, hip - 1, ww + 2, hip - 1, ww + 3, hip + r(12), -ww - 2, hip + r(12)], c.top);
       R(ww + 1, hip, 2, r(12), dk);
-      if (front) { L(0, sho + 1, 0, hip + r(11), dk); R(-r(1), sho, r(2) + 1, r(3), SKIN[f.race]); }
+      if (front) { L(0, sho + 1, 0, hip + r(11), dk); R(-r(1), sho, r(2) + 1, r(3), skinOf(f.race, f.tone ?? 0)); }
       G([-sw + 1, sho + r(3), -sw + r(4), sho + r(3), ww, hip - r(2), ww - r(3), hip - r(2)], c.trim);
       R(-ww, hip - r(3), ww * 2 + 1, r(2), shade(c.trim, 0.75));
       if (front) { R(ww - r(3), hip - 1, r(4), r(4), H(0x6a4a2a)); P(ww - r(2), hip, GOLDC); }
@@ -399,7 +399,7 @@ function legs(f: Figure, b: Build, c: Clothes): void {
 function arms(f: Figure, b: Build, c: Clothes, t: number): void {
   const { sho, hip, sw, armW } = b, r = (v: number) => Math.round(v * b.u);
   const sl = c.sleeves, slD = shade(sl, 0.68), hand = c.glove, k = f.dir >= 0 ? 1 : -1;
-  const bare = f.role === 'barkeep' ? SKIN[f.race] : sl, bareD = shade(bare, 0.72);
+  const bare = f.role === 'barkeep' ? skinOf(f.race, f.tone ?? 0) : sl, bareD = shade(bare, 0.72);
   const sx = sw + (armW >> 1) - 1, sy = sho + (armW >> 1);
   const up = Math.floor(t * 2.6) & 1, slow = Math.sin(t * 0.9);
   const fist = (x: number, y: number): void => { R(x - 1, y - 1, Math.max(2, r(3)), Math.max(2, r(3)), hand); };
@@ -488,7 +488,7 @@ function front(f: Figure, b: Build, c: Clothes, t: number, back: boolean): void 
       }
       if (f.role === 'merc') { L(-b.sw + 1, b.sho - r(4), b.ww + r(2), b.hip + r(2), H(0x1c1c22)); L(-b.sw + 2, b.sho - r(4), b.ww + r(2) + 1, b.hip + r(2), H(0x3a3e48)); }
     } else arms(f, b, c, t);
-    const nk = SKIN[f.race];
+    const nk = skinOf(f.race, f.tone ?? 0);
     R(-Math.max(1, r(2)), b.neckTop - bob, Math.max(3, r(4)), b.sho - b.neckTop + bob, shade(nk, 0.7));
     head(f, b, 0, b.neckTop - bob, back ? 0 : 1, look, blink, t);
     hat(f, b, 0, back ? 0 : 1);
@@ -512,7 +512,7 @@ function side(f: Figure, b: Build, c: Clothes, t: number): void {
     G([-tw, b.sho, tw, b.sho, tw - 1, b.hip + 1, -tw + 1, b.hip + 1], c.top); R(tw - 1, b.sho + 1, 1, b.hip - b.sho, dk);
     limb(1, b.sho + 2, r(2), b.sho + r(9), b.armW, sl, slD); limb(r(2), b.sho + r(9), r(8), b.sho + r(11), Math.max(2, b.armW - 1), sl, slD);
     R(r(8), b.sho + r(10), Math.max(2, r(3)), Math.max(2, r(3)), c.glove);
-    R(-1, b.neckTop, Math.max(3, r(4)), b.sho - b.neckTop, shade(SKIN[f.race], 0.7));
+    R(-1, b.neckTop, Math.max(3, r(4)), b.sho - b.neckTop, shade(skinOf(f.race, f.tone ?? 0), 0.7));
     head(f, b, 0, b.neckTop, 2, 0, (t * 0.31 + f.race * 0.17) % 1 > 0.96, t);
     hat(f, b, 0, 2);
     OYv = OY;
@@ -546,7 +546,7 @@ function side(f: Figure, b: Build, c: Clothes, t: number): void {
   // The near arm.
   limb(0, b.sho + 2, armSw >> 1, b.sho + r(9), b.armW, sl, slD); limb(armSw >> 1, b.sho + r(9), armSw + (walking ? r(1) : 0), b.hip, Math.max(2, b.armW - 1), sl, slD);
   R(armSw + (walking ? r(1) : 0) - 1, b.hip, Math.max(2, r(3)), Math.max(2, r(3)), c.glove);
-  R(-1, b.neckTop + bob, Math.max(3, r(4)), b.sho - b.neckTop, shade(SKIN[f.race], 0.7));
+  R(-1, b.neckTop + bob, Math.max(3, r(4)), b.sho - b.neckTop, shade(skinOf(f.race, f.tone ?? 0), 0.7));
   head(f, b, 1, b.neckTop + bob, 2, 0, (t * 0.31 + f.race * 0.17) % 1 > 0.96, t);
   hat(f, b, 1, 2);
 }

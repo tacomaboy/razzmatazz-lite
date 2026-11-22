@@ -4,7 +4,7 @@
  * builder fills an Sp pixel list around the feet; the caller flushes it.
  */
 import { hex, mix, shade } from '../../render/color';
-import { PALS, RC, SKIN, Sp, WHITE, type Pal } from './kit';
+import { PALS, RC, skinOf, Sp, WHITE, type Pal } from './kit';
 
 /** Work clothes laid over the race silhouette. */
 export const Garb = { Plain: 0, HardHat: 1, Miner: 2, Coat: 3, Soldier: 4, Hood: 5, Apron: 6 } as const;
@@ -14,7 +14,7 @@ export const Garb = { Plain: 0, HardHat: 1, Miner: 2, Coat: 3, Soldier: 4, Hood:
  * 1 tall (near lane), `skin` varies the clothing tone, `garb` the work clothes.
  */
 export function walkerSprite(sp: Sp, race: number, fr: number, t: number, skin: number, garb: number = Garb.Plain): void {
-  const rc = RC[race], sk = SKIN[race];
+  const rc = RC[race], sk = skinOf(race, skin);
   const lh = 2 + t, th = 3, hh = 2 + t;
   const alt = skin % 3;
   let cloth = alt === 0 ? rc : alt === 1 ? shade(rc, 0.7) : mix(rc, hex(0xdddddd), 0.4);
@@ -65,7 +65,7 @@ export function seatedSprite(sp: Sp, race: number, skin: number, lean: number): 
   sp.add(0, 0, shade(cloth, 0.5)); sp.add(0, -1, shade(cloth, 0.5)); sp.r(-1, -2, 3, 1, shade(cloth, 0.55));
   sp.r(-2, -5, 3, 3, cloth);
   const hx = -1 + lean;
-  if (race !== 5) sp.r(hx, -7, 2, 2, race === 6 ? shade(cloth, 0.6) : SKIN[race]);
+  if (race !== 5) sp.r(hx, -7, 2, 2, race === 6 ? shade(cloth, 0.6) : skinOf(race, skin));
   else { sp.add(hx, -7, hex(0x7fe0ff)); sp.add(hx + 1, -8, hex(0xb0f4ff)); }
 }
 

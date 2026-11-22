@@ -39,6 +39,9 @@ function play(W: number, H: number, tag: string, only?: Set<string>, look: 'm' |
   };
   run(0.5); snap('00_look', 'The first page: two cards, MALE (picked, gold border) and FEMALE, each with Razz standing about at full size and the comms portrait at twice size; the story is the same either way.');
   op.pickLook('f'); run(0.3); snap('00_look_f', 'The FEMALE card picked: hair tied back in a tail, a teal top under the orange jacket.');
+  // Each skin tone in turn, in the picked card's look: the swatch row, and Razz and the portrait redrawn.
+  for (let i = 0; i < 6; i++) { op.pickTone(i); run(0.2); snap(`00_look_tone${i}`, `The skin row with tone ${i} picked (gold ring on its swatch, its name after the row); Razz and the comms portrait in that skin.`); }
+  op.pickTone(3);
   op.pickLook(look);
   op.confirmLook();
   run(2.8); snap('01_asleep', 'Night: Razz asleep in the bunk under a duvet, the alarm clock blinking red, Zs rising, the location typed in at the top.');

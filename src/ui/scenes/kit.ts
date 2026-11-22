@@ -10,6 +10,7 @@ import { hex, mix, shade } from '../../render/color';
 import { drawText, textWidth } from '../font';
 import { BAYER4 } from '../../core/math';
 import { RACES } from '../../game/races';
+import { humanTone } from '../skinTones';
 
 export interface Surf { width: number; height: number; color: Uint32Array }
 export interface Rect { x: number; y: number; w: number; h: number }
@@ -285,6 +286,10 @@ export const PALS: Pal[] = [
 export const RC: number[] = [];
 for (let i = 0; i < 9; i++) RC.push(hex(RACES[i] ? RACES[i].color : 0x888888));
 export const SKIN = [0xe8d4a8, 0xb9c6d6, 0xc03a2a, 0x8f897d, 0x8e63c9, 0x8fe8ff, 0x7a5a3a, 0xd9b49a, 0xf4fbfb].map(hex);
+/** The skin of a person of `race`: the Helios (human) vary by `seed` (theirs alone), the other races keep their one colour. */
+export function skinOf(race: number, seed: number): number {
+  return race === 0 ? hex(humanTone(seed)) : SKIN[race];
+}
 export const GOODS = [0xd04a3a, 0x4aa84a, 0xe0c040, 0x4a7ad0, 0xe08a30, 0xb060d0].map(hex);
 
 /** Race emblems as line-segment groups (x0,y0,x1,y1) around the origin. */

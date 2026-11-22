@@ -46,6 +46,23 @@ export function setRazzLook(look: RazzLookId | undefined): void {
   p.trim = f ? 0x3f9c96 : 0x5a3a24;
 }
 
+/**
+ * The skin tones Razz can have, light to deep, each a warm natural brown-pink (never grey or
+ * orange). The shade and highlight are worked out from the base wherever it is drawn. Index 3 is
+ * the tone Razz always had, so it is the default and old saves, which have no tone, keep it.
+ */
+export const RAZZ_TONES = [0xedcaa8, 0xdba97f, 0xc48d62, 0xb07a52, 0x8a5a3c, 0x5e3c2a];
+export const RAZZ_TONE_NAMES = ['FAIR', 'LIGHT', 'TAN', 'BROWN', 'DARK', 'DEEP'];
+export const RAZZ_TONE_DEFAULT = 3;
+export let razzTone = RAZZ_TONE_DEFAULT;
+
+/** Give Razz a skin tone everywhere Razz is drawn: the figure, and the comms portrait. */
+export function setRazzTone(i: number | undefined): void {
+  razzTone = i !== undefined && Number.isInteger(i) && i >= 0 && i < RAZZ_TONES.length ? i : RAZZ_TONE_DEFAULT;
+  RAZZ.skin = H_(RAZZ_TONES[razzTone]);
+  CONTACT_LOOKS.razz.skin = RAZZ_TONES[razzTone];
+}
+
 /** Feet to the top of the hair at full size, in pixels. */
 export const RAZZ_H = 53;
 

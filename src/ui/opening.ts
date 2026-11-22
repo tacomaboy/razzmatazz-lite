@@ -31,7 +31,7 @@ import { CONTACTS } from '../game/story';
 import { CLASSES, RACES, modelId, topSpeed } from '../game/races';
 import { voxelModel } from '../game/shipModels';
 import { INK, bayer, disc, glow, line, poly, put, rect, type Surf } from './scenes/kit';
-import { RAZZ, RazzPen, drawCase, drawRazz, razzLook, setRazzLook, type RazzArm, type RazzLookId } from './scenes/razz';
+import { RAZZ, RazzPen, drawCase, drawRazz, razzLook, setRazzLook, razzTone, setRazzTone, RAZZ_TONES, RAZZ_TONE_NAMES, type RazzArm, type RazzLookId } from './scenes/razz';
 
 const H_ = hex;
 const WHITE = H_(0xeef2f6), GOLD = H_(0xf2d36b), DIM = H_(0x6b7288), SEL = H_(0x2a3150), HOVER = H_(0x222842), CYAN = H_(0x6ff3ff), RED = H_(0xff5d5d);
@@ -109,6 +109,8 @@ export class Opening {
   phase: Phase = 'look';
   /** The look picked on the first page (the default is today's). */
   look: RazzLookId = 'm';
+  /** The skin tone picked beside it (an index into RAZZ_TONES; the default is Razz's old tone). */
+  tone = razzTone;
   /** Seconds into the current phase, and into the whole opening. */
   pt = 0;
   t = 0;
@@ -235,6 +237,17 @@ export class Opening {
     sfx('uiMove');
   }
 
+  /** A skin tone for Razz; every portrait and figure shown on the page is redrawn in it. */
+  pickTone(i: number): void {
+    if (this.phase !== 'look') return;
+    i = (i + RAZZ_TONES.length) % RAZZ_TONES.length;
+    if (i === this.tone) return;
+    this.tone = i;
+    setRazzTone(i);
+    this.lookFace = [];
+    sfx('uiMove');
+  }
+
   /** Into the cabin as the picked Razz. */
   confirmLook(): void {
     if (this.phase !== 'look') return;
@@ -246,6 +259,7 @@ export class Opening {
   /** Razz's figure and portrait in the picked look, for the rest of the game. */
   private dress(): void {
     setRazzLook(this.look);
+    setRazzTone(this.tone);
     this.razz = new Portrait({ ...CONTACT_LOOKS.razz });
   }
 
@@ -267,8 +281,12 @@ export class Opening {
   handle(input: OpeningInput, clicked: string | null): void {
     const ok = input.pressed('Enter') || input.pressed('Space');
     if (this.phase === 'look') {
-      if (input.pressed('KeyA') || input.pressed('ArrowLeft') || input.pressed('KeyW') || input.pressed('ArrowUp') || input.pressed('Digit1')) this.pickLook('m');
-      if (input.pressed('KeyD') || input.pressed('ArrowRight') || input.pressed('KeyS') || input.pressed('ArrowDown') || input.pressed('Digit2')) this.pickLook('f');
+      // Left and right choose the look, up and down the skin tone (the d-pad and stick do both).
+      if (input.pressed('KeyA') || input.pressed('ArrowLeft') || input.pressed('Digit1')) this.pickLook('m');
+      if (input.pressed('KeyD') || input.pressed('ArrowRight') || input.pressed('Digit2')) this.pickLook('f');
+      if (input.pressed('KeyW') || input.pressed('ArrowUp')) this.pickTone(this.tone - 1);
+      if (input.pressed('KeyS') || input.pressed('ArrowDown')) this.pickTone(this.tone + 1);
+      if (clicked && clicked.startsWith('op:tone:')) this.pickTone(Number(clicked.slice(8)));
       if (clicked && clicked.startsWith('op:look:')) {
         const l = clicked.slice(8) as RazzLookId;
         if (l === this.look) this.confirmLook(); else this.pickLook(l);
@@ -989,7 +1007,7 @@ export class Opening {
     const subs = wrap(sub, W - 20);
     subs.forEach((l, i) => text(fb, l, (W - textWidth(l)) >> 1, 17 + i * 7, DIM));
     const gap = 8, cw = Math.min(150, Math.floor((W - 16 - gap) / 2));
-    const x0 = (W - (cw * 2 + gap)) >> 1, cy = 22 + subs.length * 7, ch = H - cy - 26;
+    const x0 = (W - (cw * 2 + gap)) >> 1, cy = 22 + subs.length * 7, ch = H - cy - 42;
     const looks: [RazzLookId, string, string][] = [['m', 'MALE', 'A MESSY CROP, THE JACKET ZIPPED'], ['f', 'FEMALE', 'HAIR TIED BACK, A TEAL TOP']];
     const was = razzLook;
     looks.forEach(([id, name, blurb], i) => {
@@ -1016,7 +1034,17 @@ export class Opening {
       text(fb, blurb, x + 5, cy + ch - 9, sel ? H_(0xc8d0e8) : H_(0x8a92b0));
     });
     setRazzLook(was);
-    const hint = 'A/D OR 1-2 CHOOSE   ENTER CONFIRM';
+    // The skin tones in a row under the cards, the picked one ringed in gold.
+    const sy = cy + ch + 4;
+    text(fb, 'SKIN', x0, sy + 3, DIM);
+    const sx0 = x0 + textWidth('SKIN') + 8;
+    RAZZ_TONES.forEach((c, i) => {
+      const sx = sx0 + i * 17, sel = i === this.tone, hot = region(sx, sy, 15, 11, `op:tone:${i}`);
+      fillRect(fb, sx, sy, 15, 11, H_(c));
+      border(fb, sx - 1, sy - 1, 17, 13, sel ? GOLD : hot ? H_(0x9aa4c8) : H_(0x3a4060));
+    });
+    text(fb, RAZZ_TONE_NAMES[this.tone], sx0 + RAZZ_TONES.length * 17 + 4, sy + 3, WHITE);
+    const hint = 'A/D CHOOSE LOOK   W/S SKIN   ENTER CONFIRM';
     text(fb, hint, x0, H - 15, DIM);
     const lb = "THAT'S RAZZ";
     const lw = textWidth(lb) + 10, lx = x0 + cw * 2 + gap - lw, ly = H - 18;
