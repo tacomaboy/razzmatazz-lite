@@ -41,9 +41,9 @@ import { sharpTextBegin, sharpTextDraw, sharpTextOn, sharpTextResolve, sharpText
 import { SECTOR, SECTORS, STATION_MODEL } from './world/sector';
 import { buildSectorImage } from './render/sectorImage';
 import { buildModels } from './game/models';
-import { BATTERY_NAMES, BATTERY_SHORT, B_HELM, ROLE_MERCHANT, ROLE_PATROL, World, gunBatteries, gunnerOf, seatOf } from './game/world';
+import { BATTERY_NAMES, BATTERY_SHORT, B_HELM, ROLE_MERCHANT, ROLE_PATROL, BEAM_LIFE, World, gunBatteries, gunnerOf, isBeam, mountBattery, mountReload, seatOf } from './game/world';
 import { FOOT_REST } from './game/boarding';
-import { WEAPONS } from './game/weapons';
+import { WEAPONS, W_FLAK, W_MISSILE } from './game/weapons';
 import { arcOf } from './game/outfit';
 import { CameraRig, VIEW_FIRST, VIEW_NAMES, VIEW_THIRD } from './game/cameraRig';
 import { drawCockpit, type CockpitView } from './ui/cockpit';
@@ -237,7 +237,15 @@ async function boot(): Promise<void> {
     controls: () => PREF_NAMES[prefs.controls],
     controlsStep: (d: number) => { const i = PREF_ORDER.indexOf(prefs.controls); prefs.controls = PREF_ORDER[(i + d + PREF_ORDER.length) % PREF_ORDER.length]; savePrefs(prefs); },
     lefty: () => prefs.lefty, leftyToggle: () => { prefs.lefty = !prefs.lefty; savePrefs(prefs); },
+    freeCam: () => prefs.freeCam === true,
+    freeCamToggle: () => {
+      if (prefs.freeCam) delete prefs.freeCam; else prefs.freeCam = true;
+      savePrefs(prefs);
+      if (!prefs.freeCam) rig.resetFree();
+    },
   };
+  /** A right-button drag in progress (the free camera): where the pointer last was, and how far it has gone. */
+  let rDrag: { x: number; y: number; moved: number; up?: boolean } | null = null;
   let showHelp = false, outlines = true, debug = false, paused = false;
   /** The help screen's open page (ui/hud.ts HELP_PAGES). */
   let helpPage = 0;
@@ -976,6 +984,18 @@ async function boot(): Promise<void> {
     // The sim's instruments step sees the map and the journal open and close (they stop the world).
     sim?.seen(warp.menu, journal.open);
     if (input.wheel !== 0 && !me.boarding) rig.zoomBy(Math.exp(-input.wheel * 0.0012));
+    // The free camera (a desktop's option): a right-button drag swings the view round the ship, HOME puts it
+    // back. The drag is kept a frame past the release, so the target pick can tell a click from a drag.
+    rig.free = prefs.freeCam === true && !touchUi && !me.boarding;
+    if (rDrag?.up) rDrag = null;
+    if (rig.free && input.mousePressed(2)) rDrag = { x: input.mouseX, y: input.mouseY, moved: 0 };
+    if (rDrag && input.mouseDown(2)) {
+      const dx = input.mouseX - rDrag.x, dy = input.mouseY - rDrag.y;
+      rDrag.moved += Math.abs(dx) + Math.abs(dy);
+      if (rDrag.moved > 4) rig.drag(dx, dy);
+      rDrag.x = input.mouseX; rDrag.y = input.mouseY;
+    } else if (rDrag) rDrag.up = true;
+    if (rig.free && !typing && input.pressed('Home')) rig.resetFree();
     // Two fingers: pinch to zoom, twist to turn the camera.
     if (touchLive && tf.zoom !== 1) rig.zoomBy(tf.zoom);
     if (touchLive && tf.rotate) rig.rotate(tf.rotate);
@@ -1054,7 +1074,9 @@ async function boot(): Promise<void> {
       const fire = (flying || gunning) && ((input.mouseDown(0) && !hitAt(mx, my)) || input.down('Space') || (touchLive && tf.fire) || padF.fire);
       // Middle mouse (or F) fires missiles at a completed lock; the right button selects a target.
       const missile = (flying || gunning) && (input.mousePressed(1) || input.pressed('KeyF') || padF.missile);
-      if ((flying || gunning) && input.mousePressed(2) && aimValid) world.selectAt(me, aimX, aimY);
+      // (With the free camera the button also drags the view: a click that did not drag picks, on release.)
+      const pick = rig.free ? input.mouseReleased(2) && (rDrag?.moved ?? 0) <= 4 : input.mousePressed(2);
+      if ((flying || gunning) && pick && aimValid) world.selectAt(me, aimX, aimY);
       // By touch, a quick tap on the right side picks the ship there.
       if ((flying || gunning) && touchLive && tf.select) { const a = castAim(tf.select.x, tf.select.y); if (a.ok) world.selectAt(me, a.x, a.y); }
       // Quick rhythms on the flight keys call evasive maneuvers (maneuvers.ts); by touch or pad, a flick of the stick.
@@ -1255,7 +1277,9 @@ async function boot(): Promise<void> {
     for (const b of world.bolts) {
       if (b.missile) continue;
       const l = b.len;
-      drawBeam(fb, cam, b.x, b.y, b.z, b.x - b.vx * l, b.y - b.vy * l, b.z - b.vz * l, b.core, b.glow, b.thick);
+      // (A laser turret's beam pulse swells as it fires and thins as it fades: the beam throbs to the music.)
+      const thick = isBeam(b) ? b.thick || b.life > BEAM_LIFE * 0.45 : b.thick;
+      drawBeam(fb, cam, b.x, b.y, b.z, b.x - b.vx * l, b.y - b.vy * l, b.z - b.vz * l, b.core, b.glow, thick);
     }
 
     // Docking tethers between a berthed capital ship and the station.
@@ -1298,7 +1322,7 @@ async function boot(): Promise<void> {
       };
       for (const m of pl.mounts) {
         if (m.weapon < 0 || !m.inst || gunnerOf(pl, m) !== me) continue;
-        const spec = WEAPONS[m.weapon], half = Math.min(m.hp.half, arcOf(m.weapon));
+        const half = Math.min(m.hp.half, arcOf(m.weapon));
         const ox = m.inst.x, oy = m.inst.y, mid = pl.heading + m.hp.arc;
         const off = aimValid ? Math.atan2(aimX - ox, aimY - oy) - mid : 0;
         const inArc = !aimValid || Math.abs(Math.atan2(Math.sin(off), Math.cos(off))) <= half + 0.02;
@@ -1308,8 +1332,44 @@ async function boot(): Promise<void> {
           for (let r = r0; r <= r1; r += 9) dot(ox + Math.sin(a) * r, oy + Math.cos(a) * r, c);
         }
         for (let a = -half; a <= half; a += 0.09) dot(ox + Math.sin(mid + a) * r1, oy + Math.cos(mid + a) * r1, hex(0x2c4a5e));
-        const ready = Math.max(0, Math.min(1, 1 - m.cd / spec.cd)), b = pl.heading + m.yaw;
+        const ready = Math.max(0, Math.min(1, 1 - m.cd / mountReload(m))), b = pl.heading + m.yaw;
         for (let r = r0; r <= r0 + (r1 - r0 - 12) * ready; r += 4) dot(ox + Math.sin(b) * r, oy + Math.cos(b) * r, hex(ready >= 1 ? 0xeef2f6 : 0x8a94a8));
+      }
+    }
+    // The helm of a warship: where each battery she works can bear, as a dotted wedge out from the hull,
+    // lit where the cursor is inside it (those guns answer the trigger) and dim where it is not. A battery
+    // a friend is working is theirs to show.
+    if (!me.crewOf && pl.mounts.length && !me.gunArcs.length && pl.alive && !me.berthed && fpw < 0.5 && aimOn) {
+      const dot = (x: number, y: number, c: number): void => {
+        if (!projectPoint(cam, x, y, pl.z, proj)) return;
+        const sx = Math.round(proj.sx), sy = Math.round(proj.sy);
+        if (sx >= 0 && sy >= 0 && sx < fb.width && sy < fb.height) fb.color[sy * fb.width + sx] = c;
+      };
+      // Each battery's guns, gathered round the mean of their bearings: the widest reach either side.
+      const bats = new Map<number, { s: number; c: number; arcs: [number, number][] }>();
+      for (const m of pl.mounts) {
+        if (m.weapon < 0 || m.weapon === W_FLAK || m.weapon === W_MISSILE || gunnerOf(pl, m)) continue;
+        const b = mountBattery(m), half = Math.min(m.hp.half, arcOf(m.weapon));
+        const g = bats.get(b) ?? { s: 0, c: 0, arcs: [] };
+        g.s += Math.sin(m.hp.arc); g.c += Math.cos(m.hp.arc); g.arcs.push([m.hp.arc, half]);
+        bats.set(b, g);
+      }
+      const r0 = pl.half + 14, r1 = pl.half + 130 + pl.length * 0.1;
+      for (const g of bats.values()) {
+        const mid = Math.atan2(g.s, g.c);
+        let lo = 0, hi = 0;
+        for (const [arc, half] of g.arcs) {
+          const d = Math.atan2(Math.sin(arc - mid), Math.cos(arc - mid));
+          lo = Math.min(lo, d - half); hi = Math.max(hi, d + half);
+        }
+        lo = Math.max(lo, -Math.PI); hi = Math.min(hi, Math.PI);
+        const off = aimValid ? Math.atan2(aimX - pl.x, aimY - pl.y) - pl.heading - mid : NaN;
+        const rel = Math.atan2(Math.sin(off), Math.cos(off));
+        const c = hex(rel >= lo - 0.02 && rel <= hi + 0.02 ? 0x4a86aa : 0x2c4a5e);
+        const a0 = pl.heading + mid;
+        for (const a of hi - lo < 2 * Math.PI - 0.01 ? [a0 + lo, a0 + hi] : [])
+          for (let r = r0; r <= r1; r += 9) dot(pl.x + Math.sin(a) * r, pl.y + Math.cos(a) * r, c);
+        for (let a = lo; a <= hi; a += 9 / r1) dot(pl.x + Math.sin(a0 + a) * r1, pl.y + Math.cos(a0 + a) * r1, c);
       }
     }
     // The sector's edge: a grid on the barrier near the pilot, rippling where she hits it.
@@ -1411,7 +1471,7 @@ async function boot(): Promise<void> {
         const q = p.crew.find((c) => c.battery === b);
         lines.push({ text: `${BATTERY_SHORT[b].padEnd(4)}  ${q ? q.name : '-'}`, color: q ? hex(q.color) : hex(0x6b7288) });
         if (q === me) for (const m of p.mounts) if (m.weapon >= 0 && gunnerOf(p, m) === me)
-          lines.push({ text: `  ${WEAPONS[m.weapon].name}`, color: hex(0xeef2f6), bar: Math.max(0, Math.min(1, 1 - m.cd / WEAPONS[m.weapon].cd)) });
+          lines.push({ text: `  ${WEAPONS[m.weapon].name}`, color: hex(0xeef2f6), bar: Math.max(0, Math.min(1, 1 - m.cd / mountReload(m))) });
       }
       // The gunner moves to another battery with the flight keys (or the stick).
       if (me.crewOf) lines.push({ text: touchLive ? 'STICK - CHANGE BATTERY' : input.source === 'pad' ? 'LEFT STICK - CHANGE BATTERY' : 'A / D / S - CHANGE BATTERY', color: hex(0x6b7288) });

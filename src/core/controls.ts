@@ -80,13 +80,14 @@ export class Flick {
 // ---- the controls setting ------------------------------------------------------------------
 
 export type ControlsPref = 'auto' | 'touch' | 'keyboard';
-export interface ControlPrefs { controls: ControlsPref; lefty: boolean }
+/** `freeCam`: on a desktop, dragging with the right mouse button swings the camera round the ship. */
+export interface ControlPrefs { controls: ControlsPref; lefty: boolean; freeCam?: boolean }
 const PREFS_KEY = 'razz.controls';
 
 export function loadPrefs(): ControlPrefs {
   try {
     const p = JSON.parse(localStorage.getItem(PREFS_KEY) ?? '{}') as Partial<ControlPrefs>;
-    return { controls: p.controls === 'touch' || p.controls === 'keyboard' ? p.controls : 'auto', lefty: p.lefty === true };
+    return { controls: p.controls === 'touch' || p.controls === 'keyboard' ? p.controls : 'auto', lefty: p.lefty === true, ...(p.freeCam ? { freeCam: true } : {}) };
   } catch { return { controls: 'auto', lefty: false }; }
 }
 export function savePrefs(p: ControlPrefs): void {

@@ -83,6 +83,9 @@ export interface MenuOptions {
   controlsStep(d: number): void;
   lefty(): boolean;
   leftyToggle(): void;
+  /** The free camera (a desktop's: a right-button drag swings the view round). */
+  freeCam(): boolean;
+  freeCamToggle(): void;
 }
 
 type Page = 'main' | 'load' | 'save' | 'options' | 'sound' | 'display' | 'input' | 'saves' | 'credits' | 'quit' | 'new' | 'mp' | 'host' | 'hostload' | 'hostnew' | 'join' | 'lobby';
@@ -285,6 +288,8 @@ export class GameMenu {
       case 'display': return [
         { id: 'sharp', label: 'TEXT', value: this.opts.sharp() ? 'SHARP' : 'PIXEL' },
         { id: 'outlines', label: 'SHIP OUTLINES', value: this.opts.outlines() ? 'ON' : 'OFF' },
+        // (A mouse's: on a touch screen two fingers already turn the view.)
+        ...(this.touch ? [] : [{ id: 'freecam', label: 'FREE CAMERA', value: this.opts.freeCam() ? 'ON' : 'OFF', detail: 'DRAG WITH THE RIGHT MOUSE BUTTON TO SWING THE VIEW' }]),
         { id: 'back', label: 'BACK' },
       ];
       case 'input': return [
@@ -444,6 +449,7 @@ export class GameMenu {
         else if (it.id === 'music') this.opts.musicStep(d * 0.1);
         else if (it.id === 'sharp') this.opts.sharpToggle();
         else if (it.id === 'outlines') this.opts.outlinesToggle();
+        else if (it.id === 'freecam') this.opts.freeCamToggle();
         else if (it.id === 'controls') this.opts.controlsStep(d);
         else if (it.id === 'hand') this.opts.leftyToggle();
         sfx('uiTab');

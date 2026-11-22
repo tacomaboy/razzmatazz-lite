@@ -298,7 +298,10 @@ export const HELP_PAGES: { tab: string; rows: [string, string][] }[] = [
   },
   {
     tab: 'VIEW',
-    rows: [['1 2 3 4', 'TOP / ISO / 3RD / COCKPIT'], ['WHEEL', 'ZOOM'], ['C', 'NEXT VIEW'], ['Q / E', 'TURN THE VIEW'], ['O', 'OUTLINES ON / OFF']],
+    rows: [
+      ['1 2 3 4', 'TOP / ISO / 3RD / COCKPIT'], ['WHEEL', 'ZOOM'], ['C', 'NEXT VIEW'], ['Q / E', 'TURN THE VIEW'], ['O', 'OUTLINES ON / OFF'],
+      ['RMB DRAG', 'FREE CAMERA (OPTIONS > DISPLAY)'], ['HOME', 'FREE CAMERA BACK TO THE VIEW'],
+    ],
   },
   {
     tab: 'FIGHT',

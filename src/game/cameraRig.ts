@@ -65,6 +65,15 @@ export class CameraRig {
   /** Q/E rotation in 90-degree steps, smoothed. */
   rotSteps = 0;
   private rot = 0;
+  /**
+   * The free camera (an option, on a desktop): a right-button drag swings the view round the ship by any
+   * angle and tilts it between overhead and low over the hull. Its targets, and the eased values used.
+   */
+  free = false;
+  private freeYawT = 0;
+  private freeTiltT = 0;
+  private freeYaw = 0;
+  private freeTilt = 0;
   /** Smoothed ship heading the third-person camera trails behind. */
   private followYaw = 0;
   /** Velocity look-ahead (top/iso), smoothed once. */
@@ -107,6 +116,23 @@ export class CameraRig {
     this.rotSteps += dir;
   }
 
+  /**
+   * A free-camera drag, in screen pixels: across swings the view round, up and down tilts it (drag down to
+   * look from lower over the hull). Not in the cockpit, which looks where the ship does.
+   */
+  drag(dx: number, dy: number): void {
+    if (!this.free || this.mode === VIEW_FIRST) return;
+    this.freeYawT += dx * 0.008;
+    this.freeTiltT = clamp(this.freeTiltT - dy * 0.006, -80 * DEG, 60 * DEG);
+  }
+
+  /** Back to the view's own angle (turning the free camera off, or its reset key). */
+  resetFree(): void {
+    // (The swing unwinds the short way round.)
+    this.freeYawT = this.freeYaw - wrapAngle(this.freeYaw);
+    this.freeTiltT = 0;
+  }
+
   zoomBy(factor: number): void {
     if (this.mode === VIEW_FIRST) {
       // Zooming out of the cockpit climbs back out to the closest third-person shot.
@@ -126,7 +152,9 @@ export class CameraRig {
   }
 
   private preset(mode: number, s: Followed, p: CamParams): void {
-    const rot = this.rot;
+    const rot = this.rot + this.freeYaw;
+    /** A view's pitch with the free camera's tilt, kept between low over the hull and straight down. */
+    const tilt = (pitch: number, low: number): number => clamp(pitch + this.freeTilt, low, 90 * DEG);
     // Bigger hulls pull the camera back: framing scales with hull length.
     const size = Math.max(20, s.length);
     const fit = Math.pow(46 / size, 0.62);
@@ -155,7 +183,7 @@ export class CameraRig {
       p.tz = s.z + 2 + size * 0.09;
       p.yaw = yaw;
       // In a dive (landing on a planet) the camera tips down with the nose, to look where she is going.
-      p.pitch = 15 * DEG + (s.inst ? clamp(-s.inst.pitch, -0.15, 1.2) * 0.5 : 0);
+      p.pitch = tilt(15 * DEG, 4 * DEG) + (s.inst ? clamp(-s.inst.pitch, -0.15, 1.2) * 0.5 : 0);
       p.fov = 68 * DEG;
       // Never closer than just behind the hull: past that, the next step is the cockpit.
       const minEye = ahead + size * 0.7 + 12;
@@ -167,12 +195,12 @@ export class CameraRig {
       p.tz = s.z;
       if (mode === VIEW_TOP) {
         p.yaw = rot;
-        p.pitch = 90 * DEG;
+        p.pitch = tilt(90 * DEG, 20 * DEG);
         p.fov = 34 * DEG;
         p.zoom = clamp(1.15 * Math.pow(fit, 0.75), 0.14, 1.4) * this.zoomMul;
       } else {
         p.yaw = 45 * DEG + rot;
-        p.pitch = 30 * DEG;
+        p.pitch = tilt(30 * DEG, 10 * DEG);
         p.fov = 0;
         p.zoom = clamp(1.15 * Math.pow(fit, 0.75), 0.14, 1.4) * this.zoomMul;
       }
@@ -182,6 +210,8 @@ export class CameraRig {
   update(dt: number, s: Followed, viewH?: number): CamParams {
     if (viewH) this.viewH = viewH;
     this.rot = damp(this.rot, this.rotSteps * 90 * DEG, 6, dt);
+    this.freeYaw = damp(this.freeYaw, this.freeYawT, 12, dt);
+    this.freeTilt = damp(this.freeTilt, this.freeTiltT, 12, dt);
     this.followYaw = dampAngle(this.followYaw, s.heading, 4.5, dt);
     this.zoomMul = Math.exp(damp(Math.log(this.zoomMul), Math.log(this.zoomTarget), 8, dt));
     this.leadX = damp(this.leadX, s.vx * 0.35, 3, dt);
