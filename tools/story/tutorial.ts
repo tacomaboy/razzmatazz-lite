@@ -14,11 +14,13 @@ import { StackRenderer } from '../../src/render/stack';
 import { addVoxelFile } from '../../src/game/shipModels';
 import { buildModels } from '../../src/game/models';
 import { World, type Controls, type Ship } from '../../src/game/world';
-import { PROMPTS, STEPS, WARSHIP_FROM, beginReal, promptMode, type Tutorial } from '../../src/game/tutorial';
+import { PROMPTS, STEPS, WARSHIP_FROM, beginReal, promptMode, type PromptMode, type Tutorial } from '../../src/game/tutorial';
 import { CONTACTS, BEAT } from '../../src/game/story';
 import { CLASSES, C_DESTROYER, C_FRIGATE } from '../../src/game/races';
 import { W_MISSILE } from '../../src/game/weapons';
-import { FOOT_REST, type Boarding, type FootCommand } from '../../src/game/boarding';
+import { FOOT_REST, type Boarding, type FootCommand, type FootDevice } from '../../src/game/boarding';
+import { deckTouch, type TouchFrame } from '../../src/core/touch';
+import { PadReader, deckPad, type PadLike } from '../../src/core/gamepad';
 import { TILE } from '../../src/game/boardingDeck';
 import { Arcade } from '../../src/ui/arcade';
 import { STARTERS } from '../../src/ui/opening';
@@ -80,9 +82,44 @@ const inside = (b: Boarding): Aboard => b as unknown as Aboard;
 function foot(w: World, cmd: Partial<FootCommand>): void {
   const b = w.local.boarding;
   if (!b) return;
-  b.frame(DT, { ...FOOT_REST, ...cmd });
+  const c = { ...FOOT_REST, ...cmd };
+  b.controls = footBy;
+  b.frame(DT, footBy === 'keys' ? c : b.withDevice(FOOT_REST, device(b, c)));
   tut(w).aboard(DT);
   if (b.done) w.endBoarding(w.local);
+}
+/**
+ * How the bot's boarder is driven: by keys the command goes in as it is; by touch or by pad it becomes
+ * what a player would do there (the stick, FIRE or the trigger, USE or X, the pads tapped or the d-pad)
+ * and goes through the deck's own device frames, as main.ts hands them over.
+ */
+let footBy: PromptMode = 'keys';
+const padR = new PadReader();
+let padT = 0;
+const noKeys = { tapKey: (): void => {}, holdKey: (): void => {} };
+function device(b: Boarding, c: FootCommand): FootDevice {
+  const push = c.sprint ? 1 : 0.6, walking = c.ix !== 0 || c.iy !== 0;
+  if (footBy === 'touch') {
+    const spots: { x: number; y: number }[] = [];
+    if (c.key >= 0) {
+      // (Drawn first, so the deck knows where its pads are on screen.)
+      fb.beginFrame();
+      b.draw(fb, stacks, 0);
+      const i = b as unknown as { pads: Int16Array; padS: number };
+      spots.push({ x: i.pads[c.key * 2] + i.padS / 2, y: i.pads[c.key * 2 + 1] + i.padS / 2 });
+    }
+    const tf: TouchFrame = {
+      stick: walking ? { x: c.ix, y: -c.iy, push } : null, stickBase: null, aim: null, fire: false, held: new Set(c.fire ? ['fire' as const] : []),
+      taps: c.use ? ['use'] : [], flick: null, double: false, zoom: 1, rotate: 0, select: null, spots,
+    };
+    return deckTouch(tf);
+  }
+  const pressed: number[] = [];
+  if (c.fire) pressed.push(7);
+  if (c.use) pressed.push(2);
+  if (c.key >= 0) pressed.push([12, 15, 13, 14][c.key]);
+  const pad: PadLike = { connected: true, axes: [c.ix * push, -c.iy * push, 0, 0], buttons: Array.from({ length: 17 }, (_, k) => ({ pressed: pressed.includes(k), value: pressed.includes(k) ? 1 : 0 })) };
+  return deckPad(padR.poll([pad], (padT += DT), 'deck', noKeys));
 }
 /** Step up to (x, y), press E, and work the hack through arrow by arrow. */
 function hackAt(w: World, x: number, y: number): void {
@@ -174,8 +211,11 @@ function warshipAndBoarding(w: World, st: { race: number; cls: number }, pickBy:
   flyB(w, 8, () => ({}), () => me.boarding !== null);
   const b = me.boarding!;
   check(!!b, 'board: Razz is aboard');
+  sim.mode = footBy;
+  console.log(`  (on foot by ${footBy})`);
   for (let f = 0; f < 120 && !(step() === 'deck' && sim.clear < 0); f++) foot(w, {});
   check(step() === 'deck', 'board: going aboard clears it');
+  check(sim.objective.hint === PROMPTS[footBy].walk, `deck: the hint is for ${footBy} (${sim.objective.hint})`);
   const i = inside(b);
   check(i.crew.length === 2 && i.doors.filter((q) => q.locked).length === 1, `deck: a small training deck (${i.crew.length} crew, one locked door)`);
   // The deck: walking alone is not it; walk, run and fire.
@@ -251,8 +291,10 @@ console.log('The arcade scene:');
 }
 
 // ---- every step, in all three hulls --------------------------------------------------------------
-for (const st of STARTERS) {
+for (const [n, st] of STARTERS.entries()) {
   const label = `${st.role}`;
+  // (Each hull's run walks the deck by different controls: keys, touch, a pad.)
+  footBy = (['keys', 'touch', 'pad'] as const)[n % 3];
   console.log(`${label} (race ${st.race}, class ${st.cls}):`);
   const w = new World(models, stacks);
   w.startSim(st.race, st.cls, FLAGS, LOG);

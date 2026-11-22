@@ -23,6 +23,8 @@ import { STARTERS } from '../../src/ui/opening';
 import { beginUi, drawObjective } from '../../src/ui/menus';
 import { drawHud } from '../../src/ui/hud';
 import { drawSimCard, drawSimHud, drawSimView } from '../../src/ui/simHud';
+import { drawTouchHud } from '../../src/ui/touchHud';
+import { TouchPad, deckColumn, type TouchFrame } from '../../src/core/touch';
 import { RACES, CLASSES } from '../../src/game/races';
 
 class NodeImageData { data: Uint8ClampedArray; constructor(public width: number, public height: number) { this.data = new Uint8ClampedArray(width * height * 4); } }
@@ -222,6 +224,70 @@ function aboard(w: World, name: string, what: string): void {
   drawSimCard(fb, sim, 3.25, true);
   savePng('tutorial', 'c02_card_ace', fb.color, W, H, 3);
   shots.push({ name: 'c02_card_ace', what: `The card after a finished run: ${sim.rank}.`, tags: {} });
+}
+
+{
+  // On foot by touch and by pad, at a phone's size (480 x 216: a 2400 x 1080 phone, core/controls.ts fitScale).
+  const PW = 480, PH = 216;
+  fb.resize(PW, PH);
+  const w = new World(models, stacks);
+  w.startSim(STARTERS[2].race, STARTERS[2].cls, FLAGS, []);
+  const sim = w.tutorial!, rig = new CameraRig(w.local.ship);
+  rig.setMode(1);
+  sim.goto(STEPS.indexOf('board'));
+  frames(w, 0.4);
+  w.beginBoard(w.local, w.local.boardPrompt ?? sim.drone!);
+  frames(w, 6);
+  const b = w.local.boarding!;
+  const bi = b as unknown as { me: { x: number; y: number }; doors: { x: number; y: number; locked: boolean }[]; hack: { seq: number[]; idx: number } | null; crew: { x: number; y: number }[] };
+  const deck = (n: number, cmd: Partial<FootCommand> = {}): void => { for (let i = 0; i < n; i++) { b.frame(DT, { ...FOOT_REST, ...cmd }); sim.aboard(DT); } };
+  const pad = new TouchPad();
+  pad.lastTouch = 0;
+  /** The deck as main.ts draws it on a touch screen: the sim's HUD a row down, the controls over all. */
+  const phone = (name: string, what: string, lefty: boolean, f: Partial<TouchFrame> = {}): void => {
+    pad.layout(fb.width, fb.height, { lefty, chat: false, context: '', contextY: 0, deck: true });
+    b.controls = sim.mode = 'touch';
+    b.insetL = lefty ? deckColumn(pad) : 0;
+    fb.beginFrame();
+    beginUi({ x: -100, y: -100, click: false });
+    b.draw(fb, stacks, w.time + sim.time);
+    if (!b.busy) drawSimHud(fb, sim, sim.time, true, 12, true, deckColumn(pad));
+    const tf: TouchFrame = { stick: null, stickBase: null, aim: null, fire: false, held: new Set(), taps: [], flick: null, double: false, zoom: 1, rotate: 0, select: null, spots: [], ...f };
+    drawTouchHud(fb, pad, tf, { now: 0.5, lit: new Set(b.usable ? ['use' as const] : []), topOnly: b.busy });
+    savePng('tutorial', name, fb.color, fb.width, fb.height, 3);
+    shots.push({ name, what, tags: { step: sim.step + 1, phase: sim.phase, controls: 'touch', lefty } });
+  };
+  deck(100);
+  phone('t01_deck_touch', 'Phone (480x216), touch, deck step 15: the stick held (thumb pushed up and right), FIRE and USE down the right edge, MENU along the top, the sim tag a row down under it, the touch hint. Nothing may overlap the status panel, the minimap, the feed or the prompt.',
+    false, { stickBase: { x: 86, y: 140, tx: 96, ty: 126 } });
+  (b as unknown as { titleT: number }).titleT = 9;
+  sim.goto(STEPS.indexOf('use'));
+  const door = bi.doors.find((q) => q.locked)!;
+  bi.me.x = door.x + 8; bi.me.y = door.y;
+  deck(40);
+  phone('t02_use_touch', 'Phone, touch, use step 16: by the locked door, the prompt USE - HACK DOOR, the USE button lit.', false);
+  deck(1, { use: true });
+  deck(10);
+  phone('t03_hack_touch', 'Phone, touch: the hacking panel open, its arrows to tap, TAP THE ARROWS - MENU CANCELS; only MENU shows of the controls.', false);
+  for (let f = 0; f < 60 && bi.hack; f++) deck(1, f % 2 ? {} : { key: bi.hack.seq[bi.hack.idx] });
+  sim.goto(STEPS.indexOf('capture'));
+  deck(90);
+  phone('t04_capture_lefty', 'Phone, touch, left-handed, capture step 17: FIRE (held) and USE down the LEFT edge, the feed moved right of them, the stick on the right.',
+    true, { held: new Set(['fire' as const]), stickBase: { x: 400, y: 140, tx: 388, ty: 140 } });
+  b.controls = sim.mode = 'pad';
+  fb.beginFrame();
+  beginUi({ x: -100, y: -100, click: false });
+  b.draw(fb, stacks, w.time + sim.time);
+  drawSimHud(fb, sim, sim.time, true, 0, true);
+  savePng('tutorial', 't05_capture_pad', fb.color, PW, PH, 3);
+  shots.push({ name: 't05_capture_pad', what: 'Phone size, a game pad: the capture step, its hint in pad wording (X AT THE BRIDGE CONSOLE), no touch controls.', tags: { controls: 'pad' } });
+  // A narrower phone (16:9, 384 x 216): the announcer's panel narrows to keep clear of FIRE and USE.
+  fb.resize(384, PH);
+  sim.mode = 'touch';
+  sim.goto(STEPS.indexOf('use'));
+  deck(30);
+  phone('t06_narrow_touch', 'Narrow phone (384x216), touch, use step 16 with the announcer talking: its panel must stay clear of FIRE and USE at the right edge.', false);
+  fb.resize(W, H);
 }
 
 saveManifest('tutorial', shots);

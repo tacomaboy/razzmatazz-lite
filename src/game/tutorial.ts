@@ -39,8 +39,6 @@ export type PromptMode = 'keys' | 'touch' | 'pad';
 export type SimAction = 'steer' | 'boost' | 'fire' | 'missile' | 'special' | 'driver' | 'roll' | 'recharge' | 'instruments' | 'dock' | 'leave'
   | 'heavy' | 'turrets' | 'pick' | 'lock' | 'shields' | 'board' | 'walk' | 'use' | 'capture' | 'airlock';
 
-// (On foot the boarding deck reads the keyboard and mouse only, whatever drove the ship: the touch
-// and pad on-foot controls of docs/mobile-plan.md are still to come, so those hints say so.)
 export const PROMPTS: Record<PromptMode, Record<SimAction, string>> = {
   keys: {
     steer: 'A/D TURN - W THRUST', boost: 'HOLD W + SHIFT', fire: 'POINT MOUSE - HOLD LEFT CLICK',
@@ -61,8 +59,8 @@ export const PROMPTS: Record<PromptMode, Record<SimAction, string>> = {
     heavy: 'PUSH THE FLIGHT STICK SIDEWAYS - THEN FLICK IT', turrets: 'HOLD THE AIM AREA ON THE FRIGATE - STICK TO TURN',
     pick: 'TAP THE FRIGATE', lock: 'KEEP HER TARGETED UNTIL THE TONE - TAP MISSILE',
     shields: 'HOLD THE AIM AREA ON HER - TAP MISSILE', board: 'TAP BOARD',
-    walk: 'ON FOOT, KEYBOARD AND MOUSE: WASD WALK - SHIFT RUN - CLICK FIRES', use: 'ON FOOT, KEYBOARD: E AT THE PADLOCK - THEN THE ARROWS SHOWN',
-    capture: 'ON FOOT, KEYBOARD: SHOOT THE CREW - E AT THE BRIDGE CONSOLE', airlock: 'ON FOOT, KEYBOARD: E AT THE AIRLOCK',
+    walk: 'THE STICK WALKS - ALL THE WAY RUNS - TAP THE DECK OR HOLD FIRE', use: 'TAP USE AT THE PADLOCK - THEN TAP THE ARROWS SHOWN',
+    capture: 'HOLD FIRE ON THE CREW - USE AT THE BRIDGE CONSOLE', airlock: 'FOLLOW THE ARROW - USE AT THE AIRLOCK',
   },
   pad: {
     steer: 'PUSH THE LEFT STICK TOWARD THE BEACON', boost: 'PUSH THE LEFT STICK + HOLD LT', fire: 'AIM THE RIGHT STICK - HOLD RT',
@@ -72,8 +70,8 @@ export const PROMPTS: Record<PromptMode, Record<SimAction, string>> = {
     heavy: 'LEFT STICK TURNS - FLICK IT TO TRY A ROLL', turrets: 'AIM THE RIGHT STICK AT HER - HOLD RT - LEFT STICK TURNS',
     pick: 'PRESS R3 TO TARGET HER', lock: 'KEEP HER TARGETED UNTIL THE TONE - PRESS B',
     shields: 'AIM THE RIGHT STICK AT HER - HOLD RT - B FOR MISSILES', board: 'PRESS A AT THE BOARD PROMPT',
-    walk: 'ON FOOT, KEYBOARD AND MOUSE: WASD WALK - SHIFT RUN - CLICK FIRES', use: 'ON FOOT, KEYBOARD: E AT THE PADLOCK - THEN THE ARROWS SHOWN',
-    capture: 'ON FOOT, KEYBOARD: SHOOT THE CREW - E AT THE BRIDGE CONSOLE', airlock: 'ON FOOT, KEYBOARD: E AT THE AIRLOCK',
+    walk: 'LEFT STICK WALKS - CLICK IT TO RUN - RIGHT STICK AIMS - RT FIRES', use: 'X AT THE PADLOCK - THEN THE D-PAD ARROWS SHOWN',
+    capture: 'SHOOT THE CREW - X AT THE BRIDGE CONSOLE', airlock: 'FOLLOW THE ARROW - X AT THE AIRLOCK',
   },
 };
 
@@ -396,13 +394,13 @@ export class Tutorial {
         this.speak('YOU ARE ABOARD. WALK. RUN UNTIL THE BREATH BAR DIPS: IT COMES BACK AS YOU WALK. THEN FIRE YOUR SIDEARM. HER CREW ARE HOLOGRAMS TOO. NOTHING IN HERE CAN HURT YOU.');
         break;
       case 'use':
-        this.speak('E USES WHAT IS NEAR. A PADLOCK MARKS A LOCKED DOOR: E STARTS THE HACK, THEN PRESS THE ARROWS AS THEY SHOW. THE LITTLE SCREEN MARKS THE BRIDGE CONSOLE. GREEN IS A LOCKER. A WHITE FLAG IS A CREWMAN WHO HAS GIVEN UP. THE BRIDGE DOOR IS LOCKED. OPEN IT.');
+        this.speak(`${this.useName()} USES WHAT IS NEAR. A PADLOCK MARKS A LOCKED DOOR: ${this.useName()} STARTS THE HACK, THEN ${this.mode === 'touch' ? 'TAP' : this.mode === 'pad' ? 'THE D-PAD PRESSES' : 'PRESS'} THE ARROWS AS THEY SHOW. THE LITTLE SCREEN MARKS THE BRIDGE CONSOLE. GREEN IS A LOCKER. A WHITE FLAG IS A CREWMAN WHO HAS GIVEN UP. THE BRIDGE DOOR IS LOCKED. OPEN IT.`);
         break;
       case 'capture':
         this.speak('TO TAKE A SHIP YOU NEED HER BRIDGE AND EVERY ONE OF HER CREW. CLEAR THE BRIDGE, HACK ITS CONSOLE, AND DEFEAT BOTH CREWMEN, IN EITHER ORDER.');
         break;
       case 'airlock':
-        this.speak('SHE IS YOURS. FOR PRETEND. THE ARROW POINTS TO THE AIRLOCK. E AT THE HATCH TAKES YOU BACK TO YOUR SHIP.');
+        this.speak(`SHE IS YOURS. FOR PRETEND. THE ARROW POINTS TO THE AIRLOCK. ${this.useName()} AT THE HATCH TAKES YOU BACK TO YOUR SHIP.`);
         break;
     }
   }
@@ -469,6 +467,11 @@ export class Tutorial {
       return false;
     }
     return true;
+  }
+
+  /** What the announcer calls the use button aboard, by the controls in use. */
+  private useName(): string {
+    return this.mode === 'touch' ? 'USE' : this.mode === 'pad' ? 'X' : 'E';
   }
 
   /**
