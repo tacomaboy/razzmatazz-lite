@@ -7,7 +7,7 @@ scale), never tinted.
 
 Moving parts: a twin-gun turret sweeping, a searchlight sweeping the other way, and the red
 warning lights blinking on the beat; exhaust flames from the nacelles and bells."""
-from math import cos, pi, sin
+from math import cos, pi, radians, sin
 
 from kit import TAU, rock
 
@@ -105,7 +105,8 @@ def _build(k):
         for sx, sy in ((-1, 0), (1, 0), (0, -1), (0, 1)):
             k.light(sx*36, sy*36, DECK - 2, 'redlight', 3.4)
 
-    # Docking: a pad either side of the deck's middle, and a berth off the flank, over the turret.
-    k.pad('pad1', 0, 14, DECK, pi/2)
-    k.pad('pad2', 0, -14, DECK, -pi/2)
-    k.berth('berth1', 26, -21, 48, pi/3)
+    # Docking, fitted 2026-11-21 to the half-size den (STATION_SCALE 2.25 at twice the detail): one pad, in
+    # this frame's units (the den is built at .54), taking up to a transport; bigger light hulls
+    # overhang it. The berth stands 3 texels off the flank so a destroyer lies clear alongside.
+    k.pad('pad1', -2.4, -8, DECK, 0)
+    k.berth('berth1', 23.3, 22.4, 50.6, radians(140))

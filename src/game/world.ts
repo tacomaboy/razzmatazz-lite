@@ -315,7 +315,7 @@ export class Ship {
 }
 
 /** Starbases are drawn (and dock) at this multiple of their voxel models. */
-export const STATION_SCALE = 4.5;
+export const STATION_SCALE = 2.25;
 /** Station models voxelized finer than the rest (by this factor), so drawn at that much less scale: the small pirate den. */
 const STATION_DETAIL: Record<string, number> = { station_den: 2 };
 /** How small the ship is drawn once it is down on a planet (it shrinks with the dive). */
@@ -347,10 +347,10 @@ export class Station {
   constructor(readonly def: StationDef, readonly index: number, model: StackModel, id: number, seed: number) {
     this.inst = makeInstance(model, id);
     // Voxelized stations at STATION_SCALE (finer ones at less); the code-built fallbacks for the
-    // refinery, mining platform and den (no voxel file) at the scales they were drawn at.
+    // refinery, mining platform and den (no voxel file) at half the scales they were drawn at (as the voxel ones, 2026-11-21).
     const name = model.name.split('#')[0];
     const scale = name.startsWith('station_') ? STATION_SCALE / (STATION_DETAIL[name] ?? 1)
-      : def.type === ST_DEN ? 3 : def.type === ST_REFINERY || def.type === ST_MINING ? 5.5 : STATION_SCALE;
+      : def.type === ST_DEN ? 1.5 : def.type === ST_REFINERY || def.type === ST_MINING ? 2.75 : STATION_SCALE;
     this.inst.scale = scale;
     this.inst.x = def.x;
     this.inst.y = def.y;
@@ -5339,8 +5339,13 @@ export class World implements StoryHost {
     let desired = toT;
     if (mode === 'flee') {
       const fx = s.target!.x - s.x, fy = s.target!.y - s.y;
-      // A merchant bends her run toward port; everyone else just gets away.
-      desired = s.role === ROLE_MERCHANT ? Math.atan2(-fx, -fy) * 0.6 + toT * 0.4 : Math.atan2(-fx, -fy);
+      // A merchant bends her run toward port; everyone else just gets away. (The two directions are
+      // mixed as vectors: mixing the angles went wrong across the turn at +-pi, sending her sideways
+      // or back toward her foe.)
+      const fd = Math.hypot(fx, fy) || 1;
+      desired = s.role === ROLE_MERCHANT && dist > 0
+        ? Math.atan2(-fx / fd * 0.6 + (dx / dist) * 0.4, -fy / fd * 0.6 + (dy / dist) * 0.4)
+        : Math.atan2(-fx, -fy);
       s.boosting = s.boost > 0.2;
     } else if (mode === 'fight') {
       if (s.hull < s.hullMax * 0.2 && s.role === ROLE_PIRATE && !s.tag && s.fleeing <= 0) s.fleeing = 3;

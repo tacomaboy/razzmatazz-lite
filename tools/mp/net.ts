@@ -1130,7 +1130,10 @@ console.log('Crewing a friend\'s warship');
   hostFly = () => ({ fire: prey2.alive, aimX: gx - 420, aimY: gy, aimValid: true });
   // (The owner aims and fires to starboard meanwhile: their own guns, on their own mirror.)
   g2.fly = () => ({ fire: true, aimX: gx + 400, aimY: gy + 100, aimValid: true });
+  // (Measured once the battery has swung to port: in the first second the owner's mirror is still
+  // following the swing a beat behind, by however long the line takes.)
   let yawOut = 0;
+  const swung = hostNow() + 1000;
   each = () => {
     place(prey2, gx - 420, gy);
     place(fr, gx, gy);
@@ -1140,7 +1143,7 @@ console.log('Crewing a friend\'s warship');
       b.seen = true;
       if (b.vx < -200) drawn++; else helm++;
     }
-    if (hostNow() % 1000 < 20) yawOut = Math.max(yawOut, ang(myFr().mounts[k].yaw - fr.mounts[k].yaw));
+    if (hostNow() >= swung && hostNow() % 1000 < 20) yawOut = Math.max(yawOut, ang(myFr().mounts[k].yaw - fr.mounts[k].yaw));
   };
   for (let i = 0; i < 20 && prey2.alive; i++) run(1);
   run(0.5);
@@ -1199,7 +1202,13 @@ console.log('Boarding together');
   /** A boarder's avatar on the host, and a guest's mirror of the interior. */
   const av = (p: Pilot): Avatar => p.boarding!.avatar(p.id)!;
   const mb = (g: G): any => g.world.local.boarding;
-  const stand = (p: Pilot, at: [number, number]): void => { const a = av(p); a.x = at[0]; a.y = at[1]; };
+  /** Put a boarder somewhere: on the host's deck, and on a guest's mirror too (a mirror eases the
+   *  host's corrections in against the walls, so a short jump across one would never arrive). */
+  const stand = (p: Pilot, at: [number, number]): void => {
+    const a = av(p); a.x = at[0]; a.y = at[1];
+    const m = guests.find((g) => g.name === p.name)?.world.local.boarding as any;
+    if (m?.me?.id === a.id) { m.me.x = at[0]; m.me.y = at[1]; m.corrX = m.corrY = 0; }
+  };
   let tough = true, fno = 0;
   /** Every frame of this section: boarders who cannot be shot down (unless a scene wants them mortal), then the scene's own look. */
   let look: (() => void) | null = null;

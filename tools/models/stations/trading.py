@@ -4,7 +4,7 @@ with bright containers; four docking arms with beacon-lit collars.
 
 Moving parts: a docking ring turning round the hub's waist with cargo pods on its arms, guide
 lights running up the hub toward the pad, and the spire's beacon flashing on the beat."""
-from math import cos, pi, sin
+from math import cos, pi, radians, sin
 
 from kit import TAU
 
@@ -105,9 +105,14 @@ def build(k, S):
     with k.part('beacon', 0, 0, -86, beat=True, blink=0.6, duty=0.3):
         k.light(0, 0, -1.5, 'red', 4.4)
 
-    # Docking: four pads on the hub deck, flown in along the spokes, and a collar where each spoke
-    # meets the ring.
-    for i in range(4):
-        a = TAU*i/4
-        k.pad(f'pad{i + 1}', 22*cos(a), 22*sin(a), DECK, a)
-        k.berth(f'berth{i + 1}', 110*cos(a), 110*sin(a), 29.5, a + pi/2)
+    # Docking, fitted 2026-11-21 to the half-size station (STATION_SCALE 2.25): four pads round the
+    # hub deck's rim, each taking anything up to a frigate, and a berth off the ring between each pair
+    # of spokes, 3 texels out, so a cruiser lies clear alongside.
+    k.pad('pad1', -4, -36, DECK, radians(-45))
+    k.pad('pad2', 36, -4, DECK, 0)
+    k.pad('pad3', -36, 4, DECK, 0)
+    k.pad('pad4', 4, 36, DECK, radians(-45))
+    k.berth('berth1', 90.5, 90.5, 30.8, radians(135))
+    k.berth('berth2', -90.5, 90.5, 30.8, radians(-135))
+    k.berth('berth3', -90.5, -90.5, 30.8, radians(-45))
+    k.berth('berth4', 90.5, -90.5, 30.8, radians(45))

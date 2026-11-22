@@ -27,7 +27,7 @@ const DIR = process.env.STATIONS_DIR ?? 'public/models';
 const TYPES = ['trading', 'military', 'research', 'shipyard', 'refinery', 'sensor', 'mining', 'den'];
 const NAMES = ['trading post', 'military outpost', 'research station', 'shipyard', 'refinery', 'sensor array', 'mining platform', 'pirate den'];
 /** world.ts: STATION_SCALE, and the types voxelized finer than the rest (STATION_DETAIL). */
-const SCALE = 4.5, DETAIL: Record<string, number> = { den: 2 };
+const SCALE = 2.25, DETAIL: Record<string, number> = { den: 2 };
 const ONLY = process.argv[2] ?? '';
 const load = (f: string) => existsSync(f) && addVoxelFile(readFileSync(f, 'utf8'));
 for (const t of TYPES) {

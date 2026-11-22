@@ -141,3 +141,15 @@ berths are on its Y arms only (the X arm tips stand up into a glide), the refine
 array's sit just under the deck rim (lower down, tanks, flare stacks and dishes are in the way),
 and the den's is over its turret. Pads: trading 4, military 4, sensor 3, the rest 2; berths:
 trading 4, sensor 3, den 1, the rest 2.
+
+## Half size (2026-11-21)
+
+"Way too big": STATION_SCALE 4.5 -> 2.25 (world.ts, check.mjs, gallery/stations.ts; the code-built
+fallbacks halved too). The models are unchanged; height under the flight plane, dock range, parts
+and emitters all follow the instance scale. Ships keep their size, so every docking point was
+re-fitted in the generators (a scan of the voxels for level deck room and hull-clear berth poses,
+then check.mjs): every pad takes anything up to a frigate (the den's up to a transport); berths
+stand 2-3 texels out from the hull so a cruiser (a destroyer at the den) lies clear alongside.
+Pads: trading 4, military 4, sensor 3, research/shipyard/refinery/mining 2, den 1 (was 2); berths
+unchanged in number (shipyard: one off the side, one off the closed end; military: off the X arms,
+low down; sensor and refinery: lower on the hull).

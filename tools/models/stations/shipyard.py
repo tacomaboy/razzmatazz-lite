@@ -5,7 +5,7 @@ control block at the stern with the landing deck on top and a docking spire hang
 
 Moving parts: two gantry cranes running up and down the frame's top rails, and the weld lights on
 the bare ribs flickering (with spark emitters there)."""
-from math import cos, pi, sin
+from math import cos, pi, radians, sin
 
 from kit import TAU
 
@@ -125,9 +125,10 @@ def build(k, S):
     for x, y, z in ((-72, -7, 3), (-90, 6, -1)):
         k.fx('sparks', x, y, z, 0, 0, 1, rate=16)
 
-    # Docking: two pads on the deck at the open end, flown in from beyond it; a berth along each
-    # side of the frame, nose toward the deck.
-    k.pad('pad1', 104, 14, DECK, 0)
-    k.pad('pad2', 104, -14, DECK, 0)
-    k.berth('berth1', -28, 38.5, 25.5, 0)
-    k.berth('berth2', -28, -38.5, 25.5, 0)
+    # Docking, fitted 2026-11-21 to the half-size station (STATION_SCALE 2.25): each pad takes anything up to
+    # a frigate; one berth 3 texels off the frame's side, one off its closed end, so a cruiser lies
+    # clear alongside: there is no longer room for one down each side.
+    k.pad('pad1', 92.7, -27, DECK, 0)
+    k.pad('pad2', 92.7, 27, DECK, 0)
+    k.berth('berth1', 1.6, 38, 34, pi)
+    k.berth('berth2', -123.3, 0, 30, -pi/2)

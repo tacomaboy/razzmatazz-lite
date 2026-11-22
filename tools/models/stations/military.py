@@ -5,7 +5,7 @@ coming to a point below; lit hangar mouths on the diagonals; red armour bands.
 
 Moving parts: the two gun turrets sweep their arcs, a radar turns on a mast off the keep, and the
 keel's warning light flashes on the beat."""
-from math import cos, pi, sin
+from math import cos, pi, radians, sin
 
 from kit import TAU
 
@@ -121,9 +121,12 @@ def build(k, S):
     with k.part('beacon', 0, 0, -98, beat=True, blink=0.6, duty=0.3):
         k.light(0, 0, -2, 'red', 4.4)
 
-    # Docking: four pads on the flight deck, flown in over its long sides, and a collar at the end of
-    # each arm along Y (the X arms' tips stand up into a berth's glide).
-    for i, (x, y) in enumerate([(17, 14), (-17, 14), (-17, -14), (17, -14)]):
-        k.pad(f'pad{i + 1}', x, y, DECK, pi/2 if y > 0 else -pi/2)
-    k.berth('berth1', 0, 123, 22, pi)
-    k.berth('berth2', 0, -123, 22, 0)
+    # Docking, fitted 2026-11-21 to the half-size station (STATION_SCALE 2.25): four pads on the
+    # flight deck, one to a quarter, each taking anything up to a frigate; a berth 3 texels off the
+    # tip of each X arm, low down, so a cruiser lies clear alongside.
+    k.pad('pad1', -18, -24, DECK, radians(-45))
+    k.pad('pad2', -24, 20, DECK, 0)
+    k.pad('pad3', 26, -18, DECK, 0)
+    k.pad('pad4', 20, 26, DECK, radians(-45))
+    k.berth('berth1', 118.5, 10.4, 7, radians(-85))
+    k.berth('berth2', -117.6, 10.3, 7, radians(-95))

@@ -4,7 +4,7 @@ masts above it with cross arrays and glowing tips) and down to a downward-facing
 with an antenna spike through it. Every member is at least three texels thick.
 
 Moving parts: the three big dishes pan slowly back and forth, and the mast tips blink on the beat."""
-from math import cos, pi, sin
+from math import cos, pi, radians, sin
 
 from kit import TAU
 
@@ -94,10 +94,11 @@ def build(k, S):
             a = TAU*i/3 + pi/3
             k.light(28*cos(a), 28*sin(a), 0, 'tip', 3.4)
 
-    # Docking: a pad between each pair of dish towers, flown in over the arm below it, and a
-    # collar on the deck's rim between each pair of arms (their dishes take the arms' ends).
-    for i in range(3):
-        a = TAU*i/3
-        k.pad(f'pad{i + 1}', 16*cos(a), 16*sin(a), DECK, a)
-        b = a + pi/3
-        k.berth(f'berth{i + 1}', 38*cos(b), 38*sin(b), DECK - 2, b + pi/2)
+    # Docking, fitted 2026-11-21 to the half-size station (STATION_SCALE 2.25): three pads, each taking anything
+    # up to a frigate; three berths 3 texels out from the hull at mid-height, so a cruiser lies clear alongside.
+    k.pad('pad1', 30.4, -7, DECK, 0)
+    k.pad('pad2', -13.6, -29, DECK, radians(-45))
+    k.pad('pad3', -13.6, 29, DECK, radians(-45))
+    k.berth('berth1', -87.1, -102.5, 84, radians(-45))
+    k.berth('berth2', -87.1, 102.5, 84, radians(-135))
+    k.berth('berth3', 133.6, 20.8, 84, radians(100))

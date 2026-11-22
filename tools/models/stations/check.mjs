@@ -18,8 +18,10 @@ const args = process.argv.slice(2);
 const DIR = args.includes('--models') ? args[args.indexOf('--models') + 1] : 'public/models';
 const TYPES = ['trading', 'military', 'research', 'shipyard', 'refinery', 'sensor', 'mining', 'den'];
 /** world.ts: STATION_SCALE and the den, built at twice the detail. */
-const SCALE = 4.5, DETAIL = { den: 2 };
-/** What they replace, in texels at 4.5 world units: [3D radius, horizontal reach, height]. */
+const SCALE = 2.25, DETAIL = { den: 2 };
+/** What they replace, in texels at 4.5 world units: [3D radius, horizontal reach, height]. Drawn at
+ *  half that scale since 2026-11-21 (STATION_SCALE 4.5 -> 2.25: they were far too big), so in the
+ *  world they are half the size of what they replace; in texels the same. */
 const WAS = {
   trading: [126, 125, 73], military: [140, 132, 199], research: [135, 112, 156], shipyard: [132, 131, 21],
   sensor: [150, 150, 278], refinery: [91, 82, 77], mining: [86, 80, 65], den: [19, 18, 26],
@@ -104,13 +106,13 @@ const iou = (a, b) => { let i = 0, u = 0; for (let k = 0; k < a.length; k++) { i
  * Yaws are clockwise from above, as world.ts turns models: the direction (cos yaw, -sin yaw).
  */
 const PAD_LEN = 90, CAP_LEN = 250;
-/** The den is a small rock: its pads are tried with a transport-sized hull (a frigate overhangs it). */
+/** The den is a small rock: its pad is tried with a transport-sized hull (a frigate overhangs it). */
 const PAD_LEN_OF = { den: 40 };
 /** And its berth with a destroyer's (a cruiser is twice the den across). */
 const CAP_LEN_OF = { den: 150 };
 function checkPoints(type, m, T, spec, scale, zTop, partVox, deckZ, onDeck) {
   const pts = spec.points ?? [];
-  if (pts.filter((p) => !p.cap).length < 2) fail(type, 'fewer than two pads');
+  if (!pts.some((p) => !p.cap)) fail(type, 'no pad');
   if (pts.filter((p) => p.cap).length < 1) fail(type, 'no capital berth');
   const solid = (x, y, z) => {
     const ix = Math.round(x) - T.x0, iy = Math.round(y) - T.y0, iz = Math.round(z - 0.5 + m.sz / 2);
@@ -160,7 +162,7 @@ function checkPoints(type, m, T, spec, scale, zTop, partVox, deckZ, onDeck) {
       }
       if (up) fail(type, `pad ${p.name}: something stands ${up.toFixed(0)} texels up beside it`);
       if (lo < n * 0.7) fail(type, `pad ${p.name}: only ${Math.round((lo / n) * 100)}% of the deck under it is level`);
-      if (boxHits(cx, cy, cz + 0.5, p.yaw, hl, hb, hh - 0.5)) fail(type, `pad ${p.name}: a frigate on it hits the station`);
+      if (boxHits(cx, cy, cz + 0.5, p.yaw, hl, hb, hh - 0.5)) fail(type, `pad ${p.name}: a ${PAD_LEN_OF[type] ?? PAD_LEN}-long hull on it hits the station`);
     }
     // The glide in: from the gate (back along the approach, up at the flight plane) to the point.
     const run = len * 0.5 + 60 / scale + (p.cap ? len * 0.5 : 0);
@@ -174,11 +176,12 @@ function checkPoints(type, m, T, spec, scale, zTop, partVox, deckZ, onDeck) {
   for (let i = 0; i < hulls.length; i++) for (let j = i + 1; j < hulls.length; j++) {
     const a = hulls[i], b = hulls[j];
     if (a.p.cap !== b.p.cap) continue;
-    // Pads: a frigate on each must not touch; berths: collars far enough apart for two cruisers.
+    // Pads: the hulls on each must not touch; berths: collars far enough apart for two cruisers.
     const need = a.p.cap ? ((CAP_LEN_OF[type] ?? CAP_LEN) * 0.84) / scale : a.r + b.r;
     if (Math.hypot(a.p.at[0] - b.p.at[0], a.p.at[1] - b.p.at[1]) < need) fail(type, `${a.p.name} and ${b.p.name} too close`);
   }
-  console.log(`          points: ${pts.filter((p) => !p.cap).length} pads, ${pts.filter((p) => p.cap).length} berths`);
+  const pads = pts.filter((p) => !p.cap).map((p) => `${p.name}`);
+  console.log(`          points: ${pads.length} pads: ${pads.join(', ')}; ${pts.filter((p) => p.cap).length} berths`);
 }
 
 let failed = 0;
@@ -269,8 +272,8 @@ for (const type of TYPES) {
   // Pads: fighter / transport, freighter, frigate (ship.half * 0.7 / scale, at least 2 texels).
   const T = topMap(m), scale = SCALE / (DETAIL[type] ?? 1);
   const reaches = [...new Set([20, 56, 90].map((len) => Math.max(2, Math.round((len * 0.42 * 0.7) / scale))))];
-  // The deck: the highest level with a broad spread of deck-coloured columns (150 texels at 4.5
-  // world units: room for a freighter, 12 texels long, to turn on).
+  // The deck: the highest level with a broad spread of deck-coloured columns (150 texels, counted
+  // at the stations' usual detail).
   const hist = new Map();
   T.col.forEach((c, i) => { if (DECK.has(c.toString(16).padStart(6, '0'))) hist.set(T.top[i], (hist.get(T.top[i]) ?? 0) + 1); });
   const [deckZ, deckN] = [...hist].filter(([, n]) => n * k * k >= 150).sort((a, b) => b[0] - a[0])[0] ?? [NaN, 0];
