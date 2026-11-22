@@ -767,6 +767,8 @@ export interface WorldTap {
 }
 /** Sounds a mirror works out for itself as its pilot flies, so the host does not send them. */
 export const PREDICTED_SFX: ReadonlySet<SfxName> = new Set<SfxName>(['boost', 'lockTick', 'lockOn', 'lockLost']);
+/** The longest name, label or line a mirror takes from its host (a host could send any length: the feed and the labels would choke). */
+export const LABEL_MAX = 120;
 
 /** A ship: id, race, class, role, pilot id (-1), mother's id (0), hull, hull max, shield, shield max, x, y, heading x100, label; then 1 if she is a swarm drone (2 a fighter of a pilot's wing), her finish (metal.ts), and how much larger than her class she is drawn x100 (a titan). */
 export type ShipWire = [number, number, number, number, number, number, number, number, number, number, number, number, number, string, number?, number?, number?];
@@ -863,6 +865,11 @@ export class World implements StoryHost {
    * back (rejoin), and a saved session keeps them.
    */
   readonly benched = new Map<string, SessionPilot>();
+  /**
+   * The key the host gave each friend's pilot in this session, by name (net/session.ts: sent to their
+   * machine with the pilot it keeps, offered back on joining). A name with a key is only had back with it.
+   */
+  readonly pilotKeys = new Map<string, string>();
   private missionIds = new WeakMap<Mission, number>();
   private missionSeq = 0;
   readonly story: Story;
@@ -1345,7 +1352,8 @@ export class World implements StoryHost {
 
   /** One pilot's state for a saved session: theirs by name, with the sector they were in. */
   benchState(pilot: Pilot): SessionPilot {
-    return { ...this.pilotState(pilot), name: pilot.name, sector: this.sectorIndex, at: Date.now() };
+    const secret = this.pilotKeys.get(pilot.name);
+    return { ...this.pilotState(pilot), name: pilot.name, sector: this.sectorIndex, at: Date.now(), ...(secret ? { secret } : {}) };
   }
 
   /**
@@ -1355,7 +1363,10 @@ export class World implements StoryHost {
    */
   sessionState(): SessionSave {
     const pilots = this.pilots.filter((q) => q !== this.host && !q.auto).map((q) => this.benchState(q));
-    for (const [name, d] of this.benched) if (!pilots.some((q) => q.name === name)) pilots.push(d);
+    for (const [name, d] of this.benched) if (!pilots.some((q) => q.name === name)) {
+      const secret = this.pilotKeys.get(name);
+      pilots.push(secret ? { ...d, secret } : d);
+    }
     return { ...this.saveState(), session: true, hostName: this.host.name, pilots };
   }
 
@@ -1363,8 +1374,13 @@ export class World implements StoryHost {
   loadSession(d: SessionSave): void {
     this.loadState(d);
     this.benched.clear();
+    this.pilotKeys.clear();
     // (Each as of the save, unless it says when it was itself: older saves do not.)
-    for (const q of d.pilots) if (q && typeof q.name === 'string' && q.name) this.benched.set(q.name, { ...q, at: q.at ?? d.at });
+    for (const q of d.pilots) if (q && typeof q.name === 'string' && q.name) {
+      this.benched.set(q.name, { ...q, at: Math.min(q.at ?? d.at, Date.now()) });
+      // Their key in this session, so they (and only they) have their pilot back as they rejoin.
+      if (typeof q.secret === 'string' && /^[0-9a-f]{32}$/.test(q.secret)) this.pilotKeys.set(q.name, q.secret);
+    }
   }
 
   /**
@@ -6978,11 +6994,11 @@ export class World implements StoryHost {
       let q = this.mPilots.get(id);
       if (!q) {
         if (!ship) continue;
-        q = new Pilot(id, name, color, ship);
+        q = new Pilot(id, String(name).slice(0, LABEL_MAX), color, ship);
         q.lastDockSector = -1;
         this.mPilots.set(id, q);
       }
-      q.name = name;
+      q.name = String(name).slice(0, LABEL_MAX);
       q.color = color;
       if (ship && q.ship !== ship) {
         if (q.ship.pilot === q) q.ship.pilot = null;
@@ -7031,7 +7047,7 @@ export class World implements StoryHost {
     if (w[15]) this.paintShip(s, w[15]);
     if (w[16]) this.makeTitan(s, w[16] / 100);
     s.netId = id;
-    s.label = label;
+    s.label = String(label).slice(0, LABEL_MAX);
     s.hullMax = hullMax;
     s.hull = hull;
     s.shieldMax = shieldMax;
@@ -7308,8 +7324,8 @@ export class World implements StoryHost {
   mirrorShipState(id: number, state: string): void {
     const s = this.mShips.get(id);
     if (!s) return;
-    const [label, down, fit] = state.split('|');
-    s.label = label;
+    const [label, down, fit] = String(state).split('|');
+    s.label = label.slice(0, LABEL_MAX);
     s.down = down ? (down.split(',') as ShipSystem[]) : [];
     // (A breached reactor: she is not to be boarded or taken, as on the host.)
     s.overloadT = s.down.includes('reactor') ? Math.max(s.overloadT, 1) : -1;
@@ -7370,6 +7386,7 @@ export class World implements StoryHost {
   /** A line from the host for the local pilot's feed. */
   mirrorTell(text: string, color: number): void {
     const me = this.local;
+    text = String(text).slice(0, LABEL_MAX);
     me.messages.push({ text, color, age: 0 });
     if (me.messages.length > 6) me.messages.shift();
     me.boarding?.note(text, color);

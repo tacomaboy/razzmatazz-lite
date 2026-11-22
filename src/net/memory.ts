@@ -6,7 +6,7 @@
  * run is the same every time. Every message is turned to JSON and back, as on a real wire, and its
  * bytes are counted.
  */
-import type { Host, Link } from './transport';
+import { MAX_MESSAGE, type Host, type Link } from './transport';
 
 export interface MemoryConditions {
   /** One-way delay, and the most extra a message may take (ms). */
@@ -17,14 +17,17 @@ export interface MemoryConditions {
 }
 
 /** Bytes and messages one end has sent, by channel. */
-export interface LinkStats { reliable: number; unreliable: number; messages: number; lost: number }
+export interface LinkStats { reliable: number; unreliable: number; messages: number; lost: number; /** The longest message sent, and how many were too long to arrive. */ biggest: number; dropped: number }
+
+/** Over every memory link in this process: the longest message sent, and how many were too long to arrive. */
+export const memoryTotals = { biggest: 0, dropped: 0 };
 
 class MemoryLink implements Link {
   open = true;
   onMessage: ((msg: unknown) => void) | null = null;
   onClose: (() => void) | null = null;
   other!: MemoryLink;
-  readonly stats: LinkStats = { reliable: 0, unreliable: 0, messages: 0, lost: 0 };
+  readonly stats: LinkStats = { reliable: 0, unreliable: 0, messages: 0, lost: 0, biggest: 0, dropped: 0 };
   /** When the last reliable message is due: the next never arrives before it. */
   private lastDue = 0;
 
@@ -34,6 +37,10 @@ class MemoryLink implements Link {
     if (!this.open) return;
     const text = JSON.stringify(msg), c = this.net.conditions;
     this.stats.messages++;
+    this.stats.biggest = Math.max(this.stats.biggest, text.length);
+    memoryTotals.biggest = Math.max(memoryTotals.biggest, text.length);
+    // (What a real link would drop unread: transport.ts.)
+    if (text.length > MAX_MESSAGE) { this.stats.dropped++; memoryTotals.dropped++; return; }
     if (reliable) this.stats.reliable += text.length;
     else this.stats.unreliable += text.length;
     if (!reliable && this.net.rnd() < c.loss) { this.stats.lost++; return; }
