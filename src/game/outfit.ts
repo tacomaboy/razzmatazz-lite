@@ -72,15 +72,24 @@ export function upgradePrice(cls: number, nextLevel: number): number {
 export const BOOST_PULSE = 0.12;
 
 /**
+ * A shield's recharge (points a second, once it has gone a while without a hit): a share of its
+ * capacity, capped, so a capital's great shield takes a good while to come back.
+ */
+export const SHIELD_REGEN = 0.12, SHIELD_REGEN_CAP = 60;
+export function shieldRegenOf(max: number): number {
+  return Math.min(max * SHIELD_REGEN, SHIELD_REGEN_CAP);
+}
+
+/**
  * Keep the yard's figures and the ship under thrust on the same stock-hull baseline. Each Mk is worth
  * feeling (MK III: shields +30% and recharging 36% faster, engines +15%, boost tank and refill +45%)
- * without lifting a hull to the next class: a MK III freighter's shield is still half a frigate's.
+ * without lifting a hull to the next class: a MK III freighter's shield is still a third of a frigate's.
  */
 export function upgradeStats(cls: number, [shields, engines, boost]: Upgrades) {
   const d = CLASSES[cls], drive = 1 + engines * 0.05;
   return {
     shield: Math.round(d.shield * (1 + shields * 0.10)),
-    shieldRegen: Math.min(d.shield * 0.12, 30) * (1 + shields * 0.12),
+    shieldRegen: shieldRegenOf(d.shield) * (1 + shields * 0.12),
     accel: d.accel * drive, speed: topSpeed(d) * drive, turn: d.turn * drive,
     boostMax: 1 + boost * 0.15, boostPulse: BOOST_PULSE * (1 + boost * 0.15),
   };

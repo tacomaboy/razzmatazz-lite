@@ -25,6 +25,8 @@ export interface PilotSave {
   race: number;
   cls: number;
   hull: number;
+  /** What the hull was out of (older saves have none: they were out of LEGACY_HULL, from before the balance pass). */
+  hullMax?: number;
   credits: number;
   kills: number;
   standing: number[];
@@ -165,4 +167,13 @@ export function describe(d: SaveData): { title: string; detail: string; when: st
     detail: `${ship}  ${d.credits} CR  ${where}`,
     when: `${t.getDate()} ${months[t.getMonth()]} ${pad(t.getHours())}:${pad(t.getMinutes())}`,
   };
+}
+
+/** Each class's hull before the balance pass (docs/balance.md): what an older save's hull was out of. */
+export const LEGACY_HULL = [45, 60, 95, 200, 300, 560, 1100, 2000, 2800, 4200];
+
+/** A saved hull on the hull it loads into, keeping the share of it that was whole. */
+export function loadedHull(saved: number, savedMax: number | undefined, cls: number, max: number): number {
+  const of = savedMax && savedMax > 0 ? savedMax : LEGACY_HULL[cls] ?? max;
+  return Math.max(1, Math.min(max, Math.round((saved / of) * max)));
 }

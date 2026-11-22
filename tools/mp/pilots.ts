@@ -26,11 +26,11 @@ import { Boarding, FOOT_REST, type Avatar, type FootCommand, type FootControls }
 import { spots, standBy } from './boardbot';
 import { generateDeck } from '../../src/game/boardingDeck';
 import type { BoardingSetup } from '../../src/game/boarding';
-import type { SaveData } from '../../src/game/save';
+import { LEGACY_HULL, type SaveData } from '../../src/game/save';
 import { ELITE_ODDS } from '../../src/game/world';
 import { TIER_DMG, paintPrice, upgradePrice } from '../../src/game/outfit';
 import { WEAPONS, W_CANNON } from '../../src/game/weapons';
-import { C_FREIGHTER, C_FRIGATE } from '../../src/game/races';
+import { CLASSES, C_FREIGHTER, C_FRIGATE } from '../../src/game/races';
 import { FIN_CHROME, FIN_GOLD, FIN_STOCK } from '../../src/render/metal';
 import { SECTORS } from '../../src/world/sector';
 
@@ -1105,9 +1105,9 @@ console.log('Single-player saves:');
   s1.adjustStanding(p, 2, -7.5, '');
   p.ship.hull -= 11;
   const d1 = JSON.parse(JSON.stringify(s1.saveState())) as SaveData;
-  const legacyKeys = ['armory', 'at', 'beat', 'cargo', 'cargoCost', 'chapter', 'cls', 'complete', 'credits', 'dockedAt', 'fits', 'fuel', 'heading', 'hull', 'kills', 'lastDock', 'lastDockSector',
+  const legacyKeys = ['armory', 'at', 'beat', 'cargo', 'cargoCost', 'chapter', 'cls', 'complete', 'credits', 'dockedAt', 'fits', 'fuel', 'heading', 'hull', 'hullMax', 'kills', 'lastDock', 'lastDockSector',
     'missions', 'race', 'routes', 'sector', 'standing', 'story', 'v', 'wreckFound', 'wreckLoot', 'x', 'y'];
-  check(same(Object.keys(d1).sort(), legacyKeys), 'a save has exactly the fields it always had (no pilot list, no name)');
+  check(same(Object.keys(d1).sort(), legacyKeys), 'a save has exactly the fields it always had, and what its hull is out of (no pilot list, no name)');
   check(d1.credits === p.credits && d1.cargo[0] === 2 && d1.dockedAt === 0 && d1.missions.length === p.missions.length && d1.missions.length >= 1 && d1.armory?.length === 1 && d1.fits?.[0]?.weapon === 1, 'holding the host\'s purse, hold, contracts, armory and fittings');
   const s2 = new World(models, stacks);
   s2.loadState(JSON.parse(JSON.stringify(d1)) as SaveData);
@@ -1132,7 +1132,9 @@ console.log('Single-player saves:');
   check(h.missions.length === old.missions.length && same(h.armory, old.armory) && same(h.fitsState().slice(0, oldN), old.fits) && h.fitsState().length >= oldN, 'with its side jobs, armory and fittings');
   const d3 = JSON.parse(JSON.stringify(s3.saveState())) as SaveData;
   // What the old game itself wrote on saving this again: the last dock is forgotten, being in another sector.
-  check(same({ ...d3, at: 0, x: 0, y: 0, fits: d3.fits?.slice(0, oldN) }, { ...old, at: 0, lastDock: -1, x: 0, y: 0 }), 'and saves again as the old game saved it (but for where the ship now is, and her new guns)');
+  // (Hulls were made tougher in the balance pass: an old save's hull keeps its share of the whole, and now says what it is out of.)
+  check(same({ ...d3, at: 0, x: 0, y: 0, fits: d3.fits?.slice(0, oldN), hull: 0, hullMax: 0 }, { ...old, at: 0, lastDock: -1, x: 0, y: 0, hull: 0, hullMax: 0 }), 'and saves again as the old game saved it (but for where the ship now is, her new guns, and her tougher hull)');
+  check(d3.hullMax === CLASSES[old.cls].hull && Math.abs(d3.hull / d3.hullMax - old.hull / LEGACY_HULL[old.cls]) < 0.01, `its hull is as whole as it was (${old.hull} of ${LEGACY_HULL[old.cls]}, now ${d3.hull} of ${d3.hullMax})`);
 
   // A save in flight from where a station or planet stands now (they were moved apart once) comes back clear of it.
   const sec0 = SECTORS[0];

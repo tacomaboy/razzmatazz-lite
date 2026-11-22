@@ -73,7 +73,8 @@ export const LAYOUTS: (Hardpoint[] | null)[] = [
   null, // transport
   null, // freighter
   [hp(W_CANNON, 0.7, 0, 0, 130), ...pair(W_LASER, 0.1, 0.6, 75, 115)], // frigate
-  [hp(W_CANNON, 0.75, 0, 0, 130), ...pair(W_CANNON, 0.25, 0.6, 80, 110), hp(W_MISSILE, -0.6, 0, 180, 130)], // destroyer
+  [hp(W_CANNON, 0.75, 0, 0, 130), ...pair(W_CANNON, 0.25, 0.6, 80, 110), hp(W_MISSILE, -0.6, 0, 180, 130),
+    ...pair(W_LASER, -0.2, 0.6, 100, 115)], // destroyer (her lasers came later: a saved fitting keeps its hardpoints)
   // (Cruisers and up carry a real broadside: more guns a side, and launchers aft. Added guns come after
   // the old ones, so a saved fitting still finds the hardpoint it was made for.)
   [hp(W_PLASMA, 0.75, 0, 0, 125), ...pair(W_CANNON, 0.3, 0.6, 80, 110), ...pair(W_LASER, -0.3, 0.6, 105, 110),

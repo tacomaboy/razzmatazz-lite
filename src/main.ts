@@ -82,6 +82,7 @@ import { setRazzLook, razzLook, setRazzTone, razzTone, RAZZ_TONES, RAZZ_TONE_DEF
 import { PortWalk, WALK_AGAIN, WALK_FIRST, WALK_STARTER, type WalkDirection } from './ui/walkScene';
 import type { SceneContext } from './ui/baseScene';
 import type { Station } from './game/world';
+import { SCENARIOS, scenarioByKey, startCombatTest } from './game/scenarios';
 
 
 const canvas = document.getElementById('screen') as HTMLCanvasElement;
@@ -367,6 +368,8 @@ async function boot(): Promise<void> {
     world.hatsActive = (t: number) => music.hatsLately(t);
     // (A session autosaves into a slot of its own, on its host: never over the single player's.)
     world.onAutosave = () => {
+      // (A combat test's world is thrown away: it never writes over a save.)
+      if (w.combatTest) return;
       if (!world.multiplayer) saveWorld('auto', w);
       else if (hostS && hostS.world === world) autosaveSession();
     };
@@ -643,7 +646,7 @@ async function boot(): Promise<void> {
     // The host's save is the whole session, in the sessions' slots; a single player's is their own.
     if (a.type === 'save') {
       if (hostS) writeSession(a.slot, sessionSave(hostS));
-      else if (!world.multiplayer) saveWorld(a.slot, world);
+      else if (!world.multiplayer && !world.combatTest) saveWorld(a.slot, world);
       return false;
     }
     if (a.type === 'resume') return true;
@@ -655,6 +658,19 @@ async function boot(): Promise<void> {
     return false;
   };
   adopt(world);
+  // A combat test (?scenario=<key>, game/scenarios.ts): a throwaway world with that matchup about the
+  // pilot, straight from the title into flight. It is never saved.
+  const testKey = new URLSearchParams(location.search).get('scenario');
+  if (testKey) {
+    const sc = scenarioByKey(testKey);
+    if (!sc) console.warn(`No combat test "${testKey}". The tests: ${SCENARIOS.map((t) => t.key).join(', ')}`);
+    else {
+      const w = new World(models, stacks);
+      startCombatTest(w, sc);
+      adopt(w);
+      launchNow = true;
+    }
+  }
   titleMenu.hulls = STARTERS.map((_, i) => hullName(i));
   titleMenu.hullSel = 1;
   // An invite link (?join=CODE, from SHARE INVITE): JOIN GAME opens with the code filled in.
