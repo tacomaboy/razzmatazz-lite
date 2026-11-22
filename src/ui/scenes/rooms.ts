@@ -9,7 +9,7 @@
  */
 import { hex, mix, shade } from '../../render/color';
 import {
-  GOODS, HAZ, INK, Sp, TAU, WHITE, arc, bayer, box3, dgrad, disc, ell, glow, hash2, line, put, rect, spike, textWidth, tint, txt, type Rect, type Surf,
+  GOODS, HAZ, INK, Sp, TAU, WHITE, arc, bayer, box3, dgrad, disc, ell, glow, hash2, line, poly, put, rect, spike, textWidth, tint, txt, type Rect, type Surf,
 } from './kit';
 import { drawFigure, figureBox, type Pose, type Role } from './figures';
 import { Garb, walkerSprite } from './actors';
@@ -18,8 +18,10 @@ import { standRazz, type Floor } from './razz';
 import { CLASSES } from '../../game/races';
 import { bottles, counter, crates, pipeH, screen, spaceView, sparks, steam } from './props';
 import type { Stage } from './stage';
+import { CAB, NEON, attractArt, cabinetArt } from './arcadeArt';
+import { SIM_NAME } from '../../game/tutorial';
 
-export type RoomId = 'market' | 'shipyard' | 'contracts' | 'repair' | 'bar' | 'armory';
+export type RoomId = 'market' | 'shipyard' | 'contracts' | 'repair' | 'bar' | 'armory' | 'arcade';
 export interface RoomLayout { use: Rect; exit: Rect; useLabel: string }
 
 
@@ -790,6 +792,80 @@ export function buildRoom(st: Stage, room: RoomId): RoomLayout {
       passerby(st, B - 2, K);
       use = { x: cx - (cw2 >> 1), y: cy + 2 - 13 * K, w: cw2, h: 13 * K + 14 };
       useLabel = 'GUNSMITH';
+      break;
+    }
+    case 'arcade': {
+      // A dark room of neon cabinets, the robot duo off duty at a table, and STARHAND DELUXE: the sit-down cabinet is the 'use'.
+      const pink = NEON[0], gold = hex(0xf2d36b);
+      // The room goes dark (the cabinets are the light): the race's walls and floor, dimmed and tinted, except round the way out.
+      {
+        const ex0 = exit.x - 3, ex1 = exit.x + exit.w + 3, ey0 = exit.y - 3;
+        for (let y = g.ceilY; y < B + 6; y++) for (let x = g.sw; x < W - g.sw; x++) {
+          if (x >= ex0 && x < ex1 && y >= ey0 && y < exit.y + exit.h + 1) continue;
+          const i = y * W + x;
+          s.color[i] = y < g.fy ? mix(s.color[i], hex(0x110d20), 0.82) : mix(s.color[i], hex(0x0c0d26), 0.85);
+        }
+      }
+      for (let y = g.fy + 1; y < B + 6; y++) for (let x = g.sw; x < W - g.sw; x++) { const h = hash2(x >> 1, y >> 1, 7); if (h < 0.02) put(s, x, y, shade(NEON[Math.floor(h * 1000) % NEON.length], 0.55)); }
+      for (let x = g.sw; x < W - g.sw; x++) { put(s, x, g.ceilY + 4, (x >> 3) % 2 ? pink : shade(pink, 0.8)); if ((x & 3) !== 0) put(s, x, g.ceilY + 7, shade(NEON[1], 0.7)); }
+      glow(s, W / 2, g.ceilY + 5, W * 0.4, 8, pink, 0.3);
+      const fl0 = g.fy + 3, cabs: { x: number; k: number }[] = [];
+      for (const [i, fr] of [0.0, 0.11, 0.22, 0.45, 0.56].entries()) {
+        const x = X(fr);
+        if (x + 26 > farEnd - 4) continue;
+        cabs.push({ x, k: i });
+        cabinetArt(s, x, fl0, i);
+        glow(s, x + 13, fl0 + 4, 22, 6, NEON[i % NEON.length], 0.35);
+        keepers.push({ x, y: fl0 - 56, w: 26, h: 56 });
+      }
+      st.anim(0, (o, t) => { for (const c of cabs) { glow(o, c.x + 13, fl0 - 36, 16, 12, NEON[c.k % NEON.length], 0.15); attractArt(o, c.x + 3, fl0 - 44, c.k, t + c.k * 1.7); } });
+      // STARHAND DELUXE, wide and deep blue, a gold star on its flank and a marquee over the screen.
+      const sw2 = Math.max(46, Math.round((farEnd - far) * 0.2)), sx = X(0.76) - (sw2 >> 1), sh = 62, stop = fl0 - sh;
+      rect(s, sx - 1, stop - 1, sw2 + 2, sh + 1, INK); rect(s, sx, stop, sw2, sh, hex(0x1c2a6a));
+      rect(s, sx, stop, 3, sh, hex(0x121c4a)); rect(s, sx + sw2 - 3, stop, 3, sh, hex(0x3a52b0));
+      const mt = SIM_NAME, mw = textWidth(mt) + 6;
+      rect(s, sx + ((sw2 - mw) >> 1) - 1, stop + 2, mw + 2, 11, INK); rect(s, sx + ((sw2 - mw) >> 1), stop + 3, mw, 9, hex(0x120a24));
+      txt(s, mt, sx + ((sw2 - mw) >> 1) + 3, stop + 5, gold);
+      st.blink(sx + ((sw2 - mw) >> 1), stop + 3, pink, 1.4, 0, 0.7, mw, 1);
+      const scr: Rect = { x: sx + 5, y: stop + 17, w: sw2 - 10, h: 22 };
+      rect(s, scr.x - 1, scr.y - 1, scr.w + 2, scr.h + 2, INK); rect(s, scr.x, scr.y, scr.w, scr.h, CAB.glass);
+      st.anim(0, (o, t) => {
+        glow(o, scr.x + scr.w / 2, scr.y + scr.h / 2, scr.w, scr.h, NEON[1], 0.3);
+        rect(o, scr.x, scr.y, scr.w, scr.h, CAB.glass);
+        for (let i = 0; i < 14; i++) put(o, scr.x + ((i * 11 + Math.floor(t * 20) * (1 + (i % 3))) % scr.w), scr.y + ((i * 7) % scr.h), hex(0x8a92b0));
+        const ax = scr.x + (scr.w >> 1) + Math.round(Math.sin(t * 1.3) * (scr.w * 0.3)), ay = scr.y + scr.h - 5 + Math.round(Math.cos(t * 1.9) * 2);
+        rect(o, ax - 1, ay, 3, 1, NEON[1]); put(o, ax, ay - 1, hex(0xeef2f6));
+        if (((t * 3) | 0) % 2) rect(o, scr.x + ((scr.w - textWidth('PLAY')) >> 1), scr.y + 4, textWidth('PLAY'), 1, gold);
+        for (let y = scr.y + 1; y < scr.y + scr.h; y += 2) for (let x = scr.x; x < scr.x + scr.w; x++) o.color[y * o.width + x] = shade(o.color[y * o.width + x], 0.75);
+      });
+      // The yoke deck and the star.
+      rect(s, sx - 3, stop + 41, sw2 + 6, 5, hex(0x3a52b0)); rect(s, sx - 3, stop + 46, sw2 + 6, 1, INK);
+      for (const bx of [-1, 1]) { rect(s, sx + (sw2 >> 1) + bx * 8 - 1, stop + 36, 2, 5, CAB.metal); disc(s, sx + (sw2 >> 1) + bx * 8, stop + 35, 2, hex(0xd04040)); }
+      const star: number[] = [];
+      for (let i = 0; i < 10; i++) { const a = -Math.PI / 2 + (i * Math.PI) / 5, r = i % 2 ? 2.5 : 6; star.push(sx + (sw2 >> 1) + Math.cos(a) * r, stop + 54 + Math.sin(a) * r); }
+      poly(s, star, gold);
+      glow(s, sx + (sw2 >> 1), fl0 + 3, sw2, 7, NEON[1], 0.4);
+      // Its bucket seat, in front.
+      ell(f, sx + (sw2 >> 1), fl0 + 12, 9, 3, INK); rect(f, sx + (sw2 >> 1) - 8, fl0 + 7, 16, 5, hex(0x2a2a34)); rect(f, sx + (sw2 >> 1) - 8, fl0 + 7, 16, 1, hex(0x44444f));
+      // The robot duo at a table cabinet between the rows, nodding on the beat.
+      const tx = X(0.35) + 6, tb = Math.round(g.fy + (B - g.fy) * 0.5), RK = Math.max(2, K * 0.8);
+      glow(s, tx, tb - 20, 36, 20, mix(pink, NEON[1], 0.5), 0.45);
+      const ph = (st.ctx.seed % 97) / 97;
+      st.anim(1, (o, t) => {
+        const beat = t * (116 / 60) + ph;
+        robotDJ(o, tx - 12, tb, RK, true, beat); robotDJ(o, tx + 12, tb, RK, false, beat + 0.5);
+        const tw = 54, tt2 = tb - Math.round(4.4 * RK);
+        rect(o, tx - (tw >> 1) - 1, tt2 - 1, tw + 2, tb - tt2 + 2, INK); rect(o, tx - (tw >> 1), tt2, tw, tb - tt2, CAB.cab);
+        rect(o, tx - (tw >> 1), tt2, tw, 2, mix(NEON[1], hex(0xeef2f6), (Math.floor(t * 10) % 3) * 0.2));
+        for (let i = 0; i < 8; i++) put(o, tx - 21 + i * 6, tt2 + 5, NEON[(i + Math.floor(beat)) % NEON.length]);
+      }, tb);
+      keepers.push({ x: tx - 27, y: tb - Math.round(13 * RK), w: 54, h: Math.round(13 * RK) + 2 });
+      // A regular at a cabinet, back to us.
+      if (cabs.length > 1) person(s, cabs[1].x + 13, fl0 + 9, 2, 1, 'spacer', K, 1, 'back', 'tap');
+      person(s, X(0.62) - 8, B - 4, (st.race + 2) % 9, 2, 'civilian', K, -1, 'back', 'tap');
+      passerby(st, B - 2, K);
+      use = { x: sx - 3, y: stop - 2, w: sw2 + 6, h: sh + 18 };
+      useLabel = 'STARHAND DELUXE';
       break;
     }
     default: { // shipyard sales office over the slips

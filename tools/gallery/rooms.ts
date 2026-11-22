@@ -8,6 +8,7 @@
  *   npm run gallery:rooms            everything
  *   npm run gallery:rooms -- bay     only the repair bays and the screen sizes
  *   npm run gallery:rooms -- arms    only the weapons shops, and the concourses with their door (military, shipyard, pirate)
+ *   npm run gallery:rooms -- arcade  only the arcade room and the concourses with its door (trading posts, pirate dens, city ports)
  */
 import { readFileSync, existsSync } from 'node:fs';
 import { saveManifest, savePng, type Shot } from './common';
@@ -38,7 +39,7 @@ function check(name: string, razz: { x: number; y: number; w: number; h: number 
   for (const h of spots) if (over(razz, h)) faults.push(`${name}: Razz over ${h.id}`);
 }
 const sheets = new Map<string, { W: number; H: number; px: Uint32Array }[]>();
-const ROOMS: RoomId[] = ['bar', 'market', 'contracts', 'repair', 'shipyard', 'armory'];
+const ROOMS: RoomId[] = ['bar', 'market', 'contracts', 'repair', 'shipyard', 'armory', 'arcade'];
 const WHAT: Record<RoomId, string> = {
   bar: 'the bar: a barkeep behind a counter, bottles, patrons',
   market: 'the market: a price board, racks of goods, a trader at a counter',
@@ -46,8 +47,9 @@ const WHAT: Record<RoomId, string> = {
   repair: "the repair bay with the pilot's ship: a light hull up on a lift at true scale beside the people, or a capital hull moored outside a great window",
   shipyard: 'the shipyard office: a yard master at a desk, a window onto a hull under construction',
   armory: 'the weapons shop: racks of guns and armour, a battery charging rack, a gunsmith at a counter',
+  arcade: 'the arcade: neon cabinets with attract screens, the robot duo off duty at a table, and the sit-down STARHAND DELUXE cabinet',
 };
-const services = ['market', 'shipyard', 'contracts', 'repair', 'bar', 'armory'] as SceneContext['services'];
+const services = ['market', 'shipyard', 'contracts', 'repair', 'bar', 'armory', 'arcade'] as SceneContext['services'];
 
 function frame(W: number, H: number): { fb: FrameBuffer; stacks: StackRenderer; cam: Camera } {
   const fb = new FrameBuffer();
@@ -102,7 +104,27 @@ if (ONLY === 'arms') {
       shootRoom(`${key}_armory`, ctx, 'armory', where, { room: 'armory', race: RACES[race].name, port: kind }, 480, 270, `arms_room_${type}`);
     }
 }
-if (ONLY !== 'bay' && ONLY !== 'arms') {
+if (ONLY === 'arcade') {
+  // The arcade room, and the concourse with its door, at the ports that have one: trading posts and pirate dens of several races, city ports.
+  for (const [race, type] of [[0, 0], [2, 0], [6, 0], [4, 0], [7, 7], [3, 7]] as [number, number][]) {
+    const kind = STATION_TYPE_NAMES[type].toLowerCase(), where = `a ${RACES[race].name} ${kind}`, key = `${RACES[race].key}_${kind.replace(/ /g, '-')}`;
+    const ctx = stationCtx(race, type, 0);
+    shootConcourse(`${key}_concourse`, ctx, where, { room: 'concourse', race: RACES[race].name, port: kind }, 480, 270, 'arcade_concourse');
+    shootRoom(`${key}_arcade`, ctx, 'arcade', where, { room: 'arcade', race: RACES[race].name, port: kind }, 480, 270, 'arcade_room');
+  }
+  for (const pl of SECTORS.flatMap((sc) => sc.planets).filter((q) => q.port && q.kind === 'inhabited').slice(0, 6)) {
+    const ctx: SceneContext = { kind: 'planet', type: pl.port!.type, race: pl.port!.race, planetKind: pl.kind, atmo: pl.atmo, seed: pl.seed, name: pl.name, services, hull: { race: pl.port!.race, cls: 0 } };
+    const key = `planet_${pl.name.toLowerCase().replace(/[^a-z]+/g, '-')}`, where = `a ${RACES[pl.port!.race].name} port on ${pl.name}`;
+    shootConcourse(`${key}_concourse`, ctx, where, { room: 'concourse', port: 'planet' }, 480, 270, 'arcade_planet');
+    shootRoom(`${key}_arcade`, ctx, 'arcade', where, { room: 'arcade', port: 'planet' }, 480, 270, 'arcade_planet');
+  }
+  for (const [W, H, tag] of [[300, 216, 'phone'], [640, 270, 'wide']] as [number, number, string][]) {
+    const ctx = stationCtx(2, 0, 0), where = `a trading post on a ${tag} screen`;
+    shootConcourse(`${tag}_concourse_arcade`, ctx, where, { room: 'concourse', size: tag }, W, H, `arcade_${tag}`);
+    shootRoom(`${tag}_arcade`, ctx, 'arcade', where, { room: 'arcade', size: tag }, W, H, `arcade_${tag}`);
+  }
+}
+if (ONLY !== 'bay' && ONLY !== 'arms' && ONLY !== 'arcade') {
   for (let race = 0; race < RACES.length; race++) {
     // Each race on two kinds of station, so every station type is seen a few times.
     for (const type of [race % 8, (race * 3 + 5) % 8]) {

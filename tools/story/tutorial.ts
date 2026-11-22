@@ -490,8 +490,15 @@ for (const lesson of ['flight', 'warship', 'boarding'] as const) {
   loaded.loadState(port.saveState());
   check(loaded.arcadeScores.boarding === best && loaded.arcadeScores.flight === undefined, 'the save restores the best score under its own lesson');
   const left = ArcadePlay.start(port, makeWorld, 'flight', STARTERS[1])!;
-  tut(left.sim).leave();
-  check(!left.finish() && !port.arcadeScores.flight, 'leaving early earns no prize or record');
+  const leaveBy = (sim: ReturnType<typeof tut>): void => {
+    beginUi({ x: -100, y: -100, click: false });
+    drawSimHud(fb, sim, 0, true);
+    let hit: string | null = null;
+    for (let x = 0; x < fb.width && hit !== 'simleave'; x++) hit = hitAt(x, 7);
+    handleSimClick(sim, hit);
+  };
+  leaveBy(tut(left.sim));
+  check(!left.finish() && !port.arcadeScores.flight, 'the LEAVE SIM button in a port replay earns no prize or record');
   p.credits = PLAY_COST - 1;
   check(!ArcadePlay.start(port, makeWorld, 'flight', STARTERS[0]) && p.credits === PLAY_COST - 1, 'insufficient funds leave the cabinet idle');
   const mp = new World(models, stacks, { multiplayer: true });

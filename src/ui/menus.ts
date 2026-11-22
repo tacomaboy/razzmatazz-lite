@@ -243,8 +243,6 @@ export class DockMenu {
   private ctx: SceneContext | null = null;
   /** Walking through a door: seconds of dissolve left, from the last picture of the place just left. */
   private door = 0;
-  private arcadeWalk = 0;
-  private walkingIn = true;
   private last = new Uint32Array(0);
   /** Seconds since the base opened (the scene dissolves in). */
   private shown = 0;
@@ -278,7 +276,6 @@ export class DockMenu {
     this.room = null;
     this.rooms.clear();
     this.door = 0;
-    this.arcadeWalk = 0;
     this.shown = 0;
     this.spot = -1;
     this.barRound = false;
@@ -349,7 +346,6 @@ export class DockMenu {
    * Returns true when the pilot launches.
    */
   handle(input: Input, world: World, st: Station, _ptr: Pointer, clicked: string | null): boolean {
-    if (this.arcadeWalk > 0) return false;
     const esc = input.pressed('Escape') || input.pressed('Backspace');
     if (this.view === 'scene') return this.handleScene(input, world, st, clicked, esc);
     if (this.view === 'cabinet') {
@@ -377,10 +373,7 @@ export class DockMenu {
     if (this.view === 'room') {
       // In a room: the keeper (ENTER, or a click) opens the service; the door (ESC) leads back out.
       if (esc || clicked === 'room:exit') {
-        sfx('uiBack');
-        if (this.room === 'arcade') { this.arcadeWalk = 0.7; this.walkingIn = false; }
-        else this.leave();
-      }
+        sfx('uiBack'); this.leave(); }
       else if (this.room && (input.pressed('Enter') || input.pressed('Space') || input.pressed('KeyE') || clicked === 'room:use')) {
         sfx('uiSelect');
         this.view = this.room === 'arcade' ? 'cabinet' : 'panel';
@@ -527,7 +520,6 @@ export class DockMenu {
     // Through the door, into the room behind it.
     sfx('door');
     this.room = go;
-    if (go === 'arcade') { this.arcadeWalk = 0.7; this.walkingIn = true; }
     this.door = DOOR;
     if (go === 'bar') {
       // The barkeep looks up as you walk in.
@@ -714,12 +706,7 @@ export class DockMenu {
         for (const h of inside.hotspots) if (over(h.x, h.y, h.w, h.h)) roomLit = h.id;
       // The repair bay has the pilot's ship up on the lift (or a capital hull moored outside its window).
       const sv = inside.shipView;
-      const walk = this.arcadeWalk > 0 ? { progress: 1 - this.arcadeWalk / 0.7, entering: this.walkingIn } : undefined;
-      inside.draw(fb, this.clock, dt, roomLit, busy || !!walk || this.view !== 'room', sv ? (f) => drawHull(f, stacks, this.previewCam, own.race, own.cls, sv) : undefined, walk);
-      if (walk) {
-        this.arcadeWalk = Math.max(0, this.arcadeWalk - dt);
-        if (this.arcadeWalk === 0 && !this.walkingIn) this.leave();
-      }
+      inside.draw(fb, this.clock, dt, roomLit, busy || this.view !== 'room', sv ? (f) => drawHull(f, stacks, this.previewCam, own.race, own.cls, sv) : undefined);
     } else {
       scene.draw(fb, this.clock, dt, lit);
       this.drawParked(fb, world, stacks, scene.shipSpot);

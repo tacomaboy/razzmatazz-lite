@@ -1,4 +1,4 @@
-import { ST_TRADING } from './economy';
+import { ST_DEN, ST_TRADING } from './economy';
 import { C_FRIGATE } from './races';
 import type { Lesson } from './tutorial';
 import type { Station, World } from './world';
@@ -8,7 +8,7 @@ export const CABINET_COURSES = ['flight', 'warship', 'boarding'] as const;
 export type CabinetCourse = typeof CABINET_COURSES[number];
 
 export function hasArcade(st: Station): boolean {
-  return st.planet ? st.planet.kind === 'inhabited' : st.def.type === ST_TRADING;
+  return st.planet ? st.planet.kind === 'inhabited' : st.def.type === ST_TRADING || st.def.type === ST_DEN;
 }
 
 /** Keep the live port in memory. Loading a save would regenerate its traffic and reset its clocks. */
