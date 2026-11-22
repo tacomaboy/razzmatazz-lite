@@ -8,5 +8,5 @@
   "morvak": ["fighter", "shuttle", "transport", "freighter", "frigate", "destroyer", "cruiser", "battlecruiser", "carrier", "dreadnought"],
   "dreyne": ["fighter", "shuttle", "transport", "freighter", "frigate", "destroyer", "cruiser", "battlecruiser", "carrier", "dreadnought"],
   "ixara": ["fighter", "shuttle", "transport", "freighter", "frigate", "destroyer", "cruiser", "battlecruiser", "carrier", "dreadnought"],
-  "published": ["helios", "vex", "morvak", "dreyne"]
+  "published": ["helios", "vex", "morvak", "dreyne", "ixara", "ossar", "nadir", "thyren", "kaelos"]
 }

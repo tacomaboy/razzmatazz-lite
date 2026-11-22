@@ -271,10 +271,15 @@ State (update as it moves; on restart carry on from here):
   shorter side arms on the Kaelos battlecruiser and dreadnought. Those four races and the Ixara
   shuttle are judged again into `judge-fix-<race>_.md` (if a file is missing, run
   `node tools/judge.mjs --dir gallery/ships/judge --rubric ships --only <race>_ --report judge-fix-<race>_`).
-- Published (`redesign.json` "published"): helios, vex, morvak, dreyne. To publish a race: add it to
-  "published" (so `check.mjs` holds it to its race's rules), then `wip.mjs <race> --publish`.
-  Next: ixara, ossar, nadir, thyren, kaelos once their second judging is in.
-- Then phase 4 (see the brief in REDESIGN.md), and the frame-time question below.
+- Published (`redesign.json` "published"): ALL NINE (helios, vex, morvak, dreyne, then ixara, ossar,
+  nadir, thyren, kaelos). `node tools/models/ships/check.mjs`: 90 ships, 405 mounts, 212 exhausts,
+  0 failed. Before publishing, the Nadir fighter, shuttle and transport got a violet collar as wide
+  as the cabin, the fighter a pair of sphere tanks behind it (the judge: "a bare cross"), and the
+  transport's engine block came off a voxel boundary (its stern was lopsided).
+- Review notes not taken: Ossar's pontoons are no deeper (every Ossar hull from freighter up is at
+  x1.5-1.59 surface, the cap is 1.6); Kaelos's bow shard is already the longest by far on every
+  class (looked at again).
+- Phase 3 is done. Phase 4 below.
 
 Tools added for this phase:
 - `kit.py` `bay` (a launch bay seen from above: a dark mouth with a lit sill, not emissive).
@@ -292,3 +297,86 @@ Lessons:
   stern and the voxelizer makes the hull a row too long ("incorrect length").
 - Surface voxels are the binding budget on every class (rings, radiators and open trusses cost
   double); solid never is.
+
+### Phase 3 results (whole fleet, 90 ships, published)
+
+- `wip.mjs lineup` now skips redesign.json's "published" key (it was read as a class list and
+  stopped the build once races were published).
+- Plan overlap, mean / highest pair, before -> after: fighter .70/.84 -> .45/.59, shuttle .72/.89 ->
+  .47/.66, transport .73/.92 -> .45/.64, freighter .70/.82 -> .45/.60, frigate .67/.83 -> .39/.56,
+  destroyer .68/.85 -> .38/.54, cruiser .70/.89 -> .38/.59, battlecruiser .69/.85 -> .38/.59,
+  carrier .77/.93 -> .36/.58, dreadnought .70/.84 -> .36/.54. No pair above .70 (`overlap.md`).
+- Judge, all 180 pictures (`gallery/ships/judge/judge.md`; the run before the Nadir fixes is
+  `judge-phase3-first.md`): overall 7.1, identity 7.7, family 7.7, silhouette 6.8, craft 6.8, bow 6.5
+  (the sleek fleet's 54 pictures: 3.5, 2.7, 3.2, 3.6, 4.2, 4.7). Pairs: 9.4, none under 9 (before 7.3,
+  lowest 2). By race: Helios 8.2, Vex 7.8, Ixara 7.8, Thyren 7.4, Ossar 7.3, Morvak 7.0, Kaelos 6.3,
+  Nadir 6.0, Dreyne 6.0. By class: frigate and up 7.5-8.4; fighter 5.6, shuttle 4.8, transport 6.2,
+  freighter 6.4. Targets met: overall and identity at least 7, pairs at least 7 and none below 5.
+  Not met: "no ship below 5 on any score" (48 of 180 pictures have one, nearly all small hulls or a
+  rear three-quarter view; see "Where I disagree with the judge").
+- Budgets, mean per class, before -> after (solid / surface voxels; slices; beam of length):
+  fighter 238/205 -> 321/279, 4.4 -> 5.1, .46 -> .60; shuttle 343/264 -> 461/364; transport 590/413 ->
+  791/593; freighter 1955/1095 -> 2502/1543; frigate 3895/1928 -> 5126/2903, 10.3 -> 13.2, .34 -> .56;
+  destroyer 5843/2683 -> 7207/3909; cruiser 13197/4947 -> 17006/7651, 14.3 -> 20.0, .29 -> .52;
+  battlecruiser 39796/11434 -> 51072/17690, 19.3 -> 28.8; carrier 118322/24858 -> 146553/38276,
+  26.2 -> 38.9; dreadnought 260680/44439 -> 303522/66933, 34.7 -> 51.3, .29 -> .52.
+  Solid x1.16-1.36, surface x1.36-1.55 (cap 1.6 a hull), slices x1.2-1.5.
+
+## Phase 4 (done as far as the models go): the fleet in the game
+
+- **Frame time** (`frametime.ts`, 90 ships of all races in view at 480x270, quiet machine):
+  5.19 / 5.83 / 6.24 ms a frame at zoom 1 / .5 / .3 on the sleek fleet, 7.74 / 8.96 / 12.85 on this
+  one (surface texels 547364 -> 830045, slices 531 -> 723). x1.5 at flying zoom, as the surface
+  budget says; x2 zoomed right out. Under a 16.7 ms frame in the worst scene, with less to spare.
+  Not fixed in the models (it is the budget REDESIGN.md set); if it bites, the tall hulls to trim
+  first are Kaelos's and Nadir's carrier and dreadnought (61-70 and 46-47 slices).
+- **Collisions.** The hit radius is .36 x voxel width, so it grew with beam: x1.2-1.3 for fighter
+  and shuttle, x1.4-1.6 transport to destroyer, x1.7-1.8 cruiser and up, and it now differs by race
+  (a Vex cruiser's is 1.7x a Dreyne's). On open hulls (sickle, star, manta, dock frame) much of
+  that circle is empty space. Needs game code (see below).
+- **Docking** (`stations/check.mjs --fleet`, new: tries every race's own frigate on each pad and
+  cruiser at each berth, as a box; the default run keeps the box the stations were laid out for and
+  prints OK). 53 clashes. Military: every pad for Helios, Vex, Thyren, Ixara (and two for Kaelos),
+  both berths for Helios, Dreyne, Kaelos, Morvak (tall hulls under an overhang). Sensor: its three
+  pads for Helios, Vex, Kaelos. Den: its pad for six races' transports, its berth for Kaelos and
+  Dreyne destroyers. Trading: pad 4's glide for Helios and Vex. Mining, refinery, research and
+  shipyard are clear. A berthed hull is set off by her own beam (dockPose), so berths mostly hold;
+  pads are the trouble: a frigate .6-.75 of her length across overhangs a pad built for .40 and
+  stands in its lamp posts. Looked at `gallery/stations/military_dock_a.png` (an Ossar freighter,
+  narrow: fine). Not fixable in the ship models without undoing the designs; needs game code or the
+  station models (see below).
+- **Boarding decks** (`decks.ts`, new: a deck from every hull from frigate up, 54, against the
+  class's plain deck). All 54 build from the hull, none falls back to the box (the sleek Helios and
+  Nadir carriers did), every one has its rooms. Looked at Kaelos, Vex and Ossar decks in
+  `gallery/boarding`: playable, the well and the star's gaps are decked over. But the floor is
+  bigger: 1.0-1.4x the plain deck before, now up to 1.5x for most races, 1.8-1.9x for every Vex hull
+  and 2.1-2.2x for the Ossar destroyer, cruiser and dreadnought (39 rooms on her dreadnought against
+  27). hullShape widens a hull whose keel line is mostly open (a well, a sickle) to the class's
+  widest deck. Needs game code (see below).
+- **Titans, cockpits, scenes, opening**: galleries rendered and looked at (the Ossar titan, the
+  Kaelos titan carrier, a Vex bridge, the shipyard scene, the three starters on the turntable):
+  nothing broken, thin parts hold up at titan scale.
+- **Inboard turrets**: 405 mounts on deck; 2-8 a hull "moved inward" on the open and one-sided
+  designs (worst: the Dreyne carrier 8, Kaelos carrier and Thyren dreadnought 6). On hull, not
+  checked in play.
+- **Tests.** tsc, build, check.mjs (90), story, mp, touch, specials, aggro, signal, gear, titans,
+  surface, musical, changelog, guard, net and NET_SEEDS=6 net pass with no test changed.
+  `test:tutorial` FAILS (7, all from one cause): on the Helios frigate's training deck the test's
+  blind walk (tools/story/tutorial.ts line 234, 150 frames of four fixed directions) covers 33 of
+  the 40 units the lesson wants, because furniture stands in the airlock room now. With 200 frames
+  it passes (tried on a scratch copy). That file is outside what this job may write, and seven
+  reshapes of the frigate (horn length, crescent radius and position, nave width) only moved the
+  failure (the crewman stand-off at `c.x - 12` then lands in a wall), so the hull is as published.
+
+Changes needed outside the models (not made):
+1. `tools/story/tutorial.ts` line 234: `f < 150` -> `f < 200` (the walk above).
+2. `src/game/world.ts`, Ship constructor: take the hit radius from the hull's solid plan, not her
+   bounding width (for instance `min(w, 0.4 * l) * scale * 0.36`, or the width of the keel body),
+   and keep the true half beam for dockPose's berth offset (`s.rad / 0.72`).
+3. `src/game/world.ts`, where a docking ship is given a pad or a berth (`cap = s.length >=
+   CAPITAL_LEN`): send a light hull wider than the pad (about 40 world units across) to a berth; or
+   move the pad lamp posts out in the military, sensor and den station models.
+4. `src/game/boardingDeck.ts` hullShape: cap the deck's floor at about 1.4x the class's plain deck
+   (shrink kx until it fits) so Vex and Ossar boardings are not twice as long.
+
+REDESIGN DONE (all 90 published, phase 4 checked; the four changes above are the user's to make)

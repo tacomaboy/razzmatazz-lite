@@ -64,11 +64,13 @@ def mast(s, x, z, h):
 
 def fighter(s):
     # A lander: collar, sphere, a stub of spine through a radiator pair, an engine block.
-    rod(s, 'docking collar', (0, 0, 0), (.12, 0, 0), .07, {'*': 'light', 'top': 'accent', 'end': 'dark'})
-    cabin(s, .23, .12, .0)
+    # (A pair of sphere tanks yoked behind the cabin: without them the plan is a bare cross.)
+    rod(s, 'docking collar', (0, 0, 0), (.10, 0, 0), .085, {'*': 'accent', 'top': 'accent', 'end': 'dark'})
+    cabin(s, .23, .11, .0)
     banded(s, 'spine', .30, .82, -.045, .045, -.04, .04, ('dark', 'light'), 5)
-    banded(s, 'radiator', .61, .77, .04, .31, -.025, .025, SLATS, 2, mirror=True)
-    box(s, 'engine block', .81, .96, -.12, .12, -.045, .045, BLOCK, chamfer=.03)
+    blob(s, 'tank', (.47, .11, 0), .056, {'top': 'light', 'side': 'hull', 'belly': 'dark'}, mirror=True)
+    banded(s, 'radiator', .64, .78, .04, .27, -.025, .025, SLATS, 2, mirror=True)
+    box(s, 'engine block', .81, .96, -.11, .11, -.04, .04, BLOCK, chamfer=.03)
     exhaust(s, 1.0, 0, 0, .10, .04)
 
 
@@ -133,7 +135,7 @@ def guns(s, x0, x1, y, r, yokes, z=0.0):
 
 def shuttle(s):
     # A crew bus: collar, sphere, one fat passenger drum on the spine, small radiators, the block.
-    rod(s, 'docking collar', (0, 0, 0), (.12, 0, 0), .08, {'*': 'light', 'top': 'accent', 'end': 'dark'})
+    rod(s, 'docking collar', (0, 0, 0), (.10, 0, 0), .092, {'*': 'accent', 'top': 'accent', 'end': 'dark'})
     cabin(s, .22, .108, .0)
     banded(s, 'spine', .30, .84, -.04, .04, -.04, .04, ('dark', 'light'), 5)
     module(s, .42, .66, 0, 0, .092, mirror=False)
@@ -145,14 +147,14 @@ def shuttle(s):
 
 def transport(s):
     # A lighter: a pair of cargo cylinders yoked to the spine, a radiator pair, the block.
-    rod(s, 'docking collar', (0, 0, 0), (.10, 0, 0), .062, {'*': 'light', 'top': 'accent', 'end': 'dark'})
+    rod(s, 'docking collar', (0, 0, 0), (.085, 0, 0), .072, {'*': 'accent', 'top': 'accent', 'end': 'dark'})
     cabin(s, .19, .095, .0)
     banded(s, 'spine', .26, .86, -.032, .032, -.032, .032, ('dark', 'light'), 7)
     module(s, .36, .62, .09, 0, .05)
     box(s, 'clamp', .47, .51, -.09, .09, -.016, .016, 'dark')
     banded(s, 'radiator', .69, .80, .03, .27, -.02, .02, SLATS, 3, mirror=True)
-    box(s, 'engine block', .84, .965, -.10, .10, -.045, .045, BLOCK, chamfer=.025)
-    exhaust(s, 1.0, .05, 0, .04, .036, mirror=True)
+    box(s, 'engine block', .84, .965, -.09, .09, -.045, .045, BLOCK, chamfer=.025)
+    exhaust(s, 1.0, .052, 0, .04, .036, mirror=True)
 
 
 def freighter(s):

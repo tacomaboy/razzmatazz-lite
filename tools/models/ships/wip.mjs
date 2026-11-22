@@ -54,7 +54,7 @@ if (publish) {
   run('node', [bundle('views'), race], {});
   audit(race);
 } else {
-  const classes = cls ? cls.split(',') : lineup ? [...new Set(Object.values(redesign).flat())] : [];
+  const classes = cls ? cls.split(',') : lineup ? [...new Set(Object.entries(redesign).filter(([k]) => k !== 'published').flatMap(([, v]) => v))] : [];
   blender(lineup ? 'all' : race, ...(classes.length ? [classes.join(',')] : []), '--out', glbs);
   // A copy of the voxelizer that reads the work-in-progress GLBs and writes to the work-in-progress folder.
   const src = readFileSync('tools/voxelize.mjs', 'utf8')

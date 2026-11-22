@@ -1,4 +1,4 @@
-// From the project root: node tools/models/stations/check.mjs [--models <dir>]
+// From the project root: node tools/models/stations/check.mjs [--models <dir>] [--fleet]
 // Audits the eight station voxel models (public/models/station_<type>.json by default):
 //   size     bounding radius and horizontal reach within 10% of the stations they replace
 //            (the original game's voxelized GLBs, and the code-built refinery, mining platform
@@ -106,6 +106,22 @@ const iou = (a, b) => { let i = 0, u = 0; for (let k = 0; k < a.length; k++) { i
  * Yaws are clockwise from above, as world.ts turns models: the direction (cos yaw, -sin yaw).
  */
 const PAD_LEN = 90, CAP_LEN = 250;
+/** The hull tried at each point, as fractions of its length: [half beam, half height]. Every race's
+ *  own published hull in the class a point takes (pads: frigates; berths: cruisers; the den:
+ *  transports and destroyers), one race at a time, so a wider fleet is caught here
+ *  (ships/REDESIGN.md, phase 4). Only with --fleet: the default is the one box (beam .4 on a pad, .32
+ *  at a berth, height .14) the stations were laid out for. */
+const RACES = ['helios', 'nadir', 'vex', 'ossar', 'thyren', 'kaelos', 'morvak', 'dreyne', 'ixara'];
+let RACE = '';
+const hullBox = (cls, hb0) => {
+  const f = `public/models/${RACE}_${cls}.json`;
+  if (!existsSync(f)) return [hb0, 0.07];
+  const s = JSON.parse(readFileSync(f, 'utf8'));
+  return [s.sx / s.sy / 2, s.sz / s.sy / 2];
+};
+const SLEEK = !args.includes('--fleet');
+const boxFor = (type, cap) => SLEEK ? [cap ? 0.16 : 0.2, 0.07]
+  : hullBox(type === 'den' ? (cap ? 'destroyer' : 'transport') : cap ? 'cruiser' : 'frigate', cap ? 0.16 : 0.2);
 /** The den is a small rock: its pad is tried with a transport-sized hull (a frigate overhangs it). */
 const PAD_LEN_OF = { den: 40 };
 /** And its berth with a destroyer's (a cruiser is twice the den across). */
@@ -130,7 +146,7 @@ function checkPoints(type, m, T, spec, scale, zTop, partVox, deckZ, onDeck) {
   const flight = zTop + 0.5 + 14 / scale; // the flight plane in model texels (world.ts Station: inst.z)
   const hulls = [];
   for (const p of pts) {
-    const len = (p.cap ? CAP_LEN_OF[type] ?? CAP_LEN : PAD_LEN_OF[type] ?? PAD_LEN) / scale, hl = len * 0.42, hb = len * (p.cap ? 0.16 : 0.2), hh = len * 0.07;
+    const len = (p.cap ? CAP_LEN_OF[type] ?? CAP_LEN : PAD_LEN_OF[type] ?? PAD_LEN) / scale, hl = len * 0.42, [kb, kh] = boxFor(type, p.cap), hb = len * kb, hh = len * kh;
     const [px, py, pz] = p.at;
     p.app ??= Math.atan2(p.at[1], -p.at[0]);
     const ax = Math.cos(p.app), ay = -Math.sin(p.app);
@@ -181,11 +197,11 @@ function checkPoints(type, m, T, spec, scale, zTop, partVox, deckZ, onDeck) {
     if (Math.hypot(a.p.at[0] - b.p.at[0], a.p.at[1] - b.p.at[1]) < need) fail(type, `${a.p.name} and ${b.p.name} too close`);
   }
   const pads = pts.filter((p) => !p.cap).map((p) => `${p.name}`);
-  console.log(`          points: ${pads.length} pads: ${pads.join(', ')}; ${pts.filter((p) => p.cap).length} berths`);
+  if (!RACE || RACE === RACES[0]) console.log(`          points: ${pads.length} pads: ${pads.join(', ')}; ${pts.filter((p) => p.cap).length} berths`);
 }
 
 let failed = 0;
-const fail = (type, msg) => { failed++; console.log(`  FAIL ${type}: ${msg}`); };
+const fail = (type, msg) => { failed++; console.log(`  FAIL ${type}${RACE && msg.match(/hull|cruiser|glide/) ? ` (${RACE})` : ""}: ${msg}`); };
 const sil = {};
 for (const type of TYPES) {
   const m = load(type);
@@ -299,7 +315,7 @@ for (const type of TYPES) {
   for (let b = 0; b < 16; b++) { const a = (b / 16) * Math.PI * 2; berths.push(findBerth(T, Math.cos(a), Math.sin(a))); }
   if (Math.min(...berths) <= 4) fail(type, 'a berth bearing misses the hull');
   console.log(`          deck ${deckN} texels at ${deckZ}, pads at ${[...pads].join('/')} (top ${zTop.toFixed(1)}); berths ${Math.min(...berths).toFixed(0)}..${Math.max(...berths).toFixed(0)} texels out`);
-  checkPoints(type, m, T, spec, scale, zTop, partVox, deckZ, onDeck);
+  for (RACE of SLEEK ? [''] : RACES) checkPoints(type, m, T, spec, scale, zTop, partVox, deckZ, onDeck);
   sil[type] = silhouettes(m);
 }
 let worst = [0, ''];

@@ -1,0 +1,18 @@
+- Judged: the full run (180 pictures, 60 pairs) writes `gallery/ships/judge/judge.md`; the phase 2
+  report is kept as `judge-phase2.md`. If `judge.md` still shows 54 pictures, run it again:
+  `node tools/judge.mjs --dir gallery/ships/judge --rubric ships --pairs race --pairs-only -top --max-pairs 60`
+  (about a minute a picture: three hours).
+- Published: none yet (`redesign.json` "published" is the list). To publish a race: add it to
+  "published" (so `check.mjs` holds it to its race's rules), then `wip.mjs <race> --publish`.
+=>
+- Judged: the full run (180 pictures, 60 pairs) is `gallery/ships/judge/judge.md`: overall 7.0,
+  identity 7.5, family 7.7, bow 6.6 (targets: overall and identity at least 7). The phase 2 report is
+  kept as `judge-phase2.md`. Its fix list led to: gun sponsons instead of a gantry at every battery on
+  the Ossar battlecruiser, carrier and dreadnought ("a generic ladder"), broader wings on the Thyren
+  freighter and dreadnought, a bigger flanged collar on every Nadir capital ("bow indistinct"),
+  shorter side arms on the Kaelos battlecruiser and dreadnought. Those four races and the Ixara
+  shuttle are judged again into `judge-fix-<race>_.md` (if a file is missing, run
+  `node tools/judge.mjs --dir gallery/ships/judge --rubric ships --only <race>_ --report judge-fix-<race>_`).
+- Published (`redesign.json` "published"): helios, vex, morvak, dreyne. To publish a race: add it to
+  "published" (so `check.mjs` holds it to its race's rules), then `wip.mjs <race> --publish`.
+  Next: ixara, ossar, nadir, thyren, kaelos once their second judging is in.
