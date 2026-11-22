@@ -9,7 +9,7 @@ that must read at least ~1.5 voxels thick at the class's length (`vox(s, n)` is 
             workhorse behind rods, shards, rings, crescents, tentacles, legs, hooks and booms
   loft      a hull body from cross-sections along x (round, lens, plate, hex, blade, box)
   blob      an ellipsoid or superellipsoid (pressure spheres, insect segments, eyes, sacs)
-  box       a chamfered box (pontoons, engine blocks, modules, containers)
+  box       a chamfered box (pontoons, engine blocks, modules, containers); banded, a striped one
   slab/wall a flat polygon extruded up (deck plates) or sideways (fins, jaws seen from the side)
   ring      a circle or arc in plan whose width varies with angle: halos and crescents
   shard     a pointed hexagonal prism at any angle; bipyramid, a crystal core
@@ -354,6 +354,14 @@ def box(s, name, x0, x1, y0, y1, z0, z1, paint='hull', chamfer=0.0, mirror=False
     mesh(s, name, rings, lambda j, k: p(tags[k], mids[j], k), p('end', x0), p('end', x1), mirror)
 
 
+def banded(s, name, x0, x1, y0, y1, z0, z1, roles, n, mirror=False, chamfer=0.0):
+    """A box cut into n lengths along the keel, painted with `roles` in turn: radiator slats,
+    hazard bands, container rows. (A single box has one face per side, so it cannot be striped.)"""
+    step = (x1-x0)/n
+    for i in range(n):
+        box(s, name, x0+i*step, x0+(i+1)*step, y0, y1, z0, z1, roles[i % len(roles)], chamfer, mirror)
+
+
 def slab(s, name, polygon, z0, z1, paint='hull', mirror=False):
     """A flat polygon [(x, y)] extruded from z0 up to z1 (keep it convex or nearly so)."""
     p = painter(paint)
@@ -375,9 +383,8 @@ def truss(s, name, x0, x1, y, z, w, h, paint=None, mirror=False):
     pt = paint or {'frame': 'light', 'core': 'dark', 'chord': 'hull'}
     v = vox(s)
     if 2*w < 4.5*v:
-        n = max(2, int((x1-x0)/(2.2*v)))
-        box(s, name, x0, x1, y-w, y+w, z-h, z+h, stripes(pt['core'], pt['frame'], x0, x1, n, .45),
-            mirror=mirror)
+        banded(s, name, x0, x1, y-w, y+w, z-h, z+h, (pt['frame'], pt['core']),
+               max(2, int((x1-x0)/(2.2*v))), mirror=mirror)
         return
     bay = max(2*w, 5*v)
     n = max(2, round((x1-x0)/bay))
@@ -392,11 +399,18 @@ def truss(s, name, x0, x1, y, z, w, h, paint=None, mirror=False):
         box(s, name+' frame', x, x+t, y-w-t/2, y+w+t/2, z-h-t/2, z+h+t/2, pt['frame'], mirror=mirror)
 
 
+def plug(s):
+    """How deep an exhaust's glowing plug is. End the hull behind an exhaust at `x1 - plug(s)`:
+    a plug buried in thin hull shows through its skin as lit voxels the game takes for a hidden
+    engine."""
+    return max(1.6*vox(s), .012)
+
+
 def exhaust(s, x1, y, z, ry, rz, mirror=False, sides=8, case='dark', depth=None):
     """A glowing outlet in a dark collar. Its rear face must be the stern-most surface in its
     columns: the game looks for it from dead astern (check.mjs holds every ship to that)."""
     v = vox(s)
-    depth = depth or max(1.6*v, .012)
+    depth = depth or plug(s)
     sec = ngon(sides)
     for x_a, k_a, x_b, k_b, role in ((x1-depth-1.2*v, 1.15, x1-depth, 1.18, case),
                                      (x1-depth, 1.0, x1, .92, 'engine')):

@@ -38,6 +38,21 @@ const LANGUAGE: Record<string, string> = {
   ixara: 'hive insect in mint, teal and gold: separate head, thorax and abdomen with pinched waists, mandibles at the bow, legs and wing covers',
 };
 
+/** The same for the small hulls (fighter, shuttle, transport): REDESIGN.md gives each race a small
+ * form, because a 20-voxel hull cannot carry a capital's cranes, tiers or tentacle mass, and a
+ * judge told to look for them marks a good small ship down for lacking them. */
+const SMALL: Record<string, string> = {
+  helios: 'sun-cult craft in gold, ivory and orange: a spear carried inside a crescent wing whose horns sweep forward, a sun disc on the spine, a spear-point bow',
+  nadir: 'void lander in lilac-grey with violet lights: a pressure-sphere cabin behind a blunt docking collar, a short spine through a square radiator pair, an engine block',
+  vex: 'ambusher in red and black: a claw, one long curved blade on the port side curling forward past the nose, only a short stub to starboard',
+  ossar: 'yard tug in cyan and hazard yellow: a short wide body with a cab, two push-arms reaching forward either side of an open notch',
+  thyren: 'living ship in purple with green bioluminescence: a small ray, a flat kite-shaped mantle with soft corners, a rounded front lip with glowing eyes, two thin tails',
+  kaelos: 'grown crystal in ice blue and white: a small star of faceted shards round a glowing core, the longest shard pointing forward, a blunt drive prism astern',
+  morvak: 'scrap-built scavenger in orange, rust and teal: a patched block of hull with two mismatched jaws flaring open at the bow, a tank lashed to one side, two engines of different sizes',
+  dreyne: 'art-deco sports yacht in cream, gold and burgundy: a rounded teardrop hull, full at the bow and fine at the tail, one tall burgundy tail fin, a small gold tailplane',
+  ixara: 'hive insect in mint, teal and gold: a wasp, a head with mandibles, a thorax, a ringed abdomen and swept wings',
+};
+
 const BG = 0xff201412, PAPER = 0xffe8e4dc, INK = 0xff2a2420;
 const TW = 172;                                   // tile width; nine fit one sheet a reader can open
 const ROWS = { top: 160, side: 64, quarter: 140, plan: 160 };
@@ -117,11 +132,18 @@ for (const { name: sheetName, scale, cells } of sheets) {
     blit(top.map((c) => (c === BG ? PAPER : INK)), ROWS.plan, col, ROWS.top + ROWS.side + ROWS.quarter);
     if (one) continue;
     // The judge's pictures, three screen pixels to a game pixel so a vision model can see them.
-    const what = `a ${cls} of the ${race[0].toUpperCase() + race.slice(1)} (${LANGUAGE[race]}), enlarged three times`;
-    for (const [name, px, h, seen] of [['quarter', quarter, ROWS.quarter, 'seen from behind and above'],
+    // A small hull fills a third of its tile, so its picture is the middle of the tile enlarged
+    // five times: the same pixels, big enough for the model to see a 20-pixel ship at all.
+    const small = i < 3, k = small ? 0.6 : 1, zoom = small ? 5 : 3;
+    const what = `a ${cls} of the ${race[0].toUpperCase() + race.slice(1)} (${(small ? SMALL : LANGUAGE)[race]}), ` +
+      (small ? `only about ${[20, 22, 30][i]} pixels long before it was enlarged five times, so judge its shape, not fine detail` : 'enlarged three times');
+    for (const [name, full, fullH, seen] of [['quarter', quarter, ROWS.quarter, 'seen from behind and above'],
       ['top', top, ROWS.top, 'seen from directly above, bow at the top']] as const) {
-      savePng(`${SHEETS}/judge`, `${id}-${name}`, px, TW, h, 3);
-      savePng(`${SHEETS}/judge`, `${id}-${name}-grey`, grey(px), TW, h, 3);
+      const w = Math.round(TW * k), h = Math.round(fullH * k), x0 = (TW - w) >> 1, y0 = (fullH - h) >> 1;
+      const px = new Uint32Array(w * h);
+      for (let row = 0; row < h; row++) px.set(full.subarray((y0 + row) * TW + x0, (y0 + row) * TW + x0 + w), row * w);
+      savePng(`${SHEETS}/judge`, `${id}-${name}`, px, w, h, zoom);
+      savePng(`${SHEETS}/judge`, `${id}-${name}-grey`, grey(px), w, h, zoom);
       manifest.push({ name: `${id}-${name}`, what: `${what}, ${seen}`, tags: { race, cls, view: name } });
     }
   }

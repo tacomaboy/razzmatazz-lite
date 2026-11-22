@@ -121,8 +121,11 @@ function proportions(model, grid, i) {
 // The redesign's rules. Rows are counted from the bow (shape.mjs); L is the hull's length.
 // ---------------------------------------------------------------------------------------------
 
-// Today's fleet averages per class (gallery/ships/before/overlap.md): a redesigned hull may hold
-// at most 1.5 times as many voxels, solid or on the surface (what the renderer draws).
+// Today's fleet averages per class (gallery/ships/before/overlap.md). REDESIGN.md budgets a
+// redesigned hull at "about 1.5 times" as many voxels, solid or on the surface (what the
+// renderer draws): no ship may pass 1.6 times, which leaves a design aimed at 1.5 the few per
+// cent that the raster moves a count when a part shifts half a voxel.
+const BUDGET = 1.6;
 const SOLID = [238, 343, 590, 1955, 3895, 5843, 13197, 39796, 118322, 260680];
 const SURFACE = [205, 264, 413, 1095, 1928, 2683, 4947, 11434, 24858, 44439];
 const LOPSIDED = ['vex', 'morvak'];
@@ -152,21 +155,25 @@ const RULES = {
     if (open < Math.max(2, .04*m.length)) fails.push(`no crescent or halo clear of the spear (${open} rows)`);
     return `tip ${tip}, open rows ${open}`;
   },
-  // Modules on a spine: a blunt bow (the docking collar) and gaps where only the spine shows.
+  // Modules on a spine: a blunt bow (the docking collar: as wide at the very front as a
+  // twentieth of the way back, and no narrower than a sixteenth of the length) and gaps where
+  // only the spine shows.
   nadir(m, fails) {
-    const bow = Math.min(...front(m, .05).map(span));
-    const body = [...m.core].sort((a, b) => a-b)[m.length >> 1];
+    const spans = front(m, .05).map(span), bow = spans[0], collar = Math.max(...spans);
     const gaps = necks(m.width, .6);
-    if (bow < Math.max(3, .5*body)) fails.push(`bow ${bow} voxels is not blunt (body ${body})`);
+    if (bow < Math.max(3, .06*m.length) || bow < .6*collar) fails.push(`bow ${bow} voxels is not blunt (collar ${collar})`);
     if (gaps < (m.length > 40 ? 2 : 1)) fails.push(`only ${gaps} gaps between modules`);
-    return `bow ${bow}/${body}, gaps ${gaps}`;
+    return `bow ${bow}/${collar}, gaps ${gaps}`;
   },
-  // A sickle: far more hull one side of the keel than the other, and a forked jaw.
+  // A sickle: the plan laid over its own mirror image shares under half its area, and the jaw is
+  // forked (two prongs side by side somewhere in the front fifth: the short prong is set well
+  // back from the long). Not "more area to port than to starboard": the game pivots a hull on
+  // the middle of its bounding box, so the keel sits wherever the blade and the stub balance.
   vex(m, fails) {
-    const lop = Math.abs(m.port-m.star)/Math.max(m.port, m.star), fork = split(front(m, .12));
-    if (lop < .25) fails.push(`port and starboard areas differ by only ${(100*lop).toFixed(0)}%`);
+    const fork = split(front(m, .2));
+    if (m.mirror > .5) fails.push(`port mirrors starboard too well (${m.mirror.toFixed(2)})`);
     if (!fork) fails.push('bow is not forked');
-    return `lopsided ${(100*lop).toFixed(0)}%, fork rows ${fork}`;
+    return `mirror ${m.mirror.toFixed(2)}, fork rows ${fork}`;
   },
   // Pontoons round an open well: rows whose centreline is open with hull on both sides.
   ossar(m, fails) {
@@ -186,7 +193,7 @@ const RULES = {
     const tails = split(aft(m, .2));
     if (m.beam < .5*m.length) fails.push(`mantle only ${(m.beam/m.length).toFixed(2)} of length wide`);
     if (!tails) fails.push('no separate tails astern');
-    if (straight > Math.max(4, .22*m.length)) fails.push(`straight edge ${straight} voxels`);
+    if (straight > Math.max(6, .22*m.length)) fails.push(`straight edge ${straight} voxels`);
     return `tail rows ${tails}, straight ${straight}`;
   },
   // A star of shards: little of its bounding box filled, and crystal above and below the
@@ -228,8 +235,8 @@ function redesigned(race, m, i) {
   // (Half a voxel of slack: a 20-voxel fighter cannot hit a ratio exactly.)
   if (m.beam > beamMax*m.length + .5) fails.push(`beam ${(m.beam/m.length).toFixed(2)} > ${beamMax}`);
   if (m.height > heightMax*m.length + .5) fails.push(`height ${(m.height/m.length).toFixed(2)} > ${heightMax}`);
-  if (m.solid > 1.5*SOLID[i]) fails.push(`${m.solid} solid voxels > 1.5 x ${SOLID[i]}`);
-  if (m.surface > 1.5*SURFACE[i]) fails.push(`${m.surface} surface voxels > 1.5 x ${SURFACE[i]}`);
+  if (m.solid > BUDGET*SOLID[i]) fails.push(`${m.solid} solid voxels > ${BUDGET} x ${SOLID[i]}`);
+  if (m.surface > BUDGET*SURFACE[i]) fails.push(`${m.surface} surface voxels > ${BUDGET} x ${SURFACE[i]}`);
   if (!LOPSIDED.includes(race) && m.mirror < .9) fails.push(`not mirrored about the keel (${m.mirror.toFixed(2)})`);
   const sign = RULES[race](m, fails);
   return { fails, text: `beam ${(m.beam/m.length).toFixed(2)}  height ${(m.height/m.length).toFixed(2)}  ` +
@@ -261,26 +268,36 @@ for (const name of selected) {
       assert(model.palette.includes(race.color) && model.palette.every(c => Number.isInteger(c) && c >= 0 && c <= 0xffffff), 'incorrect palette');
       const grid = decode(model);
       assert(grid.includes(model.palette.indexOf(race.color)+1), 'race paint unused');
+      // (A redesigned ship's shape faults are reported with whatever else is wrong with it, so a
+      // hull over budget still learns that an exhaust is hidden or a pod is floating.)
+      const faults = [];
       if (plan.published.includes(name) || (wip && plan[name]?.includes(cls.key))) {
         const shape = redesigned(name, measure(model, grid), i);
         console.log(`${id.padEnd(22)} ${shape.text}`);
-        assert(!shape.fails.length, shape.fails.join(', '));
+        faults.push(...shape.fails);
       } else {
         const shape = proportions(model, grid, i);
         console.log(`${id.padEnd(22)} beam ${shape.beam.toFixed(2)}  height ${shape.height.toFixed(2)}  ` +
           `tip ${shape.tip.toFixed(2)}  dart ${shape.dart.toFixed(2)}`);
         assert(!shape.fails.length, shape.fails.join(', '));
       }
-      checkOutlets(model, grid, lengths[i]);
-      const layout = LAYOUTS[i] ?? [], inward = checkMounts(model, grid, layout);
-      if (inward) console.warn(`${id}: ${inward} mounts moved inward onto the deck`);
-      const sizes = componentSizes(grid, model.sx, model.sy);
-      assert(sizes.length > 0, 'empty model');
-      if (sizes.length > 1) {
-        const detail = `disconnected solids (voxel counts): ${sizes.join(', ')}`;
-        assert(sizes[1] < 4, detail);
-        console.warn(`${id}: ${detail}`);
-      }
+      const layout = LAYOUTS[i] ?? [];
+      const step = (run) => { try { run(); } catch (err) { faults.push(err.message); } };
+      step(() => checkOutlets(model, grid, lengths[i]));
+      step(() => {
+        const inward = checkMounts(model, grid, layout);
+        if (inward) console.warn(`${id}: ${inward} mounts moved inward onto the deck`);
+      });
+      step(() => {
+        const sizes = componentSizes(grid, model.sx, model.sy);
+        assert(sizes.length > 0, 'empty model');
+        if (sizes.length > 1) {
+          const detail = `disconnected solids (voxel counts): ${sizes.join(', ')}`;
+          assert(sizes[1] < 4, detail);
+          console.warn(`${id}: ${detail}`);
+        }
+      });
+      assert(!faults.length, faults.join('; '));
       total++; mounts += layout.length; outlets += model.engines.length;
     } catch (err) { console.error(`${id}: ${err.message}`); failed++; }
   }

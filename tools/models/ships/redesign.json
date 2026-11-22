@@ -1,0 +1,12 @@
+{
+  "helios": ["fighter", "frigate", "cruiser"],
+  "nadir": ["fighter", "frigate", "cruiser"],
+  "vex": ["fighter", "frigate", "cruiser"],
+  "ossar": ["fighter", "frigate", "cruiser"],
+  "thyren": ["fighter", "frigate", "cruiser"],
+  "kaelos": ["fighter", "frigate", "cruiser"],
+  "morvak": ["fighter", "frigate", "cruiser"],
+  "dreyne": ["fighter", "frigate", "cruiser"],
+  "ixara": ["fighter", "frigate", "cruiser"],
+  "published": []
+}
