@@ -26,7 +26,7 @@ interface Env extends StatsEnv {
   /** The play reports (wrangler.toml: analytics_engine_datasets). */
   PLAY?: { writeDataPoint(p: DataPoint): void };
   /** Player feedback by email (wrangler.toml: send_email; docs/hosting.md, "Player feedback"). */
-  FEEDBACK_EMAIL?: { send(m: { to: string; from: { email: string; name: string }; subject: string; text: string; replyTo?: string }): Promise<unknown> };
+  FEEDBACK_EMAIL?: { send(m: { to: string; from: { email: string; name: string }; subject: string; text: string; replyTo?: string; attachments?: { content: string; filename: string; type: string; disposition: 'attachment' }[] }): Promise<unknown> };
   /** Secret: the verified address feedback goes to (never in the repository). */
   FEEDBACK_TO?: string;
   /** The sender, on the game's own domain. */
@@ -98,8 +98,10 @@ async function pulse(req: Request, env: Env): Promise<Response> {
 /** POST /signal/feedback: checked, limited, logged, then emailed (204), or why not (400/413/429/503/502). */
 async function feedback(req: Request, env: Env): Promise<Response> {
   if (req.method !== 'POST') return reply(405, { error: 'no such call' });
+  // (A screenshot makes a body up to about a megabyte: refused before it is read when it says it is bigger.)
+  if (Number(req.headers.get('content-length') ?? 0) > FEEDBACK_MAX) return reply(413, { error: 'too long' });
   const raw = await req.text();
-  if (new TextEncoder().encode(raw).length > FEEDBACK_MAX) return reply(413, { error: 'too long' });
+  if (raw.length > FEEDBACK_MAX) return reply(413, { error: 'too long' });
   let body: unknown;
   try { body = JSON.parse(raw); } catch { return reply(400, { error: 'bad feedback' }); }
   const fb = parseFeedback(body);

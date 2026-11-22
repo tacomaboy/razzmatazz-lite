@@ -215,6 +215,12 @@ reaches the inbox), writes a copy to Workers Logs, and emails it:
 - The address it goes to is never in the game, the repository or a reply: it is the Worker secret
   `FEEDBACK_TO`, and Cloudflare only delivers to addresses verified in the account (free on every
   plan for verified addresses).
+- A **bug report can carry a screenshot**: the game as it was just before the menu opened (the game's
+  own picture, never the rest of the player's screen), sent as a JPEG or PNG data URL in `shot`, at
+  most 600 KB, only with kind BUG; the player can leave it out. It arrives as `screenshot.jpg`
+  attached to the email; the log copy only notes its size. A screenshot that is not a real JPEG or
+  PNG, or is too big, is dropped and the report still sent. The dev and preview servers save one to
+  `.gallery/feedback/` instead.
 
 Replies: 204 sent; 400 a bad request; 413 too long; 429 too often; 503 email not set up yet; 502 the
 email could not be sent. On 503 and 502 the report is still in Workers Logs (search for `feedback`).
@@ -285,7 +291,9 @@ when the page closes. The credits say so.
 
 Feedback a player sends from the menu (see "Player feedback") reaches the developer by email with
 whatever contact the player chose to give, and a copy is kept in Workers Logs for 3 days. It carries
-the player's country and browser family, never their address.
+the player's country and browser family, never their address. A bug report can also carry a
+screenshot of the game, which may show player names or chat that were on screen; the player can
+leave it out, and it goes only into the email, not the logs.
 
 Players connect directly, so each player's IP address is visible to the others in the session (and to
 the public STUN servers that help connect through home routers). That is normal for peer-to-peer games.
