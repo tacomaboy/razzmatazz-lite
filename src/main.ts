@@ -930,7 +930,8 @@ async function boot(): Promise<void> {
       if (world.local !== me) { input.endFrame(); return; }
     } else if (me.boarding) {
       // Aboard a warship the interior reads the other controls itself.
-      if (world.multiplayer && !me.boarding.busy && input.pressed('Escape')) { grabMenuFrame(); pauseMenu.reset(); pauseMenu.crewing = ''; pausedMenu = true; sfx('uiSelect'); }
+      // (In a session, and in the flight sim, where its menu is how to leave the simulator.)
+      if ((world.multiplayer || sim) && !me.boarding.busy && input.pressed('Escape')) { grabMenuFrame(); pauseMenu.reset(); pauseMenu.crewing = ''; pausedMenu = true; sfx('uiSelect'); }
     } else if (walk && me.docked) {
       walk.handle(input, clicked);
     } else if (journal.open) {
@@ -1091,6 +1092,8 @@ async function boot(): Promise<void> {
       me.boarding.outside = { hull: sh.alive ? sh.hull / sh.hullMax : 0, shield: sh.alive && sh.shieldMax > 0 ? sh.shield / sh.shieldMax : 0, fire: sh.alive && sh.hitT < 1.5, lost: !sh.alive };
     }
     if (me.boarding && !paused) me.boarding.update(dtRaw, input, mx, my, typing || chat !== null || pausedMenu);
+    // The flight sim's boarding lessons, aboard (the world, and so its update, is stopped meanwhile).
+    if (me.boarding && sim && !paused && !pausedMenu) sim.aboard(dtRaw);
     if (!held && !world.stopped(me.boarding !== null)) {
       const menuOpen = jump.menu || warp.menu || story.choosing;
       const flying = !me.berthed && !menuOpen && !overlay && !typing;
@@ -1220,6 +1223,8 @@ async function boot(): Promise<void> {
     wasAboard = me.boarding !== null;
     if (me.boarding) {
       me.boarding.draw(fb, stacks, performance.now() / 1000);
+      // (The sim's lesson and its announcer over the deck: the hacking panel keeps the screen to itself.)
+      if (sim && !me.boarding.busy) drawSimHud(fb, sim, now / 1000, !pausedMenu, 0, true);
       if (!me.boarding.busy && !pausedMenu) drawChat(fb, world, chat, Math.ceil(fb.height * 0.32) + 12);
       if (me.boarding.done) {
         world.endBoarding(me);

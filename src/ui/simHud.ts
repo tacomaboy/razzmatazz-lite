@@ -61,9 +61,10 @@ function drawFace(fb: FrameBuffer, x: number, y: number, time: number, talking: 
 
 /**
  * Over everything in flight: the bezel and tag, the step and its hint, and the announcer while it speaks.
- * `top`: rows left clear at the top (the touch controls' button row).
+ * `top`: rows left clear at the top (the touch controls' button row). `backing`: darken the glass behind
+ * the step and hint (aboard, where the deck under them is bright).
  */
-export function drawSimHud(fb: FrameBuffer, sim: Tutorial, time: number, panel: boolean, top = 0): void {
+export function drawSimHud(fb: FrameBuffer, sim: Tutorial, time: number, panel: boolean, top = 0, backing = false): void {
   const W = fb.width, H = fb.height, s = fb as unknown as Surf;
   // The bezel: dark plastic, rounded inside, a pink trim line.
   const b = 2;
@@ -88,6 +89,11 @@ export function drawSimHud(fb: FrameBuffer, sim: Tutorial, time: number, panel: 
   const o = sim.objective;
   const clear = sim.clear >= 0;
   const line1 = clear ? `${o.head}  CLEAR` : `${o.head}  ${o.title}`;
+  if (backing) {
+    const hl = clear ? [] : wrap(o.hint, W - 150);
+    const bw = Math.max(textWidth(line1), ...hl.map((l) => textWidth(l))) + 12, bx = (W - bw) >> 1, by = 14 + top, bh = 9 + hl.length * 7 + 2;
+    for (let y = Math.max(0, by); y < Math.min(H, by + bh); y++) for (let i = y * W + Math.max(0, bx), e = y * W + Math.min(W, bx + bw); i < e; i++) fb.color[i] = dim(dim(fb.color[i]));
+  }
   if (!clear || Math.floor(time * 4) % 2 === 0) {
     const x = (W - textWidth(line1)) >> 1;
     text(fb, o.head, x, 16 + top, GOLD);

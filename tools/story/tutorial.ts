@@ -14,9 +14,12 @@ import { StackRenderer } from '../../src/render/stack';
 import { addVoxelFile } from '../../src/game/shipModels';
 import { buildModels } from '../../src/game/models';
 import { World, type Controls, type Ship } from '../../src/game/world';
-import { PROMPTS, STEPS, beginReal, promptMode, type Tutorial } from '../../src/game/tutorial';
+import { PROMPTS, STEPS, WARSHIP_FROM, beginReal, promptMode, type Tutorial } from '../../src/game/tutorial';
 import { CONTACTS, BEAT } from '../../src/game/story';
-import { CLASSES } from '../../src/game/races';
+import { CLASSES, C_DESTROYER, C_FRIGATE } from '../../src/game/races';
+import { W_MISSILE } from '../../src/game/weapons';
+import { FOOT_REST, type Boarding, type FootCommand } from '../../src/game/boarding';
+import { TILE } from '../../src/game/boardingDeck';
 import { Arcade } from '../../src/ui/arcade';
 import { STARTERS } from '../../src/ui/opening';
 import { GameMenu } from '../../src/ui/gameMenu';
@@ -61,6 +64,155 @@ function realWorld(st: { race: number; cls: number }): World {
   const w = new World(models, stacks);
   beginReal(w, st, FLAGS, LOG);
   return w;
+}
+
+// ---- the warship and boarding lessons: a bot flies and walks them -------------------------------
+type Aboard = {
+  me: { x: number; y: number; hp: number; dead: boolean };
+  doors: { x: number; y: number; locked: boolean }[];
+  crew: { x: number; y: number; state: number }[];
+  hack: { seq: number[]; idx: number } | null;
+  consoleInst: { x: number; y: number };
+  deck: { hatch: number; W: number };
+};
+const inside = (b: Boarding): Aboard => b as unknown as Aboard;
+/** One frame on foot, the lesson stepped and the airlock handled as main.ts does them. */
+function foot(w: World, cmd: Partial<FootCommand>): void {
+  const b = w.local.boarding;
+  if (!b) return;
+  b.frame(DT, { ...FOOT_REST, ...cmd });
+  tut(w).aboard(DT);
+  if (b.done) w.endBoarding(w.local);
+}
+/** Step up to (x, y), press E, and work the hack through arrow by arrow. */
+function hackAt(w: World, x: number, y: number): void {
+  const i = inside(w.local.boarding!);
+  i.me.x = x + 4; i.me.y = y;
+  foot(w, {});
+  foot(w, { use: true });
+  for (let f = 0; f < 120 && i.hack; f++) foot(w, f % 2 ? {} : { key: i.hack.seq[i.hack.idx] });
+}
+/** Into the airlock and E. */
+function outAtHatch(w: World): void {
+  const i = inside(w.local.boarding!), dk = i.deck;
+  i.me.x = ((dk.hatch % dk.W) + 0.5) * TILE; i.me.y = (Math.floor(dk.hatch / dk.W) + 0.5) * TILE;
+  for (let f = 0; f < 10 && w.local.boarding; f++) foot(w, f === 3 ? { use: true } : {});
+}
+/** Fly with the beat grid read each frame (a warship's guns fire on the beat), as main.ts does. */
+function flyB(w: World, sec: number, ctl: (w: World) => Partial<Controls>, until?: () => boolean): void {
+  for (let i = 0; i < Math.round(sec / DT); i++) {
+    if (until?.()) return;
+    w.beginFrame();
+    w.control(w.local, { ...REST, ...ctl(w) });
+    w.update(DT);
+  }
+}
+
+/** From the warship lessons to the end card: in the sim's destroyer, then aboard the holo frigate. */
+function warshipAndBoarding(w: World, st: { race: number; cls: number }, pickBy: 'middle' | 'T'): void {
+  const me = w.local, p = () => me.ship, sim = tut(w);
+  const step = (): string => STEPS[sim.step];
+  const next = (id: string): void => flyB(w, 3, () => ({}), () => step() === id && sim.clear < 0);
+  const credits0 = me.credits;
+  next('warship');
+  check(p().cls === C_DESTROYER && p().race === st.race && sim.warship, 'warship: the cabinet swaps in a destroyer of the race picked');
+  check(p().mounts.some((m) => m.weapon === W_MISSILE), 'warship: she carries a launcher');
+  // Her weight: turning alone is not it; the refused roll (TOO HEAVY) as well is.
+  const h0 = p().heading;
+  flyB(w, 12, () => ({ steer: 1 }), () => Math.abs(wrapA(p().heading - h0)) > 1.7);
+  check(step() === 'warship' && sim.clear < 0, 'warship: a turn without trying a stunt leaves it pending');
+  check(!w.startManeuver(me, 'roll', 1) && me.messages.some((m) => m.text.includes('TOO HEAVY')), 'warship: the roll is refused: TOO HEAVY FOR STUNTS');
+  flyB(w, 0.1, () => ({}));
+  check(sim.clear >= 0, 'warship: a quarter turn and a refused roll clear it');
+  next('turrets');
+  // Turrets: the frigate off the beam; shots at nothing, then at her.
+  const d = sim.drone!;
+  check(!!d && d.cls === C_FRIGATE && d.alive && sim.objective.title.includes('0/2'), 'turrets: a holo frigate hangs off the beam');
+  w.beginBoard(me, d);
+  check(me.boardSeq.phase === 0, 'turrets: no boarding her yet');
+  const away = { aimX: p().x - Math.sin(p().heading) * 900, aimY: p().y - Math.cos(p().heading) * 900, aimValid: true };
+  flyB(w, 1.5, () => ({ fire: true, ...away }));
+  check(step() === 'turrets' && sim.clear < 0, 'turrets: shots that miss leave it pending');
+  const hits0 = sim.hits, dHull = d.hull, dShield = d.shield;
+  let title = '';
+  // On her first (the starboard battery bears), then turning toward her (into the helm gun's arc).
+  flyB(w, 2, () => { title = sim.objective.title; return { fire: true, ...aimAt(d) }; }, () => sim.clear >= 0);
+  check(step() === 'turrets' && sim.clear < 0 && sim.hits > hits0 && title.includes('1/2'), `turrets: one battery's hits are not enough (${title})`);
+  flyB(w, 10, (w) => { title = sim.objective.title; return { ...toward(w, d.x, d.y), thrust: 0, fire: true, ...aimAt(d) }; }, () => sim.clear >= 0);
+  check(sim.clear >= 0, `turrets: turned toward her, a second battery joins in on the beat (${title})`);
+  check(d.hull === dHull && d.shield === dShield, 'turrets: she takes no damage yet');
+  next('target');
+  // Targeting: pointing at her (even locking) is not picking her.
+  check(me.selected === null && me.lock === null, 'target: no target held at the start');
+  flyB(w, 3, () => ({ ...aimAt(d) }));
+  check(step() === 'target' && sim.clear < 0, 'target: pointing at her is not targeting');
+  if (pickBy === 'T') w.cycleTarget(me);
+  else w.selectAt(me, d.x, d.y);
+  flyB(w, 0.1, () => ({}));
+  check(me.selected === d && sim.clear >= 0, `target: ${pickBy === 'T' ? 'T' : 'the middle button'} picks her and clears it`);
+  next('lock');
+  // The lock: a launch without one leaves it pending.
+  me.lock = me.lockOn = null; me.lockT = 0;
+  flyB(w, 0.4, () => ({ missile: true }));
+  check(step() === 'lock' && sim.clear < 0, 'lock: a launch before the lock leaves it pending');
+  flyB(w, 6, () => ({ ...aimAt(d) }), () => me.lock === d);
+  check(me.lock === d, 'lock: the lock completes on her');
+  flyB(w, 4, () => ({ missile: true, ...aimAt(d) }), () => sim.clear >= 0);
+  check(sim.clear >= 0, 'lock: F launches at the locked frigate and clears it');
+  next('shields');
+  // Shields: they go; her hull does not.
+  check(d.shield > 0, 'shields: her shields are up');
+  const t0 = sim.time;
+  flyB(w, 40, () => ({ fire: true, missile: true, ...aimAt(d) }), () => sim.clear >= 0);
+  check(sim.clear >= 0 && d.shield <= 0 && d.hull === dHull && d.alive, `shields: knocked down in ${(sim.time - t0).toFixed(0)} s, hull untouched`);
+  next('board');
+  // Board: alongside, the prompt, Enter.
+  flyB(w, 0.3, () => ({}));
+  check(me.boardPrompt === d, 'board: alongside with her shields down, the board prompt comes up');
+  if (!me.boardPrompt) return;
+  w.beginBoard(me, me.boardPrompt);
+  flyB(w, 8, () => ({}), () => me.boarding !== null);
+  const b = me.boarding!;
+  check(!!b, 'board: Razz is aboard');
+  for (let f = 0; f < 120 && !(step() === 'deck' && sim.clear < 0); f++) foot(w, {});
+  check(step() === 'deck', 'board: going aboard clears it');
+  const i = inside(b);
+  check(i.crew.length === 2 && i.doors.filter((q) => q.locked).length === 1, `deck: a small training deck (${i.crew.length} crew, one locked door)`);
+  // The deck: walking alone is not it; walk, run and fire.
+  const dirs: [number, number][] = [[0, 1], [1, 0], [0, -1], [-1, 0]];
+  for (let f = 0; f < 150; f++) { const [ix, iy] = dirs[Math.floor(f / 25) % 4]; foot(w, { ix, iy }); }
+  check(step() === 'deck' && sim.clear < 0 && b.drill.walked >= 40, `deck: walking alone leaves it pending (${b.drill.walked.toFixed(0)} walked)`);
+  for (let f = 0; f < 240 && b.drill.breath > 0.7; f++) { const [ix, iy] = dirs[Math.floor(f / 25) % 4]; foot(w, { ix, iy, sprint: true }); }
+  check(b.drill.breath <= 0.75, `deck: running dips the breath bar (to ${b.drill.breath.toFixed(2)})`);
+  for (let f = 0; f < 30 && sim.clear < 0; f++) foot(w, { fire: true, aim: true, aimX: i.me.x + 10, aimY: i.me.y });
+  check(sim.clear >= 0, 'deck: walk, run and fire clear it');
+  for (let f = 0; f < 120 && !(step() === 'use' && sim.clear < 0); f++) foot(w, {});
+  // E: the locked door's hack.
+  const door = i.doors.find((q) => q.locked)!;
+  hackAt(w, door.x, door.y);
+  check(!door.locked && sim.clear >= 0, 'use: E and the arrows open the locked door');
+  for (let f = 0; f < 120 && !(step() === 'capture' && sim.clear < 0); f++) foot(w, {});
+  // The capture: every crewman AND the bridge.
+  const fighting = () => i.crew.filter((c) => c.state !== 3 && c.state !== 4);
+  for (let n = 0; n < 2 && fighting().length; n++) {
+    const c = fighting()[0];
+    for (let f = 0; f < 600 && c.state !== 3 && c.state !== 4; f++) {
+      // (Stand off the crewman and shoot, stepping back up every second as they move.)
+      if (f % 60 === 0) { i.me.x = c.x - 12; i.me.y = c.y; }
+      foot(w, { fire: true, aim: true, aimX: c.x, aimY: c.y });
+    }
+    if (n === 0) check(!b.result.captured && step() === 'capture', 'capture: one crewman down is not enough');
+  }
+  check(fighting().length === 0, 'capture: both crewmen defeated with the sidearm');
+  check(!b.result.captured && step() === 'capture' && sim.clear < 0, 'capture: her crew down but not her bridge: still pending');
+  hackAt(w, i.consoleInst.x, i.consoleInst.y);
+  check(b.result.captured && sim.clear >= 0, 'capture: the bridge console hacked as well takes her');
+  check(i.me.hp === 100 && !i.me.dead, 'Razz is never hurt aboard the training deck');
+  for (let f = 0; f < 120 && !(step() === 'airlock' && sim.clear < 0); f++) foot(w, {});
+  // Out at the airlock: the end of the course.
+  outAtHatch(w);
+  check(me.boarding === null && sim.phase === 'card' && !sim.left, 'airlock: E at the hatch, back to the ship: SIMULATION COMPLETE');
+  check(!d.captured && me.credits === credits0 && me.kills === 0, 'the capture earned nothing: no prize, no kill');
 }
 
 // ---- the arcade scene leads into the sim ---------------------------------------------------------
@@ -178,14 +330,16 @@ for (const st of STARTERS) {
   sim.seen(false, false);
   check(sim.clear >= 0, 'instruments: map and journal both opened and closed clears it');
   fly(w, 3, () => ({}), () => step() === 'dock' && sim.clear < 0);
-  // 8. Dock: the request at the prompt ends the sim (never a real docking).
+  // 8. Dock: the request at the prompt clears the light hull's course (never a real docking).
   const hs = sim.home!;
   check(!!hs && w.objectivePos()?.label === hs.def.name, 'dock: the waypoint is the nearest station');
   p().x = hs.x + hs.dockRange - 30; p().y = hs.y; p().vx = p().vy = 0;
   fly(w, 0.2, () => ({}));
   check(me.dockPrompt === hs, 'dock: the station answers');
   w.beginDock(me, me.dockPrompt!);
-  check(sim.phase === 'card' && !sim.left && me.dockSeq.phase === 0 && !me.docked, 'dock: the request completes the sim without docking');
+  check(sim.phase === 'run' && sim.clear >= 0 && me.dockSeq.phase === 0 && !me.docked, 'dock: the request clears it without docking');
+  // 9-18. The warship and the boarding.
+  warshipAndBoarding(w, st, st.race === STARTERS[0].race ? 'T' : 'middle');
   check(['ACE', 'HOTSHOT', 'ROOKIE'].includes(sim.rank), `the card ranks the run: ${sim.rank} (${sim.time.toFixed(0)} s, ${sim.hits} hits)`);
   // Nothing in the sim touched the game.
   const hp = p().hull;
@@ -222,8 +376,33 @@ for (let i = 0; i < STEPS.length; i++) {
   sim.leave();
   sim.leave();
   const real = realWorld(sim.ship);
-  check(sim.phase === 'card' && sim.left && sim.rank === 'ROOKIE' && sim.drone === null && real.story.talking && real.story.id === 'call' && real.local.ship.race === st.race,
-    `leaving at step ${i + 1} (${STEPS[i]}): the card, then Mara's call in ${st.role.toLowerCase()}`);
+  check(sim.phase === 'card' && sim.left && sim.rank === 'ROOKIE' && sim.drone === null && real.story.talking && real.story.id === 'call' && real.local.ship.race === st.race && real.local.ship.cls === st.cls,
+    `leaving at step ${i + 1} (${STEPS[i]}): the card, then Mara's call in ${st.role.toLowerCase()}${i >= WARSHIP_FROM ? ' (not the destroyer)' : ''}`);
+}
+{
+  // Out of the airlock before taking her: the boarding starts again. Then leaving from aboard.
+  const st = STARTERS[1];
+  const w = new World(models, stacks);
+  w.startSim(st.race, st.cls, FLAGS, LOG);
+  const sim = tut(w), me = w.local, board = STEPS.indexOf('board');
+  sim.goto(board);
+  const d = sim.drone!;
+  flyB(w, 0.3, () => ({}));
+  w.beginBoard(me, me.boardPrompt ?? d);
+  flyB(w, 8, () => ({}), () => me.boarding !== null);
+  for (let f = 0; f < 120 && !(STEPS[sim.step] === 'deck' && sim.clear < 0); f++) foot(w, {});
+  check(STEPS[sim.step] === 'deck' && !!me.boarding, 'boarding from the board step');
+  outAtHatch(w);
+  check(me.boarding === null && STEPS[sim.step] === 'board' && sim.say.startsWith('BACK OUT ALREADY'), 'out at the airlock early: back to the board step');
+  flyB(w, 3, () => ({}), () => me.boardSeq.phase === 0 && me.boardPrompt === d);
+  check(me.boardPrompt === d, 'and she can be boarded again');
+  w.beginBoard(me, d);
+  flyB(w, 8, () => ({}), () => me.boarding !== null);
+  check(!!me.boarding, 'aboard again');
+  sim.leave();
+  const real = realWorld(sim.ship);
+  check(sim.phase === 'card' && sim.left && real.local.ship.cls === st.cls && real.local.boarding === null && real.local.credits === realWorld(st).local.credits,
+    `leaving from aboard: the card says LEFT AT STEP ${sim.step + 1} OF ${STEPS.length}; the real game is the plain start`);
 }
 
 // ---- saves during the sim -------------------------------------------------------------------------

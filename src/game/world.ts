@@ -1834,7 +1834,7 @@ export class World implements StoryHost {
     const pilot = s.pilot, isPlayer = pilot !== null;
     const busy = isPlayer && (pilot.berthed || this.jumping(pilot) || (pilot.warp.phase > 0 && pilot.warp.phase < 4));
     // Boarders took out fire control (or the whole ship): the turrets still ride the hull, silent.
-    const silent = s.captured || s.overloadT >= 0 || s.down.includes('weapons')
+    const silent = s.captured || s.overloadT >= 0 || s.down.includes('weapons') || (!!this.tutorial && s === this.tutorial.drone)
       || ((s.fleeFrom !== null || s.fleeing > 0) && s.target !== null && this.hullGap(s, s.target) > 150);
     // Friends aboard work their batteries; the rest is the helm's or on automatic, as ever.
     for (const m of s.mounts) {
@@ -1910,6 +1910,7 @@ export class World implements StoryHost {
           const mul = (beats ? beatShare(m.weapon) : 1) * (gunner ? CREW_DMG : 1);
           if (m.weapon === W_MISSILE) this.fireMissile(s, tgt, m, gunner, mul);
           else this.fireMount(s, m, spec, mx, my, mz, gunner, mul);
+          if (pilot && this.tutorial) this.tutorial.gunFired(pilot, mountBattery(m));
         }
       }
       // The turret model rides the hull.
@@ -2251,7 +2252,16 @@ export class World implements StoryHost {
       this.ships.push(s);
       return s;
     };
-    this.tutorial = new Tutorial(this, { race, cls }, flags, log, checkpoint, drone);
+    // The warship lessons' target: a hologram frigate of Razz's own race (the smallest deck there is to board).
+    const target = (): Ship => {
+      const s = this.makeShip(race, C_FRIGATE, ROLE_PIRATE);
+      s.label = 'HOLO FRIGATE';
+      this.ships.push(s);
+      return s;
+    };
+    // The sim's warship: swapped in for Razz's hull for the warship lessons (this world is thrown away after).
+    const hull = (r: number, c: number): void => this.setPilotShip(host, r, c);
+    this.tutorial = new Tutorial(this, { race, cls }, flags, log, checkpoint, { drone, target, hull });
   }
 
   // ------------------------------------------------------------------------------------------
@@ -3344,6 +3354,7 @@ export class World implements StoryHost {
     };
     if (p.cls >= C_FRIGATE) {
       if (!pilot.toldHeavy) { pilot.toldHeavy = true; note('TOO HEAVY FOR STUNTS - WARSHIPS DO NOT ROLL'); }
+      this.tutorial?.tooHeavy(pilot);
       return false;
     }
     if (kind === 'jink' && pilot.flareCool > 0) { note(`FLARES RELOADING (${Math.ceil(pilot.flareCool)} S)`); return false; }
@@ -3441,7 +3452,7 @@ export class World implements StoryHost {
   beginBoard(pilot: Pilot, s: Ship): void {
     const p = pilot.ship, q = pilot.boardSeq;
     if (pilot.berthed || !p.alive || !this.boardable(pilot, s)) return;
-    if (this.tutorial) { this.tell(pilot, 'SIMULATOR: NO BOARDING IN THIS EXERCISE', C.orange); return; }
+    if (this.tutorial && !this.tutorial.mayBoard(s)) { this.tell(pilot, 'SIMULATOR: NO BOARDING IN THIS EXERCISE', C.orange); return; }
     // (A guest asks the host.)
     if (this.mirror) { this.ask?.('board', this.shipRef(s)); return; }
     // One pilot's interior in single player; in a session friends board the same ship together and share hers.
@@ -3535,7 +3546,7 @@ export class World implements StoryHost {
           pilot.boarding = raid;
           pilot.stranded = false;
           raid.join(pilot.id, pilot.name, pilot.color, pilot === this.local, pilot.gear);
-        } else pilot.boarding = new Boarding({ ...this.boardingSetup(s), gear: { ...pilot.gear } });
+        } else pilot.boarding = new Boarding({ ...this.boardingSetup(s), gear: { ...pilot.gear }, sim: !!this.tutorial });
       }
     } else if (q.phase === 3) {
       p.x = tg.x; p.y = tg.y; p.heading = tg.h;
@@ -3638,6 +3649,16 @@ export class World implements StoryHost {
     const b = pilot.boarding, q = pilot.boardSeq, s = q.ship, p = pilot.ship;
     pilot.boarding = null;
     if (!b || !s) { q.phase = 0; q.ship = null; return; }
+    if (this.tutorial) {
+      // The training deck: nothing aboard counts (no loot, no prize, no wrecked systems), and nobody is
+      // lost on it. Back out through the airlock, the lesson is done.
+      this.tutorial.offDeck();
+      q.phase = -1;
+      q.t = 0;
+      q.dur = 1.3;
+      this.hear(pilot, 'castOff');
+      return;
+    }
     const shared = s.raid === b;
     const av = shared ? b.avatar(pilot.id) : null;
     if (shared) b.remove(pilot.id);
@@ -4551,6 +4572,7 @@ export class World implements StoryHost {
   /** A pilot's target is now this ship (or none): a lock they held on another lets go (a guest's pick comes this way too). */
   pick(pilot: Pilot, s: Ship | null): void {
     pilot.selected = s;
+    this.tutorial?.picked(pilot, s);
     if (pilot.lock && s !== pilot.lock) { this.hear(pilot, 'lockLost'); pilot.lock = pilot.lockOn = null; pilot.lockT = 0; }
   }
 
@@ -5794,7 +5816,7 @@ export class World implements StoryHost {
       return;
     }
     // The flight sim: a hit only shows (nothing is hurt, so nothing is killed, looted or held against Razz).
-    if (this.tutorial?.absorb(s, attacker)) {
+    if (this.tutorial?.absorb(s, attacker, dmg)) {
       s.inst.flash = 1;
       sfx('shieldHit', { x: s.x, y: s.y, size: s.length });
       this.sparks(x, y, z, 4, SPARK);
