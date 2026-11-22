@@ -88,6 +88,29 @@ textCanvas.style.cssText = 'position:absolute;left:0;top:0;pointer-events:none;'
 canvas.after(textCanvas);
 const textCtx = textCanvas.getContext('2d')!;
 /**
+ * The game as it was on screen when the pause menu opened (the pixels and the sharp text over them),
+ * for a bug report's screenshot: what was under the menu, not the menu. Copied as the menu opens
+ * (cheap); made into a JPEG, at most 1280 wide, only when a report asks for it.
+ */
+const menuFrame = document.createElement('canvas');
+let menuFrameOk = false;
+function grabMenuFrame(): void {
+  const tw = Math.min(1280, textCanvas.width), th = Math.round(textCanvas.height * (tw / Math.max(1, textCanvas.width)));
+  if (tw < 2 || th < 2) { menuFrameOk = false; return; }
+  menuFrame.width = tw;
+  menuFrame.height = th;
+  const c = menuFrame.getContext('2d')!;
+  c.imageSmoothingEnabled = false;
+  c.drawImage(canvas, 0, 0, tw, th);
+  c.imageSmoothingEnabled = true;
+  c.drawImage(textCanvas, 0, 0, tw, th);
+  menuFrameOk = true;
+}
+function menuShot(): string | null {
+  if (!menuFrameOk) return null;
+  try { return menuFrame.toDataURL('image/jpeg', 0.8); } catch { return null; }
+}
+/**
  * The system pointer, over the title and pause menus. Those are drawn on the text layer, above
  * anything in the framebuffer, so the game's own pixel cursor would hide under their words; in
  * flight the crosshair is the pointer, and port screens draw the pixel cursor.
@@ -586,7 +609,7 @@ async function boot(): Promise<void> {
     if (a.type === 'import') { importFile(); return false; }
     // FEEDBACK: the form over the game, sent with where in the game it was opened.
     if (a.type === 'feedback') {
-      openFeedback({ scene: world.local.docked ? 'docked' : intro.active ? 'title' : 'space', mode: hostS ? 'host' : guestS ? 'guest' : 'single', sector: world.sectorIndex, controls: input.source });
+      openFeedback({ scene: world.local.docked ? 'docked' : intro.active ? 'title' : 'space', mode: hostS ? 'host' : guestS ? 'guest' : 'single', sector: world.sectorIndex, controls: input.source, shot: pausedMenu ? menuShot() : null });
       return false;
     }
     if (a.type === 'launch') { if (!hostS) return false; hostS.launch(); autosaveSession(); return true; }
@@ -907,7 +930,7 @@ async function boot(): Promise<void> {
       if (world.local !== me) { input.endFrame(); return; }
     } else if (me.boarding) {
       // Aboard a warship the interior reads the other controls itself.
-      if (world.multiplayer && !me.boarding.busy && input.pressed('Escape')) { pauseMenu.reset(); pauseMenu.crewing = ''; pausedMenu = true; sfx('uiSelect'); }
+      if (world.multiplayer && !me.boarding.busy && input.pressed('Escape')) { grabMenuFrame(); pauseMenu.reset(); pauseMenu.crewing = ''; pausedMenu = true; sfx('uiSelect'); }
     } else if (walk && me.docked) {
       walk.handle(input, clicked);
     } else if (journal.open) {
@@ -966,7 +989,7 @@ async function boot(): Promise<void> {
         else if (me.dockPrompt && p.alive) world.beginDock(me, me.dockPrompt);
       }
       // With friends in the world it does not stop: the menu opens over it and the ship flies on, controls at rest.
-      if (input.pressed('Escape')) { pauseMenu.reset(); pauseMenu.crewing = me.crewOf ? `LEAVE ${me.crewOf.pilot ? `${me.crewOf.pilot.name}'S` : 'THE'} CREW IN YOUR ${me.ship.def.name}` : ''; pausedMenu = true; paused = !world.multiplayer; sfx('uiSelect'); }
+      if (input.pressed('Escape')) { grabMenuFrame(); pauseMenu.reset(); pauseMenu.crewing = me.crewOf ? `LEAVE ${me.crewOf.pilot ? `${me.crewOf.pilot.name}'S` : 'THE'} CREW IN YOUR ${me.ship.def.name}` : ''; pausedMenu = true; paused = !world.multiplayer; sfx('uiSelect'); }
     }
     // (While a line of chat is being typed the keys are letters, not commands.)
     if (!typing) {
