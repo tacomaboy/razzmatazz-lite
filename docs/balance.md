@@ -15,21 +15,21 @@ Side A is listed first in each name (lawful, or the pilots); side B are raiders.
 | test | length | A / B / draw | winner left | accuracy A / B | to shields | shields down | dps A / B |
 |---|---|---|---|---|---|---|---|
 | **PLAYER FIGHTER V PIRATE FIGHTER** (before) | 1s (1s-2s) | 100% / 0% / 0% | 1.0 at 100% hull, 98% shield | 60% / 3% | 36% | 0s | 49 / 0 |
-| **PLAYER FIGHTER V PIRATE FIGHTER** (after) | 2s (2s-2s) | 100% / 0% / 0% | 1.0 at 97% hull, 6% shield | 73% / 49% | 51% | 1s | 56 / 20 |
+| **PLAYER FIGHTER V PIRATE FIGHTER** (after) | 2s (2s-3s) | 100% / 0% / 0% | 1.0 at 97% hull, 4% shield | 72% / 55% | 51% | 1s | 56 / 20 |
 | **FIGHTER V SHUTTLE** (before) | 297s (297s-297s) | 8% / 0% / 92% | 1.0 at 100% hull, 100% shield | 89% / 87% | 94% | 150s | 1 / 1 |
 | **FIGHTER V SHUTTLE** (after) | 42s (38s-51s) | 100% / 0% / 0% | 1.0 at 100% hull, 98% shield | 67% / 81% | 62% | 30s | 7 / 1 |
 | **FIGHTER V FIGHTER** (before) | 12s (6s-34s) | 100% / 0% / 0% | 1.0 at 38% hull, 42% shield | 80% / 68% | 51% | 11s | 5 / 4 |
 | **FIGHTER V FIGHTER** (after) | 24s (20s-37s) | 92% / 8% / 0% | 1.0 at 39% hull, 28% shield | 58% / 68% | 58% | 20s | 7 / 5 |
 | **PLAYER SHUTTLE V PIRATE FIGHTER** (before) | 2s (2s-3s) | 100% / 0% / 0% | 1.0 at 73% hull, 16% shield | 74% / 57% | 45% | 1s | 27 / 16 |
-| **PLAYER SHUTTLE V PIRATE FIGHTER** (after) | 64s (26s-77s) | 33% / 67% / 0% | 1.0 at 40% hull, 60% shield | 73% / 69% | 68% | 51s | 4 / 6 |
+| **PLAYER SHUTTLE V PIRATE FIGHTER** (after) | 54s (44s-79s) | 8% / 92% / 0% | 1.0 at 61% hull, 80% shield | 71% / 71% | 68% | 38s | 3 / 5 |
 | **2 FIGHTERS V FRIGATE** (before) | 34s (29s-39s) | 0% / 100% / 0% | 1.0 at 99% hull, 89% shield | 99% / 83% | 73% | 23s | 4 / 6 |
 | **2 FIGHTERS V FRIGATE** (after) | 52s (48s-63s) | 0% / 100% / 0% | 1.0 at 70% hull, 9% shield | 99% / 94% | 66% | 38s | 16 / 8 |
 | **3 FIGHTERS V FRIGATE** (before) | 45s (38s-47s) | 0% / 100% / 0% | 1.0 at 88% hull, 60% shield | 99% / 91% | 70% | 25s | 6 / 7 |
 | **3 FIGHTERS V FRIGATE** (after) | 52s (49s-63s) | 92% / 8% / 0% | 2.2 at 33% hull, 62% shield | 97% / 94% | 44% | 33s | 25 / 10 |
 | **PLAYER FIGHTER V 2 PIRATES** (before) | 2s (2s-2s) | 0% / 100% / 0% | 1.0 at 98% hull, 64% shield | 53% / 64% | 39% | 0s | 40 / 35 |
-| **PLAYER FIGHTER V 2 PIRATES** (after) | 15s (7s-26s) | 58% / 42% / 0% | 1.0 at 53% hull, 38% shield | 69% / 68% | 47% | 7s | 15 / 8 |
+| **PLAYER FIGHTER V 2 PIRATES** (after) | 16s (12s-21s) | 50% / 50% / 0% | 1.0 at 44% hull, 15% shield | 64% / 65% | 45% | 11s | 15 / 10 |
 | **3 PLAYER FIGHTERS V FRIGATE** (before) | 4s (4s-4s) | 100% / 0% / 0% | 3.0 at 91% hull, 66% shield | 78% / 57% | 37% | 1s | 104 / 9 |
-| **3 PLAYER FIGHTERS V FRIGATE** (after) | 9s (8s-10s) | 100% / 0% / 0% | 3.0 at 92% hull, 63% shield | 98% / 80% | 37% | 5s | 147 / 9 |
+| **3 PLAYER FIGHTERS V FRIGATE** (after) | 10s (8s-10s) | 100% / 0% / 0% | 3.0 at 88% hull, 65% shield | 96% / 82% | 36% | 5s | 149 / 9 |
 | **FRIGATE V DESTROYER** (before) | 60s (49s-62s) | 17% / 83% / 0% | 1.0 at 32% hull, 11% shield | 99% / 95% | 50% | 46s | 12 / 12 |
 | **FRIGATE V DESTROYER** (after) | 93s (88s-94s) | 0% / 100% / 0% | 1.0 at 96% hull, 22% shield | 99% / 97% | 66% | 68s | 11 / 20 |
 | **2 FRIGATES V DESTROYER** (before) | 35s (33s-35s) | 100% / 0% / 0% | 2.0 at 72% hull, 56% shield | 99% / 92% | 47% | 23s | 25 / 16 |

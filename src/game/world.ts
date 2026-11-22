@@ -6275,7 +6275,7 @@ export class World implements StoryHost {
     const nshot = this.gridShot();
     this.sfxAt = nshot?.at;
     if (s.cd1 <= 0 && (turreted || aimErr < 0.3) && nshot) {
-      s.cd1 = s.def.gunCd * (s.role === ROLE_BOSS ? 1.6 : 2.6) * (0.8 + this.rnd() * 0.4);
+      s.cd1 = s.def.gunCd * (s.role === ROLE_BOSS ? 1.6 : (s.def.guns > 0 && s.def.guns < 3 ? 0.9 : 2.6)) * (0.8 + this.rnd() * 0.4);
       const lead = tdist / 420;
       const ax = t.x + t.vx * lead - s.x, ay = t.y + t.vy * lead - s.y;
       const ang = Math.atan2(ax, ay) + (this.rnd() - 0.5) * 0.07;
