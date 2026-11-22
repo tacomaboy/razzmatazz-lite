@@ -51,6 +51,8 @@ export async function pulseTests(check: (cond: boolean, what: string) => void): 
   check(html.includes('<div class="num">5</div>') && html.includes('2 in sessions') && html.includes('<div class="num">10.0</div>'),
     'it counts the players now (2 of them in sessions) and the hours played today (120 beats = 10 h)');
   check(Object.values(QUERIES).every((q) => q.includes('FROM razzmatazz_play') && !/undefined|\$\{/.test(q)), 'every query reads the play reports');
+  // (Analytics Engine's formatDateTime is ClickHouse's: %M is the month's name, %i the minutes.)
+  check(Object.values(QUERIES).every((q) => !q.includes('%M')), 'times are formatted with %i for minutes, never %M (a month name)');
 
   // ---- Access passes.
   const team = 'razz.cloudflareaccess.com', aud = 'AUD1';

@@ -107,13 +107,13 @@ export const QUERIES = {
     WHERE timestamp > NOW() - INTERVAL '7' DAY AND ${KIND} IN ('start', 'beat') GROUP BY kind, controls`,
   /** The last 7 days' crashes, grouped. */
   errors: `SELECT ${MSG} AS message, ${AT} AS place, ${BUILD} AS build, SUM(_sample_interval) AS n,
-    count(DISTINCT index1) AS pages, formatDateTime(max(timestamp), '%Y-%m-%d %H:%M') AS lastSeen,
+    count(DISTINCT index1) AS pages, formatDateTime(max(timestamp), '%Y-%m-%d %H:%i') AS lastSeen,
     argMax(${SCENE}, timestamp) AS scene, argMax(${BROWSER}, timestamp) AS browser, argMax(${OS}, timestamp) AS os
     FROM ${T} WHERE ${KIND} = 'error' AND timestamp > NOW() - INTERVAL '7' DAY
     GROUP BY message, place, build ORDER BY n DESC LIMIT 25`,
   /** Builds still running in players' tabs (an old tab keeps the build it opened with). */
   builds: `SELECT ${BUILD} AS build, count(DISTINCT index1) AS pages,
-    formatDateTime(min(timestamp), '%Y-%m-%d %H:%M') AS firstSeen, formatDateTime(max(timestamp), '%Y-%m-%d %H:%M') AS lastSeen
+    formatDateTime(min(timestamp), '%Y-%m-%d %H:%i') AS firstSeen, formatDateTime(max(timestamp), '%Y-%m-%d %H:%i') AS lastSeen
     FROM ${T} WHERE timestamp > NOW() - INTERVAL '7' DAY GROUP BY build ORDER BY lastSeen DESC LIMIT 10`,
 } as const;
 
