@@ -29,9 +29,20 @@ export interface ChangelogEntry {
 export const CHANGELOG: ChangelogEntry[] = [
   {
     date: '2026-11-22',
-    name: 'Steady guns',
+    name: 'Boarding views',
+    added: [
+      'Two views aboard a boarded ship: TOP-DOWN and ISOMETRIC (keys 1 and 2, or C to swap; VIEW on touch; Y on a pad).',
+    ],
     changed: [
-      'Weapons keep a steady beat in every bar: lasers on each eighth note, cannons on each beat, a held missile rack every other beat.',
+      'Aboard, people are smaller and the walls are thin partitions, so the rooms read as rooms.',
+    ],
+  },
+  {
+    date: '2026-11-22',
+    name: 'Steady guns',
+    build: 'D0Yi2bQ8',
+    changed: [
+      'Weapons keep a steady beat: lasers on each eighth note, cannons on each beat, a held missile rack every other beat.',
       'In a session your pilot is kept by a key on this device: the same name on another device joins as a new pilot (NAME 2).',
       'Trying to join a full session now ends with THE HOST DID NOT ANSWER.',
       'The feedback form says when a session screenshot can show other pilots\' names and chat.',
