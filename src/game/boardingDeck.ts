@@ -22,6 +22,82 @@ export const FLOOR_Z = 2;
 export const WALL_Z = 11;
 
 export const T_VOID = 0, T_WALL = 1, T_FLOOR = 2, T_DOOR = 3;
+
+/**
+ * Thin walls. The deck is laid out and shared on the tile grid (rooms, doors, paths, the `sig`), but a
+ * whole tile of wall reads as a thick block. So each wall tile is split into a 3 x 3 grid of ninths
+ * (SUB = 2 voxels, a third of a tile) and only some are solid: a post in the middle and an arm toward
+ * every neighbour that is wall, door or space, so partitions run as thin lines through the tile centres.
+ * The open ninths belong to the floor beside them (the room reaches up to the partition). Tiles on the
+ * hull (space anywhere around them), breaches and buried masses stay whole: the hull keeps its skin.
+ * Everything here is worked out from the tiles alone, so host and guests get the same shape for free.
+ */
+export const SUB = TILE / 3;
+/** All nine ninths solid. */
+export const SUB_FULL = 0x1ff;
+
+/** Bit for a ninth: sx, sy in 0..2 (x east, y north; 1, 1 is the centre). */
+export const subBit = (sx: number, sy: number): number => 1 << (sy * 3 + sx);
+
+/** The solid ninths of every tile (0 for floor and doors; a door's own leaves are handled where it opens and shuts). */
+export function wallShape(d: Deck): Uint16Array {
+  const { W, H, tile } = d;
+  const out = new Uint16Array(W * H);
+  const at = (x: number, y: number): number => (x < 0 || y < 0 || x >= W || y >= H ? T_VOID : tile[y * W + x]);
+  const breach = new Set(d.breaches);
+  for (let y = 0; y < H; y++)
+    for (let x = 0; x < W; x++) {
+      const i = y * W + x;
+      if (tile[i] !== T_WALL) continue;
+      let hull = breach.has(i);
+      for (let dy = -1; dy <= 1 && !hull; dy++) for (let dx = -1; dx <= 1; dx++) if (at(x + dx, y + dy) === T_VOID) hull = true;
+      if (hull) {
+        out[i] = SUB_FULL;
+        continue;
+      }
+      let m = subBit(1, 1);
+      for (let sy = 0; sy < 3; sy++)
+        for (let sx = 0; sx < 3; sx++) {
+          const dx = sx - 1, dy = sy - 1;
+          if (dx === 0 && dy === 0) continue;
+          if (dx === 0 || dy === 0) {
+            // An arm toward anything that is not floor.
+            if (at(x + dx, y + dy) !== T_FLOOR) m |= subBit(sx, sy);
+            continue;
+          }
+          const a = at(x + dx, y), b = at(x, y + dy), c = at(x + dx, y + dy);
+          // A wall only touching this one at a corner, floor either side: join the two with a solid corner,
+          // or the two floors would meet through the gap the tiles never had.
+          const solid = a === T_FLOOR || b === T_FLOOR ? c !== T_FLOOR && a === T_FLOOR && b === T_FLOOR : c !== T_FLOOR;
+          if (solid) m |= subBit(sx, sy);
+        }
+      out[i] = m;
+    }
+  return out;
+}
+
+/** The floor tile an open ninth of a wall tile belongs to (-1 when it is solid or has none). */
+export function subOwner(d: Deck, shape: Uint16Array, i: number, sx: number, sy: number): number {
+  if (shape[i] & subBit(sx, sy)) return -1;
+  const W = d.W, x = i % W, y = (i / W) | 0, dx = sx - 1, dy = sy - 1;
+  const fl = (tx: number, ty: number): number => (tx < 0 || ty < 0 || tx >= W || ty >= d.H || d.tile[ty * W + tx] !== T_FLOOR ? -1 : ty * W + tx);
+  if (dx === 0 || dy === 0) return fl(x + dx, y + dy);
+  const a = fl(x + dx, y);
+  if (a >= 0) return a;
+  const b = fl(x, y + dy);
+  return b >= 0 ? b : fl(x + dx, y + dy);
+}
+
+/** The tile a world position stands on for the deck's tile logic: the floor that owns an open ninth of a wall tile. */
+export function cellOf(d: Deck, shape: Uint16Array, x: number, y: number): number {
+  const tx = Math.floor(x / TILE), ty = Math.floor(y / TILE);
+  if (tx < 0 || ty < 0 || tx >= d.W || ty >= d.H) return -1;
+  const i = ty * d.W + tx;
+  if (d.tile[i] !== T_WALL || shape[i] === SUB_FULL) return i;
+  const sx = clamp(Math.floor((x - tx * TILE) / SUB), 0, 2), sy = clamp(Math.floor((y - ty * TILE) / SUB), 0, 2);
+  const o = subOwner(d, shape, i, sx, sy);
+  return o >= 0 ? o : i;
+}
 /** Room kinds; the first five match the ShipSystem order engines, shields, weapons, reactor, bridge. */
 export const K_ENGINES = 0, K_SHIELDS = 1, K_WEAPONS = 2, K_REACTOR = 3, K_BRIDGE = 4, K_AIRLOCK = 5, K_QUARTERS = 6, K_CARGO = 7, K_MESS = 8, K_ARMOURY = 9, K_CORRIDOR = 10;
 /** Room accent colours (0 = use the race trim). */
@@ -1674,7 +1750,55 @@ export function paintDeck(d: Deck, race: number): DeckModels {
     for (let y = ty * TILE + inset; y < (ty + 1) * TILE - inset; y++)
       for (let x = tx * TILE + inset; x < (tx + 1) * TILE - inset; x++) if (h > hm[y * VW + x]) hm[y * VW + x] = h;
   };
-  for (let i = 0; i < W * H; i++) if (tile[i] === T_WALL && !breach.has(i)) raise(i % W, (i / W) | 0, WALL_Z - FLOOR_Z);
+  // Which floor (or door) tile owns each voxel: -1 under solid wall or out in space. The open ninths of the
+  // thin walls belong to the floor beside them, so the rooms are painted right up to the partitions.
+  const shape = wallShape(d);
+  const own = new Int32Array(VW * VH).fill(-1);
+  for (let ty = 0; ty < H; ty++)
+    for (let tx = 0; tx < W; tx++) {
+      const i = ty * W + tx, t = tile[i];
+      if (t === T_VOID || (t === T_WALL && shape[i] === SUB_FULL)) continue;
+      for (let sy = 0; sy < 3; sy++)
+        for (let sx = 0; sx < 3; sx++) {
+          const o = t === T_WALL ? subOwner(d, shape, i, sx, sy) : i;
+          if (o < 0) continue;
+          for (let y = 0; y < SUB; y++) for (let x = 0; x < SUB; x++) own[(ty * TILE + sy * SUB + y) * VW + tx * TILE + sx * SUB + x] = o;
+        }
+    }
+  for (let v = 0; v < VW * VH; v++) {
+    if (own[v] >= 0) continue;
+    const i = (((v / VW) | 0) / TILE | 0) * W + (((v % VW) / TILE) | 0);
+    if (tile[i] === T_WALL && !breach.has(i)) hm[v] = WALL_Z - FLOOR_Z;
+  }
+  // How far each floor voxel is from the nearest wall (chessboard distance, 0 = touching): two passes.
+  const dist = new Uint8Array(VW * VH);
+  for (let v = 0; v < VW * VH; v++) dist[v] = own[v] < 0 ? 0 : 10;
+  for (let y = 0; y < VH; y++)
+    for (let x = 0; x < VW; x++) {
+      const v = y * VW + x;
+      if (!dist[v]) continue;
+      let m = dist[v];
+      if (x > 0) m = Math.min(m, dist[v - 1] + 1);
+      if (y > 0) {
+        m = Math.min(m, dist[v - VW] + 1);
+        if (x > 0) m = Math.min(m, dist[v - VW - 1] + 1);
+        if (x < VW - 1) m = Math.min(m, dist[v - VW + 1] + 1);
+      }
+      dist[v] = m;
+    }
+  for (let y = VH - 1; y >= 0; y--)
+    for (let x = VW - 1; x >= 0; x--) {
+      const v = y * VW + x;
+      if (!dist[v]) continue;
+      let m = dist[v];
+      if (x < VW - 1) m = Math.min(m, dist[v + 1] + 1);
+      if (y < VH - 1) {
+        m = Math.min(m, dist[v + VW] + 1);
+        if (x < VW - 1) m = Math.min(m, dist[v + VW + 1] + 1);
+        if (x > 0) m = Math.min(m, dist[v + VW - 1] + 1);
+      }
+      dist[v] = m;
+    }
   for (const m of d.machines)
     for (const p of m.parts)
       for (let y = p.ty; y < p.ty + p.h; y++) for (let x = p.tx; x < p.tx + p.w; x++) raise(x, y, [13, 16, 13, 15][m.sys], 1);
@@ -1691,7 +1815,6 @@ export function paintDeck(d: Deck, race: number): DeckModels {
       if (t !== T_FLOOR && t !== T_DOOR) continue;
       const r = region[i], kind = kindOf(r), rm = r >= 0 ? rooms[r] : null;
       const wW = wallish(tx - 1, ty), wE = wallish(tx + 1, ty), wS = wallish(tx, ty - 1), wN = wallish(tx, ty + 1);
-      const cSW = wallish(tx - 1, ty - 1), cSE = wallish(tx + 1, ty - 1), cNW = wallish(tx - 1, ty + 1), cNE = wallish(tx + 1, ty + 1);
       const parts: Part[] = [];
       for (const m of d.machines) for (const p of m.parts) if (tx >= p.tx - 1 && tx <= p.tx + p.w && ty >= p.ty - 1 && ty <= p.ty + p.h) parts.push(p);
       const runner = r === d.systemRoom[K_BRIDGE] && tx === runnerX && ty < consoleY;
@@ -1702,19 +1825,13 @@ export function paintDeck(d: Deck, race: number): DeckModels {
       const rR = rm ? Math.max(rm.x1 - rm.x0 + 1, rm.y1 - rm.y0 + 1) * TILE * 0.62 : 1;
       const big = rm !== null && rm.cells.length >= 25 && kind >= K_QUARTERS && kind !== K_CORRIDOR;
       const grate = kind !== K_CORRIDOR && kind !== K_AIRLOCK && kind !== K_BRIDGE && t === T_FLOOR && !wW && !wE && !wS && !wN && hh(tx, ty * 3 + 1) < 0.1;
-      for (let ly = 0; ly < TILE; ly++)
-        for (let lx = 0; lx < TILE; lx++) {
+      // The tile and any open ninths of the walls around it that it owns.
+      for (let ly = -SUB; ly < TILE + SUB; ly++)
+        for (let lx = -SUB; lx < TILE + SUB; lx++) {
           const vx = tx * TILE + lx, vy = ty * TILE + ly;
+          if (vx < 0 || vy < 0 || vx >= VW || vy >= VH || own[vy * VW + vx] !== i) continue;
           let c = floorMotif(motif, vx, vy, tx, ty, lx, ly);
-          let dd = 9;
-          if (wW) dd = Math.min(dd, lx);
-          if (wE) dd = Math.min(dd, 5 - lx);
-          if (wS) dd = Math.min(dd, ly);
-          if (wN) dd = Math.min(dd, 5 - ly);
-          if (cSW && !wW && !wS) dd = Math.min(dd, Math.max(lx, ly));
-          if (cSE && !wE && !wS) dd = Math.min(dd, Math.max(5 - lx, ly));
-          if (cNW && !wW && !wN) dd = Math.min(dd, Math.max(lx, 5 - ly));
-          if (cNE && !wE && !wN) dd = Math.min(dd, Math.max(5 - lx, 5 - ly));
+          const dd = Math.min(9, dist[vy * VW + vx] - 1);
           const stripe = ((vx + vy) >> 1) & 1;
           const b = bayer(vx, vy);
           // Floor treatment per room kind.
@@ -1922,7 +2039,7 @@ export function paintDeck(d: Deck, race: number): DeckModels {
       let deep = true;
       for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) if (voidT(tx + dx, ty + dy) || !wallish(tx + dx, ty + dy)) deep = false;
       const hot = [rW, rE, rS, rN].some((r) => r >= 0 && (rooms[r].kind === K_ENGINES || rooms[r].kind === K_REACTOR));
-      const isHatch = i === d.hatch;
+      const isHatch = i === d.hatch, thin = shape[i] !== SUB_FULL;
       if (breach.has(i)) {
         // A ragged hole to space: only a scorched stub of the wall remains around the rim.
         for (let ly = 0; ly < TILE; ly++)
@@ -1939,12 +2056,17 @@ export function paintDeck(d: Deck, race: number): DeckModels {
       for (let ly = 0; ly < TILE; ly++)
         for (let lx = 0; lx < TILE; lx++) {
           const vx = tx * TILE + lx, vy = ty * TILE + ly;
-          if (solid[vy * VW + vx] !== 2) continue;
+          if (solid[vy * VW + vx] !== 2 || own[vy * VW + vx] >= 0) continue;
+          // A face is any wall voxel with floor beside it (on a thin wall, both sides of the partition).
           let fr = -1, u = 0, faced = false;
-          if (lx === 0 && rW !== -1) { fr = rW; u = vy; faced = true; }
-          else if (lx === 5 && rE !== -1) { fr = rE; u = vy; faced = true; }
-          else if (ly === 0 && rS !== -1) { fr = rS; u = vx; faced = true; }
-          else if (ly === 5 && rN !== -1) { fr = rN; u = vx; faced = true; }
+          for (let k = 0; k < 4 && !faced; k++) {
+            const nx = vx + DX[k], ny = vy + DY[k];
+            const o = nx < 0 || ny < 0 || nx >= VW || ny >= VH ? -1 : own[ny * VW + nx];
+            if (o < 0) continue;
+            fr = tile[o] === T_FLOOR ? region[o] : -2;
+            u = k < 2 ? vx : vy;
+            faced = true;
+          }
           const ext = !faced && (vy === 0 || solid[(vy - 1) * VW + vx] < 2);
           for (let z = 0; z < WALL_Z; z++) {
             let c = faced ? wallMotif(motif, u, z) : ext ? skinSide(vx, z) : C_WA;
@@ -1959,7 +2081,8 @@ export function paintDeck(d: Deck, race: number): DeckModels {
             if (z === WALL_Z - 1) {
               c = buried ? (rimAt(vx, vy) ? C_CAPEDGE : plating(vx, vy)) : (lx === 0 && wallish(tx - 1, ty)) || (ly === 0 && wallish(tx, ty - 1)) ? C_CAP + V_DIM : C_CAP;
               if (g < 0.1 && lx >= 1 && lx <= 4 && ly >= 1 && ly <= 4) c = lx === 1 || lx === 4 ? C_SEAM : ly % 2 ? C_SHADOW : C_SUB;
-              if (faced) c = fr >= 0 ? C_ACC + kindOf(fr) : C_CAPEDGE;
+              // A thin partition's cap stays plain and bright: with both its voxels faced it would be all trim.
+              if (faced) c = thin ? (fr >= 0 && (vx + vy) % 4 === 0 ? C_ACC + kindOf(fr) : C_CAP) : fr >= 0 ? C_ACC + kindOf(fr) : C_CAPEDGE;
               if (isHatch) c = (((vx + vy) >> 1) & 1) ? C_HAZY : C_HAZD;
             }
             put(wl, vx, vy, z, c);

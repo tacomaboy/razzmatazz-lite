@@ -30,7 +30,8 @@ function toward(b: any, x0: number, y0: number, gx: number, gy: number): [number
   for (let oy = -1; oy <= 1; oy++)
     for (let ox = -1; ox <= 1; ox++) {
       const tx = gx + ox * TILE, ty = gy + oy * TILE;
-      if (b.tileAt(tx, ty) === b.tileAt(x0, y0)) return [gx, gy, 0];
+      // (cellAt: a room reaches into the open edges of its thin walls, and a thing lying there is in that room.)
+      if (b.cellAt(tx, ty) === b.cellAt(x0, y0)) return [gx, gy, 0];
       const n = b.findPath(x0, y0, tx, ty, path);
       if (n > 0 && (!best || n < best[2])) best = [cx(path[0]), cy(path[0]), n];
     }
@@ -102,7 +103,10 @@ export function standBy(bb: Boarding, x: number, y: number): [number, number] {
       if (tx < 0 || ty < 0 || tx >= d.W || ty >= d.H) continue;
       const i = ty * d.W + tx;
       if (b.solidInset(i) >= 0) continue;
-      const px = (tx + 0.5) * TILE, py = (ty + 0.5) * TILE, dd = Math.hypot(px - x, py - y);
+      // The near side of the tile (a body's width in from its edge): people are small, and reach with them.
+      const m = TILE / 2 - 1.5;
+      const px = (tx + 0.5) * TILE + Math.max(-m, Math.min(m, x - (tx + 0.5) * TILE));
+      const py = (ty + 0.5) * TILE + Math.max(-m, Math.min(m, y - (ty + 0.5) * TILE)), dd = Math.hypot(px - x, py - y);
       if (dd < bd) { bd = dd; best = [px, py]; }
     }
   return best;

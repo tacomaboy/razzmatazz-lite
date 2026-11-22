@@ -349,7 +349,9 @@ for (const lefty of [false, true]) {
   const flight = new TouchPad();
   flight.layout(DW, DH, { lefty, chat: true, context: '', contextY: 0 });
   const ids = p.buttons.map((b) => b.id).sort().join();
-  check(ids === 'chat,fire,pause,use', `${lefty ? 'left-handed' : 'right-handed'}: FIRE, USE, MENU and CHAT, and no flight buttons (${ids})`);
+  check(ids === 'chat,fire,pause,use,view', `${lefty ? 'left-handed' : 'right-handed'}: FIRE, USE, VIEW, MENU and CHAT, and no flight buttons (${ids})`);
+  const view = p.buttons.find((b) => b.id === 'view')!;
+  check(view.label === 'VIEW' && view.y === 2 && !view.round, 'VIEW (top-down or isometric) along the top beside MENU');
   const fire = p.buttons.find((b) => b.id === 'fire')!, use = p.buttons.find((b) => b.id === 'use')!, menu = p.buttons.find((b) => b.id === 'pause')!;
   const boost = flight.buttons.find((b) => b.id === 'boost')!;
   check(use.w === boost.w && fire.w > use.w && p.stickR === flight.stickR, 'sized as in flight (FIRE, held most, a little larger)');
