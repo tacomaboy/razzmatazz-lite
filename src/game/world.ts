@@ -549,6 +549,32 @@ const MISSILE_SMOKE = ramp(0xffe8a0, 0xc8c8d0, 0x9a9aa8, 0x6c6c7c);
 /** The music's tempo (src/audio/music.ts): beats a second, and a sixteenth in seconds. */
 const BEAT_HZ = 116 / 60;
 const SIXTEENTH = 1 / (BEAT_HZ * 4);
+/**
+ * A warship's guns a pilot works (the helm's, or a friend's at a battery) that fire on the music's
+ * beat: cannons on every beat, launchers on every other. Each shot carries the damage its old reload
+ * gave it over that time, so the guns hit as hard a second as ever, only in step with the song.
+ */
+const BEAT_GUNS: Partial<Record<number, number>> = { [W_LASER]: 0.5, [W_CANNON]: 1, [W_MISSILE]: 2 };
+/**
+ * A warship's laser turret fires a beam, not bolts: each pulse reaches at once to the first thing in its
+ * way and shows for this long (a pilot's pulse on every half beat, so it flickers to the music). It goes
+ * in the shot list as a bolt that never moves, from its end back to the muzzle (`len` 1: see isBeam).
+ */
+export const BEAM_LIFE = 0.18;
+/** A laser turret's beam pulse, among the shots (it neither flies nor hits anything: it hit as it fired). */
+export const isBeam = (b: { len: number }): boolean => b.len >= 1;
+/** A friend at a battery lays the guns by hand: their shots hit twice as hard as the automatics'. */
+export const CREW_DMG = 2;
+/** A player-worked mount's reload, as the world sets it once it fires (main.ts draws it filling). */
+export function mountReload(m: Mount): number {
+  const beats = BEAT_GUNS[m.weapon];
+  return beats ? beats / BEAT_HZ / 2 : WEAPONS[m.weapon].cd;
+}
+/** What a beat gun's shot carries, against its weapon's own damage. */
+function beatShare(weapon: number): number {
+  const beats = BEAT_GUNS[weapon];
+  return beats ? beats / BEAT_HZ / WEAPONS[weapon].cd : 1;
+}
 const EXHAUST_COOL = ramp(0xffffff, 0xaef8ff, 0x6fd8ff, 0x3a8fd8, 0x2a4f8a);
 const EXHAUST_WARM = ramp(0xffffff, 0xffd080, 0xff7a3a, 0xc23a2a, 0x5a2a2a);
 /** Manoeuvring thrusters: cold gas, a pale puff rather than a flame (the original's "wind puff"). */
@@ -1859,13 +1885,17 @@ export class World implements StoryHost {
       } else m.yaw = m.hp.arc;
       const mshot = this.hatShot();
       this.sfxAt = mshot?.at;
-      if (want && !silent && m.cd <= 0 && Math.abs(off) <= half && mshot) {
+      // (A beat gun fires as the beat line passes; its short reload keeps a frame's substeps to one shot.)
+      const beats = gunner || isPlayer ? BEAT_GUNS[m.weapon] ?? 0 : 0;
+      const ready = m.cd <= 0 && (beats ? this.onGrid(1 / beats) >= 0 : !!mshot);
+      if (want && !silent && ready && Math.abs(off) <= half) {
         const onTarget = Math.abs(wrapAngle(rel - m.yaw)) < (m.weapon === W_MISSILE ? 0.6 : 0.05);
         const inRange = isPlayer || Math.hypot(tx - mx, ty - my) < spec.range * s.rangeMul;
         if (onTarget && inRange) {
-          m.cd = spec.cd * (isPlayer ? 1 : s.role === ROLE_BOSS ? 1.1 : 1.5) * (0.85 + this.rnd() * 0.3);
-          if (m.weapon === W_MISSILE) this.fireMissile(s, tgt, m, gunner);
-          else this.fireMount(s, m, spec, mx, my, mz, gunner);
+          m.cd = beats ? mountReload(m) : spec.cd * (isPlayer ? 1 : s.role === ROLE_BOSS ? 1.1 : 1.5) * (0.85 + this.rnd() * 0.3);
+          const mul = (beats ? beatShare(m.weapon) : 1) * (gunner ? CREW_DMG : 1);
+          if (m.weapon === W_MISSILE) this.fireMissile(s, tgt, m, gunner, mul);
+          else this.fireMount(s, m, spec, mx, my, mz, gunner, mul);
         }
       }
       // The turret model rides the hull.
@@ -1879,26 +1909,65 @@ export class World implements StoryHost {
     }
   }
 
-  private fireMount(s: Ship, m: Mount, spec: WeaponSpec, mx: number, my: number, mz: number, by: Pilot | null = null): void {
-    sfx('cannon', { x: mx, y: my, size: s.length, at: this.sfxAt });
+  private fireMount(s: Ship, m: Mount, spec: WeaponSpec, mx: number, my: number, mz: number, by: Pilot | null = null, mul = 1): void {
+    const laser = m.weapon === W_LASER;
+    sfx(laser ? 'laser' : 'cannon', { x: mx, y: my, size: s.length, at: this.sfxAt });
     const a0 = s.heading + m.yaw;
     const muzzle = 5 * (m.inst ? m.inst.scale : s.scale);
     const faction = s.role === ROLE_PLAYER ? LASER_PLAYER : s.role >= ROLE_PIRATE ? LASER_PIRATE : LASER_LAWFUL;
     const core = spec.core === null ? faction[0] : hex(spec.core);
     const glow = spec.glow === null ? faction[1] : hex(spec.glow);
     const x0 = mx + Math.sin(a0) * muzzle, y0 = my + Math.cos(a0) * muzzle;
+    if (laser) { this.fireBeam(s, m, spec, x0, y0, mz, a0, core, glow, spec.dmg * TIER_DMG[m.tier] * this.gunMul(s) * mul, by); return; }
     for (let k = 0; k < spec.pellets; k++) {
       const a = a0 + (this.rnd() - 0.5) * 2 * spec.spread;
       const sp = spec.speed * (spec.pellets > 1 ? 0.85 + this.rnd() * 0.3 : 1);
       this.bolts.push({
         x: x0, y: y0, z: mz, vx: Math.sin(a) * sp + s.vx, vy: Math.cos(a) * sp + s.vy, vz: -mz * 0.8,
-        life: (spec.range * s.rangeMul) / spec.speed, dmg: spec.dmg * TIER_DMG[m.tier] * this.gunMul(s), pen: spec.pen, thick: spec.thick, len: spec.len,
+        life: (spec.range * s.rangeMul) / spec.speed, dmg: spec.dmg * TIER_DMG[m.tier] * this.gunMul(s) * mul, pen: spec.pen, thick: spec.thick, len: spec.len,
         owner: s, core, glow, missile: null, target: null, k: k === 0 ? 3 : 4,
       });
       if (by) this.bolts[this.bolts.length - 1].by = by;
     }
     for (let i = 0; i < (spec.thick ? 6 : 3); i++)
       this.particles.spawn(x0, y0, mz, Math.sin(a0) * 40 + (this.rnd() - 0.5) * 30, Math.cos(a0) * 40 + (this.rnd() - 0.5) * 30, (this.rnd() - 0.5) * 20, 0.15, 2 + s.scale, SPARK, 0, 6);
+  }
+
+  /**
+   * One pulse of a laser turret's beam from (x0, y0) along bearing a: it stops at the first hull or rock
+   * in its way (a prism ward only drinks it) and does its damage there and then.
+   */
+  private fireBeam(s: Ship, m: Mount, spec: WeaponSpec, x0: number, y0: number, z: number, a: number, core: number, glow: number, dmg: number, by: Pilot | null): void {
+    const fx = Math.sin(a), fy = Math.cos(a);
+    let reach = spec.range * s.rangeMul, hit: Ship | null = null, rock: Rock | null = null;
+    for (const r of this.rocks) {
+      // Where the beam first meets the rock's circle, if it does before what it meets already.
+      const dx = r.x - x0, dy = r.y - y0, t = dx * fx + dy * fy;
+      if (t + r.r < 0 || t - r.r > reach) continue;
+      const d2 = dx * dx + dy * dy - t * t;
+      if (d2 > r.r * r.r) continue;
+      const at = Math.max(0, t - Math.sqrt(r.r * r.r - d2));
+      if (at < reach) { reach = at; rock = r; }
+    }
+    for (const o of this.ships) {
+      if (!this.canHit(s, o)) continue;
+      const dx = o.x - x0, dy = o.y - y0, t = dx * fx + dy * fy, span = o.half + o.rad;
+      if (t + span < 0 || t - span > reach || Math.abs(dx * fy - dy * fx) > span) continue;
+      // In along the beam through her bounds until it meets her hull.
+      for (let u = Math.max(0, t - span), end = Math.min(reach, t + span); u <= end; u += 3)
+        if (this.hullDist(o, x0 + fx * u, y0 + fy * u) <= 0) { reach = u; hit = o; rock = null; break; }
+    }
+    const ex = x0 + fx * reach, ey = y0 + fy * reach;
+    if (hit && hit.warded) this.sparks(ex, ey, z, 4, SPARK);
+    else if (hit) this.damage(hit, dmg, ex, ey, z, s, spec.pen, by);
+    else if (rock) { this.damageRock(rock, dmg, s.pilot !== null); this.sparks(ex, ey, z, 3, DUST); }
+    this.bolts.push({
+      x: ex, y: ey, z, vx: ex - x0, vy: ey - y0, vz: 0, life: BEAM_LIFE, dmg, pen: spec.pen, thick: m.tier >= 3, len: 1,
+      owner: s, core, glow, missile: null, target: hit, k: 3,
+    });
+    if (by) this.bolts[this.bolts.length - 1].by = by;
+    for (let i = 0; i < 2; i++)
+      this.particles.spawn(x0, y0, z, fx * 30 + (this.rnd() - 0.5) * 20, fy * 30 + (this.rnd() - 0.5) * 20, (this.rnd() - 0.5) * 10, 0.12, 1.6 + s.scale, SPARK, 0, 6);
   }
 
   /** Carriers launch fighters (up to four in the air) whenever they are in a fight. */
@@ -5381,8 +5450,10 @@ export class World implements StoryHost {
     let desired = toT;
     if (mode === 'flee') {
       const fx = s.target!.x - s.x, fy = s.target!.y - s.y;
-      // A merchant bends her run toward port; everyone else just gets away.
-      desired = s.role === ROLE_MERCHANT ? Math.atan2(-fx, -fy) * 0.6 + toT * 0.4 : Math.atan2(-fx, -fy);
+      // A merchant bends her run toward port; everyone else just gets away. (Bent round the short way:
+      // averaging the two angles as plain numbers turned her the wrong way where they straddle due south.)
+      const away = Math.atan2(-fx, -fy);
+      desired = s.role === ROLE_MERCHANT ? away + wrapAngle(toT - away) * 0.4 : away;
       s.boosting = s.boost > 0.2;
     } else if (mode === 'fight') {
       if (s.hull < s.hullMax * 0.2 && s.role === ROLE_PIRATE && !s.tag && s.fleeing <= 0) s.fleeing = 3;
@@ -5480,7 +5551,7 @@ export class World implements StoryHost {
       this.particles.spawn(this.tmp.x, this.tmp.y, this.tmp.z, vx * 0.05 + (this.rnd() - 0.5) * 20, vy * 0.05 + (this.rnd() - 0.5) * 20, (this.rnd() - 0.5) * 10, 0.12, 1.6, SPARK, 0, 6);
   }
 
-  private fireMissile(s: Ship, target: Ship | null, from?: Mount, by: Pilot | null = null): void {
+  private fireMissile(s: Ship, target: Ship | null, from?: Mount, by: Pilot | null = null, mul = 1): void {
     sfx('missile', { x: s.x, y: s.y, size: s.length, at: this.sfxAt });
     if (from) this.stacks.localToWorld(s.inst, from.lx, from.ly, from.lz + 2, this.tmp);
     else this.stacks.localToWorld(s.inst, 0, s.texLen * 0.1, -2, this.tmp);
@@ -5492,7 +5563,7 @@ export class World implements StoryHost {
     this.bolts.push({
       x: this.tmp.x, y: this.tmp.y, z: this.tmp.z,
       vx: fx * 160 + s.vx, vy: fy * 160 + s.vy, vz: 0,
-      life: from ? 6 : 3.6, dmg: 45, pen: 0.04, thick: false, len: 0, owner: s, core: 0, glow: 0, missile: inst, target, k: 5,
+      life: from ? 6 : 3.6, dmg: 45 * mul, pen: 0.04, thick: false, len: 0, owner: s, core: 0, glow: 0, missile: inst, target, k: 5,
     });
     if (by) this.bolts[this.bolts.length - 1].by = by;
   }
@@ -5519,6 +5590,8 @@ export class World implements StoryHost {
     for (let i = this.bolts.length - 1; i >= 0; i--) {
       const b = this.bolts[i];
       b.life -= dt;
+      // (A beam pulse hit as it fired: it only shows until it fades.)
+      if (isBeam(b)) { if (b.life <= 0) this.bolts.splice(i, 1); continue; }
       if (b.missile) {
         const sp = Math.hypot(b.vx, b.vy);
         let ang = Math.atan2(b.vx, b.vy);
@@ -6314,18 +6387,20 @@ export class World implements StoryHost {
     // (A gunner's shot from the local pilot's own warship is not one the mirror fired.)
     // (Nor is one its prism ward turned back.)
     if (!s || (s === this.local.ship && !by && k !== 6)) return;
+    // (A beam pulse comes as its far end and the way back to the muzzle: isBeam.)
+    const beam = len >= 1000, ox = beam ? x - vx : x, oy = beam ? y - vy : y;
     // The mount it came from: reloading now, and (if the host does not say how it is turned) swung onto the shot.
     if (k >= 3 && k !== 6 && s.mounts.length) {
       let best: Mount | null = null, bd = Infinity;
       for (const m of s.mounts) {
-        if (m.weapon < 0 || (m.weapon === W_MISSILE) !== (k === 5)) continue;
+        if (m.weapon < 0 || (m.weapon === W_MISSILE) !== (k === 5) || (beam && m.weapon !== W_LASER)) continue;
         this.stacks.localToWorld(s.inst, m.lx, m.ly, m.lz, this.tmp);
-        const d = Math.hypot(this.tmp.x - x, this.tmp.y - y);
+        const d = Math.hypot(this.tmp.x - ox, this.tmp.y - oy);
         if (d < bd) { bd = d; best = m; }
       }
       if (best) {
-        if (k === 3 || k === 5) best.cd = WEAPONS[best.weapon].cd;
-        if (k !== 5 && best.want === undefined) best.yaw = wrapAngle(Math.atan2(vx - s.vx, vy - s.vy) - s.heading);
+        if (k === 3 || k === 5) best.cd = s.pilot ? mountReload(best) : WEAPONS[best.weapon].cd;
+        if (k !== 5 && best.want === undefined) best.yaw = wrapAngle(Math.atan2(beam ? vx : vx - s.vx, beam ? vy : vy - s.vy) - s.heading);
       }
     }
     let missile: StackInstance | null = null;
@@ -6335,9 +6410,13 @@ export class World implements StoryHost {
       missile.x = x; missile.y = y; missile.z = z;
       sfx('missile', { x: s.x, y: s.y, size: s.length, at });
     } else if (k !== 6) {
-      if (k !== 4) sfx(k === 0 || k === 1 ? 'laser' : 'cannon', { x: s.x, y: s.y, size: k === 2 ? s.length * 6 : s.length, at });
+      if (k !== 4) sfx(k === 0 || k === 1 || beam ? 'laser' : 'cannon', { x: s.x, y: s.y, size: k === 2 ? s.length * 6 : s.length, at });
+      const ux = beam ? vx / (Math.hypot(vx, vy) || 1) * 30 : vx * 0.05, uy = beam ? vy / (Math.hypot(vx, vy) || 1) * 30 : vy * 0.05;
       for (let i = 0; i < 3; i++)
-        this.particles.spawn(x, y, z, vx * 0.05 + (this.rnd() - 0.5) * 20, vy * 0.05 + (this.rnd() - 0.5) * 20, (this.rnd() - 0.5) * 10, 0.12, 1.6, SPARK, 0, 6);
+        this.particles.spawn(ox, oy, z, ux + (this.rnd() - 0.5) * 20, uy + (this.rnd() - 0.5) * 20, (this.rnd() - 0.5) * 10, 0.12, 1.6, SPARK, 0, 6);
+      // A beam that met a hull: the hit shows where it ends (the host keeps the score).
+      const hit = beam ? this.mShips.get(tid) : undefined;
+      if (hit) { hit.inst.flash = hit.length >= CAPITAL_LEN ? 0.35 : 1; this.sparks(x, y, z, 4, SPARK); }
     }
     this.bolts.push({
       x, y, z, vx, vy, vz, life: life / 100, dmg: 0, pen: 0, thick: thick === 1, len: len / 1000, owner: s,

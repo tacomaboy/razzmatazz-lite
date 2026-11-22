@@ -28,7 +28,8 @@ import { generateDeck } from '../../src/game/boardingDeck';
 import type { BoardingSetup } from '../../src/game/boarding';
 import type { SaveData } from '../../src/game/save';
 import { ELITE_ODDS } from '../../src/game/world';
-import { paintPrice, upgradePrice } from '../../src/game/outfit';
+import { TIER_DMG, paintPrice, upgradePrice } from '../../src/game/outfit';
+import { WEAPONS, W_CANNON } from '../../src/game/weapons';
 import { C_FREIGHTER, C_FRIGATE } from '../../src/game/races';
 import { FIN_CHROME, FIN_GOLD, FIN_STOCK } from '../../src/render/metal';
 import { SECTORS } from '../../src/world/sector';
@@ -476,6 +477,33 @@ console.log('Crewing a friend\'s warship:');
   byAnn = 0;
   run(cw, 120, (p) => (p === ann ? { fire: true, aimX: x + 500, aimY: y, aimValid: true } : null), count);
   check(byAnn === 0, 'aimed to starboard, outside its arc, the port battery holds its fire');
+  // On the beat: the helm's bow cannon fires every beat, as hard a second as its old reload; a friend at a
+  // battery lays their gun by hand and hits twice as hard as the same gun at the helm.
+  {
+    type Hit = Shot & { dmg: number; thick: boolean };
+    const seen = new Set<object>();
+    let cannon = 0, cannonDmg = 0, annDmg = 0, helmLaser = 0;
+    const tally = (): void => {
+      for (const b of shots() as Hit[]) {
+        if (b.owner !== cap.ship || seen.has(b)) continue;
+        seen.add(b);
+        if (b.by === ann) annDmg = Math.max(annDmg, b.dmg);
+        else if (b.thick) { cannon++; cannonDmg = b.dmg; }
+        else helmLaser = Math.max(helmLaser, b.dmg);
+      }
+    };
+    run(cw, 150, (p) => (p === ann ? { fire: true, aimX: x - 400, aimY: y - 150, aimValid: true } : p === cap ? { fire: true, aimX: x + 400, aimY: y + 150, aimValid: true } : null), tally);
+    check(helmLaser > 0 && Math.abs(annDmg - helmLaser * 2) < 1e-6, `a friend's port laser hits twice as hard as the helm's starboard one (${annDmg.toFixed(1)} against ${helmLaser.toFixed(1)})`);
+    cannon = 0;
+    const h = cap.ship.heading, ahead = (): Partial<Controls> => ({ fire: true, aimX: cap.ship.x + Math.sin(h) * 900, aimY: cap.ship.y + Math.cos(h) * 900, aimValid: true });
+    run(cw, 30, (p) => (p === cap ? ahead() : null)); // (the turret swings round)
+    for (const b of shots()) seen.add(b);
+    run(cw, 300, (p) => (p === cap ? ahead() : null), tally);
+    const beats = 5 * 116 / 60, cannonSpec = WEAPONS[W_CANNON];
+    check(Math.abs(cannon - beats) <= 1.5, `the bow cannon fires on every beat: ${cannon} shots in 5 s (${beats.toFixed(1)} beats; it used to fire 5)`);
+    const old = cannonSpec.dmg * TIER_DMG[helmMounts[0].tier];
+    check(Math.abs(cannonDmg - old * (60 / 116) / cannonSpec.cd) < 1e-6, `each shot weighs what a beat of the old reload did (${cannonDmg.toFixed(1)} a shot, ${old} once a second before)`);
+  }
 
   // Launching: the ship is back alongside, going her way, as it was.
   run(cw, 90, (p) => (p === cap ? { thrust: 1 } : null));

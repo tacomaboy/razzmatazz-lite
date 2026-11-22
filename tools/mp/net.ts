@@ -43,7 +43,7 @@ import { StackRenderer } from '../../src/render/stack';
 import { addVoxelFile } from '../../src/game/shipModels';
 import { buildModels } from '../../src/game/models';
 import { C_FIGHTER, R_HELIOS } from '../../src/game/races';
-import { B_HELM, B_PORT, B_STARBOARD, ROLE_MERCHANT, World, gunnerOf, mountBattery, seatOf, type Controls, type Pilot, type Ship } from '../../src/game/world';
+import { B_HELM, B_PORT, B_STARBOARD, ROLE_MERCHANT, World, gunnerOf, mountBattery, mountReload, seatOf, type Controls, type Pilot, type Ship } from '../../src/game/world';
 import type { PortResult, PortVerb } from '../../src/game/port';
 import { fits, paintPrice, stockAt, upgradePrice } from '../../src/game/outfit';
 import { FIN_CHROME, FIN_GOLD, FIN_STOCK } from '../../src/render/metal';
@@ -981,7 +981,7 @@ console.log('Crewing a friend\'s warship');
   check(!prey.alive && byGunner > 0 && byOther === 0, 'the guest fires the host\'s port battery at a raider to port and destroys it');
   check(p1.kills === before.k1 + 1 && p1.credits > before.c1 && hp.kills === before.kh && hp.credits === before.ch, `the kill and the bounty are the gunner's (+${p1.credits - before.c1} cr), not the owner's`);
   check(m1().kills === p1.kills && m1().credits === p1.credits && told(g1, /DESTROYED/), 'and their HUD has both');
-  check(seenByGunner > 0 && seenByOther > 0 && reload > 0.2, `the shots fly on the gunner's mirror and on the other guest's, and the gunner's mount shows its reload (${reload.toFixed(2)} s)`);
+  check(seenByGunner > 0 && seenByOther > 0 && reload > mountReload(on(g1, cap).mounts[k]) * 0.5, `the shots fly on the gunner's mirror and on the other guest's, and the gunner's mount shows its reload (${reload.toFixed(2)} s)`);
 
   // Mirrors show the gunner's turret where the gunner aims; the helm's follows the helm.
   g1.fly = () => ({ aimX: cx - 380, aimY: cy - 200, aimValid: true });
