@@ -64,7 +64,7 @@ function drawFace(fb: FrameBuffer, x: number, y: number, time: number, talking: 
  * `top`: rows left clear at the top (the touch controls' button row). `backing`: darken the glass behind
  * the step and hint (aboard, where the deck under them is bright).
  */
-export function drawSimHud(fb: FrameBuffer, sim: Tutorial, time: number, panel: boolean, top = 0, backing = false): void {
+export function drawSimHud(fb: FrameBuffer, sim: Tutorial, time: number, panel: boolean, top = 0, backing = false, keep = 0): void {
   const W = fb.width, H = fb.height, s = fb as unknown as Surf;
   // The bezel: dark plastic, rounded inside, a pink trim line.
   const b = 2;
@@ -107,7 +107,8 @@ export function drawSimHud(fb: FrameBuffer, sim: Tutorial, time: number, panel: 
   for (let i = 0; i < STEPS.length; i++) rect(s, (W >> 1) - STEPS.length * 2 + i * 4, 13 + top, 3, 1, i < sim.step || (i === sim.step && clear) ? GREEN : i === sim.step ? GOLD : hex(0x3a3450));
   // The announcer, while the line types out and for a few seconds after.
   if (!panel || !sim.say || sim.sayT > sim.say.length / 48 + 5) return;
-  const pw = Math.min(W - 8, 340), tx2 = PW + 10;
+  // (`keep`: a column at each side left clear, for the touch buttons on foot.)
+  const pw = Math.min(W - 8 - 2 * keep, 340), tx2 = PW + 10;
   const lines = wrap(sim.say, pw - tx2 - 6);
   const ph = Math.max(PH + 8, 12 + lines.length * 7 + 6);
   const px = (W - pw) >> 1, py = H - ph - 6;

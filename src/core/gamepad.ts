@@ -11,10 +11,15 @@
  *   LB / RB jink left / right (flares)    L3 reverse kick
  *   d-pad: up map, down journal, left / right turn the camera
  *   START pause    BACK chat (in a session)
+ * On foot aboard a ship:
+ *   left stick  walk (pushed all the way, or clicked in, runs)    right stick aim
+ *   RT or A fire (with no aim, at the nearest crewman in sight)    X use (E)
+ *   d-pad the hacking panel's arrows    B backs out of the panel    START pause    BACK chat
  * In menus: d-pad or left stick move, A chooses, B or START goes back, LB / RB change a setting.
  */
 import { Flick } from './controls';
 import type { ManeuverCall } from '../game/maneuvers';
+import type { FootDevice } from '../game/boarding';
 
 /** What the reader needs of a pad (a browser Gamepad, or a test's stand-in). */
 export interface PadLike {
@@ -43,12 +48,24 @@ export interface PadFrame {
   flick: number | null;
   /** A maneuver called by a button (jink, kick). */
   call: ManeuverCall | null;
+  /** On foot: running, X (use), a d-pad arrow (0 up, 1 right, 2 down, 3 left; -1 none), B (out of a panel). */
+  run: boolean;
+  use: boolean;
+  key: number;
+  back: boolean;
 }
+
+/** What the pad is working: the ship, the boarder on foot, or the menus (false). */
+export type PadMode = boolean | 'deck';
+/** A left stick pushed this far (0..1) runs on foot. */
+export const PAD_RUN = 0.95;
 
 export const PAD_DEAD = 0.2;
 const B = { A: 0, B: 1, X: 2, Y: 3, LB: 4, RB: 5, LT: 6, RT: 7, BACK: 8, START: 9, L3: 10, R3: 11, UP: 12, DOWN: 13, LEFT: 14, RIGHT: 15 };
 /** In flight, the buttons that stand for keys. */
 const FLIGHT_KEYS: [number, string][] = [[B.A, 'Enter'], [B.Y, 'KeyC'], [B.UP, 'KeyM'], [B.DOWN, 'KeyJ'], [B.LEFT, 'KeyQ'], [B.RIGHT, 'KeyE'], [B.START, 'Escape'], [B.BACK, 'KeyY'], [B.R3, 'KeyT']];
+/** On foot, the buttons that stand for keys (the rest the deck reads itself). */
+const DECK_KEYS: [number, string][] = [[B.START, 'Escape'], [B.BACK, 'KeyY']];
 const MENU_KEYS: [number, string][] = [[B.A, 'Enter'], [B.B, 'Escape'], [B.START, 'Escape'], [B.LB, 'ArrowLeft'], [B.RB, 'ArrowRight']];
 const MENU_HOLD: [number, string][] = [[B.UP, 'ArrowUp'], [B.DOWN, 'ArrowDown'], [B.LEFT, 'ArrowLeft'], [B.RIGHT, 'ArrowRight']];
 
@@ -65,10 +82,12 @@ export class PadReader {
   /** The left stick as menu arrows: which way, and when it next repeats. */
   private navDir = '';
   private navNext = 0;
+  /** On foot: the left stick was clicked in, so the boarder runs until the stick is let go. */
+  private runLatch = false;
 
-  /** `flight`: the ship is being flown (else the pad works the menus). `t` in seconds. */
-  poll(pads: ArrayLike<PadLike | null> | null, t: number, flight: boolean, keys: KeySink): PadFrame {
-    const out: PadFrame = { active: false, stick: null, aim: null, fire: false, boost: false, missile: false, special: false, flick: null, call: null };
+  /** `flight`: true while the ship is being flown, 'deck' on foot aboard (else the pad works the menus). `t` in seconds. */
+  poll(pads: ArrayLike<PadLike | null> | null, t: number, flight: PadMode, keys: KeySink): PadFrame {
+    const out: PadFrame = { active: false, stick: null, aim: null, fire: false, boost: false, missile: false, special: false, flick: null, call: null, run: false, use: false, key: -1, back: false };
     let pad: PadLike | null = null;
     if (pads) for (let i = 0; i < pads.length; i++) { const p = pads[i]; if (p && p.connected && p.buttons.length >= 16) { pad = p; break; } }
     const want = new Set<string>();
@@ -79,7 +98,21 @@ export class PadReader {
     const ax = (i: number): number => pad!.axes[i] ?? 0;
     out.active = now.some((v) => v) || Math.hypot(ax(0), ax(1)) > PAD_DEAD || Math.hypot(ax(2), ax(3)) > PAD_DEAD;
     const left = stickOf(ax(0), ax(1));
-    if (flight) {
+    if (flight === 'deck') {
+      for (const [i, code] of DECK_KEYS) if (edge(i)) keys.tapKey(code);
+      out.stick = left;
+      const right = stickOf(ax(2), ax(3));
+      out.aim = right && right.push > 0.15 ? { x: right.x, y: right.y } : null;
+      out.fire = btn(B.RT) || btn(B.A);
+      if (!left) this.runLatch = false;
+      else if (edge(B.L3)) this.runLatch = true;
+      out.run = !!left && (this.runLatch || left.push >= PAD_RUN);
+      out.use = edge(B.X);
+      out.back = edge(B.B);
+      out.key = edge(B.UP) ? 0 : edge(B.RIGHT) ? 1 : edge(B.DOWN) ? 2 : edge(B.LEFT) ? 3 : -1;
+      this.flicks.update(false, 0, 0, 0, t);
+      this.navDir = '';
+    } else if (flight) {
       for (const [i, code] of FLIGHT_KEYS) if (edge(i)) keys.tapKey(code);
       out.stick = left;
       const right = stickOf(ax(2), ax(3));
@@ -114,4 +147,12 @@ export class PadReader {
     for (const c of want) if (!this.held.has(c)) keys.holdKey(c, true);
     this.held = want;
   }
+}
+
+/** A pad frame (polled in 'deck' mode) as the deck's controls (game/boarding.ts): the trigger with no aim of its own goes at the nearest crewman in sight. */
+export function deckPad(f: PadFrame): FootDevice {
+  return {
+    stick: f.stick, run: f.run, aimAt: null, aimDir: f.aim, fire: f.fire, assist: f.fire && !f.aim,
+    use: f.use, key: f.key, back: f.back, taps: [],
+  };
 }

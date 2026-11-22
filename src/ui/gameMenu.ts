@@ -162,6 +162,8 @@ export class GameMenu {
   shareNote = '';
   /** In a new game's flight sim: the pause menu offers LEAVE THE SIMULATOR. */
   sim = false;
+  /** Opened on foot aboard a ship (single player): no saving there, the save would not hold the deck. */
+  aboard = false;
 
   constructor(readonly mode: 'title' | 'pause', private opts: MenuOptions) {}
 
@@ -174,6 +176,7 @@ export class GameMenu {
   reset(): void {
     this.page = 'main';
     this.sel = 0;
+    this.aboard = false;
     this.shownAt = -1;
     this.flash = '';
   }
@@ -195,7 +198,7 @@ export class GameMenu {
         ];
         const sim: Item[] = this.sim ? [{ id: 'leave-sim', label: 'LEAVE THE SIMULATOR', detail: 'SKIP THE FLIGHT SCHOOL AND START THE GAME' }] : [];
         if (this.mode === 'pause') return [
-          { id: 'resume', label: 'RESUME' }, ...sim, { id: 'save', label: 'SAVE GAME' }, { id: 'load', label: 'LOAD GAME' },
+          { id: 'resume', label: 'RESUME' }, ...sim, { id: 'save', label: 'SAVE GAME', off: this.aboard, detail: this.aboard ? 'NOT ABOARD ANOTHER SHIP' : undefined }, { id: 'load', label: 'LOAD GAME' },
           { id: 'options', label: 'OPTIONS' }, { id: 'quit', label: 'QUIT TO TITLE' },
         ];
         const last = latestSave(), hosted = wasHosting();

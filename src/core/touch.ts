@@ -13,14 +13,19 @@
  *   sessions) and PAUSE.
  * - Two fingers on one side: pinch to zoom, twist to turn the camera.
  * - Left-handed: the stick and the buttons swap sides.
+ * - On foot aboard a ship (`deck`): the same stick walks (pushed all the way it runs); a finger on the
+ *   deck aims there and fires, a tap fires at that spot; FIRE (held) shoots at the nearest crewman in
+ *   sight, USE is E; MENU (Esc) along the top. While a panel is open (the hacking pads) every finger off
+ *   the buttons is a press where it lands.
  *
  * Coordinates are framebuffer pixels. A touch on one of the game's own click regions (the comms
  * panel, a menu) is not taken: it goes on as a tap (core/input.ts).
  */
 import { DOUBLE_GAP, FLICK_TIME, TAP_TIME } from './controls';
 import type { KeySink } from './gamepad';
+import type { FootDevice } from '../game/boarding';
 
-export type TouchButton = 'boost' | 'missile' | 'special' | 'context' | 'view' | 'map' | 'journal' | 'chat' | 'mute' | 'pause';
+export type TouchButton = 'boost' | 'missile' | 'special' | 'context' | 'view' | 'map' | 'journal' | 'chat' | 'mute' | 'pause' | 'fire' | 'use';
 export interface Btn { id: TouchButton; x: number; y: number; w: number; h: number; round: boolean; label: string; hold: boolean }
 
 type Role = 'stick' | 'aim' | 'button' | 'pinch' | 'spent';
@@ -47,6 +52,8 @@ export interface TouchFrame {
   rotate: number;
   /** A quick tap on the right side: pick the ship there as the target. */
   select: { x: number; y: number } | null;
+  /** On the deck: where quick taps (and, with a panel open, any finger) landed this frame. */
+  spots: { x: number; y: number }[];
 }
 
 /** The right thumb's drag moves the aim this many times as far. */
@@ -61,7 +68,7 @@ const MAP_BOX = 80, PANEL_H = 63;
 const STATS_H = 30, TABS_W = 76, STATS_W = 44;
 
 /** `muted`: sound and music are both off (the MUTE button reads SOUND, to turn them back on). */
-export interface TouchLayout { lefty: boolean; chat: boolean; context: string; contextY: number; muted?: boolean }
+export interface TouchLayout { lefty: boolean; chat: boolean; context: string; contextY: number; muted?: boolean; deck?: boolean }
 
 export class TouchPad {
   W = 320;
@@ -75,6 +82,10 @@ export class TouchPad {
   stickR = 18;
   /** When a finger last touched the controls (seconds): they fade when left alone. */
   lastTouch = -Infinity;
+  /** The on-foot layout (set by layout()). */
+  deck = false;
+  /** On the deck, a panel is open (the hacking pads): fingers off the buttons press where they land. */
+  panel = false;
   private fingers = new Map<number, Finger>();
   private taps: TouchButton[] = [];
   private flick: number | null = null;
@@ -86,6 +97,7 @@ export class TouchPad {
   private pinchD = 0;
   private pinchA = 0;
   private select: { x: number; y: number } | null = null;
+  private spots: { x: number; y: number }[] = [];
   private stickMax = 0;
   private stickAngle = 0;
   private layoutKey = '';
@@ -96,10 +108,11 @@ export class TouchPad {
       const kx = W / this.W, ky = H / this.H;
       for (const f of this.fingers.values()) { f.x *= kx; f.x0 *= kx; f.ox *= kx; f.y *= ky; f.y0 *= ky; f.oy *= ky; }
     }
-    const key = `${W}x${H}:${o.lefty}:${o.chat}:${o.context}:${o.contextY}:${!!o.muted}`;
+    const key = `${W}x${H}:${o.lefty}:${o.chat}:${o.context}:${o.contextY}:${!!o.muted}:${!!o.deck}`;
     this.W = W;
     this.H = H;
     this.lefty = o.lefty;
+    this.deck = !!o.deck;
     if (key === this.layoutKey) return;
     this.layoutKey = key;
     this.stickR = Math.max(16, Math.round(H * 0.09));
@@ -108,6 +121,10 @@ export class TouchPad {
     const round = (id: TouchButton, label: string, x: number, y: number, hold: boolean): void => {
       b.push({ id, label, x: x - r, y: y - r, w: r * 2, h: r * 2, round: true, hold });
     };
+    if (o.deck) {
+      this.buttons = deckButtons(W, H, r, o);
+      return;
+    }
     // Up the side above the minimap (left-handed: above the ship panel), clear of the comms and the
     // chat along the foot of the screen: BOOST nearest the thumb, SPECIAL above it, MISSILE on top. A
     // screen too short for three in a column (they would reach the stats in the top corner) puts
@@ -173,16 +190,21 @@ export class TouchPad {
     this.lastTouch = t;
     const f: Finger = { id, role: 'spent', x0: x, y0: y, x, y, t0: t, moved: 0, btn: null, ox: x, oy: y };
     this.fingers.set(id, f);
+    // (With a panel open on the deck FIRE and USE are put away: only the top row is drawn.)
     const b = this.buttonAt(x, y);
-    if (b) {
+    if (b && !(this.deck && this.panel && b.round)) {
       f.role = 'button';
       f.btn = b.id;
       if (!b.hold) this.taps.push(b.id);
       return true;
     }
-    // A second finger just after a first on the same side, before it moved: pinch and twist.
+    if (this.deck && this.panel) {
+      this.spots.push({ x, y });
+      return true;
+    }
+    // A second finger just after a first on the same side, before it moved: pinch and twist. (Not on the deck: no camera to work.)
     const side = this.stickSide(x);
-    for (const g of this.fingers.values()) {
+    for (const g of this.deck ? [] : this.fingers.values()) {
       if (g === f || (g.role !== 'stick' && g.role !== 'aim') || t - g.t0 > PINCH_WINDOW || g.moved > 6 || this.stickSide(g.x) !== side) continue;
       g.role = 'pinch';
       f.role = 'pinch';
@@ -236,13 +258,18 @@ export class TouchPad {
     this.fingers.delete(id);
     const dur = t - f.t0;
     if (f.role === 'stick') {
-      if (dur <= FLICK_TIME && this.stickMax >= 0.7) this.flick = this.stickAngle;
+      // (On the deck a quick tap on the stick's side is a shot at that spot, as on the other side.)
+      if (this.deck) { if (dur <= TAP_TIME && f.moved < this.stickR * 0.35) this.spots.push({ x: f.x0, y: f.y0 }); }
+      else if (dur <= FLICK_TIME && this.stickMax >= 0.7) this.flick = this.stickAngle;
       else if (dur <= TAP_TIME && f.moved < this.stickR * 0.35) {
         if (t - this.lastStickTap <= DOUBLE_GAP) { this.dbl = true; this.lastStickTap = -Infinity; }
         else this.lastStickTap = t;
       }
     } else if (f.role === 'aim') {
-      if (dur <= TAP_TIME && f.moved < 4) this.select = this.aimOf(f);
+      if (dur <= TAP_TIME && f.moved < 4) {
+        this.select = this.aimOf(f);
+        if (this.deck) this.spots.push(this.select);
+      }
     } else if (f.role === 'pinch') {
       // The other finger of the pair is done too, until it lifts.
       for (const g of this.fingers.values()) if (g.role === 'pinch') g.role = 'spent';
@@ -253,10 +280,13 @@ export class TouchPad {
   cancel(): void {
     this.fingers.clear();
     this.taps.length = 0;
+    this.spots.length = 0;
   }
 
   private aimOf(f: Finger): { x: number; y: number } {
-    const x = f.x0 + (f.x - f.x0) * AIM_GAIN, y = f.y0 + (f.y - f.y0) * AIM_GAIN;
+    // (On the deck the aim is under the finger: the deck is close, and a crewman is where he is seen.)
+    const g = this.deck ? 1 : AIM_GAIN;
+    const x = f.x0 + (f.x - f.x0) * g, y = f.y0 + (f.y - f.y0) * g;
     return { x: Math.max(0, Math.min(this.W - 1, x)), y: Math.max(0, Math.min(this.H - 1, y)) };
   }
 
@@ -278,8 +308,9 @@ export class TouchPad {
     }
     const out: TouchFrame = {
       stick, stickBase, aim, fire: aim !== null, held, taps: this.taps.slice(), flick: this.flick, double: this.dbl,
-      zoom: this.zoom, rotate: this.rot, select: this.select,
+      zoom: this.zoom, rotate: this.rot, select: this.select, spots: this.spots.slice(),
     };
+    this.spots.length = 0;
     this.taps.length = 0;
     this.flick = null;
     this.dbl = false;
@@ -290,18 +321,64 @@ export class TouchPad {
   }
 }
 
-/** The touch buttons and the keys they stand for (the game already reads those keys everywhere). */
+/**
+ * The touch buttons and the keys they stand for (the game already reads those keys everywhere). The
+ * deck's FIRE and USE are none: the deck reads them itself (FIRE aims for the shot, which Space cannot).
+ */
 export const TOUCH_KEYS: Record<TouchButton, string> = {
   boost: 'ShiftLeft', missile: 'KeyF', special: 'KeyZ', context: 'Enter', view: 'KeyC', map: 'KeyM', journal: 'KeyJ', chat: 'KeyY', mute: 'KeyU', pause: 'Escape',
+  fire: '', use: '',
 };
 
 /** Press the keys a frame's buttons stand for (null: none). `held` keeps the keys held down from frame to frame. */
 export function touchKeys(f: TouchFrame | null, keys: KeySink, held: Set<string>): void {
   const want = new Set<string>();
   if (f) {
-    for (const b of f.taps) keys.tapKey(TOUCH_KEYS[b]);
-    for (const b of f.held) want.add(TOUCH_KEYS[b]);
+    for (const b of f.taps) if (TOUCH_KEYS[b]) keys.tapKey(TOUCH_KEYS[b]);
+    for (const b of f.held) if (TOUCH_KEYS[b]) want.add(TOUCH_KEYS[b]);
   }
   for (const c of held) if (!want.has(c)) { keys.holdKey(c, false); held.delete(c); }
   for (const c of want) if (!held.has(c)) { keys.holdKey(c, true); held.add(c); }
+}
+
+/** The deck's stick is pushed this far (0..1, past the dead zone) to run. */
+export const DECK_RUN = 0.9;
+
+/**
+ * The on-foot buttons: FIRE in the thumb's corner (larger, it is held most), USE above it, both clear of
+ * the feed and the prompt along the foot and of the minimap at the top right; MENU (and CHAT in a
+ * session) along the top between the status panel and the minimap.
+ */
+function deckButtons(W: number, H: number, r: number, o: TouchLayout): Btn[] {
+  const b: Btn[] = [];
+  const rf = Math.round(r * 1.3);
+  const x = o.lefty ? 6 + rf : W - 6 - rf, fy = H - 6 - rf;
+  b.push({ id: 'fire', label: 'FIRE', x: x - rf, y: fy - rf, w: rf * 2, h: rf * 2, round: true, hold: true });
+  const uy = fy - rf - 6 - r;
+  b.push({ id: 'use', label: 'USE', x: x - r, y: uy - r, w: r * 2, h: r * 2, round: true, hold: false });
+  const tabs: [TouchButton, string][] = [...(o.chat ? [['chat', 'CHAT'] as [TouchButton, string]] : []), ['pause', 'MENU']];
+  const width = tabs.reduce((s, [, l]) => s + l.length * 4 + 7, 0) + (tabs.length - 1) * 3;
+  let tx = Math.round((W - width) / 2);
+  for (const [id, label] of tabs) {
+    const w = label.length * 4 + 7;
+    b.push({ id, label, x: tx, y: 2, w, h: 11, round: false, hold: false });
+    tx += w + 3;
+  }
+  return b;
+}
+
+/** How wide a column the deck's buttons take at the screen's edge (the chat and the feed keep out of it). */
+export function deckColumn(pad: TouchPad): number {
+  let w = 0;
+  for (const q of pad.buttons) if (q.round) w = Math.max(w, pad.lefty ? q.x + q.w : pad.W - q.x);
+  return w + 4;
+}
+
+/** A touch frame as the deck's controls (game/boarding.ts): the stick walks, a finger on the deck aims and fires, FIRE aims for itself. */
+export function deckTouch(f: TouchFrame): FootDevice {
+  const fire = f.held.has('fire');
+  return {
+    stick: f.stick, run: !!f.stick && f.stick.push >= DECK_RUN, aimAt: f.aim, aimDir: null,
+    fire: fire || f.fire, assist: fire && !f.aim, use: f.taps.includes('use'), key: -1, back: false, taps: f.spots,
+  };
 }

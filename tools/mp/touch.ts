@@ -3,13 +3,21 @@
  * events go through the real Input (core/input.ts) into the touch flight controls (core/touch.ts),
  * and are checked against the Controls and actions they should produce: the stick's heading and
  * throttle, braking, aim and fire, the buttons as keys, gestures to maneuvers, pinch and twist;
- * then game controllers, the phone keyboard, the turn-your-phone rule, and a fold or unfold.
+ * then game controllers, the phone keyboard, the turn-your-phone rule, and a fold or unfold; then on
+ * foot aboard a ship, by touch and by pad: walking and running, aim and fire, USE and the hacking pads, MENU.
  *
  *   npm run test:touch
  */
 import { Input } from '../../src/core/input';
-import { AIM_GAIN, TOUCH_KEYS, TouchPad, touchKeys, type TouchFrame } from '../../src/core/touch';
-import { PadReader, type PadLike } from '../../src/core/gamepad';
+import { readdirSync, readFileSync } from 'node:fs';
+import { AIM_GAIN, TOUCH_KEYS, TouchPad, deckColumn, deckTouch, touchKeys, type TouchFrame } from '../../src/core/touch';
+import { PAD_RUN, PadReader, deckPad, type PadFrame, type PadLike } from '../../src/core/gamepad';
+import { Boarding, FOOT_REST } from '../../src/game/boarding';
+import { TILE } from '../../src/game/boardingDeck';
+import { addVoxelFile } from '../../src/game/shipModels';
+import { FrameBuffer } from '../../src/render/framebuffer';
+import { Camera } from '../../src/render/camera';
+import { StackRenderer } from '../../src/render/stack';
 import { BRAKE_ANGLE, askToTurn, assistAim, fitScale, flickManeuver, noseError, pointToFly } from '../../src/core/controls';
 
 let failures = 0;
@@ -316,6 +324,292 @@ console.log('mute');
   check(!!m && m.label === 'MUTE' && TOUCH_KEYS.mute === 'KeyU', 'a MUTE button in the top row: everything off (U)');
   p.layout(480, 216, { lefty: false, chat: false, context: '', contextY: 150, muted: true });
   check(p.buttons.find((b) => b.id === 'mute')?.label === 'SOUND', 'muted, it reads SOUND: everything back on');
+}
+
+// ---- on foot aboard a ship: the deck's touch and pad controls -----------------------------------
+console.log('on foot aboard: the touch layout');
+const DW = 480, DH = 216;
+type Rect = { x: number; y: number; w: number; h: number };
+const hits = (a: Rect, b: Rect): boolean => a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
+for (const lefty of [false, true]) {
+  const p = new TouchPad();
+  p.layout(DW, DH, { lefty, chat: true, context: '', contextY: 0, deck: true });
+  const flight = new TouchPad();
+  flight.layout(DW, DH, { lefty, chat: true, context: '', contextY: 0 });
+  const ids = p.buttons.map((b) => b.id).sort().join();
+  check(ids === 'chat,fire,pause,use', `${lefty ? 'left-handed' : 'right-handed'}: FIRE, USE, MENU and CHAT, and no flight buttons (${ids})`);
+  const fire = p.buttons.find((b) => b.id === 'fire')!, use = p.buttons.find((b) => b.id === 'use')!, menu = p.buttons.find((b) => b.id === 'pause')!;
+  const boost = flight.buttons.find((b) => b.id === 'boost')!;
+  check(use.w === boost.w && fire.w > use.w && p.stickR === flight.stickR, 'sized as in flight (FIRE, held most, a little larger)');
+  const edge = lefty ? fire.x : DW - fire.x - fire.w;
+  check(edge === 6 && Math.abs(use.x + use.w / 2 - (fire.x + fire.w / 2)) < 1 && use.y + use.h <= fire.y, 'FIRE in the thumb\'s corner, USE above it, down the edge');
+  check(menu.label === 'MENU' && menu.y === 2 && !menu.round, 'MENU along the top, as flight\'s PAUSE');
+  // The deck's HUD: the status panel (top left), the minimap (top right), the prompt (foot, centre).
+  const hud: [string, Rect][] = [['status panel', { x: 0, y: 0, w: 110, h: 100 }], ['minimap', { x: DW - Math.ceil(DW * 0.2) - 5, y: 0, w: Math.ceil(DW * 0.2) + 5, h: Math.ceil(DH * 0.32) + 5 }],
+    ['prompt', { x: DW / 2 - 70, y: DH - 41, w: 140, h: 8 }]];
+  for (const b of p.buttons) for (const [name, r] of hud) check(!hits(b, r), `${b.label} is clear of the ${name}`);
+  for (const a of p.buttons) for (const b of p.buttons) if (a !== b && hits(a, b)) check(false, `${a.label} overlaps ${b.label}`);
+  for (const b of p.buttons) check(b.x >= 0 && b.y >= 0 && b.x + b.w <= DW && b.y + b.h <= DH, `${b.label} on screen`);
+  const col = deckColumn(p);
+  check(lefty ? col >= fire.x + fire.w && col < 60 : col >= DW - fire.x && col < 60, `the chat (or the left-handed feed) keeps a ${col}-pixel column clear`);
+}
+
+// A frigate's deck, drawn once a frame as the game does (the aim on screen needs its camera).
+class NodeImageData { data: Uint8ClampedArray; constructor(public width: number, public height: number) { this.data = new Uint8ClampedArray(width * height * 4); } }
+(globalThis as unknown as { ImageData: unknown }).ImageData = NodeImageData;
+for (const f of readdirSync('public/models')) if (f.endsWith('.json')) addVoxelFile(readFileSync(`public/models/${f}`, 'utf8'));
+const dfb = new FrameBuffer();
+dfb.resize(DW, DH);
+const dstacks = new StackRenderer(dfb, new Camera());
+type Deck = {
+  me: { x: number; y: number; dead: boolean; hp: number; inst: { x: number; y: number } }; camX: number; camY: number; titleT: number; prompt: string;
+  crew: { x: number; y: number; state: number; hp: number }[]; doors: { x: number; y: number; locked: boolean }[];
+  hack: { seq: number[]; idx: number } | null; pads: Int16Array; padS: number; blife: Float32Array; bown: Uint8Array;
+  deck: { rooms: { cx: number; cy: number; kind: number }[] }; los(x0: number, y0: number, x1: number, y1: number): boolean;
+};
+const newDeck = (): [Boarding, Deck] => {
+  const b = new Boarding({ race: 1, cls: 4, label: 'TEST FRIGATE', seed: 4321, down: [], damage: 0 });
+  const d = b as unknown as Deck;
+  d.titleT = 9;
+  return [b, d];
+};
+const draw = (b: Boarding): void => { dfb.beginFrame(); b.draw(dfb, dstacks, 0); };
+const place = (b: Boarding, d: Deck, x: number, y: number): void => {
+  d.me.x = d.camX = d.me.inst.x = x;
+  d.me.y = d.camY = d.me.inst.y = y;
+  draw(b);
+};
+const away = (d: Deck): void => { for (const c of d.crew) { c.x = -9999; c.y = -9999; } };
+/** A room with a crewman 14 to the right of the boarder and another 30 to the left, both in sight. */
+const standoff = (b: Boarding, d: Deck): { near: Deck['crew'][number]; far: Deck['crew'][number] } | null => {
+  const [near, far] = [d.crew[0], d.crew[1]];
+  for (const r of d.deck.rooms) {
+    const x = r.cx * TILE + TILE / 2, y = r.cy * TILE + TILE / 2;
+    if (!d.los(x, y, x + 14, y) || !d.los(x, y, x - 30, y)) continue;
+    away(d);
+    near.x = x + 14; near.y = y; far.x = x - 30; far.y = y;
+    place(b, d, x, y);
+    return { near, far };
+  }
+  return null;
+};
+const lockedDoor = (b: Boarding, d: Deck): Deck['doors'][number] | undefined => {
+  const door = d.doors.find((q) => q.locked);
+  away(d);
+  if (door) place(b, d, door.x + 4, door.y);
+  return door;
+};
+const touchDeck = new TouchPad();
+touchDeck.live = true;
+touchDeck.hit = () => false;
+touchDeck.layout(DW, DH, { lefty: false, chat: false, context: '', contextY: 0, deck: true });
+input.touch = touchDeck;
+// (Input's page is 800 x 400 CSS pixels: the deck's framebuffer is 480 x 216 of them, near enough a phone's.)
+input.fbScale = DH / 400;
+const dfinger = (kind: 'down' | 'move' | 'up', id: number, x: number, y: number, ms: number): void => {
+  const target = kind === 'down' ? canvas : win;
+  target.emit(`pointer${kind}`, { pointerType: 'touch', pointerId: id, clientX: x / input.fbScale, clientY: y / input.fbScale, timeStamp: ms, preventDefault: () => {} });
+};
+const centre = (id: string): { x: number; y: number } => { const q = touchDeck.buttons.find((b) => b.id === id)!; return { x: q.x + q.w / 2, y: q.y + q.h / 2 }; };
+const tHeld = new Set<string>();
+/** One frame of the game on foot by touch: the touch frame, its keys, the deck's update and a draw. */
+const touchStep = (b: Boarding): TouchFrame => {
+  touchDeck.panel = b.busy;
+  const tf = touchDeck.frame();
+  touchKeys(tf, input, tHeld);
+  b.controls = 'touch';
+  b.update(1 / 60, input as never, -100, -100, false, deckTouch(tf));
+  draw(b);
+  input.endFrame();
+  return tf;
+};
+const tap = (b: Boarding, id: number, x: number, y: number): void => {
+  dfinger('down', id, x, y, (ms += 300));
+  touchStep(b);
+  dfinger('up', id, x, y, (ms += 60));
+  touchStep(b);
+};
+let ms = 100000;
+
+console.log('on foot aboard: by touch');
+{
+  const [b, d] = newDeck();
+  const r0 = d.deck.rooms[0];
+  away(d);
+  place(b, d, r0.cx * TILE + TILE / 2, r0.cy * TILE + TILE / 2);
+  const SR = touchDeck.stickR;
+  // The stick: a part push walks up the screen, all the way runs.
+  dfinger('down', 1, 80, 140, ms);
+  dfinger('move', 1, 80, 140 - SR * 0.6, (ms += 50));
+  let tf = touchDeck.frame();
+  let cmd = b.withDevice(FOOT_REST, deckTouch(tf));
+  check(near(cmd.ix, 0) && near(cmd.iy, 1) && !cmd.sprint && !cmd.fire, `a part push up the screen walks up the deck, not running (${cmd.ix.toFixed(2)}, ${cmd.iy.toFixed(2)})`);
+  dfinger('move', 1, 80 + SR * 1.2, 140, (ms += 50));
+  tf = touchDeck.frame();
+  cmd = b.withDevice(FOOT_REST, deckTouch(tf));
+  check(near(cmd.ix, 1) && near(cmd.iy, 0) && cmd.sprint, 'pushed all the way right: runs to starboard');
+  const x0 = d.me.x, y0 = d.me.y;
+  for (let i = 0; i < 30; i++) touchStep(b);
+  const moved = Math.hypot(d.me.x - x0, d.me.y - y0);
+  check(moved > 3, `the boarder walks on the stick (${moved.toFixed(1)} moved)`);
+  dfinger('up', 1, 80 + SR * 1.2, 140, (ms += 50));
+  touchStep(b);
+  // A quick tap on the deck: one shot at that spot.
+  dfinger('down', 2, 350, 90, (ms += 500));
+  dfinger('up', 2, 350, 90, (ms += 60));
+  tf = touchDeck.frame();
+  cmd = b.withDevice(FOOT_REST, deckTouch(tf));
+  check(tf.spots.length === 1 && cmd.fire && cmd.aim && cmd.aimX > d.me.x, `a tap on the deck fires at that spot (aim ${cmd.aimX.toFixed(0)}, ${cmd.aimY.toFixed(0)}; the boarder at ${d.me.x.toFixed(0)})`);
+  // A tap on the stick's side, too.
+  dfinger('down', 3, 60, 100, (ms += 500));
+  dfinger('up', 3, 60, 100, (ms += 60));
+  tf = touchDeck.frame();
+  cmd = b.withDevice(FOOT_REST, deckTouch(tf));
+  check(tf.spots.length === 1 && cmd.fire && cmd.aimX < d.me.x && tf.stick === null, 'a quick tap on the stick\'s side fires there too (and does not walk)');
+  // A finger held on the deck: aims under it (no sweep gain aboard) and fires.
+  dfinger('down', 4, 400, 108, (ms += 500));
+  dfinger('move', 4, 410, 108, (ms += 300));
+  tf = touchDeck.frame();
+  check(!!tf.aim && near(tf.aim.x, 410) && tf.fire && b.withDevice(FOOT_REST, deckTouch(tf)).fire, 'a held finger aims right under itself and fires');
+  dfinger('up', 4, 410, 108, (ms += 50));
+  touchDeck.frame();
+
+  // FIRE: at the nearest crewman in sight.
+  const s = standoff(b, d);
+  check(s !== null, 'a room to stand off two crewmen in');
+  if (s) {
+    const f = centre('fire');
+    dfinger('down', 5, f.x, f.y, (ms += 500));
+    tf = touchDeck.frame();
+    cmd = b.withDevice(FOOT_REST, deckTouch(tf));
+    check(tf.held.has('fire') && cmd.fire && near(cmd.aimX, s.near.x) && near(cmd.aimY, s.near.y), 'FIRE held aims at the nearest crewman in sight, not the farther one');
+    b.drill.fired = false;
+    for (let i = 0; i < 3; i++) touchStep(b);
+    check(b.drill.fired, 'and the boarder fires');
+    s.near.x = s.near.y = -9999;
+    cmd = b.withDevice(FOOT_REST, deckTouch(touchDeck.frame()));
+    check(near(cmd.aimX, s.far.x), 'with him gone, FIRE takes the other');
+    s.far.x = s.far.y = -9999;
+    cmd = b.withDevice(FOOT_REST, deckTouch(touchDeck.frame()));
+    check(cmd.fire && !cmd.aim, 'with nobody in sight it fires straight ahead');
+    dfinger('up', 5, f.x, f.y, (ms += 50));
+    touchStep(b);
+  }
+
+  // USE at a locked door: the hacking panel; its pads by fingertip; the door opens.
+  const door = lockedDoor(b, d);
+  check(!!door, 'a locked door aboard');
+  const u = centre('use'), m = centre('pause');
+  if (door) {
+    touchStep(b);
+    check(b.usable && d.prompt === 'USE - HACK DOOR', `the prompt names the USE button (${d.prompt})`);
+    tap(b, 6, u.x, u.y);
+    check(d.hack !== null && b.busy, 'USE opens the lock\'s hacking panel');
+    for (let n = 0; n < 12 && d.hack; n++) {
+      const k = d.hack.seq[d.hack.idx];
+      // (Just off the pad's outer edge: a fingertip is wider than the pad.)
+      const S = d.padS, x = d.pads[k * 2], y = d.pads[k * 2 + 1];
+      const [px, py] = [[x + S / 2, y - 3], [x + S + 2, y + S / 2], [x + S / 2, y + S + 2], [x - 3, y + S / 2]][k];
+      tap(b, 7, px, py);
+    }
+    check(d.hack === null && !door.locked, 'tapping the arrows shown works the lock: the door opens');
+  }
+
+  // MENU: Esc, which backs out of a panel and otherwise opens the pause menu (main.ts).
+  dfinger('down', 8, m.x, m.y, (ms += 500));
+  touchDeck.panel = false;
+  tf = touchDeck.frame();
+  touchKeys(tf, input, tHeld);
+  check(input.pressed('Escape') && TOUCH_KEYS.pause === 'Escape', 'MENU presses Esc (main.ts: the pause menu, single player too)');
+  input.endFrame();
+  dfinger('up', 8, m.x, m.y, (ms += 50));
+  touchDeck.frame();
+  const [b2, d2] = newDeck();
+  const door2 = lockedDoor(b2, d2);
+  if (door2) {
+    touchStep(b2);
+    tap(b2, 9, u.x, u.y);
+    const opened = d2.hack !== null;
+    tap(b2, 10, m.x, m.y);
+    check(opened && d2.hack === null && door2.locked, 'MENU backs out of a hacking panel (the door stays locked)');
+  }
+}
+
+console.log('on foot aboard: by pad');
+{
+  const [b, d] = newDeck();
+  const pr = new PadReader();
+  let t = 50;
+  const poll = (axes: number[], pressed: number[] = []): PadFrame => pr.poll([mk(axes, pressed)], (t += 1 / 60), 'deck', input);
+  const padStep = (axes: number[], pressed: number[] = []): void => {
+    const f = poll(axes, pressed);
+    b.controls = 'pad';
+    b.update(1 / 60, input as never, -100, -100, false, deckPad(f));
+    draw(b);
+    input.endFrame();
+  };
+  away(d);
+  draw(b);
+  let f = poll([0, -0.6, 0, 0]);
+  input.endFrame();
+  let cmd = b.withDevice(FOOT_REST, deckPad(f));
+  check(near(cmd.iy, 1) && !cmd.sprint, 'left stick part up: walks up the deck');
+  f = poll([0, -1, 0, 0]);
+  check(b.withDevice(FOOT_REST, deckPad(f)).sprint && PAD_RUN < 1, 'pushed all the way: runs');
+  poll([0, -0.6, 0, 0], [10]);
+  f = poll([0, -0.6, 0, 0]);
+  check(f.run, 'L3 clicked: runs on at a part push');
+  poll([0, 0, 0, 0]);
+  f = poll([0, -0.6, 0, 0]);
+  check(!f.run, 'until the stick is let go');
+  input.endFrame();
+  f = poll([0, 0, 0, 0], [12]);
+  check(f.key === 0 && !input.down('ArrowUp') && !input.pressed('ArrowUp'), 'the d-pad is the hacking arrows, not walking keys');
+  input.endFrame();
+  poll([0, 0, 0, 0], [9]);
+  check(input.pressed('Escape'), 'START presses Esc (the pause menu)');
+  input.endFrame();
+  poll([0, 0, 0, 0]);
+  input.endFrame();
+
+  const s = standoff(b, d);
+  if (s) {
+    f = poll([0, 0, 0, 0], [7]);
+    cmd = b.withDevice(FOOT_REST, deckPad(f));
+    check(cmd.fire && near(cmd.aimX, s.near.x), 'RT with no aim: at the nearest crewman in sight');
+    f = poll([0, 0, 0, 0], [0]);
+    check(b.withDevice(FOOT_REST, deckPad(f)).fire, 'A fires too');
+    // The right stick: left, toward the farther one (a little off the line still finds him).
+    f = poll([0, 0, -0.95, -0.12], [7]);
+    cmd = b.withDevice(FOOT_REST, deckPad(f));
+    check(cmd.fire && near(cmd.aimX, s.far.x) && near(cmd.aimY, s.far.y), 'the right stick aims; pointed near a crewman, the shot goes at him');
+    f = poll([0, 0, 0, 0.95]);
+    cmd = b.withDevice(FOOT_REST, deckPad(f));
+    check(cmd.aim && cmd.aimY < d.me.y - 10 && Math.abs(cmd.aimX - d.me.x) < 3 && !cmd.fire, `down the screen with nobody there: aims down the deck, holding fire (${(cmd.aimX - d.me.x).toFixed(1)}, ${(cmd.aimY - d.me.y).toFixed(1)})`);
+    poll([0, 0, 0, 0]);
+    input.endFrame();
+  }
+  const door = lockedDoor(b, d);
+  if (door) {
+    padStep([0, 0, 0, 0]);
+    check(d.prompt === 'X - HACK DOOR', `the prompt names X (${d.prompt})`);
+    padStep([0, 0, 0, 0], [2]);
+    padStep([0, 0, 0, 0]);
+    check(d.hack !== null, 'X opens the lock\'s hacking panel');
+    const DPAD = [12, 15, 13, 14];
+    for (let n = 0; n < 12 && d.hack; n++) { padStep([0, 0, 0, 0], [DPAD[d.hack.seq[d.hack.idx]]]); padStep([0, 0, 0, 0]); }
+    check(d.hack === null && !door.locked, 'the d-pad works the lock: the door opens');
+  }
+  const [b2, d2] = newDeck();
+  const door2 = lockedDoor(b2, d2);
+  if (door2) {
+    for (const p of [[], [2], []]) { const q = poll([0, 0, 0, 0], p); b2.update(1 / 60, input as never, -100, -100, false, deckPad(q)); draw(b2); input.endFrame(); }
+    const opened = d2.hack !== null;
+    const f2 = poll([0, 0, 0, 0], [1]);
+    b2.update(1 / 60, input as never, -100, -100, false, deckPad(f2));
+    check(opened && d2.hack === null && door2.locked && !input.pressed('Escape'), 'B backs out of the panel (and is not Esc: no pause menu)');
+    input.endFrame();
+  }
 }
 
 console.log(failures === 0 ? 'OK: touch, pads and phone screens give the controls they should.' : `${failures} FAILED`);

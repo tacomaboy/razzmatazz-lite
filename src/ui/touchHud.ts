@@ -10,7 +10,7 @@ import { drawText, textWidth } from './font';
 const INK = hex(0x0b0c16), WHITE = hex(0xeef2f6), GOLD = hex(0xf2d36b), CYAN = hex(0x6ff3ff);
 const COLORS: Record<TouchButton, number> = {
   boost: hex(0xffa040), missile: hex(0xff5a5a), special: hex(0xc890ff), context: GOLD,
-  view: CYAN, map: CYAN, journal: CYAN, chat: CYAN, mute: CYAN, pause: CYAN,
+  view: CYAN, map: CYAN, journal: CYAN, chat: CYAN, mute: CYAN, pause: CYAN, fire: hex(0xff6a4a), use: GOLD,
 };
 
 function blend(fb: FrameBuffer, x: number, y: number, c: number, a: number): void {
@@ -39,7 +39,7 @@ function disc(fb: FrameBuffer, cx: number, cy: number, r: number, c: number, a: 
 
 export interface TouchHudState {
   now: number;
-  /** Buttons to show lit: the special ready, a missile lock held. */
+  /** Buttons to show lit: the special ready, a missile lock held, something to USE aboard. */
   lit: ReadonlySet<TouchButton>;
   /** Only the top row (a map or the journal is open over the flight). */
   topOnly: boolean;

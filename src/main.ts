@@ -51,8 +51,8 @@ import { CLASSES, RACES, topSpeed } from './game/races';
 import { loadVoxelModels } from './game/shipModels';
 import { loadStationParts } from './game/stationParts';
 import { Input } from './core/input';
-import { TouchPad, touchKeys, type TouchButton, type TouchFrame } from './core/touch';
-import { PadReader } from './core/gamepad';
+import { TouchPad, deckColumn, deckTouch, touchKeys, type TouchButton, type TouchFrame } from './core/touch';
+import { PadReader, deckPad, type PadMode } from './core/gamepad';
 import { PREF_NAMES, PREF_ORDER, askToTurn, assistAim, fitScale, flickManeuver, loadPrefs, noseError, pointToFly, savePrefs } from './core/controls';
 import { fullscreenOnce, lockLandscape, safeInsets } from './core/screen';
 import { drawTouchHud } from './ui/touchHud';
@@ -225,7 +225,7 @@ async function boot(): Promise<void> {
   const coarse = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
   if (coarse) input.source = 'touch';
   /** Last frame the ship was being flown: a pad then flies rather than working the menus. */
-  let padFlight = false;
+  let padFlight: PadMode = false;
   /** Keys a touch button holds down. */
   const touchHeld = new Set<string>();
   /** The flight prompt's action, for the touch controls' context button ('' for none), and where it sits. */
@@ -722,6 +722,7 @@ async function boot(): Promise<void> {
     // A pad's buttons arrive as keys (menus) or as flight controls (merged below).
     const padF = pads.poll(typeof navigator.getGamepads === 'function' ? navigator.getGamepads() : null, now / 1000, padFlight, input);
     if (padF.active) input.source = 'pad';
+    const padFlightWas = padFlight;
     padFlight = false;
     touchUi = prefs.controls === 'touch' || (prefs.controls === 'auto' && input.source === 'touch');
     input.tapLeaves = touchUi;
@@ -891,15 +892,19 @@ async function boot(): Promise<void> {
     // ---- touch: the flight controls, in flight with nothing open over it (elsewhere a finger is a tap)
     const touchLive = touchUi && !turnAsk && chat === null && !paused && !pausedMenu && !journal.open && !me.docked && !me.boarding
       && !jump.menu && !warp.menu && !story.choosing;
-    if (touchLive && touchLiveAt !== tickNo - 1) touch.cancel();
-    if (touchLive) touchLiveAt = tickNo;
-    touch.live = touchLive;
-    input.touch = touchLive ? touch : null;
+    // (Aboard a ship on foot they are the deck's: a stick to walk, FIRE, USE and MENU; the hacking pads take fingers too.)
+    const touchDeck = touchUi && me.boarding !== null && !me.boarding.done && !turnAsk && chat === null && !paused && !pausedMenu;
+    const touchOn = touchLive || touchDeck;
+    if (touchOn && touchLiveAt !== tickNo - 1) touch.cancel();
+    if (touchOn) touchLiveAt = tickNo;
+    touch.live = touchOn;
+    input.touch = touchOn ? touch : null;
     touch.hit = (x, y) => hitAt(x, y) !== null;
-    touch.layout(fb.width, fb.height, { lefty: prefs.lefty, chat: world.multiplayer, context: contextLabel, contextY, muted: sound.muted && music.muted });
+    touch.panel = touchDeck && me.boarding!.busy;
+    touch.layout(fb.width, fb.height, { lefty: prefs.lefty, chat: world.multiplayer, context: contextLabel, contextY, muted: sound.muted && music.muted, deck: touchDeck });
     const tf: TouchFrame = touch.frame();
     // Its buttons stand for the keys the game already reads (MAP is M, PAUSE is Esc...).
-    touchKeys(touchLive ? tf : null, input, touchHeld);
+    touchKeys(touchOn ? tf : null, input, touchHeld);
 
     // ---- input ---------------------------------------------------------------------------
     // (The sim's hints follow the controls last used.)
@@ -931,7 +936,8 @@ async function boot(): Promise<void> {
     } else if (me.boarding) {
       // Aboard a warship the interior reads the other controls itself.
       // (In a session, and in the flight sim, where its menu is how to leave the simulator.)
-      if ((world.multiplayer || sim) && !me.boarding.busy && input.pressed('Escape')) { grabMenuFrame(); pauseMenu.reset(); pauseMenu.crewing = ''; pausedMenu = true; sfx('uiSelect'); }
+      // (Alone it is the pause, as in flight, so a player on a touch screen or a pad can always get out; no saving aboard.)
+      if (!me.boarding.busy && input.pressed('Escape')) { grabMenuFrame(); pauseMenu.reset(); pauseMenu.crewing = ''; pauseMenu.aboard = true; pausedMenu = true; paused = !world.multiplayer; sfx('uiSelect'); }
     } else if (walk && me.docked) {
       walk.handle(input, clicked);
     } else if (journal.open) {
@@ -1091,7 +1097,15 @@ async function boot(): Promise<void> {
       const sh = me.ship;
       me.boarding.outside = { hull: sh.alive ? sh.hull / sh.hullMax : 0, shield: sh.alive && sh.shieldMax > 0 ? sh.shield / sh.shieldMax : 0, fire: sh.alive && sh.hitT < 1.5, lost: !sh.alive };
     }
-    if (me.boarding && !paused) me.boarding.update(dtRaw, input, mx, my, typing || chat !== null || pausedMenu);
+    if (me.boarding && !paused) {
+      // On foot: the hints follow the controls last used, and a touch screen's or a pad's frame joins the keys
+      // (the pad works the deck while nothing is over it; by touch the mouse pointer is not the aim).
+      const b = me.boarding, quiet = typing || chat !== null || pausedMenu;
+      b.controls = promptMode(input.source, touchUi);
+      b.insetL = touchDeck && prefs.lefty ? deckColumn(touch) : 0;
+      if (!quiet) padFlight = 'deck';
+      b.update(dtRaw, input, touchDeck ? -100 : mx, touchDeck ? -100 : my, quiet, touchDeck ? deckTouch(tf) : padFlightWas === 'deck' ? deckPad(padF) : null);
+    }
     // The flight sim's boarding lessons, aboard (the world, and so its update, is stopped meanwhile).
     if (me.boarding && sim && !paused && !pausedMenu) sim.aboard(dtRaw);
     if (!held && !world.stopped(me.boarding !== null)) {
@@ -1105,7 +1119,7 @@ async function boot(): Promise<void> {
       // Point to fly: a touch stick or a pad's left stick takes the helm from the keys (core/controls.ts).
       const stick = (touchLive ? tf.stick : null) ?? padF.stick;
       if (flying && stick) ({ steer, thrust } = pointToFly(noseErr(stick.x, stick.y), stick.push));
-      padFlight = flying || gunning;
+      if (flying || gunning) padFlight = true;
       const fire = (flying || gunning) && ((input.mouseDown(0) && !hitAt(mx, my)) || input.down('Space') || (touchLive && tf.fire) || padF.fire);
       // Middle mouse (or F) fires missiles at a completed lock; the right button selects a target.
       const missile = (flying || gunning) && (input.pressed('KeyF') || padF.missile);
@@ -1224,8 +1238,10 @@ async function boot(): Promise<void> {
     if (me.boarding) {
       me.boarding.draw(fb, stacks, performance.now() / 1000);
       // (The sim's lesson and its announcer over the deck: the hacking panel keeps the screen to itself.)
-      if (sim && !me.boarding.busy) drawSimHud(fb, sim, now / 1000, !pausedMenu, 0, true);
-      if (!me.boarding.busy && !pausedMenu) drawChat(fb, world, chat, Math.ceil(fb.height * 0.32) + 12);
+      if (sim && !me.boarding.busy) drawSimHud(fb, sim, now / 1000, !pausedMenu, touchDeck ? 12 : 0, true, touchDeck ? deckColumn(touch) : 0);
+      if (!me.boarding.busy && !pausedMenu) drawChat(fb, world, chat, Math.ceil(fb.height * 0.32) + 12, touchDeck && !prefs.lefty ? deckColumn(touch) : 0);
+      // The touch controls on foot (USE lit while there is something to use; with a panel open only MENU, which backs out).
+      if (touchDeck) drawTouchHud(fb, touch, tf, { now: now / 1000, lit: new Set<TouchButton>(me.boarding.usable ? ['use'] : []), topOnly: me.boarding.busy });
       if (me.boarding.done) {
         world.endBoarding(me);
         cutFade = 1;
