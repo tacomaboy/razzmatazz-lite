@@ -334,7 +334,7 @@ export const HELP_PAGES: { tab: string; rows: [string, string][] }[] = [
   },
   {
     tab: 'OPTIONS',
-    rows: [['N', 'SOUND ON / OFF'], ['B', 'MUSIC ON / OFF'], ['- / =', 'VOLUME'], ['U', 'MUTE EVERYTHING'], ['F2', 'SHARP OR PIXEL TEXT'], ['P', 'PAUSE (SINGLE PLAYER)'], ['ESC', 'MENU: OPTIONS, SAVE, LOAD']],
+    rows: [['N', 'SOUND ON / OFF'], ['B', 'MUSIC ON / OFF'], ['- / =', 'SOUND EFFECTS VOLUME'], ['U', 'MUTE EVERYTHING'], ['F2', 'SHARP OR PIXEL TEXT'], ['P', 'PAUSE (SINGLE PLAYER)'], ['ESC', 'MENU: OPTIONS, SAVE, LOAD']],
   },
 ];
 

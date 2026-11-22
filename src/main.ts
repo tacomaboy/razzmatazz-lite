@@ -1012,7 +1012,7 @@ async function boot(): Promise<void> {
         if (music.muted !== quiet) music.toggle();
         world.tell(me, quiet ? 'MUTED - SOUND AND MUSIC OFF' : 'SOUND AND MUSIC ON', hex(0x9aa4c8));
       }
-      if (input.pressed('Minus') || input.pressed('Equal')) world.tell(me, `VOLUME ${Math.round(sound.volume(input.pressed('Equal') ? 0.1 : -0.1) * 10)}/10`, hex(0x9aa4c8));
+      if (input.pressed('Minus') || input.pressed('Equal')) world.tell(me, `SOUND EFFECTS ${Math.round(sound.volume(input.pressed('Equal') ? 0.1 : -0.1) * 10)}/10`, hex(0x9aa4c8));
     }
     // The sim's instruments step sees the map and the journal open and close (they stop the world).
     sim?.seen(warp.menu, journal.open);

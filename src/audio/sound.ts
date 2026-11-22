@@ -253,6 +253,8 @@ interface Manifest { [name: string]: { files: string[]; loop: boolean; score: nu
 class Engine {
   private ac: AudioContext | null = null;
   private master: GainNode | null = null;
+  /** The shared limiter's input: the effects' volume (master) feeds it, and the music plays straight into it. */
+  private bus: GainNode | null = null;
   private dry: GainNode | null = null;
   private wet: ConvolverNode | null = null;
   private noise: AudioBuffer | null = null;
@@ -287,9 +289,9 @@ class Engine {
   get on(): boolean { return !this.off; }
   get level(): number { return this.vol; }
   get ready(): boolean { return !!this.ac && this.ac.state === 'running'; }
-  /** The audio context and the master input (music plays into the same limiter and volume). */
+  /** The audio context, and where the music plays in: the same limiter, but not the effects' volume (each has its own). */
   get context(): AudioContext | null { return this.ac; }
-  get output(): AudioNode | null { return this.master; }
+  get output(): AudioNode | null { return this.bus; }
   /** How many effects have their recorded samples loaded. */
   get loaded(): number { return this.buffers.size; }
 
@@ -301,9 +303,13 @@ class Engine {
       // Master: a gentle limiter keeps a pile-up of explosions from clipping.
       const comp = ac.createDynamicsCompressor();
       comp.threshold.value = -10; comp.knee.value = 8; comp.ratio.value = 6; comp.attack.value = 0.003; comp.release.value = 0.18;
+      this.bus = ac.createGain();
+      this.bus.connect(comp).connect(ac.destination);
+      // The effects' own volume; the music joins after it (it used to play through it, so turning the
+      // effects down turned the music down too).
       this.master = ac.createGain();
       this.master.gain.value = this.off ? 0 : this.vol;
-      this.master.connect(comp).connect(ac.destination);
+      this.master.connect(this.bus);
       this.dry = ac.createGain();
       this.dry.connect(this.master);
       // A reverb tail from a made impulse: a short bright early part and a long dark decay, wide in stereo.
