@@ -35,14 +35,11 @@ export function outlinePass(fb: FrameBuffer, cam: Camera): void {
 
 // ---- depth of field ----------------------------------------------------------------------------
 
-/** 4x4 ordered-dither thresholds (0..255): the blur radius steps are dithered so a gradient reads as pixel art, not bands. */
-const BAYER = new Int32Array([0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5].map((v) => (v * 16 + 8)));
-/** Clears each channel's low bit, so that a shifted sum of two pixels does not carry into the next channel. */
-const LO = 0xfefefefe;
-/** The circle of confusion (0..255) per 2x2 block of pixels, and a copy of the colours to read from while writing. */
+/** The circle of confusion (0..255) per 2x2 block of pixels. */
 let coc = new Uint8Array(0);
-let copy = new Uint32Array(0);
-const lvl = new Int32Array(256);
+/** The scene at half size, its three channels, and a second set to blur through. */
+let hr = new Int32Array(0), hg = new Int32Array(0), hb = new Int32Array(0);
+let tr = new Int32Array(0), tg = new Int32Array(0), tb = new Int32Array(0);
 
 /**
  * How strong the focus effect is, from the camera rig's closeness: none at the default framing and
@@ -53,59 +50,91 @@ export function dofStrength(closeness: number): number {
   return t * t * (3 - 2 * t);
 }
 
+/** Open sky blurs at most this much (of 255): the stars soften but stay stars. */
+const SKY_MAX = 150;
+
+/** A box blur of radius r along one axis of a half-size plane (n lines of len, a step apart), from `a` into `b`. */
+function boxPass(a: Int32Array, b: Int32Array, lines: number, len: number, along: number, across: number, r: number): void {
+  const k = 2 * r + 1;
+  for (let l = 0; l < lines; l++) {
+    const o = l * across;
+    // Running sum over the window, the edge pixel repeated past the ends.
+    let sum = a[o] * (r + 1);
+    for (let i = 1; i <= r; i++) sum += a[o + Math.min(i, len - 1) * along];
+    for (let i = 0; i < len; i++) {
+      b[o + i * along] = (sum / k) | 0;
+      sum += a[o + Math.min(i + r + 1, len - 1) * along] - a[o + Math.max(i - r, 0) * along];
+    }
+  }
+}
+
 /**
  * Depth of field on the scene (run before the HUD): pixels near the focus depth stay sharp, nearer and
- * farther ones blur by how far they sit from it. Empty sky (no depth) counts as far. The blur is four
- * taps on a diamond, up to `maxR` pixels out; a tap that lands on something sharper than the pixel is
- * swapped for the pixel itself, so the ship never smears into the space behind it.
+ * farther ones are blended toward a soft copy of the scene by how far they sit from it. The soft copy is
+ * the scene at half size (weighted toward its blurry pixels, so a sharp hull hardly hazes what is behind
+ * it), box-blurred wider than a block, and blended in a block at a time; the blend is continuous, with no dither and no offset taps, so
+ * there are no speckles or ghost copies. Open sky (no depth) counts as far, but only up to SKY_MAX.
  * The circle of confusion is worked out per 2x2 block, taking the sharpest of its four pixels (a hull's
- * edge keeps a thin sharp rim, and the pass is cheaper).
- * `focus`: depth of the sharp plane; `dead`: how far from it (depth units) things still stay sharp.
- * Returns false (and touches nothing) when there is nothing to blur.
+ * edge keeps a thin sharp rim).
+ * `focus`: depth of the sharp plane; `dead`: how far from it (depth units) things still stay sharp;
+ * `radius`: the soft copy's blur, in half-size pixels. Returns false (and touches nothing) when there
+ * is nothing to blur.
  */
-export function depthOfField(fb: FrameBuffer, focus: number, dead: number, strength: number, maxR = 3): boolean {
+export function depthOfField(fb: FrameBuffer, focus: number, dead: number, strength: number, radius = 2): boolean {
   if (strength < 0.05) return false;
-  const W = fb.width, H = fb.height, hw = (W + 1) >> 1, hh = (H + 1) >> 1;
-  if (coc.length !== hw * hh) coc = new Uint8Array(hw * hh);
-  if (copy.length !== W * H) copy = new Uint32Array(W * H);
-  const depth = fb.depth, color = fb.color, cc = coc, cp = copy, lv = lvl, by4 = BAYER;
+  const W = fb.width, H = fb.height, hw = (W + 1) >> 1, hh = (H + 1) >> 1, n = hw * hh;
+  if (coc.length !== n) {
+    coc = new Uint8Array(n);
+    hr = new Int32Array(n); hg = new Int32Array(n); hb = new Int32Array(n);
+    tr = new Int32Array(n); tg = new Int32Array(n); tb = new Int32Array(n);
+  }
+  const depth = fb.depth, color = fb.color, cc = coc;
   const inv = 255 / (dead * 2.5);
   let any = false;
   for (let by = 0, b = 0; by < hh; by++) {
     const r0 = by * 2 * W, r1 = by * 2 + 1 < H ? r0 + W : r0;
     for (let bx = 0; bx < hw; bx++, b++) {
       const x0 = bx * 2, x1 = x0 + 1 < W ? x0 + 1 : x0;
-      // (Open sky has no depth, which is Infinity: as far as it gets.)
-      const dz = Math.min(Math.abs(depth[r0 + x0] - focus), Math.abs(depth[r0 + x1] - focus), Math.abs(depth[r1 + x0] - focus), Math.abs(depth[r1 + x1] - focus));
-      const c = (dz - dead) * inv;
-      if (c > 0) { cc[b] = c >= 255 ? 255 : c; any = true; } else cc[b] = 0;
+      const i0 = r0 + x0, i1 = r0 + x1, i2 = r1 + x0, i3 = r1 + x1;
+      // (Each pixel's blur from its distance off the focus, 0..255; open sky's Infinity comes out 255.)
+      let c0 = ((depth[i0] > focus ? depth[i0] - focus : focus - depth[i0]) - dead) * inv; c0 = c0 <= 0 ? 0 : c0 >= 255 ? 255 : c0;
+      let c1 = ((depth[i1] > focus ? depth[i1] - focus : focus - depth[i1]) - dead) * inv; c1 = c1 <= 0 ? 0 : c1 >= 255 ? 255 : c1;
+      let c2 = ((depth[i2] > focus ? depth[i2] - focus : focus - depth[i2]) - dead) * inv; c2 = c2 <= 0 ? 0 : c2 >= 255 ? 255 : c2;
+      let c3 = ((depth[i3] > focus ? depth[i3] - focus : focus - depth[i3]) - dead) * inv; c3 = c3 <= 0 ? 0 : c3 >= 255 ? 255 : c3;
+      let c = c0 < c1 ? c0 : c1; if (c2 < c) c = c2; if (c3 < c) c = c3;
+      cc[b] = c;
+      if (c > 0) any = true;
+      // The half-size copy, each pixel weighted by how blurry it is (and a little for all).
+      const w0 = c0 + 8, w1 = c1 + 8, w2 = c2 + 8, w3 = c3 + 8, ws = w0 + w1 + w2 + w3;
+      const p0 = color[i0], p1 = color[i1], p2 = color[i2], p3 = color[i3];
+      hr[b] = ((p0 & 255) * w0 + (p1 & 255) * w1 + (p2 & 255) * w2 + (p3 & 255) * w3) / ws | 0;
+      hg[b] = (((p0 >> 8) & 255) * w0 + ((p1 >> 8) & 255) * w1 + ((p2 >> 8) & 255) * w2 + ((p3 >> 8) & 255) * w3) / ws | 0;
+      hb[b] = (((p0 >> 16) & 255) * w0 + ((p1 >> 16) & 255) * w1 + ((p2 >> 16) & 255) * w2 + ((p3 >> 16) & 255) * w3) / ws | 0;
     }
   }
   if (!any) return false;
-  cp.set(color);
-  // Radius per circle of confusion, in 1/256 pixels, so the dither can round it with an integer add.
-  const reach = (maxR * strength * 256) / 255;
-  for (let c = 0; c < 256; c++) lv[c] = (c * reach) | 0;
-  for (let y = 0; y < H; y++) {
-    const bay = (y & 3) << 2, row = (y >> 1) * hw;
-    for (let x = 0, i = y * W; x < W; x++, i++) {
-      const c = cc[row + (x >> 1)];
+  // Blur the half-size copy: across, then down (into the second set, and back).
+  for (const [a, t] of [[hr, tr], [hg, tg], [hb, tb]] as const) {
+    boxPass(a, t, hh, hw, 1, hw, radius);
+    boxPass(t, a, hw, hh, hw, 1, radius);
+  }
+  // Blend each 2x2 block's pixels toward the soft copy by the block's blur (in 1/256ths: integer sums).
+  // The soft copy is blurred wider than a block, so reading it a block at a time shows no blocks.
+  const k = (strength * 256) / 255, sky = Math.round(SKY_MAX * k);
+  for (let by = 0, b = 0; by < hh; by++) {
+    const r0 = by * 2 * W, rows = by * 2 + 1 < H ? 2 : 1;
+    for (let bx = 0; bx < hw; bx++, b++) {
+      const c = cc[b];
       if (c === 0) continue;
-      const r = (lv[c] + by4[bay | (x & 3)]) >> 8;
-      if (r === 0) continue;
-      const xl = x >= r ? x - r : 0, xr = x + r < W ? x + r : W - 1;
-      const yu = y >= r ? y - r : 0, yd = y + r < H ? y + r : H - 1;
-      const ru = (yu >> 1) * hw, rd = (yd >> 1) * hw, cu = yu * W, cd = yd * W;
-      const keep = c - 40;
-      const me = cp[i];
-      const p = cc[ru + (xl >> 1)] < keep ? me : cp[cu + xl];
-      const q = cc[ru + (xr >> 1)] < keep ? me : cp[cu + xr];
-      const s = cc[rd + (xl >> 1)] < keep ? me : cp[cd + xl];
-      const t = cc[rd + (xr >> 1)] < keep ? me : cp[cd + xr];
-      // The four taps, then half of that and half the pixel itself: soft, not a smear. (Each average is of all four channels at once.)
-      const pq = (p & q) + (((p ^ q) & LO) >>> 1), st = (s & t) + (((s ^ t) & LO) >>> 1);
-      const taps = (pq & st) + (((pq ^ st) & LO) >>> 1);
-      color[i] = (taps & me) + (((taps ^ me) & LO) >>> 1);
+      const w = (c * k) | 0;
+      if (w < 6) continue;
+      const sr = hr[b], sg = hg[b], sb = hb[b], cols = bx * 2 + 1 < W ? 2 : 1;
+      for (let ry = 0; ry < rows; ry++)
+        for (let rx = 0, i = r0 + ry * W + bx * 2; rx < cols; rx++, i++) {
+          const ww = depth[i] === Infinity && w > sky ? sky : w;
+          const p = color[i], pr = p & 255, pg = (p >> 8) & 255, pb = (p >> 16) & 255;
+          color[i] = 0xff000000 | ((pb + (((sb - pb) * ww) >> 8)) << 16) | ((pg + (((sg - pg) * ww) >> 8)) << 8) | (pr + (((sr - pr) * ww) >> 8));
+        }
     }
   }
   return true;
