@@ -35,6 +35,8 @@ export interface HudState {
   /** Warp fuel in the tank. */
   fuel: number; fuelMax: number;
   boost: number;
+  boostMax?: number;
+  topSpeed?: number;
   /** 0..1: how bright the boost bar flashes from the beat that just refilled it. */
   boostFlash?: number;
   /**
@@ -158,15 +160,17 @@ export function drawHud(fb: FrameBuffer, s: HudState): void {
   bar(fb, 26, H - 47, 64, s.hull / s.hullMax, HULL);
   drawText(fb, 'SHLD', 6, H - 40, WHITE);
   // (An overcharged shield, past full, shows gold.)
-  bar(fb, 26, H - 39, 64, s.shieldMax > 0 ? s.shield / s.shieldMax : 0, s.shield > s.shieldMax + 0.5 ? GOLD : CYAN);
+  bar(fb, 26, H - 39, 47, s.shieldMax > 0 ? s.shield / s.shieldMax : 0, s.shield > s.shieldMax + 0.5 ? GOLD : CYAN);
+  drawText(fb, String(Math.round(s.shieldMax)), 77, H - 40, CYAN);
   drawText(fb, 'BST', 6, H - 32, WHITE);
-  bar(fb, 26, H - 31, 64, s.boost, s.boostFlash ? mix(BOOST, hex(0xffffff), s.boostFlash) : BOOST);
+  bar(fb, 26, H - 31, 47, s.boost / (s.boostMax ?? 1), s.boostFlash ? mix(BOOST, hex(0xffffff), s.boostFlash) : BOOST);
+  drawText(fb, String(Math.round((s.boostMax ?? 1) * 100)), 77, H - 32, BOOST);
   // Warp fuel: one notch per unit.
   drawText(fb, 'FUEL', 6, H - 24, s.fuel <= 0 && blink ? ALERT : WHITE);
   bar(fb, 26, H - 23, 64, s.fuelMax > 0 ? s.fuel / s.fuelMax : 0, hex(0xc890ff));
   for (let i = 1; i < s.fuelMax; i++) fillRect(fb, 26 + Math.round((64 * i) / s.fuelMax), H - 23, 1, 3, INK);
   if (s.special) special(fb, s.special, 6, H - 16);
-  drawText(fb, `SPD ${Math.round(s.speed)}  HOLD ${s.hold}`, 6, H - 8, DIM);
+  drawText(fb, `SPD ${Math.round(s.speed)}${s.topSpeed ? '/' + Math.round(s.topSpeed) : ''}  HOLD ${s.hold}`, 6, H - 8, DIM);
   } else if (s.special && !s.dead) {
     // In the cockpit the readout floats over the foot of the dash.
     const w = textWidth(`Z ${s.special.name}`) + 24;

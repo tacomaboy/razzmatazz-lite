@@ -45,7 +45,7 @@ import { buildModels } from '../../src/game/models';
 import { C_FIGHTER, R_HELIOS } from '../../src/game/races';
 import { B_HELM, B_PORT, B_STARBOARD, ROLE_MERCHANT, World, gunnerOf, mountBattery, seatOf, type Controls, type Pilot, type Ship } from '../../src/game/world';
 import type { PortResult, PortVerb } from '../../src/game/port';
-import { fits, paintPrice, stockAt } from '../../src/game/outfit';
+import { fits, paintPrice, stockAt, upgradePrice } from '../../src/game/outfit';
 import { FIN_CHROME, FIN_GOLD, FIN_STOCK } from '../../src/render/metal';
 import { jobPos, journalEntries } from '../../src/game/quests';
 import { describeSession, readSave, readSession, writeSession, type SessionSave } from '../../src/game/save';
@@ -1857,6 +1857,34 @@ console.log('Keeping pilots through a lost session');
   const again = importSaves(file);
   check(again.restored.length === 0 && readSession('3')?.credits === 1 && /NEWER/.test(again.line), `a newer save here is kept (${again.line})`);
   check(!importSaves('{"not":"ours"}').ok, 'a file that is not a backup is refused');
+
+  // A separate session keeps the extra traffic out of the other bad-line scenarios.
+  console.log('Hull upgrades at a shipyard');
+  fresh();
+  const buyer = addGuest('WREN', 400, 0), watcher = addGuest('ROBIN', 850, 1);
+  run(2);
+  dockGuest(buyer, YARD);
+  const p = pilotOf(buyer);
+  p.credits = 60000;
+  const stockShield = p.ship.shieldMax, stockTurn = p.ship.def.turn, stockBoost = p.ship.boostMax;
+  const cls = buyer.world.local.ship.cls;
+  const systems = [0, 1, 2].map((line) => portDo(buyer, 'upgradeHull', line, 1, cls));
+  const repeat = portDo(buyer, 'upgradeHull', 0, 1, cls);
+  check(buyer.world.local.ship.upgrades.every((mk) => mk === 0), 'the guest waits for the host to fit the upgrades');
+  run(0.5);
+  check(systems.every((order) => order.r?.ok) && repeat.r?.ok === false && p.credits === 60000 - 3 * upgradePrice(p.ship.cls, 1),
+    'the host fits the three Mk I systems, charges for each once and declines the stale order');
+  const other = watcher.world.mirrorShipOf(p.ship.inst.id);
+  check(p.ship.shieldMax > stockShield && p.ship.def.turn > stockTurn && p.ship.boostMax > stockBoost
+    && [p.ship, buyer.world.local.ship, other].every((s) => s && s.upgrades.every((mk) => mk === 1) && s.shieldMax === p.ship.shieldMax
+      && s.def.accel === p.ship.def.accel && s.def.turn === p.ship.def.turn && s.boostMax === p.ship.boostMax)
+    && buyer.world.local.credits === p.credits, 'the host, the buyer and the other guest all see the upgraded flight stats');
+  const hull = portDo(buyer, 'buyShip', hostWorld.stations[YARD].def.yard[0], 2);
+  run(0.8);
+  check(hull.r?.ok && [p.ship, buyer.world.local.ship, watcher.world.mirrorShipOf(p.ship.inst.id)].every((s) => s && s.upgrades.every((mk) => mk === 0)),
+    'the replacement hull is stock on all three machines');
+  host.close();
+  run(0.5);
 }
 
 console.log('Keeping the session code');

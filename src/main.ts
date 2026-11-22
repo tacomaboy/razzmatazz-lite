@@ -660,7 +660,7 @@ async function boot(): Promise<void> {
     return {
       race: pl.race, cls: pl.cls,
       speed: pl.speed, top: topSpeed(pl.def),
-      hull: Math.max(0, pl.hull), hullMax: pl.hullMax, shield: pl.shield, shieldMax: pl.shieldMax, boost: pl.boost,
+      hull: Math.max(0, pl.hull), hullMax: pl.hullMax, shield: pl.shield, shieldMax: pl.shieldMax, boost: pl.boost / pl.boostMax,
       time,
       target: lk ? { label: lk.label, dist: Math.hypot(lk.x - pl.x, lk.y - pl.y), hull: Math.max(0, lk.hull / lk.hullMax), shield: lk.shieldMax ? lk.shield / lk.shieldMax : 0 } : null,
       blips, range,
@@ -1438,7 +1438,7 @@ async function boot(): Promise<void> {
       hull: Math.max(0, p.hull), hullMax: p.hullMax,
       shield: p.shield, shieldMax: p.shieldMax,
       fuel: me.fuel, fuelMax: me.fuelMax,
-      boost: p.boost,
+      boost: p.boost, boostMax: p.boostMax, topSpeed: topSpeed(p.def),
       boostFlash: Math.max(0, 1 - (world.time - me.boostPulse) / 0.14) * 0.8,
       credits: me.credits, kills: me.kills, wave: world.wave,
       speed: p.speed,

@@ -18,6 +18,7 @@ export type PortVerb =
   | 'buy' | 'sell'                     // good, quantity
   | 'buyShip'                          // race, class
   | 'paint'                            // finish (metal.ts: stock, gold, chrome)
+  | 'upgradeHull'                      // system (outfit.ts), quoted next Mk and hull class
   | 'fitGun'                           // hardpoint, weapon, Mk
   | 'buySpare'                         // weapon, Mk
   | 'fitSpare'                         // hardpoint, spare
@@ -30,7 +31,7 @@ export type PortVerb =
   | 'undock';
 
 export const PORT_VERBS: readonly PortVerb[] = [
-  'buy', 'sell', 'buyShip', 'paint', 'fitGun', 'buySpare', 'fitSpare', 'storeGun', 'upgradeGun', 'stripGun', 'sellSpare',
+  'buy', 'sell', 'buyShip', 'paint', 'upgradeHull', 'fitGun', 'buySpare', 'fitSpare', 'storeGun', 'upgradeGun', 'stripGun', 'sellSpare',
   'acceptMission', 'takeJob', 'abandon', 'track', 'repair', 'refuel', 'buyRound', 'undock',
 ];
 

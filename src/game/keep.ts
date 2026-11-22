@@ -18,7 +18,7 @@ import { SECTORS } from '../world/sector';
 import { CLASSES, RACES } from './races';
 import { GOODS } from './economy';
 import { WEAPONS } from './weapons';
-import { ARMORY_MAX, MAX_TIER, type Fit } from './outfit';
+import { ARMORY_MAX, MAX_TIER, cleanUpgrades, type Fit } from './outfit';
 import { SAVE_VERSION, SESSION_SLOTS, readSession, type PilotSave, type SessionSave, type SessionSlot } from './save';
 
 /** A pilot as a host last sent it, and when (the host's clock, ms since 1970). */
@@ -85,10 +85,12 @@ export function cleanPilot(raw: unknown): PilotSave | null {
   const list = (v: unknown, n: number, lo: number, hi: number, whole: boolean): number[] =>
     Array.from({ length: n }, (_, i) => (whole ? int : num)(Array.isArray(v) ? v[i] : 0, lo, hi, 0));
   const hold = CLASSES[cls].cargo;
+  const upgrades = cleanUpgrades(d.upgrades);
   return {
     ...(typeof d.name === 'string' ? { name: pilotName(d.name) } : {}),
     race,
     cls,
+    ...(upgrades.some(Boolean) ? { upgrades } : {}),
     // (The hull and fuel are held to the ship's own limits as the pilot is loaded.)
     hull: num(d.hull, 1, 1e6, 1),
     credits: int(d.credits, 0, 1e9),

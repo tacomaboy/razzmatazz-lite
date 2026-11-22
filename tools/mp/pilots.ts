@@ -28,7 +28,7 @@ import { generateDeck } from '../../src/game/boardingDeck';
 import type { BoardingSetup } from '../../src/game/boarding';
 import type { SaveData } from '../../src/game/save';
 import { ELITE_ODDS } from '../../src/game/world';
-import { paintPrice } from '../../src/game/outfit';
+import { paintPrice, upgradePrice } from '../../src/game/outfit';
 import { C_FREIGHTER, C_FRIGATE } from '../../src/game/races';
 import { FIN_CHROME, FIN_GOLD, FIN_STOCK } from '../../src/render/metal';
 import { SECTORS } from '../../src/world/sector';
@@ -1061,6 +1061,61 @@ console.log('Single-player saves:');
     const inside = s4.sector.planets.some((pl) => Math.hypot(q.x - pl.x, q.y - pl.y) < pl.r) || s4.stations.some((st) => !st.planet && Math.hypot(q.x - st.x, q.y - st.y) < st.dockRange - 1);
     check(!inside && Math.hypot(q.x - at.x, q.y - at.y) < 3000, `a save from inside ${at.name} is set down just outside it`);
   }
+}
+
+console.log('Hull upgrades:');
+{
+  const yard = new World(models, stacks);
+  quiet(yard);
+  talk(yard);
+  const p = yard.host, ship = p.ship;
+  const other = yard.addPilot({ name: 'STOCK', race: ship.race, cls: ship.cls });
+  const stock = other.ship;
+  const station = yard.stations.find((s) => s.def.yard.length)!;
+  const buy = (line: number, level: number) => yard.portDo(p, 'upgradeHull', [line, level, ship.cls]);
+  check(!buy(0, 1).ok, 'hardware must be fitted in port');
+  p.docked = station;
+  p.credits = upgradePrice(ship.cls, 1) - 1;
+  const broke = p.credits;
+  const refusal = buy(0, 1);
+  check(!refusal.ok && !!refusal.text && p.credits === broke && same(ship.upgrades, [0, 0, 0]), 'one credit short gets a refusal and keeps the purse and hull untouched');
+  p.credits = 1e6;
+  check(!yard.portDo(p, 'upgradeHull', [0, 1, C_DESTROYER]).ok && p.credits === 1e6, 'a quote for another hull class cannot charge the pilot');
+  for (let level = 1; level <= 3; level++) {
+    const price = upgradePrice(ship.cls, level);
+    check(price > 0 && (level === 1 || price > upgradePrice(ship.cls, level - 1))
+      && upgradePrice(C_DESTROYER, level) > upgradePrice(C_FIGHTER, level), `MK ${level} scales with hull and level`);
+    for (let line = 0; line < 3; line++) {
+      const purse = p.credits;
+      check(buy(line, level).ok && ship.upgrades[line] === level && p.credits === purse - price,
+        `system ${line} fits MK ${level} at the quoted price`);
+      check(!buy(line, level).ok && p.credits === purse - price, 'a repeated order cannot charge for the following level');
+    }
+  }
+  check(!buy(1, 4).ok && same(ship.upgrades, [3, 3, 3]), 'MK III is the last fitting');
+  check(ship.shieldMax > stock.shieldMax && ship.boostMax > stock.boostMax && same(stock.upgrades, [0, 0, 0]),
+    'shield and boost capacity rise on the fitted hull alone');
+  const saved = JSON.parse(JSON.stringify(yard.saveState())) as SaveData;
+  const loaded = new World(models, stacks);
+  loaded.loadState(saved);
+  const restored = loaded.host.ship;
+  check(same(restored.upgrades, ship.upgrades) && restored.shieldMax === ship.shieldMax && restored.boostMax === ship.boostMax
+    && restored.def.accel === ship.def.accel && restored.def.turn === ship.def.turn, 'all three installed systems fly again after a save and load');
+  loaded.buyShip(loaded.host, restored.race, C_FRIGATE);
+  check(loaded.host.ship.cls === C_FRIGATE && same(loaded.host.ship.upgrades, [0, 0, 0]) && !('upgrades' in loaded.saveState()),
+    'trading the hull leaves the new one stock and its save uses the old format');
+  p.docked = null;
+  const [x, y] = openSpace(yard);
+  put(ship, x, y);
+  put(stock, x + 500, y);
+  ship.shield = stock.shield = ship.boost = stock.boost = 0;
+  run(yard, 60, () => ({ thrust: 1 }));
+  check(ship.shield > stock.shield && ship.boost > stock.boost && stock.boost > 0,
+    'the upgraded shields and boost recover faster in flight');
+  run(yard, 300, () => ({ thrust: 1 }));
+  check(Math.hypot(ship.vx, ship.vy) > Math.hypot(stock.vx, stock.vy), 'at full throttle the upgraded hull pulls ahead');
+  run(yard, 30, () => ({ steer: 1 }));
+  check(ship.angVel > stock.angVel && stock.angVel > 0, 'the upgraded hull turns faster on the same helm input');
 }
 
 console.log('Gold and chrome:');

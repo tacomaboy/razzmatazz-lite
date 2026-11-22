@@ -10,7 +10,7 @@
  * the same handling, and costs a good deal more. Ports sell what their trade suggests.
  */
 import { W_CANNON, W_FLAK, W_LASER, W_MISSILE, W_PLASMA, W_RAIL, WEAPONS } from './weapons';
-import { CLASSES } from './races';
+import { CLASSES, topSpeed } from './races';
 import { FIN_GOLD, FIN_STOCK } from '../render/metal';
 
 export const SZ_LIGHT = 0, SZ_MEDIUM = 1, SZ_HEAVY = 2, SZ_SPINAL = 3;
@@ -51,6 +51,40 @@ export const ARMORY_MAX = 6;
 
 export const MAX_TIER = 3;
 export const TIER_NAMES = ['', 'MK I', 'MK II', 'MK III'];
+export const UPGRADE_NAMES = ['SHIELDS', 'ENGINES', 'BOOST'] as const;
+export type Upgrades = [number, number, number];
+
+/** A stock hull, including one from an older save, has zero in each line. */
+export function cleanUpgrades(raw: unknown): Upgrades {
+  const level = (i: number): number => Array.isArray(raw) && Number.isInteger(raw[i]) && raw[i] >= 0 && raw[i] <= MAX_TIER ? raw[i] : 0;
+  return [level(0), level(1), level(2)];
+}
+
+/**
+ * The price of fitting the next Mk in one line: a share of the hull's own price, so a big hull's parts
+ * cost what a big hull does. All three lines to MK III come to under three hulls' worth: a goal, but
+ * one a pilot reaches before saving up for the next class.
+ */
+export function upgradePrice(cls: number, nextLevel: number): number {
+  return Math.round((CLASSES[cls].price * [0, 0.15, 0.3, 0.5][nextLevel]) / 10) * 10;
+}
+
+export const BOOST_PULSE = 0.12;
+
+/**
+ * Keep the yard's figures and the ship under thrust on the same stock-hull baseline. Each Mk is worth
+ * feeling (MK III: shields +30% and recharging 36% faster, engines +15%, boost tank and refill +45%)
+ * without lifting a hull to the next class: a MK III freighter's shield is still half a frigate's.
+ */
+export function upgradeStats(cls: number, [shields, engines, boost]: Upgrades) {
+  const d = CLASSES[cls], drive = 1 + engines * 0.05;
+  return {
+    shield: Math.round(d.shield * (1 + shields * 0.10)),
+    shieldRegen: Math.min(d.shield * 0.12, 30) * (1 + shields * 0.12),
+    accel: d.accel * drive, speed: topSpeed(d) * drive, turn: d.turn * drive,
+    boostMax: 1 + boost * 0.15, boostPulse: BOOST_PULSE * (1 + boost * 0.15),
+  };
+}
 /** Damage by tier (only damage scales, as in the original). */
 export const TIER_DMG = [1, 1, 1.3, 1.6];
 const TIER_PRICE = [0, 1, 2.2, 4];

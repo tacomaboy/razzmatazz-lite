@@ -8,6 +8,7 @@
 import { SECTORS } from '../world/sector';
 import { CLASSES, RACES } from './races';
 import type { StorySave } from './story';
+import type { Upgrades } from './outfit';
 
 export const SAVE_VERSION = 1;
 export type SlotId = 'auto' | '1' | '2' | '3';
@@ -45,6 +46,8 @@ export interface PilotSave {
   razzLook?: 'm' | 'f';
   /** The hull's finish from a shipyard's paint shop (metal.ts; older saves have none: stock paint). */
   paint?: number;
+  /** Fitted shield, engine and boost levels. Omitted on stock hulls. */
+  upgrades?: Upgrades;
 }
 
 export interface SaveData extends PilotSave {

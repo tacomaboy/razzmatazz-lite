@@ -42,6 +42,7 @@ import { Tutorial } from './tutorial';
 import { MANEUVER_COST, MANEUVER_DUR, MANEUVER_NAME, type ManeuverKind } from './maneuvers';
 import { SPECIALS, Specials, makeDrone, specialOf, type SpecialDef } from './specials';
 import { ARMORY_MAX, FIXED, MAX_TIER, SIZE_NAMES, TIER_DMG, arcOf, fits, gunName, gunPrice, mountSize, paintPrice, resale, stockAt, type Fit } from './outfit';
+import { BOOST_PULSE, TIER_NAMES, UPGRADE_NAMES, cleanUpgrades, upgradePrice, upgradeStats, type Upgrades } from './outfit';
 import { PILOT_COLORS, Pilot, SCAN_TIME, noseArcFor, type Controls } from './pilot';
 import { SAVE_VERSION, type PilotSave, type SaveData, type SessionPilot, type SessionSave } from './save';
 import type { PortActions, PortResult, PortVerb } from './port';
@@ -159,6 +160,10 @@ export class Ship {
   /** Light hulls: what is fitted in each nose hardpoint (null: empty). Only the pilot's are used; others fire their class guns. */
   fixed: (Fit | null)[] = [];
   alive = true;
+  upgrades: Upgrades = [0, 0, 0];
+  boostMax = 1;
+  boostPulse = BOOST_PULSE;
+  private fittedShieldRegen = 0;
   boost = 1;
   boosting = false;
   // AI
@@ -287,6 +292,26 @@ export class Ship {
         this.mounts.push({ hp, weapon: hp.weapon, tier: 1, size: mountSize(hp.weapon), lx: pts[k * 3], ly: pts[k * 3 + 1], lz: pts[k * 3 + 2], yaw: hp.arc, cd: k * 0.37, target: null, retarget: 0, inst });
       });
     }
+  }
+
+  /** Rebuild from stock so a saved fitting or repeated host update never compounds a bonus. */
+  setUpgrades(levels?: Upgrades): void {
+    const next = cleanUpgrades(levels);
+    if (next.every((v, i) => v === this.upgrades[i])) return;
+    const stats = upgradeStats(this.cls, next), stock = CLASSES[this.cls];
+    this.upgrades = next;
+    this.def = next.some(Boolean) ? { ...stock, shield: stats.shield, accel: stats.accel, turn: stats.turn } : stock;
+    this.shield = clamp(this.shield + (stats.shield - this.shieldMax), 0, stats.shield);
+    this.shieldMax = stats.shield;
+    this.fittedShieldRegen = stats.shieldRegen;
+    this.boost = clamp(this.boost + (stats.boostMax - this.boostMax), 0, stats.boostMax);
+    this.boostMax = stats.boostMax;
+    this.boostPulse = stats.boostPulse;
+  }
+
+  get shieldRegen(): number {
+    // Elites and mission ships can have their own shield capacity.
+    return this.upgrades[0] ? this.fittedShieldRegen : Math.min(this.shieldMax * 0.12, 30);
   }
 
   get speed(): number {
@@ -524,8 +549,6 @@ const MISSILE_SMOKE = ramp(0xffe8a0, 0xc8c8d0, 0x9a9aa8, 0x6c6c7c);
 /** The music's tempo (src/audio/music.ts): beats a second, and a sixteenth in seconds. */
 const BEAT_HZ = 116 / 60;
 const SIXTEENTH = 1 / (BEAT_HZ * 4);
-/** The boost refills this much on every beat (two pulses light a spent boost again: a bar-long cycle). */
-const BOOST_PULSE = 0.12;
 const EXHAUST_COOL = ramp(0xffffff, 0xaef8ff, 0x6fd8ff, 0x3a8fd8, 0x2a4f8a);
 const EXHAUST_WARM = ramp(0xffffff, 0xffd080, 0xff7a3a, 0xc23a2a, 0x5a2a2a);
 /** Manoeuvring thrusters: cold gas, a pale puff rather than a flame (the original's "wind puff"). */
@@ -653,9 +676,9 @@ export interface SectorWire { i: number; t: number; wave: number; yaws: number[]
  * A pilot: id, name, colour, their ship's id, the id of the friend's warship they crew (0: none) and
  * their place among her gunners; then their boarding as it stands: the phase (BoardSeq), the ship
  * (World.shipRef; 0: none), the flank they are latched to and where along her keel; and the battery
- * they work aboard the warship they crew.
+ * they work aboard the warship they crew. Their own hull's upgrade levels follow.
  */
-export type PilotWire = [number, string, number, number, number, number, number, number, number, number, number];
+export type PilotWire = [number, string, number, number, number, number, number, number, number, number, number, Upgrades];
 /** What is a pilot's own and changes now and then (their purse, hold, standing, guns). */
 export interface OwnWire { credits: number; kills: number; fuel: number; warpCool: number; cargo: number[]; cargoCost: number[]; standing: number[]; armory: Fit[]; fits: (Fit | null)[]; paint: number }
 /**
@@ -1092,6 +1115,7 @@ export class World implements StoryHost {
       armory: pilot.armory.map((f) => ({ ...f })),
       // (Stock paint is not written: a save from before paint shops saves again as it was.)
       ...(p.finish ? { paint: p.finish } : {}),
+      ...(p.upgrades.some(Boolean) ? { upgrades: [...p.upgrades] as Upgrades } : {}),
     };
   }
 
@@ -1124,6 +1148,7 @@ export class World implements StoryHost {
     // (Saves from before paint shops: stock paint.)
     const paint = d.paint === FIN_GOLD || d.paint === FIN_CHROME ? d.paint : FIN_STOCK;
     if (pilot.ship.finish !== paint) this.paintShip(pilot.ship, paint);
+    pilot.ship.setUpgrades(d.upgrades);
   }
 
   /** The rest, once their sector is loaded: where they were (or the base they were docked at), hull damage, fittings, armory, fuel. */
@@ -2075,7 +2100,7 @@ export class World implements StoryHost {
     p.alive = true;
     p.hull = p.hullMax;
     p.shield = p.shieldMax;
-    p.boost = 1;
+    p.boost = p.boostMax;
     pilot.fuel = pilot.fuelMax;
     pilot.warpCool = 0;
     // Each pilot has a place of their own there (the host's is where the single player's always was).
@@ -2590,7 +2615,7 @@ export class World implements StoryHost {
     p.vx = p.vy = 0;
     // Shields and boost recharge while docked; hull repairs are a paid service (repair()).
     p.shield = p.shieldMax;
-    p.boost = 1;
+    p.boost = p.boostMax;
     if (st.missionClock < 0 || this.time - st.missionClock > 90) {
       const list = this.stations.map((q) => ({ name: q.def.name, x: q.x, y: q.y, type: q.def.type }));
       st.missions = generateMissions(st.index, list, 777 + st.index * 13 + Math.floor(this.time) + this.sectorIndex * 1000, this.sectorIndex);
@@ -3897,6 +3922,20 @@ export class World implements StoryHost {
     return finish ? `PAINTED ${FINISH_NAMES[finish]}` : 'STOCK PAINT';
   }
 
+  private upgradeHull(pilot: Pilot, line: number, next: number): string {
+    const p = pilot.ship, name = UPGRADE_NAMES[line];
+    if (!name) return '';
+    if (p.upgrades[line] === MAX_TIER) return `${name} ALREADY AT ${TIER_NAMES[MAX_TIER]}`;
+    if (next !== p.upgrades[line] + 1) return 'PLEASE CHECK THE CURRENT FITTING';
+    const cost = upgradePrice(p.cls, next);
+    if (pilot.credits < cost) return `NEED ${cost - pilot.credits} MORE CR`;
+    const levels: Upgrades = [...p.upgrades];
+    levels[line] = next;
+    p.setUpgrades(levels);
+    pilot.credits -= cost;
+    return `${name} ${TIER_NAMES[next]} FITTED`;
+  }
+
   acceptMission(pilot: Pilot, st: Station, i: number): string {
     const m = st.missions[i];
     if (!m) return '';
@@ -3991,6 +4030,9 @@ export class World implements StoryHost {
       case 'sell': if (good) text = this.sell(pilot, n(0), clamp(n(1), 1, 100)); break;
       case 'buyShip': if (st.def.yard.includes(n(0)) && CLASSES[n(1)]) text = this.buyShip(pilot, n(0), n(1)); break;
       case 'paint': if (st.def.yard.length && n(0) >= FIN_STOCK && n(0) <= FIN_CHROME) text = this.paintHull(pilot, n(0)); break;
+      case 'upgradeHull':
+        if (st.def.yard.length) text = n(2) === pilot.ship.cls ? this.upgradeHull(pilot, n(0), n(1)) : 'PLEASE CHECK THE NEW HULL PRICE';
+        break;
       case 'fitGun': if (sells(n(1), n(2))) text = this.fitGun(pilot, n(0), { weapon: n(1), tier: n(2) }); break;
       case 'buySpare': if (sells(n(0), n(1))) text = this.buySpare(pilot, { weapon: n(0), tier: n(1) }); break;
       case 'fitSpare': text = this.fitSpare(pilot, n(0), n(1)); break;
@@ -4761,8 +4803,8 @@ export class World implements StoryHost {
       const line = this.onGrid(1);
       if (line >= 0 && line !== pilot.boostPaidLine) {
         pilot.boostPaidLine = line;
-        if (s.boost < 1) pilot.boostPulse = this.time;
-        s.boost = Math.min(1, s.boost + BOOST_PULSE);
+        if (s.boost < s.boostMax) pilot.boostPulse = this.time;
+        s.boost = Math.min(s.boostMax, s.boost + s.boostPulse);
       }
     } else {
       s.boost = Math.min(1, s.boost + 0.18 * dt);
@@ -4844,7 +4886,7 @@ export class World implements StoryHost {
     s.throttle = damp(s.throttle, Math.max(0, thrust) * (s.boosting ? 1.5 : 1), 6, dt);
     const shieldWas = s.shield;
     if (s.shieldDelay > 0) s.shieldDelay -= dt;
-    else if (!this.mirror && s.shield < s.shieldMax) s.shield = Math.min(s.shieldMax, s.shield + Math.min(s.shieldMax * 0.12, 30) * dt);
+    else if (!this.mirror && s.shield < s.shieldMax) s.shield = Math.min(s.shieldMax, s.shield + s.shieldRegen * dt);
     if (pilot && shieldWas <= 0 && s.shield > 0) this.hear(pilot, 'shieldUp');
     s.hitT += dt;
     this.shipFx(s, steer, thrust, dt);
@@ -5918,7 +5960,7 @@ export class World implements StoryHost {
     return this.pilots.map((q) => [
       q.id, q.name, q.color, q.ship.inst.id, q.crewOf ? q.crewOf.inst.id : 0, q.crewOf ? q.crewOf.crew.indexOf(q) : 0,
       q.boardSeq.ship ? q.boardSeq.phase : 0, q.boardSeq.ship ? this.shipRef(q.boardSeq.ship) : 0, q.boardSeq.side, Math.round(q.boardSeq.along),
-      q.crewOf ? q.battery : B_HELM,
+      q.crewOf ? q.battery : B_HELM, [...q.ship.upgrades],
     ]);
   }
 
@@ -6085,7 +6127,8 @@ export class World implements StoryHost {
   /** Who is in the session, the host first; `localId` is the pilot at this machine. */
   mirrorPilots(list: PilotWire[], localId: number): void {
     const next: Pilot[] = [];
-    for (const [id, name, color, shipId] of [...list].sort((a, b) => a[0] - b[0])) {
+    for (const entry of [...list].sort((a, b) => a[0] - b[0])) {
+      const [id, name, color, shipId] = entry;
       const ship = this.mShips.get(shipId);
       let q = this.mPilots.get(id);
       if (!q) {
@@ -6101,6 +6144,7 @@ export class World implements StoryHost {
         q.ship = ship;
         ship.pilot = q;
       }
+      ship?.setUpgrades(entry[11]);
       next.push(q);
     }
     for (const [id, q] of this.mPilots) if (!next.includes(q)) { this.mPilots.delete(id); if (q.ship.pilot === q) q.ship.pilot = null; q.crewOf = null; }
