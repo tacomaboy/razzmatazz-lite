@@ -129,7 +129,7 @@ export class PadReader {
       out.aim = right && right.push > 0.15 ? { x: right.x, y: right.y } : null;
       out.fire = btn(B.RT);
       out.boost = btn(B.LT);
-      out.missile = edge(B.B);
+      out.missile = btn(B.B);
       out.special = btn(B.X);
       const f = this.flicks.update(left !== null, left?.x ?? 0, left?.y ?? 0, left?.push ?? 0, t);
       out.flick = f.flick;

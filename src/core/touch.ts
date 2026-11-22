@@ -138,8 +138,9 @@ export class TouchPad {
       const x = o.lefty ? 6 + r : W - 6 - r, y0 = H - (o.lefty ? PANEL_H : MAP_BOX) - 4 - r;
       round('boost', 'BOOST', x, y0, true);
       round('special', 'SPEC', x, y0 - step, true);
-      if (y0 - 2 * step - r >= STATS_H) round('missile', 'MSL', x, y0 - 2 * step, false);
-      else round('missile', 'MSL', x + dir * step, y0, false);
+      // (Held, MSL keeps firing on the beat, as F does.)
+      if (y0 - 2 * step - r >= STATS_H) round('missile', 'MSL', x, y0 - 2 * step, true);
+      else round('missile', 'MSL', x + dir * step, y0, true);
       // A carrier's or dreadnought's fighter wing, beside SPECIAL (inward, where the thumb reaches it).
       if (o.wing) round('wing', o.wing, x + dir * step, y0 - step, false);
     }

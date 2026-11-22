@@ -1944,10 +1944,12 @@ export class World implements StoryHost {
         m.yaw += clamp(wrapAngle(goal - m.yaw), -step, step);
       } else m.yaw = m.hp.arc;
       const mshot = this.hatShot();
-      this.sfxAt = mshot?.at;
-      // (A beat gun fires as the beat line passes; its short reload keeps a frame's substeps to one shot.)
+      // (A beat gun fires as the beat line passes, and sounds at that line's own time on the music's clock;
+      // its short reload keeps a frame's substeps to one shot. The rest fire and sound on the hi-hat.)
       const beats = gunner || isPlayer ? BEAT_GUNS[m.weapon] ?? 0 : 0;
-      const ready = m.cd <= 0 && (beats ? this.onGrid(1 / beats) >= 0 : !!mshot);
+      const line = beats ? this.onGrid(1 / beats) : -1;
+      this.sfxAt = beats ? this.lineTime(line, 1 / beats) : mshot?.at;
+      const ready = m.cd <= 0 && (beats ? line >= 0 : !!mshot);
       if (want && !silent && ready && Math.abs(off) <= half) {
         // (A launcher need not be laid on the target: its missile goes out ahead or abeam and turns.)
         const onTarget = m.weapon === W_MISSILE || Math.abs(wrapAngle(rel - m.yaw)) < 0.05;

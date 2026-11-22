@@ -1125,7 +1125,8 @@ async function boot(): Promise<void> {
       if (flying || gunning) padFlight = true;
       const fire = (flying || gunning) && ((input.mouseDown(0) && !hitAt(mx, my)) || input.down('Space') || (touchLive && tf.fire) || padF.fire);
       // Middle mouse (or F) fires missiles at a completed lock; the right button selects a target.
-      const missile = (flying || gunning) && (input.pressed('KeyF') || padF.missile);
+      // (Held, it keeps the launch order standing: a missile on each beat the launchers may fire on.)
+      const missile = (flying || gunning) && (input.down('KeyF') || padF.missile);
       // The middle button picks the ship under the cursor; so does the right one, unless it is the free camera's.
       const pick = input.mousePressed(1) || (!rig.free && input.mousePressed(2));
       if ((flying || gunning) && pick && aimValid) world.selectAt(me, aimX, aimY);
