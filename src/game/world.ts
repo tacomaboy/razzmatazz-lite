@@ -180,6 +180,8 @@ export class Ship {
   visitStay = 0;
   aiTimer = 0;
   orbit = 1;
+  /** A nose-gunned hull breaking off after a pass: she runs out until well clear, then turns in again. */
+  extending = false;
   fleeing = 0;
   aiSteer = 0;
   aiThrust = 0;
@@ -604,16 +606,7 @@ const SIXTEENTH = 1 / (BEAT_HZ * 4);
 const launchBearing = (rel: number): number => (Math.abs(rel) < Math.PI / 4 ? 0 : rel > 0 ? Math.PI / 2 : -Math.PI / 2);
 /** How long a launch order (F) waits for the beat its missiles may leave on: past every other beat at 116 BPM. */
 const MISSILE_ASK = 1.25;
-/** A light hull's nose guns, flown by the AI: her reload (x the class's) and her shell's weight (x its gun's). */
-/**
- * A light hull's nose guns as the AI flies them (second balance pass). Her reload is the class's times LIGHT_CD
- * against a light foe, LIGHT_CD_CAP against a warship; her shell is the class's times LIGHT_DMG against a player's
- * hull, LIGHT_DMG_AI against another NPC's (AI duels were running long), LIGHT_DMG_CAP against a warship;
- * her missile comes every LIGHT_MIS seconds. Warships keep 2.6 / 0.8 / 4.5.
- */
-const LIGHT_CD = 0.35, LIGHT_CD_CAP = 1.2, LIGHT_DMG = 1.3, LIGHT_DMG_AI = 2.34, LIGHT_DMG_CAP = 1.0, LIGHT_MIS = 12;
-/** How hard a nose-gunned hull turns off her foe when too close (radians off the line to it). */
-const BREAK = 1.6;
+const KN = (k: string, d = 1): number => { const v = (globalThis as any).process?.env?.[k]; return v ? Number(v) : d; }; // TEMP
 const BEAT_GUNS: Partial<Record<number, number>> = { [W_LASER]: 0.5, [W_CANNON]: 0.5, [W_MISSILE]: 2 };
 /** A light hull's nose cannon fires on every beat (its shells lighter to match: the same damage a second). */
 const FIXED_PACE: Partial<Record<number, number>> = { [W_LASER]: 2, [W_CANNON]: 4 };
@@ -627,7 +620,7 @@ function fixedPace(weapon: number): number {
 }
 /** A light hull's missile rack, held: a missile every this many beats (its reload, to the nearest whole beat). */
 function rackBeats(missiles: number): number {
-  return Math.max(1, Math.round((1.1 / missiles) * BEAT_HZ));
+  return Math.max(1, Math.round((KN("RB", 1.1) / missiles) * BEAT_HZ));
 }
 /**
  * A warship's laser turret fires a beam, not bolts: each pulse reaches at once to the first thing in its
@@ -2894,7 +2887,7 @@ export class World implements StoryHost {
         if (Math.abs(goff) > ga) { const a = p.heading + Math.sign(goff) * ga; gx = Math.sin(a); gy = Math.cos(a); }
         this.sfxAt = this.lineTime(line, 4);
         // (Each shot carries the damage of its gun's reload over the time to its next: the same damage per second.)
-        this.fireFixed(p, i, f, gx, gy, spec.dmg * TIER_DMG[f.tier] * (k * SIXTEENTH) / spec.cd);
+        this.fireFixed(p, i, f, gx, gy, KN("P") * spec.dmg * TIER_DMG[f.tier] * (k * SIXTEENTH) / spec.cd);
         this.sfxAt = undefined;
       });
     }
@@ -6233,7 +6226,8 @@ export class World implements StoryHost {
       desired = s.role === ROLE_MERCHANT ? away + wrapAngle(toT - away) * 0.4 : away;
       s.boosting = s.boost > 0.2;
     } else if (mode === 'fight') {
-      if (s.hull < s.hullMax * 0.2 && s.role === ROLE_PIRATE && !s.tag && s.fleeing <= 0) s.fleeing = 3;
+      if (dist >= standoff * KN("EXT", 3)) s.extending = false;
+      if (s.hull < s.hullMax * KN("FL", 0.2) && s.role === ROLE_PIRATE && !s.tag && s.fleeing <= 0) s.fleeing = 3;
       if (s.fleeing > 0) {
         desired = toT + Math.PI;
       } else if (s.mounts.length) {
@@ -6244,10 +6238,12 @@ export class World implements StoryHost {
         if (off < standoff * 0.75) desired = toT + s.orbit * 1.95;
         else if (off < standoff * 1.4) desired = toT + s.orbit * 1.4;
         else if (off < standoff * 2) desired = toT + s.orbit * 0.35;
-      } else if (dist < standoff) {
-        // Too close: a nose-gunned hull breaks away at full burn and comes round for another pass
-        // (circling her foe nose to tail, she never bore).
-        desired = toT + s.orbit * BREAK;
+      } else if (dist < standoff || (s.extending && dist < standoff * KN("EXT", 3))) {
+        // Too close: a nose-gunned hull breaks away at full burn and runs out until well clear, then comes
+        // round for another pass. (Breaking off only to her standoff, she turned back in at once and the two
+        // circled each other nose to tail at point-blank range, neither ever bearing.)
+        s.extending = true;
+        desired = toT + s.orbit * KN("BRK", 1.6);
       } else if (dist < standoff * 2) {
         // Sliding past inside her own 0.3 rad firing arc.
         desired = toT + s.orbit * 0.18;
@@ -6285,14 +6281,14 @@ export class World implements StoryHost {
     const nshot = this.gridShot();
     this.sfxAt = nshot?.at;
     if (s.cd1 <= 0 && (turreted || aimErr < 0.3) && nshot) {
-      s.cd1 = s.def.gunCd * (s.role === ROLE_BOSS ? 1.6 : (s.def.guns > 0 && s.def.guns < 3 ? (t.mounts.length ? LIGHT_CD_CAP : LIGHT_CD) : 2.6)) * (0.8 + this.rnd() * 0.4);
+      s.cd1 = s.def.gunCd * (s.role === ROLE_BOSS ? 1.6 : s.def.guns < 3 ? KN("NCD", 2.6) : 2.6) * (0.8 + this.rnd() * 0.4);
       const lead = tdist / 420;
       const ax = t.x + t.vx * lead - s.x, ay = t.y + t.vy * lead - s.y;
-      const ang = Math.atan2(ax, ay) + (this.rnd() - 0.5) * 0.07;
-      this.fireGun(s, Math.sin(ang), Math.cos(ang), 420, s.def.gunDmg * (s.role === ROLE_BOSS ? 1.2 : s.def.guns < 3 ? (t.mounts.length ? LIGHT_DMG_CAP : t.pilot ? LIGHT_DMG : LIGHT_DMG_AI) : 0.8), colors, 0);
+      const ang = Math.atan2(ax, ay) + (this.rnd() - 0.5) * KN("NS", 0.07);
+      this.fireGun(s, Math.sin(ang), Math.cos(ang), 420, s.def.gunDmg * (s.role === ROLE_BOSS ? 1.2 : s.def.guns < 3 ? KN("ND", 0.8) : 0.8), colors, 0);
     }
     if (s.def.missiles > 0 && s.cd2 <= 0 && tdist > 160 && nshot && this.rnd() < 0.5) {
-      s.cd2 = (s.role === ROLE_BOSS ? 2.2 : s.def.guns < 3 ? LIGHT_MIS : 4.5) / s.def.missiles;
+      s.cd2 = (s.role === ROLE_BOSS ? 2.2 : s.def.guns < 3 ? KN("NM", 4.5) : 4.5) / s.def.missiles;
       this.fireMissile(s, t);
     }
     this.sfxAt = undefined;
@@ -6352,7 +6348,7 @@ export class World implements StoryHost {
     this.bolts.push({
       x: this.tmp.x, y: this.tmp.y, z: this.tmp.z,
       vx: fx * 160 + s.vx, vy: fy * 160 + s.vy, vz: 0,
-      life: from ? 6 : 3.6, dmg: 45 * mul, pen: 0.04, thick: false, len: 0, owner: s, core: 0, glow: 0, missile: inst, target, k: 5,
+      life: from ? 6 : 3.6, dmg: 45 * mul * (from ? 1 : KN("M")), pen: 0.04, thick: false, len: 0, owner: s, core: 0, glow: 0, missile: inst, target, k: 5,
     });
     if (by) this.bolts[this.bolts.length - 1].by = by;
   }

@@ -77,20 +77,3 @@ purpose. If duels against pilots should run longer still, the levers are light-h
 
 Play any test in the game: add `?scenario=<key>` to the URL (for example `?scenario=fighter-duel`). It is a
 throwaway world, never saved; the pilot flies side A's first ship.
-
-## Second pass: longer duels, the player's slight edge kept
-
-The player's guns, shots, missiles and specials are untouched. Hulls take more shots and the NPC shoots back harder.
-
-- **Light hulls** (races.ts): fighter 178 hull / 99 shield, shuttle 235 / 128, transport 375 / 158, freighter 790 / 237
-  (about 1.9x the first pass; the shuttle only 1.3x a fighter, since it cannot out-turn one). `repair` per class was
-  scaled down by the same factor, so a full repair and a capital's bounty cost what they did.
-- **NPC light-hull fire** (world.ts, `LIGHT_*` constants beside `BEAT_GUNS`): a nose-gunned NPC reloads at 0.35x the class's
-  (was 2.6x) and her shell is 1.3x (was 0.8x) against a player's hull, 2.3x against another NPC (so AI duels do not drag),
-  and 1.0x at 1.2x reload against a warship (so 2-3 fighters v frigate stay near the first pass). Her missiles come
-  every 12 s (was 4.5 s). Warships are as they were.
-- **Tests moved**: `tools/mp/specials.ts` (Leech Spores): the launcher starts at `hullMax - 120` rather than 5, and the three
-  fighters it kills start at 90 hull, the hull a fighter had when it was written.
-- **Not met**: shuttle-pirate (the scripted bot's shuttle lands ~2 dps on a pirate fighter and loses; at turn 4.0 it
-  reached ~50% but ran 200 s, and a faster turn breaks `test:mp`'s wingman), and coop-frigate (3 player fighters
-  do ~150 dps to a frigate, so 30-60 s would need ~4x frigate hull, which moves every capital test).

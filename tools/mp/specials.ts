@@ -330,7 +330,7 @@ console.log('Leech Spores (Thyren):');
   press();
   check(s.spCd === 0 && said(me, 'NO HOSTILE IN SPORE RANGE'), 'with no hostile in range they stay aboard (no recharge spent)');
   const fr = npc(R_VEX, C_FRIGATE, ROLE_PIRATE, 0, 450);
-  s.hull = Math.max(5, s.hullMax - 120);  // (a hull the spores can mend to full: half of 288)
+  s.hull = 5;
   const h0 = fr.hull;
   told.length = 0;
   press();
@@ -348,7 +348,6 @@ console.log('Leech Spores (Thyren):');
   for (const o of w.ships) if (!o.pilot) o.alive = false;
   run(0.1);
   const three = [npc(R_VEX, C_FIGHTER, ROLE_PIRATE, 0, 300), npc(R_VEX, C_FIGHTER, ROLE_PIRATE, 300, 0), npc(R_VEX, C_FIGHTER, ROLE_PIRATE, -300, 0), npc(R_VEX, C_FIGHTER, ROLE_PIRATE, 0, -600)];
-  for (const o of three) o.hull = Math.min(o.hull, 90);  // (the hull a fighter had when this was written: the drain is 96 each)
   s.spCd = 0;
   s.spT = 0;
   press();

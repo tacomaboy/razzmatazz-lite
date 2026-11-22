@@ -16,6 +16,7 @@ import { buildModels } from '../../src/game/models';
 import { World, type Controls, type Pilot, type Ship } from '../../src/game/world';
 import { SCENARIOS, openSpace, sideOf, stageScenario, type Scenario, type Staged } from '../../src/game/scenarios';
 import { mulberry32 } from '../../src/core/noise';
+import { C_FRIGATE } from '../../src/game/races';
 
 class NodeImageData { data: Uint8ClampedArray; constructor(public width: number, public height: number) { this.data = new Uint8ClampedArray(width * height * 4); } }
 (globalThis as unknown as { ImageData: unknown }).ImageData = NodeImageData;
@@ -125,6 +126,11 @@ function fight(sc: Scenario, seed: number): Fight {
   const h = w as unknown as Any;
   w.combatTest = true;
   h.rnd = mulberry32(seed * 104729 + 3);
+  // Light hulls fight without their race specials: the player bot never uses its own, and with them on, a duel
+  // measured Helios's Solar Veil (a hurt Helios cloaks and her foe loses her) more than the numbers being tuned:
+  // the AI v AI mirror match went to side A (Helios) 11 seeds in 12, and 6 in 12 without. Warships keep theirs.
+  const npcSpecial = w.specials.npc.bind(w.specials);
+  w.specials.npc = (s: Ship, mode: 'go' | 'fight' | 'flee', dt: number): void => { if (s.cls >= C_FRIGATE) npcSpecial(s, mode, dt); };
   for (const s of w.ships) if (!s.pilot) s.alive = false;
   w.update(DT);
   const [cx, cy] = openSpace(w);
@@ -175,6 +181,7 @@ function fight(sc: Scenario, seed: number): Fight {
       w.control(p, mine ? bot(w, p, foes, bots.get(p)!) : IDLE);
     }
     w.update(DT);
+    if (process.env.TR2 && Math.floor(w.time * 60) % 60 === 0) { const a = st.a[0], b = st.b[0]; console.log((w.time - t0).toFixed(0), Math.round(Math.hypot(a.x - b.x, a.y - b.y)), "offA", wrap(Math.atan2(b.x - a.x, b.y - a.y) - a.heading).toFixed(2), "offB", wrap(Math.atan2(a.x - b.x, a.y - b.y) - b.heading).toFixed(2), "spdA", Math.round(Math.hypot(a.vx, a.vy)), "spdB", Math.round(Math.hypot(b.vx, b.vy)), a.hull | 0, a.shield | 0, b.hull | 0, b.shield | 0, f.shots.join(","), b.fleeing > 0 ? "FLEE" : ""); }
     if (process.env.TRACE && Math.floor(w.time * 60) % 600 === 0) console.log((w.time - t0).toFixed(0), [...st.a, ...st.b].map((s) => `${s.alive ? "" : "X"}${s.hull | 0}/${s.shield | 0} d${Math.round(Math.hypot(s.x - cx, s.y - cy))} t${s.target ? sideOf(st, s.target) : "-"} fl${s.fleeing > 0 ? 1 : 0}${s.fleeFrom ? "F" : ""}`).join("  "), f.shots.join(","), f.hits.join(","));
     const na = alive(0).length, nb = alive(1).length;
     if (na < wasA || nb < wasB) lastKill = w.time;
