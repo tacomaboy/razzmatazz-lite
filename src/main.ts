@@ -363,8 +363,6 @@ async function boot(): Promise<void> {
     // Guns and the boost refill keep time with the music (as heard).
     world.beatClock = () => music.beatsAhead(lookAhead(frameAhead));
     world.beatTime = (b: number) => music.timeOfBeat(b);
-    world.hatAt = (t: number) => music.hatNear(t);
-    world.hatsActive = (t: number) => music.hatsLately(t);
     // (A session autosaves into a slot of its own, on its host: never over the single player's.)
     world.onAutosave = () => {
       if (!world.multiplayer) saveWorld('auto', w);
@@ -527,7 +525,7 @@ async function boot(): Promise<void> {
         beat: {
           beatAt: (ms) => music.beatOfTime(music.timeOfPerf(ms)),
           msOf: (b) => music.perfOfTime(music.timeOfBeat(b)),
-          soundAt: (b) => { if (!music.started) return undefined; const t = music.timeOfBeat(b); return music.hatNear(t) ?? t; },
+          soundAt: (b) => (music.started ? music.timeOfBeat(b) : undefined),
         },
         // The host's bar lines, on this machine's clock: the music moves onto them.
         onEpoch: (ms) => { music.alignEpoch(ms); },

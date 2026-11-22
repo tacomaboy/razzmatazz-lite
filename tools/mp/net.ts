@@ -1540,6 +1540,11 @@ console.log('Boarding together');
     const hx = hp.ship.x, hy = hp.ship.y;
     const [raider] = hid(w).spawnPirates(1, hx, hy + 320, hp.ship, [0]);
     const cr = hp.credits, t0 = w.time, hull0 = raider.hull + raider.shield;
+    // (The boarded destroyer's turrets fire at the host all through the scene, and one rail shot is more than
+    // a shuttle's hull and shields together: refilling the hull each frame cannot save it from that. For this
+    // scene the host's hull runs deep, so the host is never shot down and respawned at a cost.)
+    const hullMax0 = hp.ship.hullMax;
+    hp.ship.hullMax = hp.ship.hull = 1e5;
     hostFly = () => ({ fire: raider.alive, aimX: hx, aimY: hy + 320, aimValid: true });
     const ct = crewTrack(g1, R2);
     const sp1 = spots(mb(g1));
@@ -1568,6 +1573,7 @@ console.log('Boarding together');
     run(Math.max(0, 10 - (fno - f0) / 60));
     const secs = (fno - f0) / 60;
     look = null;
+    hp.ship.hullMax = hp.ship.hull = hullMax0;
     hostFly = () => ({});
     g1.foot = g2.foot = () => FOOT_REST;
     const s1 = net.stats(g1.link, 'host'), u1 = net.stats(g1.link, 'guest');

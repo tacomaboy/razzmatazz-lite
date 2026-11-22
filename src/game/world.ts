@@ -604,7 +604,19 @@ const launchBearing = (rel: number): number => (Math.abs(rel) < Math.PI / 4 ? 0 
 const MISSILE_ASK = 1.25;
 const BEAT_GUNS: Partial<Record<number, number>> = { [W_LASER]: 0.5, [W_CANNON]: 0.5, [W_MISSILE]: 2 };
 /** A light hull's nose cannon fires on every beat (its shells lighter to match: the same damage a second). */
-const FIXED_PACE: Partial<Record<number, number>> = { [W_CANNON]: 4 };
+const FIXED_PACE: Partial<Record<number, number>> = { [W_LASER]: 2, [W_CANNON]: 4 };
+/**
+ * A nose gun's pace in sixteenths: its own (FIXED_PACE), else its reload held to a line of the beat (a
+ * sixteenth, an eighth, a beat or two). Never three or six: a pace that does not divide the bar drifts
+ * across it, on the beat in one bar and off it in the next.
+ */
+function fixedPace(weapon: number): number {
+  return FIXED_PACE[weapon] ?? 2 ** clamp(Math.round(Math.log2(FIXED[weapon].cd / SIXTEENTH)), 0, 3);
+}
+/** A light hull's missile rack, held: a missile every this many beats (its reload, to the nearest whole beat). */
+function rackBeats(missiles: number): number {
+  return Math.max(1, Math.round((1.1 / missiles) * BEAT_HZ));
+}
 /**
  * A warship's laser turret fires a beam, not bolts: each pulse reaches at once to the first thing in its
  * way and shows for this long (a pilot's pulse on every half beat, so it flickers to the music). It goes
@@ -1111,9 +1123,6 @@ export class World implements StoryHost {
    */
   beatClock: (() => number | null) | null = null;
   beatTime: ((beats: number) => number) | null = null;
-  /** The music's hi-hat nearest an audio time (or null), and whether it is playing hats at all lately. */
-  hatAt: ((time: number) => number | null) | null = null;
-  hatsActive: ((time: number) => boolean) | null = null;
   /** When set, gun and launch sounds are scheduled for this audio time (the grid line they fire on). */
   private sfxAt: number | undefined = undefined;
   /** The audio time of grid line `line` (div lines a beat), if the music is running. */
@@ -1142,7 +1151,7 @@ export class World implements StoryHost {
       // back is a new transport (back to the title, a fresh game), which starts the grid again.
       if (this.beatNow - b > 4) {
         this.beatPrev = this.beatNow = b;
-        for (const pilot of this.pilots) { pilot.slotNext.length = 0; pilot.slotLast.length = 0; }
+        for (const pilot of this.pilots) pilot.slotNext.length = 0;
       }
       return;
     }
@@ -1158,25 +1167,19 @@ export class World implements StoryHost {
     return b > a ? b : -1;
   }
 
-  private hatCache: { beat: number; shot: { line: number; at: number | undefined } | null } = { beat: NaN, shot: null };
+  private gridCache: { beat: number; shot: { line: number; at: number | undefined } | null } = { beat: NaN, shot: null };
 
   /**
-   * The hi-hat this frame's weapons fire on: the sixteenth line it falls on and its audio time, or
-   * null if no hat falls in this frame. Where the song has no hats for a while (or the music is not
-   * running), every sixteenth line counts. Worked out once a frame and shared by every ship.
+   * The sixteenth line this frame's weapons fire on, and its own audio time, or null if the frame crosses
+   * none. Worked out once a frame and shared by every ship. (Shots keep to the beat grid itself, not the
+   * song's hi-hats: the hats thin out, swing and drop away from bar to bar, and guns that waited for
+   * them sped up and slowed down with the pattern.)
    */
-  private hatShot(): { line: number; at: number | undefined } | null {
-    if (this.hatCache.beat === this.beatNow) return this.hatCache.shot;
-    let shot: { line: number; at: number | undefined } | null = null;
+  private gridShot(): { line: number; at: number | undefined } | null {
+    if (this.gridCache.beat === this.beatNow) return this.gridCache.shot;
     const line = this.onGrid(4);
-    if (line >= 0) {
-      const lt = this.lineTime(line, 4);
-      if (lt !== undefined && this.hatAt && this.hatsActive?.(lt)) {
-        const h = this.hatAt(lt);
-        if (h !== null) shot = { line, at: h };
-      } else shot = { line, at: lt };
-    }
-    this.hatCache = { beat: this.beatNow, shot };
+    const shot = line >= 0 ? { line, at: this.lineTime(line, 4) } : null;
+    this.gridCache = { beat: this.beatNow, shot };
     return shot;
   }
 
@@ -2214,9 +2217,9 @@ export class World implements StoryHost {
         const step = spec.traverse * dt;
         m.yaw += clamp(wrapAngle(goal - m.yaw), -step, step);
       } else m.yaw = m.hp.arc;
-      const mshot = this.hatShot();
+      const mshot = this.gridShot();
       // (A beat gun fires as the beat line passes, and sounds at that line's own time on the music's clock;
-      // its short reload keeps a frame's substeps to one shot. The rest fire and sound on the hi-hat.)
+      // its short reload keeps a frame's substeps to one shot. The rest fire and sound on a sixteenth.)
       const beats = gunner || isPlayer ? BEAT_GUNS[m.weapon] ?? 0 : 0;
       const line = beats ? this.onGrid(1 / beats) : -1;
       this.sfxAt = beats ? this.lineTime(line, 1 / beats) : mshot?.at;
@@ -2842,41 +2845,42 @@ export class World implements StoryHost {
     pilot.paimY = aimY;
     pilot.paimValid = aimValid;
     if (p.mounts.length) return;
-    const held = pilot.gunHeld;
     pilot.gunHeld = fire;
     if (fire && p.fixed.length && !p.mounts.length) {
-      // Each nose hardpoint fires its own gun on the hi-hats (at the hat's exact time, swing and all),
-      // never closer than that gun allows; where the song has no hats, on the plain grid.
-      const shot = this.hatShot();
-      if (shot) p.fixed.forEach((f, i) => {
+      // Each nose hardpoint fires its own gun on its own line of the beat grid, at that line's exact time
+      // (lasers on every eighth, cannons on every beat): the same steady pace in every bar of every song.
+      p.fixed.forEach((f, i) => {
         if (!f) return;
-        const spec = FIXED[f.weapon], k = FIXED_PACE[f.weapon] ?? Math.max(1, Math.round(spec.cd / SIXTEENTH));
-        if (shot.line < (pilot.slotNext[i] ?? -1e9)) return;
-        // Damage for the time since the slot's last shot in a held burst, so sparse hats keep the damage per second.
-        const gap = held ? Math.max(k, Math.min(k + 2, shot.line - (pilot.slotLast[i] ?? -1e9))) : k;
-        pilot.slotNext[i] = shot.line + k;
-        pilot.slotLast[i] = shot.line;
+        const spec = FIXED[f.weapon], k = fixedPace(f.weapon);
+        const step = this.onGrid(4 / k);
+        if (step < 0) return;
+        const line = step * k;
+        if (line < (pilot.slotNext[i] ?? -1e9)) return;
+        pilot.slotNext[i] = line + k;
         // Each gun bears only as far as its own arc: past that it fires along the arc's edge.
         let gx = ax, gy = ay;
         const ga = noseArcFor(p.cls, f.weapon), goff = wrapAngle(Math.atan2(ax, ay) - p.heading);
         if (Math.abs(goff) > ga) { const a = p.heading + Math.sign(goff) * ga; gx = Math.sin(a); gy = Math.cos(a); }
-        this.sfxAt = shot.at;
-        this.fireFixed(p, i, f, gx, gy, spec.dmg * TIER_DMG[f.tier] * (gap * SIXTEENTH) / spec.cd);
+        this.sfxAt = this.lineTime(line, 4);
+        // (Each shot carries the damage of its gun's reload over the time to its next: the same damage per second.)
+        this.fireFixed(p, i, f, gx, gy, spec.dmg * TIER_DMG[f.tier] * (k * SIXTEENTH) / spec.cd);
         this.sfxAt = undefined;
       });
     }
-    const mhat = this.hatShot();
+    // (A rack fires on the beat: a fresh order on the next one, a held one every rackBeats beats.)
+    const mline = this.onGrid(1);
     // (The flight sim lends a hull without missiles a training launcher for its launch step.)
     const mis = p.def.missiles > 0 ? p.def.missiles : this.tutorial?.launcher && pilot === this.host ? 1 : 0;
     if (missile && mis > 0 && pilot.lock) pilot.missileAsk = MISSILE_ASK;
     const asked = missile || (pilot.missileAsk > 0 && mis > 0 && !!pilot.lock);
-    if (asked && p.cd2 <= 0 && (mhat || mis <= 0 || !pilot.lock)) {
-      this.sfxAt = mhat?.at;
+    if (asked && p.cd2 <= 0 && (mline >= 0 || mis <= 0 || !pilot.lock)) {
+      this.sfxAt = this.lineTime(mline, 1);
       if (mis > 0 && !pilot.lock) {
         p.cd2 = 0.6;
         this.tell(pilot, pilot.lockOn ? 'NO MISSILE LOCK YET' : 'NO TARGET TO LOCK', C.orange);
       } else if (mis > 0) {
-        p.cd2 = 1.1 / mis;
+        // (Half a beat short of the next launch, so a held rack takes every rackBeats-th beat line and no other.)
+        p.cd2 = (rackBeats(mis) - 0.5) / BEAT_HZ;
         pilot.missileAsk = 0;
         this.fireMissile(p, pilot.lock);
       } else {
@@ -6236,7 +6240,7 @@ export class World implements StoryHost {
     const aimErr = Math.abs(wrapAngle(toT - s.heading));
     const turreted = s.def.guns >= 3;
     const colors = s.role >= ROLE_PIRATE ? LASER_PIRATE : LASER_LAWFUL;
-    const nshot = this.hatShot();
+    const nshot = this.gridShot();
     this.sfxAt = nshot?.at;
     if (s.cd1 <= 0 && (turreted || aimErr < 0.3) && nshot) {
       s.cd1 = s.def.gunCd * (s.role === ROLE_BOSS ? 1.6 : 2.6) * (0.8 + this.rnd() * 0.4);
