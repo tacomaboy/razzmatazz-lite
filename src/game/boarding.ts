@@ -22,6 +22,7 @@
 import type { FrameBuffer } from '../render/framebuffer';
 import type { StackRenderer } from '../render/stack';
 import type { Input } from '../core/input';
+import type { PromptMode } from './tutorial';
 import { makeInstance, type StackInstance, type StackModel } from '../render/stack';
 import { Camera, type CamParams, type Ray } from '../render/camera';
 import { Particles, drawBeam, projectPoint } from '../render/particles';
@@ -34,9 +35,10 @@ import { sfx, type SfxName } from '../audio/sound';
 import { modelId } from './races';
 import { ARMORS, CELL_PICKUP, GUNS, SUIT_DRAW, battCap, defaultGear, type Gear } from './gear';
 import { voxelFootprint } from './shipModels';
+import { MASSIVE_LOOT } from './titans';
 import {
   ACCENT, B_FREE, B_MACHINE, FLOOR_Z, K_AIRLOCK, K_ARMOURY, K_BRIDGE, K_CORRIDOR, K_ENGINES, K_REACTOR, K_SHIELDS, K_WEAPONS,
-  T_DOOR, T_FLOOR, T_VOID, T_WALL, TILE, CHUNK_T, WALL_Z, accentColor, deckBackground, generateDeck, paintDeck,
+  DECK_MASSIVE, T_DOOR, T_FLOOR, T_VOID, T_WALL, TILE, CHUNK_T, WALL_Z, accentColor, deckBackground, generateDeck, paintDeck,
   type Deck, type DoorSpot, type Part,
 } from './boardingDeck';
 import {
@@ -70,6 +72,8 @@ export interface BoardingSetup {
    * musters to match: more of them, more heavies, a little tougher (generateDeck, crewHp).
    */
   party?: number;
+  /** A titan or a massive derelict (titans.ts): the largest deck there is, and (a derelict) richer pickings. */
+  massive?: boolean;
   /** Single player: the boarder's gear (gear.ts; omitted: the default). In a session each boarder brings theirs (join). */
   gear?: Gear;
   /**
@@ -117,6 +121,46 @@ export interface FootCommand extends FootControls {
 }
 
 export const FOOT_REST: FootCommand = { ix: 0, iy: 0, sprint: false, fire: false, aim: false, aimX: 0, aimY: 0, busy: false, use: false, key: -1, esc: false };
+
+/**
+ * A frame of the on-foot controls from a touch screen or a game pad (main.ts reads them; tests make
+ * them), folded into the keys' command. Points and directions are on screen (pixels, y down): the deck
+ * turns them into floor points, so a guest's FootControls are the same whatever drove them.
+ */
+export interface FootDevice {
+  /** Walk: the direction on screen (a unit vector) and how far the stick is pushed (0..1); null at rest. */
+  stick: { x: number; y: number; push: number } | null;
+  run: boolean;
+  /** Aim at this point on screen (a finger on the deck). */
+  aimAt: { x: number; y: number } | null;
+  /** Aim this way from the boarder (a pad's right stick). */
+  aimDir: { x: number; y: number } | null;
+  /** The trigger held. */
+  fire: boolean;
+  /** With no aim of its own, the shot goes at the nearest crewman in sight (touch FIRE, a pad's trigger alone). */
+  assist: boolean;
+  use: boolean;
+  /** A hacking key: 0 up, 1 right, 2 down, 3 left (-1: none). */
+  key: number;
+  /** Back out of a panel (a pad's B; START and the touch MENU are Esc itself). */
+  back: boolean;
+  /** Where fingers landed on the deck this frame: a hacking pad pressed, else a shot at that spot. */
+  taps: { x: number; y: number }[];
+}
+
+export const FOOT_DEVICE_REST: FootDevice = { stick: null, run: false, aimAt: null, aimDir: null, fire: false, assist: false, use: false, key: -1, back: false, taps: [] };
+
+/** The deck's own hints, by the controls last used (the prompts' key is useKey). */
+const HINTS: Record<PromptMode, { use: string; title: string; log: string; hack: string }> = {
+  keys: { use: 'E', title: 'WASD MOVE  MOUSE AIM  LMB FIRE  E USE', log: 'E / ESC CLOSE', hack: 'ARROWS/WASD OR CLICK  ESC CANCEL' },
+  touch: { use: 'USE', title: 'STICK WALK  PUSH IT FAR TO RUN  TAP OR FIRE  USE', log: 'MENU CLOSES', hack: 'TAP THE ARROWS  MENU CANCELS' },
+  pad: { use: 'X', title: 'LEFT STICK WALK  RIGHT STICK AIM  RT FIRE  X USE', log: 'X / B CLOSE', hack: 'D-PAD ARROWS  B CANCEL' },
+};
+
+/** How far the aim assist looks for a crewman (world units), and how wide a pad's aim is pulled to one (radians either side). */
+const ASSIST_RANGE = 150, ASSIST_CONE = 0.35;
+/** A finger on the hacking panel takes the nearest pad this far outside it (pixels): they are small for a fingertip. */
+const PAD_SLOP = 5;
 
 /** What one boarder did and took aboard. */
 export interface Tally {
@@ -603,6 +647,10 @@ export class Boarding {
   private pointerIn = false;
   private mx = -100;
   private my = -100;
+  /** Which controls the hints name (the input last used: tutorial.ts promptMode). */
+  controls: PromptMode = 'keys';
+  /** A screen column kept clear at the left for the touch buttons (left-handed): the feed moves over. */
+  insetL = 0;
   private readonly entered: Uint8Array;
   private readonly seen: Uint8Array;
   private readonly feed: Line[] = [];
@@ -626,9 +674,12 @@ export class Boarding {
     // The deck follows the boarded ship's own hull when her voxel model is loaded.
     const cls = clamp(Math.round(setup.cls) || 4, 4, 9);
     const party = this.derelict ? 1 : clamp(Math.round(setup.party ?? 1), 1, 4);
-    this.hpMul = this.derelict ? 1 : [1, 1, 1.25, 1.35, 1.35, 1.5][cls - 4] * (1 + 0.1 * (party - 1));
-    this.dmgMul = this.derelict ? 1 : [1, 1, 1.15, 1.2, 1.2, 1.3][cls - 4];
-    const d = (this.deck = generateDeck(cls, setup.seed >>> 0, clamp(setup.damage || 0, 0, 1), this.down, this.derelict, voxelFootprint(modelId(this.race, cls)), party));
+    this.hpMul = this.derelict ? 1 : (setup.massive ? 1.6 : [1, 1, 1.25, 1.35, 1.35, 1.5][cls - 4]) * (1 + 0.1 * (party - 1));
+    this.dmgMul = this.derelict ? 1 : setup.massive ? 1.35 : [1, 1, 1.15, 1.2, 1.2, 1.3][cls - 4];
+    // A massive derelict was a great ship's stores: her lockers and pods hold more.
+    const haul = this.derelict && setup.massive ? MASSIVE_LOOT : 1;
+    // (A titan or a massive derelict gets the largest deck there is: generateDeck's class 10.)
+    const d = (this.deck = generateDeck(setup.massive ? DECK_MASSIVE : cls, setup.seed >>> 0, clamp(setup.damage || 0, 0, 1), this.down, this.derelict, voxelFootprint(modelId(this.race, cls)), party));
     if (setup.sim) trainingDeck(d);
     const st = STYLES[this.race];
     const N = d.W * d.H;
@@ -752,7 +803,7 @@ export class Boarding {
       inst.y = (l.ty + 0.5) * TILE + [-1.2, 1.2, 0, 0][l.side];
       inst.z = FLOOR_Z;
       inst.yaw = SIDE_YAW[l.side];
-      const credits = setup.sim ? 0 : this.rnd() < 0.7 ? Math.max(10, Math.round((40 + Math.floor(this.rnd() * 22) * 10) * (1 - 0.6 * stripped) / 10) * 10) : 0;
+      const credits = setup.sim ? 0 : this.rnd() < 0.7 ? Math.max(10, Math.round((40 + Math.floor(this.rnd() * 22) * 10) * haul * (1 - 0.6 * stripped) / 10) * 10) : 0;
       if (!gone) this.lockers.push({ x: inst.x, y: inst.y, inst, open: false, credits, good: -1 });
       else this.wreckage.push(inst);
     });
@@ -769,7 +820,7 @@ export class Boarding {
       inst.y = (l.ty + 0.5) * TILE + [-0.8, 0.8, 0, 0][l.side];
       inst.z = FLOOR_Z;
       inst.yaw = SIDE_YAW[l.side];
-      const qty = Math.max(1, Math.round((2 + this.rnd() * 6) * (1 - 0.5 * stripped)));
+      const qty = Math.max(1, Math.round((2 + this.rnd() * 6) * (haul > 1 ? 1.6 : 1) * (1 - 0.5 * stripped)));
       this.pods.push({ x: inst.x, y: inst.y, inst, open: false, credits: qty, good });
     });
     this.podOpenModel = podOpen;
@@ -1171,12 +1222,105 @@ export class Boarding {
    * outside. `quiet`: the keys are someone else's this frame (a line of chat, a menu over the game).
    * In a shared interior this is only the local boarder's side of it (see `step`).
    */
-  update(dt: number, input: Input, mx: number, my: number, quiet = false): void {
+  update(dt: number, input: Input, mx: number, my: number, quiet = false, device: FootDevice | null = null): void {
     if (this.done) return;
     this.mx = mx;
     this.my = my;
     this.pointerIn = mx > -50 && my > -50;
-    this.frame(dt, quiet ? FOOT_REST : this.readInput(input));
+    const cmd = quiet ? FOOT_REST : this.readInput(input);
+    this.frame(dt, device && !quiet ? this.withDevice(cmd, device) : cmd);
+  }
+
+  /**
+   * The keys' command with a touch screen's or a pad's frame folded in: the stick walks, the aim and
+   * the taps become floor points, a trigger with no aim of its own goes at the nearest crewman in sight.
+   */
+  withDevice(cmd: FootCommand, d: FootDevice): FootCommand {
+    const c = { ...cmd };
+    if (d.stick && d.stick.push > 0) { c.ix = d.stick.x; c.iy = -d.stick.y; }
+    if (d.run) c.sprint = true;
+    if (d.use) c.use = true;
+    if (d.back) c.esc = true;
+    if (d.key >= 0) c.key = d.key;
+    let tap: { x: number; y: number } | null = null;
+    for (const t of d.taps) {
+      const k = this.hack ? this.padAt(t.x, t.y, PAD_SLOP) : -1;
+      if (k >= 0) c.key = k;
+      else tap = t;
+    }
+    if (this.hack) return c;
+    const me = this.me;
+    let at: { x: number; y: number } | null = null;
+    if (d.aimAt) at = this.floorAt(d.aimAt.x, d.aimAt.y);
+    else if (d.aimDir) {
+      at = this.aimAlong(d.aimDir.x, d.aimDir.y);
+      // A pad's stick is coarse: a crewman near the line it points along takes the shot.
+      const dx = at.x - me.x, dy = at.y - me.y, l = Math.hypot(dx, dy) || 1;
+      const foe = this.nearestFoe(dx / l, dy / l);
+      if (foe) at = { x: foe.x, y: foe.y };
+    }
+    if (!at && tap) at = this.floorAt(tap.x, tap.y);
+    if (!at && d.assist) {
+      const foe = this.nearestFoe();
+      if (foe) at = { x: foe.x, y: foe.y };
+    }
+    if (at) { c.aim = true; c.aimX = at.x; c.aimY = at.y; }
+    if (d.fire || tap) c.fire = true;
+    return c;
+  }
+
+  /** The floor point under a screen point (at gun height); before the first frame is drawn, straight off the boarder. */
+  private floorAt(sx: number, sy: number): { x: number; y: number } {
+    if (this.camReady) {
+      const t = this.cam.planeDepthAt(sx + 0.5, sy + 0.5, GUN_Z, this.ray);
+      if (!Number.isNaN(t)) return { x: this.ray.ox + this.ray.dx * t, y: this.ray.oy + this.ray.dy * t };
+    }
+    return { x: this.me.x, y: this.me.y };
+  }
+
+  /** A floor point some way from the boarder in a direction on screen (y down). */
+  private aimAlong(dx: number, dy: number): { x: number; y: number } {
+    const me = this.me, R = 40;
+    if (this.camReady && projectPoint(this.cam, me.x, me.y, GUN_Z, this.pp)) {
+      const p = this.floorAt(this.pp.sx + dx * R, this.pp.sy + dy * R);
+      if (Math.hypot(p.x - me.x, p.y - me.y) > 1) return p;
+    }
+    // (The camera looks straight down the deck's y: up the screen is +y.)
+    return { x: me.x + dx * R, y: me.y - dy * R };
+  }
+
+  /** The nearest crewman still fighting, on screen and in the boarder's line of sight; with a direction, only one near it. */
+  private nearestFoe(dirX = 0, dirY = 0): Crew | null {
+    const me = this.me, cone = Math.cos(ASSIST_CONE), dirOn = dirX !== 0 || dirY !== 0;
+    let best: Crew | null = null, bd = ASSIST_RANGE;
+    for (const c of this.crew) {
+      if (!this.fighting(c)) continue;
+      const dx = c.x - me.x, dy = c.y - me.y, d = Math.hypot(dx, dy);
+      if (d >= bd || d < 1e-3) continue;
+      if (dirOn && (dx * dirX + dy * dirY) / d < cone) continue;
+      if (!this.onScreen(c.x, c.y) || !this.los(me.x, me.y, c.x, c.y)) continue;
+      best = c;
+      bd = d;
+    }
+    return best;
+  }
+
+  /** What the prompts call the use button. */
+  private useKey(): string {
+    return HINTS[this.controls].use;
+  }
+
+  /** The hacking pad under a screen point, or the nearest within `slop` pixels of one (-1: none). */
+  private padAt(x: number, y: number, slop: number): number {
+    if (this.padS <= 0) return -1;
+    let best = -1, bd = Infinity;
+    for (let k = 0; k < 4; k++) {
+      const px = this.pads[k * 2], py = this.pads[k * 2 + 1];
+      const ox = Math.max(px - x, 0, x - (px + this.padS - 1)), oy = Math.max(py - y, 0, y - (py + this.padS - 1));
+      const d = Math.hypot(ox, oy);
+      if (d <= slop && d < bd) { bd = d; best = k; }
+    }
+    return best;
   }
 
   /** The keys and the pointer as one frame's command (the aim point is worked out from the pointer in the turn itself). */
@@ -1196,12 +1340,7 @@ export class Boarding {
     else if (input.pressed('ArrowRight') || input.pressed('KeyD')) key = 1;
     else if (input.pressed('ArrowDown') || input.pressed('KeyS')) key = 2;
     else if (input.pressed('ArrowLeft') || input.pressed('KeyA')) key = 3;
-    else if (input.mousePressed(0) && this.padS > 0) {
-      for (let k = 0; k < 4; k++) {
-        const x = this.pads[k * 2], y = this.pads[k * 2 + 1];
-        if (this.mx >= x && this.mx < x + this.padS && this.my >= y && this.my < y + this.padS) key = k;
-      }
-    }
+    else if (input.mousePressed(0) && this.hack) key = this.padAt(this.mx, this.my, input.source === 'touch' ? PAD_SLOP : 0);
     return {
       ix, iy, sprint: input.down('ShiftLeft') || input.down('ShiftRight'), fire: (this.pointerIn && input.mouseDown(0)) || input.down('Space'),
       aim: this.pointerIn, aimX: NaN, aimY: NaN, busy: false, use: input.pressed('KeyE'), key, esc: input.pressed('Escape'),
@@ -1571,13 +1710,14 @@ export class Boarding {
     }
     this.promptKind = kind;
     this.promptIdx = idx;
-    if (kind === 1) this.prompt = this.outside && this.outside.lost ? 'E - LEAVE BY ESCAPE POD' : 'E - RETURN TO SHIP';
-    else if (kind === 2) this.prompt = this.doors[idx].cool > 0 ? `LOCK RESETTING ${this.doors[idx].cool.toFixed(1)}` : 'E - HACK DOOR';
-    else if (kind === 3) this.prompt = 'E - OPEN LOCKER';
-    else if (kind === 4) this.prompt = this.bridgeCrew() > 0 ? 'CLEAR THE BRIDGE FIRST' : this.consoleCool > 0 ? `CONSOLE RESETTING ${this.consoleCool.toFixed(1)}` : 'E - HACK COMMAND CONSOLE';
-    else if (kind === 5) this.prompt = 'E - OPEN CARGO POD';
-    else if (kind === 6) this.prompt = `E - TAKE ${this.itemName()}`;
-    else if (kind === 7) this.prompt = "E - READ THE SHIP'S LOG";
+    const u = this.useKey();
+    if (kind === 1) this.prompt = this.outside && this.outside.lost ? `${u} - LEAVE BY ESCAPE POD` : `${u} - RETURN TO SHIP`;
+    else if (kind === 2) this.prompt = this.doors[idx].cool > 0 ? `LOCK RESETTING ${this.doors[idx].cool.toFixed(1)}` : `${u} - HACK DOOR`;
+    else if (kind === 3) this.prompt = `${u} - OPEN LOCKER`;
+    else if (kind === 4) this.prompt = this.bridgeCrew() > 0 ? 'CLEAR THE BRIDGE FIRST' : this.consoleCool > 0 ? `CONSOLE RESETTING ${this.consoleCool.toFixed(1)}` : `${u} - HACK COMMAND CONSOLE`;
+    else if (kind === 5) this.prompt = `${u} - OPEN CARGO POD`;
+    else if (kind === 6) this.prompt = `${u} - TAKE ${this.itemName()}`;
+    else if (kind === 7) this.prompt = `${u} - READ THE SHIP'S LOG`;
     else this.prompt = '';
   }
 
@@ -2346,6 +2486,11 @@ export class Boarding {
   /** A line from outside for the local boarder's feed (in a session: the world's news, a friend's chat). */
   note(text: string, color: number): void {
     if (this.here) this.line(text, color);
+  }
+
+  /** There is something to use where the boarder stands (the prompt names the use button): the touch USE lights. */
+  get usable(): boolean {
+    return !this.hack && !this.logOpen && this.prompt.startsWith(`${this.useKey()} - `);
   }
 
   /** The local player has a panel open (the hacking pads, the ship's log): Escape is its own. */
@@ -3586,14 +3731,14 @@ export class Boarding {
     }
     for (let i = 0; i < this.feed.length; i++) {
       const l = this.feed[this.feed.length - 1 - i];
-      drawText(fb, l.text, 4, H - 10 - i * 7, l.t < 0.6 ? mix(l.color, INK, 0.55) : l.color, INK);
+      drawText(fb, l.text, 4 + this.insetL, H - 10 - i * 7, l.t < 0.6 ? mix(l.color, INK, 0.55) : l.color, INK);
     }
 
     // Context prompt.
     if (this.prompt && !this.hack && !this.logOpen && !me.dead) {
       const tw = textWidth(this.prompt), x = Math.round((W - tw) / 2), py = H - 40;
       shadeRect(fb, x - 4, py - 3, tw + 8, 11, INK);
-      drawText(fb, this.prompt, x, py, this.prompt.startsWith('E') ? WHITE : ORANGE, INK);
+      drawText(fb, this.prompt, x, py, this.prompt.startsWith(`${this.useKey()} - `) ? WHITE : ORANGE, INK);
     }
 
     if (this.hack) this.drawHack(fb, time);
@@ -3601,7 +3746,7 @@ export class Boarding {
 
     // Title card.
     if (this.titleT < 3.2 && !me.dead) {
-      const t1 = `BOARDING ${this.derelict ? 'DERELICT ' : ''}${this.setup.label}`, t2 = 'WASD MOVE  MOUSE AIM  LMB FIRE  E USE';
+      const t1 = `BOARDING ${this.derelict ? 'DERELICT ' : ''}${this.setup.label}`, t2 = HINTS[this.controls].title;
       const sc = textWidth(t1) * 2 <= W - 8 ? 2 : 1;
       const by = Math.round(H * 0.32);
       shadeRect(fb, 0, by - 6, W, 30, INK);
@@ -3769,7 +3914,7 @@ export class Boarding {
       drawText(fb, t, px + 6, py + 14 + i * 7, hex(0xd8e0c8), INK);
       if (budget <= 0 && (time * 3) % 1 < 0.5) fillRect(fb, px + 6 + textWidth(t) + 1, py + 14 + i * 7, 3, 5, hex(0xd8e0c8));
     }
-    const hint = 'E / ESC CLOSE';
+    const hint = HINTS[this.controls].log;
     drawText(fb, hint, px + pw - 6 - textWidth(hint), py + ph - 8, DIM, INK);
   }
 
@@ -3778,7 +3923,9 @@ export class Boarding {
     const h = this.hack!;
     const W = fb.width, H = fb.height;
     const n = h.seq.length, cell = 13;
-    const pw = Math.max(150, n * cell + 20), ph = 84;
+    // Pads in a cross: up, right, down, left (by touch big enough for a fingertip, a tenth of the screen).
+    const S = this.controls === 'touch' ? Math.max(13, Math.round(H * 0.1)) : 13, g = S + 1;
+    const pw = Math.max(150, n * cell + 20, 3 * g + 20), ph = 84 + 2 * (g - 14);
     const px = Math.round((W - pw) / 2), py = Math.round((H - ph) / 2) - 8;
     fillRect(fb, px, py, pw, ph, PANEL);
     const edge = h.err > 0 ? ALERT : CYAN;
@@ -3799,9 +3946,8 @@ export class Boarding {
     const tw = pw - 20, frac = clamp(h.time / h.total, 0, 1);
     fillRect(fb, px + 10, ry + 15, tw, 3, INK);
     fillRect(fb, px + 10, ry + 15, Math.round(tw * frac), 3, frac < 0.3 ? ALERT : CYAN);
-    // Pads in a cross: up, right, down, left.
-    const S = 13, cx = Math.round(px + pw / 2), top = ry + 22;
-    const pos = [[cx - 6, top], [cx + 8, top + 14], [cx - 6, top + 14], [cx - 20, top + 14]];
+    const cx = Math.round(px + pw / 2), top = ry + 22, x0 = cx - (S >> 1);
+    const pos = [[x0, top], [x0 + g, top + g], [x0, top + g], [x0 - g, top + g]];
     this.padS = S;
     for (let k = 0; k < 4; k++) {
       const [x, y] = pos[k];
@@ -3809,9 +3955,9 @@ export class Boarding {
       this.pads[k * 2 + 1] = y;
       const hot = this.pointerIn && this.mx >= x && this.mx < x + S && this.my >= y && this.my < y + S;
       fillRect(fb, x, y, S, S, hot ? hex(0x2c3a5a) : hex(0x1c2236));
-      drawArrow(fb, x + 3, y + 3, k, hot ? WHITE : DIM);
+      drawArrow(fb, x + ((S - 7) >> 1), y + ((S - 7) >> 1), k, hot ? WHITE : DIM);
     }
-    const hint = 'ARROWS/WASD OR CLICK  ESC CANCEL';
+    const hint = HINTS[this.controls].hack;
     drawText(fb, hint, Math.round(px + (pw - textWidth(hint)) / 2), py + ph - 8, DIM, INK);
   }
 }

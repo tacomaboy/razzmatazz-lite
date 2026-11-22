@@ -9,8 +9,8 @@
  */
 import type { FrameBuffer } from '../render/framebuffer';
 import type { Input } from '../core/input';
-import type { Station, WarpTarget, World } from '../game/world';
-import { ROLE_MERCHANT, ROLE_PATROL } from '../game/world';
+import type { Ship, Station, WarpTarget, World } from '../game/world';
+import { ROLE_MERCHANT, ROLE_PATROL, ROLE_PIRATE } from '../game/world';
 import { SECTOR, type PlanetKind } from '../world/sector';
 import { PLANET_MAP_COLOR, buildSectorImage } from '../render/sectorImage';
 import { STATION_TYPE_NAMES } from '../game/economy';
@@ -48,6 +48,8 @@ const STATION_ICONS: Icon[] = [
 const GATE_ICON: Icon = ['..XXX..', '.X...X.', 'X.....X', 'X..X..X', 'X.....X', '.X...X.', '..XXX..'];
 const WRECK_ICON: Icon = ['XX...', 'XXX..', '..X.X', '...XX', '....X'];
 const PAD_ICON: Icon = ['X...X', 'X...X', 'XXXXX', 'X...X', 'X...X'];
+/** A titan (titans.ts): a crown, for a faction's flagship. */
+const TITAN_ICON: Icon = ['X.X.X', 'XXXXX', 'XXXXX', '.XXX.', 'XXXXX'];
 const DISC_ICON: Icon = ['.XXX.', 'XXXXX', 'XXXXX', 'XXXXX', '.XXX.'];
 const DIAMOND_ICON: Icon = ['..X..', '.X.X.', 'X...X', '.X.X.', '..X..'];
 const CROSS_ICON: Icon = ['..X..', '..X..', 'XX.XX', '..X..', '..X..'];
@@ -67,7 +69,7 @@ interface Layout {
 /** Something on the chart you can hover and click. */
 interface Mark {
   key: string;
-  kind: 'planet' | 'wreck' | 'station' | 'gate' | 'job' | 'objective';
+  kind: 'planet' | 'wreck' | 'station' | 'gate' | 'job' | 'objective' | 'titan';
   x: number; y: number;
   /** Half the side of its click box. */
   hw: number;
@@ -93,6 +95,7 @@ const LEGEND: { icon: Icon; color: number; word: string; outline: boolean }[] = 
   { icon: PAD_ICON, color: GOLD, word: 'PORT', outline: true },
   { icon: GATE_ICON, color: GATE, word: 'GATE', outline: true },
   { icon: WRECK_ICON, color: WRECK, word: 'WRECK', outline: true },
+  { icon: TITAN_ICON, color: PIRATE, word: 'TITAN', outline: true },
   { icon: ARROW_ICON, color: WHITE, word: 'YOU', outline: true },
   { icon: DIAMOND_ICON, color: GOLD, word: 'OBJECTIVE', outline: false },
   { icon: DIAMOND_ICON, color: CYAN, word: 'JOB', outline: false },
@@ -221,6 +224,11 @@ function fit(t: string, width: number): string {
   return t.length <= max ? t : `${t.slice(0, Math.max(1, max - 2))}..`;
 }
 
+/** A titan's mark: her people's colour, or pirate red. */
+function titanColor(s: Ship): number {
+  return s.role >= ROLE_PIRATE ? PIRATE : hex(RACES[s.race].color);
+}
+
 function stationColor(st: Station): number {
   return st.lawful ? hex(RACES[st.def.race].color) : PIRATE;
 }
@@ -235,7 +243,9 @@ function describe(world: World, t: WarpTarget): { icon: Icon; color: number; wha
     if (!st.hidden && at(st.x, st.y)) return { icon: STATION_ICONS[st.def.type], color: stationColor(st), what: `${RACES[st.def.race].name} ${STATION_TYPE_NAMES[st.def.type]}` };
   for (const pl of world.sector.planets)
     if (at(pl.x, pl.y)) return { icon: DISC_ICON, color: BODY, what: pl.port ? `${KIND_NAMES[pl.kind]} - ${RACES[pl.port.race].name} PORT` : KIND_NAMES[pl.kind] };
-  for (const w of world.wrecks) if (at(w.x, w.y)) return { icon: WRECK_ICON, color: WRECK, what: 'DERELICT WRECK' };
+  for (const w of world.wrecks) if (at(w.x, w.y)) return { icon: WRECK_ICON, color: WRECK, what: w.massive ? 'MASSIVE DERELICT' : 'DERELICT WRECK' };
+  const ti = world.titanHere();
+  if (ti && t.label === ti.label) return { icon: TITAN_ICON, color: titanColor(ti), what: ti.role >= ROLE_PIRATE ? 'TITAN - HOSTILE FLAGSHIP' : `TITAN - ${RACES[ti.race].name} FLAGSHIP` };
   return { icon: DISC_ICON, color: BODY, what: 'DESTINATION' };
 }
 
@@ -349,6 +359,11 @@ export class SectorMap {
     if (kind === 'wreck') {
       const w = world.wrecks[i];
       return w ? { label: w.label, x: w.x, y: w.y, stop: w.half + 450, kind: 'planet' } : null;
+    }
+    if (kind === 'titan') {
+      // (Warping in, she stops well short: a titan's guns reach a long way.)
+      const ti = world.titanHere();
+      return ti ? { label: ti.label, x: ti.x, y: ti.y, stop: ti.half + 2600, kind: 'planet' } : null;
     }
     if (kind === 'objective') {
       const o = world.objectivePos();
@@ -581,6 +596,15 @@ export class SectorMap {
       this.obstacle(x - 3, y - 3, 7, 7);
       this.marks.push({ key: `wreck:${i}`, kind: 'wreck', x, y, hw: 4, icon: WRECK_ICON, color: WRECK, name: '', sub: '', subColor: 0, own: -1 });
     }
+    {
+      // A titan in the sector is an event: she is on the chart wherever she is, her mark blinking.
+      const ti = world.titanHere();
+      if (ti) {
+        const x = mx(ti.x), y = my(ti.y);
+        this.obstacle(x - 3, y - 3, 7, 7);
+        this.marks.push({ key: 'titan', kind: 'titan', x, y, hw: 4, icon: TITAN_ICON, color: Math.floor(time * 2) & 1 ? titanColor(ti) : hex(0xffffff), name: 'TITAN', sub: '', subColor: 0, own: -1 });
+      }
+    }
     for (const st of world.stations) {
       if (st.hidden) continue;
       const x = mx(st.x), y = my(st.y);
@@ -619,6 +643,7 @@ export class SectorMap {
     // a port, then the other planets (dimmer: they are landmarks, not places to go).
     const away = [0, 1, 2, 3, 4, 5, 6, 7], round = [3, 2, 0, 1, 4, 5, 6, 7, 8];
     for (const m of this.marks) if (m.kind === 'gate') this.label(fb, m.name, GATE, '', 0, m.x, m.y, m.hw, -1, away);
+    for (const m of this.marks) if (m.kind === 'titan') this.label(fb, m.name, m.color, '', 0, m.x, m.y, m.hw, -1, away);
     for (const m of this.marks) if (m.kind === 'station') this.label(fb, m.name, m.color, '', 0, m.x, m.y, m.hw, -1, away);
     for (const m of this.marks) if (m.kind === 'planet' && m.sub) this.label(fb, m.name, BODY, m.sub, m.subColor, m.x, m.y, m.hw, m.own, round);
     for (const m of this.marks) if (m.kind === 'planet' && !m.sub) this.label(fb, m.name, mix(PANEL_BG, BODY, 0.6), '', 0, m.x, m.y, m.hw, m.own, round);

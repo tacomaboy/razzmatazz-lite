@@ -349,6 +349,11 @@ export class HostSession implements WorldTap {
       if (cap && w.crewable(pilot, cap) && w.hullGap(cap, s) < s.half + 220 && Math.hypot(s.vx - cap.vx, s.vy - cap.vy) < 150) w.joinCrew(pilot, cap);
       this.diffShips();
       this.flushOne(g);
+    } else if (m[1] === 'wing') {
+      // L: the pilot's carrier or dreadnought puts her fighter wing out, if the host agrees she can.
+      w.launchWing(pilot);
+      this.diffShips();
+      this.flushOne(g);
     } else if (m[1] === 'launch') {
       w.leaveCrew(pilot);
       this.diffShips();
@@ -645,6 +650,7 @@ export class HostSession implements WorldTap {
       Math.max(0, Math.round(me.hull)), Math.round(me.shield),
       pilot.warp.phase, Math.round(pilot.warp.t * 100), Math.round(pilot.warp.dur * 100),
       Math.ceil(me.spCd * 10), Math.ceil(me.spT * 10), me.spCharge < 0 ? -1 : Math.round(me.spCharge * 100),
+      Math.ceil(me.wingCd * 10),
     ];
     const ships: ShipRec[] = [];
     const yaws: number[][] = [];
@@ -924,7 +930,7 @@ export class GuestSession {
     // The deck of the ship the pilot is aboard.
     if (Array.isArray(deck)) me.boarding?.mirrorSnap(deck, at);
     // The local pilot's ship: the host's word, and our own controls since flown again on top of it.
-    const [ack, held, x, y, vx, vy, h, av, boost, f, hull, shield, wp, wt, wd, scd, sst, sch] = own;
+    const [ack, held, x, y, vx, vy, h, av, boost, f, hull, shield, wp, wt, wd, scd, sst, sch, wcd] = own;
     const auto = (f & OF_AUTO) !== 0, alive = (f & OF_ALIVE) !== 0;
     // (Shot down, she blows up when that event's moment comes; here she only comes back.)
     if (alive && !mine.alive && !this.later.some((l) => l.e[0] === 'x' && l.e[1] === mine.netId)) { mine.alive = true; mine.inst.scale = mine.scale; }
@@ -933,6 +939,8 @@ export class GuestSession {
     mine.shield = shield;
     // The special: how its recharge stands, whether it is in use, how far a charge has got.
     if (sch !== undefined) { mine.spCd = scd / 10; mine.spT = sst / 10; mine.spCharge = sch < 0 ? -1 : sch / 100; }
+    // The fighter wing's launch bay: how its recharge stands.
+    if (wcd !== undefined) mine.wingCd = wcd / 10;
     me.warp.phase = wp;
     if (wp > 0) {
       me.warp.t = wt / 100;

@@ -146,16 +146,22 @@ export interface Deck {
   fromHull: boolean;
 }
 
-const LEN = [34, 40, 50, 62, 74, 86];
-const BEAM = [17, 19, 21, 23, 27, 29];
-const ROOMS = [7, 8, 10, 12, 14, 16];
-/** Crew aboard a live ship by class (frigate .. dreadnought): capital ships carry a real complement. */
-const CREW = [6, 8, 14, 18, 22, 28];
+/**
+ * Per class, frigate .. dreadnought, and last the largest deck there is (DECK_MASSIVE: a titan or a
+ * massive derelict, titans.ts): her keel and beam in tiles, and her rooms.
+ */
+const LEN = [34, 40, 50, 62, 74, 86, 100];
+const BEAM = [17, 19, 21, 23, 27, 29, 33];
+const ROOMS = [7, 8, 10, 12, 14, 16, 20];
+/** Crew aboard a live ship by class (frigate .. dreadnought, then massive): capital ships carry a real complement. */
+const CREW = [6, 8, 14, 18, 22, 28, 36];
 const DX = [0, 0, -1, 1], DY = [-1, 1, 0, 0];
 /** Hull decks: keel length in tiles, the widest deck allowed, and the narrowest core beam kept walkable. */
-const HULL_LEN = [44, 52, 62, 74, 86, 98];
-const HULL_WMAX = [27, 31, 37, 43, 49, 55];
-const HULL_CORE = [15, 15, 17, 17, 19, 19];
+const HULL_LEN = [44, 52, 62, 74, 86, 98, 114];
+const HULL_WMAX = [27, 31, 37, 43, 49, 55, 61];
+const HULL_CORE = [15, 15, 17, 17, 19, 19, 21];
+/** The class to ask generateDeck for to get the largest deck (a titan or a massive derelict, whatever her hull). */
+export const DECK_MASSIVE = 10;
 
 interface Piece {
   x0: number;
@@ -211,7 +217,7 @@ interface Layout {
  */
 /** `party`: in a session, how many boarders her crew musters against (1..4; see BoardingSetup.party). */
 export function generateDeck(cls: number, seed: number, damage: number, down: boolean[], derelict = false, footprint: Footprint | null = null, party = 1): Deck {
-  const ci = clamp(Math.round(cls), 4, 9) - 4;
+  const ci = clamp(Math.round(cls), 4, DECK_MASSIVE) - 4;
   const shape = footprint ? hullShape(footprint, ci) : null;
   if (shape)
     for (let a = 0; a < 40; a++) {
@@ -1261,7 +1267,7 @@ function furnish(ci: number, rnd: () => number, lay: Layout, damage: number, dow
     return c;
   };
   // Derelicts: about 40% are silent; the rest hold scavengers clustered around the best loot.
-  const scav = derelict ? (rnd() < 0.4 ? 0 : Math.round([2, 3, 4, 5, 6, 7][ci] + rnd() * 1.4)) : 0;
+  const scav = derelict ? (rnd() < 0.4 ? 0 : Math.round([2, 3, 4, 5, 6, 7, 9][ci] + rnd() * 1.4)) : 0;
   // Against a bigger party she musters more of her crew: about 60% more for each boarder past the first.
   const more = derelict ? 0 : clamp(Math.round(party), 1, 4) - 1;
   const total = derelict ? scav : Math.max(3, Math.round(CREW[ci] * clamp(Math.sqrt(lay.scale), 1, 1.4) * (1 - 0.3 * clamp(damage, 0, 1)) * (1 + 0.6 * more)));
@@ -1272,7 +1278,7 @@ function furnish(ci: number, rnd: () => number, lay: Layout, damage: number, dow
     return true;
   };
   if (!derelict) {
-    const officers = [1, 1, 2, 2, 3, 3][ci];
+    const officers = [1, 1, 2, 2, 3, 3, 4][ci];
     for (let i = 0; i < officers; i++) addCrew(brg, 2);
     for (let i = 0; i < (ci >= 2 ? 2 : 1); i++) addCrew(brg, 0);
   }

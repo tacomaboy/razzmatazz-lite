@@ -86,6 +86,16 @@ export const LAYOUTS: (Hardpoint[] | null)[] = [
     ...pair(W_CANNON, 0.25, 0.65, 80, 115), ...pair(W_LASER, -0.22, 0.65, 100, 115)], // dreadnought
 ];
 
+/**
+ * A titan's battery (titans.ts): her class's, and as many again down her flanks: a second spinal rail,
+ * heavy plasma forward, flak along the waist for the fighters that swarm her, and more cannon aft.
+ */
+export function titanLayout(cls: number): Hardpoint[] {
+  return [...(LAYOUTS[cls] ?? []),
+    hp(W_RAIL, 0.8, 0, 0, 6), ...pair(W_PLASMA, 0.62, 0.5, 60, 110), ...pair(W_FLAK, 0.15, 0.72, 90, 120), ...pair(W_FLAK, -0.55, 0.62, 120, 120),
+    ...pair(W_CANNON, -0.35, 0.7, 100, 115), ...pair(W_LASER, 0.38, 0.68, 80, 115), hp(W_MISSILE, -0.85, 0, 180, 130)];
+}
+
 /** Turret size (in the hull model's texels) per class: bigger ships, bigger guns. */
 // (A third of what they first were: with cruisers and up carrying more guns, big turrets crowded the hulls.)
 export const TURRET_SIZE = [0, 0, 0, 0, 0.24, 0.27, 0.31, 0.36, 0.38, 0.43];
