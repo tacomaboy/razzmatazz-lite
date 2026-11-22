@@ -65,7 +65,7 @@ function signal(): Plugin {
       if (req.method !== 'POST') { reply(undefined); return; }
       const parts: Buffer[] = [];
       let size = 0;
-      req.on('data', (c: Buffer) => { size += c.length; if (size < 256 * 1024) parts.push(c); });
+      req.on('data', (c: Buffer) => { size += c.length; if (size <= Math.max(256 * 1024, FEEDBACK_MAX)) parts.push(c); });
       req.on('end', () => {
         let body: unknown;
         try { body = parts.length ? JSON.parse(Buffer.concat(parts).toString('utf8')) : undefined; } catch { body = undefined; }
@@ -78,7 +78,15 @@ function signal(): Plugin {
           res.statusCode = size > FEEDBACK_MAX ? 413 : !fb ? 400 : q !== 'ok' ? 429 : 204;
           if (fb && q === 'ok') {
             const mail = feedbackEmail(fb, { country: null, at: new Date() });
-            console.log(`feedback (dev server, not emailed)\n  Subject: ${mail.subject}${mail.replyTo ? `\n  Reply-To: ${mail.replyTo}` : ''}\n  ${mail.text.replace(/\n/g, '\n  ')}`);
+            // (A screenshot is saved to .gallery/feedback/, which git ignores, to be looked at.)
+            let saved = '';
+            if (fb.shot) {
+              const dir = join(process.cwd(), '.gallery', 'feedback');
+              mkdirSync(dir, { recursive: true });
+              saved = join(dir, `${new Date().toISOString().replace(/[:.]/g, '-')}.${fb.shot.type === 'image/png' ? 'png' : 'jpg'}`);
+              writeFileSync(saved, Buffer.from(fb.shot.base64, 'base64'));
+            }
+            console.log(`feedback (dev server, not emailed)\n  Subject: ${mail.subject}${mail.replyTo ? `\n  Reply-To: ${mail.replyTo}` : ''}\n  ${mail.text.replace(/\n/g, '\n  ')}${saved ? `\n  (screenshot saved to ${saved})` : ''}`);
           }
           res.end();
           return;

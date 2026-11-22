@@ -45,4 +45,25 @@ export function feedbackTests(check: (cond: boolean, what: string) => void): voi
   for (let i = 0; n < 40; i++) if (q.take(`10.0.0.${i}`, t) === 'ok') n++;
   check(q.take('9.9.9.9', t) === 'day', 'forty a day from everyone together, then no more');
   check(q.take('9.9.9.9', Date.parse('2026-11-22T00:00:01Z')) === 'ok', 'and the next day it starts again');
+
+  // ---- Screenshots with bug reports.
+  const image = (head: number[], size: number): string => Buffer.concat([Buffer.from(head), Buffer.alloc(size - head.length, 7)]).toString('base64');
+  const JPEG = [0xff, 0xd8, 0xff, 0xe0], PNG = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+  const jpeg = `data:image/jpeg;base64,${image(JPEG, 150 * 1024)}`;
+  const withShot = parseFeedback({ ...good, shot: jpeg });
+  check(withShot?.shot?.type === 'image/jpeg' && withShot.shot.bytes === 150 * 1024, 'a bug report takes a screenshot (a JPEG, its size counted without decoding it)');
+  const shotMail = feedbackEmail(withShot!, { at: new Date() });
+  check(shotMail.attachments?.length === 1 && shotMail.attachments[0].filename === 'screenshot.jpg' && shotMail.attachments[0].type === 'image/jpeg'
+    && shotMail.attachments[0].content === jpeg.slice(23) && shotMail.text.includes('Screenshot attached (150 KB)'), 'and the email carries it as screenshot.jpg');
+  const shotLog = feedbackLog(withShot!, 'US');
+  check(shotLog.shot === '150 KB image/jpeg' && !JSON.stringify(shotLog).includes(jpeg.slice(23, 60)), 'the log copy notes it but never holds the image');
+  check(parseFeedback({ ...good, shot: `data:image/png;base64,${image(PNG, 2048)}` })?.shot?.type === 'image/png'
+    && feedbackEmail(parseFeedback({ ...good, shot: `data:image/png;base64,${image(PNG, 2048)}` })!, { at: new Date() }).attachments?.[0].filename === 'screenshot.png', 'a PNG works too');
+  const dropped = (shot: unknown, kind = 'BUG'): boolean => { const f = parseFeedback({ ...good, kind, shot }); return !!f && !f.shot; };
+  check(dropped(`data:image/jpeg;base64,${image(PNG, 2048)}`) && dropped(`data:image/gif;base64,${image(JPEG, 2048)}`) && dropped('data:image/jpeg;base64,not base64!!')
+    && dropped(`data:image/jpeg;base64,${image(JPEG, 601 * 1024)}`) && dropped(42) && dropped('https://example.com/x.jpg'),
+  'a screenshot that is not a real JPEG or PNG, or is over 600 KB, is dropped and the report still taken');
+  check(dropped(jpeg, 'IDEA') && dropped(jpeg, 'OTHER'), 'only bug reports carry one');
+  check(feedbackEmail(fb!, { at: new Date() }).text.includes('No screenshot (the player left it out).') && !('attachments' in feedbackEmail(fb!, { at: new Date() })),
+    'a bug report without one says so');
 }
