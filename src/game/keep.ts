@@ -16,7 +16,7 @@
  */
 import { validSector } from '../world/surface';
 import { CLASSES, RACES } from './races';
-import { GOODS } from './economy';
+import { GOODS, type Mission } from './economy';
 import { WEAPONS } from './weapons';
 import { ARMORY_MAX, MAX_TIER, cleanUpgrades, type Fit } from './outfit';
 import { cleanGear } from './gear';
@@ -34,11 +34,17 @@ const PILOT = 'razz.pilot.';
 const get = (k: string): string | null => { try { return localStorage.getItem(k); } catch { return null; } };
 const set = (k: string, v: string): boolean => { try { localStorage.setItem(k, v); return true; } catch { return false; } };
 
-/** Keep a guest's pilot as the host sent it (only if it is newer than the copy kept). */
+/**
+ * Keep a guest's pilot as the host sent it (only if it is newer than the copy kept). It is cleaned
+ * before it is kept, and its time is held to now: a host could otherwise plant a copy that no later
+ * one could ever replace, carrying whatever it liked into the guest's next session.
+ */
 export function writePilot(name: string, s: StoredPilot): boolean {
+  const clean = cleanStored(s);
+  if (!clean) return false;
   const old = readPilot(name);
-  if (old && old.at > s.at) return false;
-  return set(PILOT + pilotName(name), JSON.stringify(s));
+  if (old && old.at > clean.at) return false;
+  return set(PILOT + pilotName(name), JSON.stringify(clean));
 }
 
 /** The pilot kept under that name, checked, or null. */
@@ -53,7 +59,8 @@ export function cleanStored(raw: unknown): StoredPilot | null {
   const r = raw as { at?: unknown; pilot?: unknown } | null;
   if (!r || typeof r !== 'object' || typeof r.at !== 'number' || !Number.isFinite(r.at)) return null;
   const pilot = cleanPilot(r.pilot);
-  return pilot ? { at: r.at, pilot } : null;
+  // (No copy is newer than now: a time in the future would win over every honest copy after it.)
+  return pilot ? { at: Math.min(r.at, Date.now()), pilot } : null;
 }
 
 const num = (v: unknown, lo: number, hi: number, d = lo): number => (typeof v === 'number' && Number.isFinite(v) ? Math.max(lo, Math.min(hi, v)) : d);
@@ -75,6 +82,61 @@ function okMission(m: unknown): boolean {
   for (const k of ['qty', 'count', 'progress', 'reward', 'standing']) if (typeof q[k] !== 'number' || !Number.isFinite(q[k] as number)) return false;
   for (const k of ['x', 'y', 'stage', 'race']) if (q[k] !== undefined && (typeof q[k] !== 'number' || !Number.isFinite(q[k] as number))) return false;
   return q.done === false && q.failed === false;
+}
+
+/** Printable text for a mission's words: upper case and plain punctuation, at most `n` long. */
+const text = (v: unknown, n: number): string => String(v).toUpperCase().replace(/[^A-Z0-9 .,:;'"!?()&/+\-]/g, '').slice(0, n);
+
+/**
+ * A contract or side job from another machine, rebuilt field by field: only the fields a mission has,
+ * each of its type and held to a sane range, and nothing else. (It used to be passed on as it came,
+ * past a check of some fields: a guest could join with a survey whose `points` was a number, and the
+ * host threw on it every frame and froze for everyone; or a recovery of a billion pods.) A mission
+ * that lacks what its kind needs is dropped.
+ */
+function cleanMission(m: unknown): Mission | null {
+  if (!okMission(m)) return null;
+  const q = m as Record<string, unknown>;
+  const kind = q.kind as Mission['kind'];
+  const count = int(q.count, 0, 50);
+  const out: Mission = {
+    kind, title: text(q.title, 80), sector: q.sector as number,
+    giver: q.giver as number, target: q.target as number, good: q.good as number,
+    qty: int(q.qty, 0, 500), count, progress: int(q.progress, 0, count),
+    reward: int(q.reward, 0, 1e6), standing: num(q.standing, -100, 100), done: false, failed: false,
+  };
+  if (q.race !== undefined) { if (!isInt(q.race, 0, RACES.length - 1)) return null; out.race = q.race; }
+  if (q.side !== undefined) out.side = q.side === true;
+  if (typeof q.brief === 'string') out.brief = text(q.brief, 400);
+  if (q.x !== undefined) out.x = num(q.x, -1e6, 1e6);
+  if (q.y !== undefined) out.y = num(q.y, -1e6, 1e6);
+  if (q.stage !== undefined) out.stage = int(q.stage, 0, 3);
+  if (typeof q.name === 'string') out.name = text(q.name, 40);
+  if (typeof q.key === 'string') { if (!/^-?\d{1,4}:\d{1,4}$/.test(q.key)) return null; out.key = q.key; }
+  if (q.hull !== undefined) {
+    const h = q.hull as unknown[];
+    if (!Array.isArray(h) || !isInt(h[0], 0, RACES.length - 1) || !isInt(h[1], 0, CLASSES.length - 1)) return null;
+    out.hull = [h[0], h[1]];
+  }
+  if (q.points !== undefined) {
+    const pts = q.points as unknown[];
+    if (!Array.isArray(pts) || pts.length > 8) return null;
+    const list: { x: number; y: number; done: boolean }[] = [];
+    for (const pt of pts) {
+      const r = pt as { x?: unknown; y?: unknown; done?: unknown } | null;
+      if (!r || typeof r !== 'object' || typeof r.x !== 'number' || typeof r.y !== 'number' || !Number.isFinite(r.x) || !Number.isFinite(r.y)) return null;
+      list.push({ x: num(r.x, -1e6, 1e6), y: num(r.y, -1e6, 1e6), done: r.done === true });
+    }
+    out.points = list;
+  }
+  if (q.scan !== undefined) out.scan = num(q.scan, 0, 1e4);
+  if (q.timer !== undefined) out.timer = num(q.timer, 0, 1e5);
+  // What each kind cannot do without (a save the game wrote always has them).
+  if (kind === 'hunt' && !out.hull) return null;
+  if ((kind === 'survey' || kind === 'patrol') && !out.points?.length) return null;
+  if (kind === 'salvage' && !out.key) return null;
+  if ((kind === 'recover' || kind === 'distress') && (out.x === undefined || out.y === undefined)) return null;
+  return out;
 }
 
 /** A pilot from another machine, made safe to load: a known hull, numbers in range, known goods and guns; null if it cannot be one. */
@@ -106,7 +168,7 @@ export function cleanPilot(raw: unknown): PilotSave | null {
     dockedAt: int(d.dockedAt, -1, 63, -1),
     lastDock: int(d.lastDock, -1, 63, -1),
     lastDockSector: validSector(d.lastDockSector) ? d.lastDockSector : -1,
-    missions: (Array.isArray(d.missions) ? d.missions.filter(okMission) : []).slice(0, 16).map((m) => ({ ...(m as object) })),
+    missions: (Array.isArray(d.missions) ? d.missions.slice(0, 32).map(cleanMission).filter((m): m is Mission => m !== null) : []).slice(0, 16),
     ...(Array.isArray(d.fits) ? { fits: d.fits.slice(0, 16).map(cleanFit) } : {}),
     armory: (Array.isArray(d.armory) ? d.armory.map(cleanFit).filter((f): f is Fit => f !== null) : []).slice(0, ARMORY_MAX),
     ...(d.gear !== undefined ? { gear: cleanGear(d.gear) } : {}),

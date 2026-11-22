@@ -1368,6 +1368,7 @@ export class World implements StoryHost {
    * the session's own copy stands. Returns whether the offer was taken.
    */
   welcome(name: string, d: PilotSave, at: number): boolean {
+    at = Math.min(at, Date.now());
     const known = this.benched.get(name);
     if (known && (known.at ?? 0) >= at) return false;
     this.benched.set(name, { ...d, name, sector: -1, at });
@@ -5343,7 +5344,14 @@ export class World implements StoryHost {
     for (const pilot of this.pilots) this.updateBoard(pilot, dt);
     if (this.multiplayer) this.updateRaids(dt);
     this.updateWrecks(dt);
-    for (const pilot of this.pilots) this.updateJobs(pilot, dt);
+    // (A job that throws, from data no check foresaw, fails on its own: it must not stop the world, and
+    // with it every guest's game, frame after frame.)
+    for (const pilot of this.pilots) {
+      try { this.updateJobs(pilot, dt); } catch (e) {
+        for (const m of pilot.missions) if (!m.done && !m.failed) { m.failed = true; break; }
+        console.warn('a job failed', e);
+      }
+    }
     this.updateRocks(dt);
     this.updateBolts(dt);
     this.updatePickups(dt);

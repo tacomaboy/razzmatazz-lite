@@ -288,9 +288,19 @@ export class HostSession implements WorldTap {
     // The pilot their machine kept (from a session before, this one's or another host's) comes in as
     // it was, if this session has not seen them or has an older copy (World.welcome).
     const kept = cleanStored(m[4]);
-    if (kept) this.world.welcome(name, kept.pilot, kept.at);
-    // Someone who has flown in this session before (or in the save it was loaded from) gets their pilot back.
-    g.pilot = this.world.rejoin(name) ?? this.world.addPilot({ name, race: hull.race, cls: hull.cls });
+    const before = new Set(this.world.pilots);
+    try {
+      if (kept) this.world.welcome(name, kept.pilot, kept.at);
+      // Someone who has flown in this session before (or in the save it was loaded from) gets their pilot back.
+      g.pilot = this.world.rejoin(name) ?? this.world.addPilot({ name, race: hull.race, cls: hull.cls });
+    } catch (e) {
+      // (A join that throws partway leaves no ghost: whoever it added goes, and the guest is refused.)
+      for (const p of [...this.world.pilots]) if (!before.has(p)) this.world.removePilot(p);
+      this.world.benched.delete(name);
+      console.warn('a join failed', e);
+      refuse('YOUR PILOT COULD NOT BE LOADED');
+      return;
+    }
     this.sendLobby(g);
     this.sendSector(g);
     // Only a new connection needs the backlog. A sector change keeps the same chat.

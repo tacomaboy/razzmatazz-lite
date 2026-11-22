@@ -1935,6 +1935,15 @@ console.log('Keeping pilots through a lost session');
   const nw = addGuest('KIP', 777.5, 0, 1, newer);
   run(2);
   check(pilotOf(nw).credits === 4242, `unless the guest's copy is newer (${pilotOf(nw).credits} cr)`);
+  // The security review's attack: a guest joins offering a poisoned pilot (a survey whose points are a
+  // number, in the host's sector, which threw on every host frame). It is cleaned on the way in; the host
+  // keeps running and the guest joins without it.
+  const job = { title: 'X', sector: hostWorld.sectorIndex, giver: 0, target: 0, good: 0, qty: 0, count: 0, progress: 0, reward: 0, standing: 0, done: false, failed: false, side: true, x: 100, y: 100 };
+  const poisoned = { at: Date.now(), pilot: { ...kept.pilot, missions: [{ ...job, kind: 'survey', points: 1 }] } } as unknown as StoredPilot;
+  const t0 = hostWorld.time;
+  const evil = addGuest('EVIL', 777.5, 0, 1, poisoned);
+  run(3);
+  check(hostWorld.time > t0 + 2.5 && !!pilotOf(evil) && pilotOf(evil).missions.length === 0, `a guest offering a poisoned job joins without it, and the host keeps running (${(hostWorld.time - t0).toFixed(1)} s on)`);
   host.close();
   run(0.5);
 
@@ -1943,6 +1952,20 @@ console.log('Keeping pilots through a lost session');
   check(bad !== null && bad.credits === 0 && bad.cargo.length === 6 && bad.cargo[0] <= 50 && bad.cargo[1] === 0 && bad.armory?.length === 1 && bad.missions.length === 0,
     'an offered pilot is clamped: purse, hold, unknown guns and broken jobs');
   check(cleanPilot({ ...kept.pilot, race: 99 }) === null && cleanPilot('junk') === null, 'and one of no known hull is refused');
+  // Jobs are rebuilt field by field: the survey with no points and the hunt for a hull that is no hull go,
+  // the billion pods are held to 50, unknown fields are dropped and text is capped.
+  {
+    const base = { title: 'X', sector: 0, giver: 0, target: 0, good: 0, qty: 0, count: 0, progress: 0, reward: 0, standing: 0, done: false, failed: false, side: true, x: 100, y: 100 };
+    const pm = cleanPilot({ ...kept.pilot, missions: [
+      { ...base, kind: 'survey', points: 1 },
+      { ...base, kind: 'recover', count: 1e9 },
+      { ...base, kind: 'hunt', hull: [99, 0], name: 'X'.repeat(5000) },
+      { ...base, kind: 'deliver', side: false, evil: 'x'.repeat(100000), brief: 'Y'.repeat(9999), reward: 1e12 },
+    ] })?.missions ?? [];
+    const rec = pm.find((m) => m.kind === 'recover'), del = pm.find((m) => m.kind === 'deliver');
+    check(pm.length === 2 && rec?.count === 50 && !!del && !('evil' in del) && (del.brief?.length ?? 0) <= 400 && del.reward === 1e6,
+      `a poisoned offer's jobs are rebuilt (${pm.map((m) => m.kind).join(', ')} kept; pods held to ${rec?.count})`);
+  }
 
   // Backups: every save in one file, and back in; the newer of each wins.
   const file = JSON.stringify(exportSaves());
