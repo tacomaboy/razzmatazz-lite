@@ -1,0 +1,137 @@
+/** Lineup sheets (REDESIGN.md): the nine races side by side in one class, drawn with the game's
+ * hull renderer, so two races that share a shape are obvious at a glance.
+ *
+ *   gallery/<SHIP_SHEETS>/lineup-<class>.png   nine columns (RACES order below), four rows:
+ *                                              top view, side view, rear three-quarter (with
+ *                                              turrets), and the plan silhouette dark on light
+ *   gallery/<SHIP_SHEETS>/judge/               the pictures tools/judge.mjs --rubric ships scores:
+ *                                              <race>_<class>-quarter / -top, a greyscale copy of
+ *                                              each (pairs are compared on shape, not livery) and
+ *                                              manifest.json
+ *
+ * Bundle with rolldown for Node (wip.mjs does) and run from the project root with class names.
+ * SHIP_MODELS (env) is the folder of voxel files, SHIP_SHEETS the gallery folder written to.
+ */
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { savePng } from '../../gallery/common';
+import { FrameBuffer } from '../../../src/render/framebuffer';
+import { Camera } from '../../../src/render/camera';
+import { StackRenderer, makeInstance } from '../../../src/render/stack';
+import { addVoxelFile, voxelModel, voxelSize } from '../../../src/game/shipModels';
+import { LAYOUTS, mountPoints, TURRET_SIZE, turretFor, WEAPONS } from '../../../src/game/weapons';
+
+const MODELS = process.env.SHIP_MODELS ?? 'public/models';
+const SHEETS = process.env.SHIP_SHEETS ?? 'ships';
+const CLASSES = ['fighter', 'shuttle', 'transport', 'freighter', 'frigate', 'destroyer',
+  'cruiser', 'battlecruiser', 'carrier', 'dreadnought'];
+export const RACES = ['helios', 'nadir', 'vex', 'ossar', 'thyren', 'kaelos', 'morvak', 'dreyne', 'ixara'];
+/** Each race's design language, as the judge is told it (REDESIGN.md's table, in a sentence). */
+const LANGUAGE: Record<string, string> = {
+  helios: 'sun cathedral in gold, ivory and orange: a spear through a crescent or halo, built from arcs and rays, spear-point bow',
+  nadir: 'void tender in lilac-grey with violet lights: pressure spheres and cylinders clamped along a truss spine, square radiator panels, a blunt docking collar at the bow',
+  vex: 'ambusher in red and black: strongly asymmetric hook or sickle, one long curved blade and a short stub, an uneven forked jaw at the bow',
+  ossar: 'yard tug or dock frame in cyan and hazard yellow: two heavy chamfered pontoons around an open well, twin tool arms forward, cranes and girders',
+  thyren: 'living ship in purple with green bioluminescence: a wide flat manta mantle, all curves, a rounded front lip with eyes, tentacles trailing astern',
+  kaelos: 'grown crystal in ice blue and white: faceted shards radiating from a glowing core like a star, the longest shard pointing forward, no curves',
+  morvak: 'scrap-built scavenger in orange, rust and teal: an irregular clump of mismatched bolted-on parts, a salvage maw at the bow, deliberately lopsided',
+  dreyne: 'art-deco liner in cream, gold and burgundy: a slim teardrop hull with a round bulbous prow, tiered decks, tall tail fins and outrigger pods',
+  ixara: 'hive insect in mint, teal and gold: separate head, thorax and abdomen with pinched waists, mandibles at the bow, legs and wing covers',
+};
+
+const BG = 0xff201412, PAPER = 0xffe8e4dc, INK = 0xff2a2420;
+const TW = 172;                                   // tile width; nine fit one sheet a reader can open
+const ROWS = { top: 160, side: 64, quarter: 140, plan: 160 };
+
+function view(w: number, h: number, yaw: number, pitch: number) {
+  const fb = new FrameBuffer();
+  fb.resize(w, h);
+  const cam = new Camera();
+  cam.yaw = yaw;
+  cam.pitch = pitch;
+  const renderer = new StackRenderer(fb, cam);
+  renderer.setSun(-0.42, 0.4, -0.80);
+  return { fb, cam, renderer, w, h };
+}
+const VIEWS = {
+  top: view(TW, ROWS.top, 0, Math.PI / 2),
+  side: view(TW, ROWS.side, Math.PI / 2, 0.02),
+  quarter: view(TW, ROWS.quarter, -0.82, 0.77),
+};
+
+/** One ship in one view; `turrets` as the game mounts them. Returns the view's pixels. */
+function draw(v: ReturnType<typeof view>, id: string, i: number, turrets: boolean): Uint32Array {
+  const model = voxelModel(id)!;
+  const [, len, tall] = voxelSize(id)!;
+  // The zoom the fleet sheets use: small craft enlarged as the game's close views show them.
+  v.cam.zoom = Math.min(3.1, (TW - 22) / len);
+  v.cam.tz = v === VIEWS.side ? tall / 2 : 0;
+  v.cam.update(v.w, v.h);
+  v.fb.beginFrame();
+  v.fb.color.fill(BG);
+  v.renderer.draw(makeInstance(model, 1));
+  const layout = LAYOUTS[i];
+  if (turrets && layout) {
+    const points = mountPoints(model, layout);
+    layout.forEach((hp, k) => {
+      const turret = turretFor(WEAPONS[hp.weapon].turret);
+      if (!turret) return;
+      const instance = makeInstance(turret, 1);
+      [instance.x, instance.y, instance.z] = points.slice(k * 3, k * 3 + 3);
+      instance.yaw = hp.arc;
+      instance.scale = TURRET_SIZE[i];
+      v.renderer.draw(instance);
+    });
+  }
+  return v.fb.color;
+}
+
+const grey = (px: Uint32Array) => px.map((c) => {
+  const l = Math.round(0.11 * ((c >> 16) & 255) + 0.59 * ((c >> 8) & 255) + 0.3 * (c & 255));
+  return 0xff000000 | (l << 16) | (l << 8) | l;
+});
+
+// One sheet per class with the nine races in a row; or, with SHIP_RACE set (wip.mjs <race>), one
+// sheet for that race with a column per class, twice the size, for a close look while building.
+const one = process.env.SHIP_RACE;
+const args = process.argv.slice(2);
+const sheets = one ? [{ name: `race-${one}`, scale: 2, cells: args.map((cls) => ({ race: one, cls })) }]
+  : args.map((cls) => ({ name: `lineup-${cls}`, scale: 1, cells: RACES.map((race) => ({ race, cls })) }));
+const manifest: { name: string; what: string; tags: Record<string, string> }[] = [];
+for (const { name: sheetName, scale, cells } of sheets) {
+  const H = ROWS.top + ROWS.side + ROWS.quarter + ROWS.plan, W = TW * cells.length;
+  const sheet = new Uint32Array(W * H).fill(BG);
+  const blit = (px: Uint32Array, h: number, col: number, y0: number) => {
+    for (let row = 0; row < h; row++) sheet.set(px.subarray(row * TW, (row + 1) * TW), (y0 + row) * W + col * TW);
+  };
+  for (const [col, { race, cls }] of cells.entries()) {
+    const i = CLASSES.indexOf(cls);
+    if (i < 0) throw new Error(`unknown class ${cls}`);
+    const id = `${race}_${cls}`;
+    if (!existsSync(`${MODELS}/${id}.json`)) continue;
+    addVoxelFile(readFileSync(`${MODELS}/${id}.json`, 'utf8'));
+    const top = draw(VIEWS.top, id, i, false).slice();
+    blit(top, ROWS.top, col, 0);
+    blit(draw(VIEWS.side, id, i, false), ROWS.side, col, ROWS.top);
+    const quarter = draw(VIEWS.quarter, id, i, true).slice();
+    blit(quarter, ROWS.quarter, col, ROWS.top + ROWS.side);
+    blit(top.map((c) => (c === BG ? PAPER : INK)), ROWS.plan, col, ROWS.top + ROWS.side + ROWS.quarter);
+    if (one) continue;
+    // The judge's pictures, three screen pixels to a game pixel so a vision model can see them.
+    const what = `a ${cls} of the ${race[0].toUpperCase() + race.slice(1)} (${LANGUAGE[race]}), enlarged three times`;
+    for (const [name, px, h, seen] of [['quarter', quarter, ROWS.quarter, 'seen from behind and above'],
+      ['top', top, ROWS.top, 'seen from directly above, bow at the top']] as const) {
+      savePng(`${SHEETS}/judge`, `${id}-${name}`, px, TW, h, 3);
+      savePng(`${SHEETS}/judge`, `${id}-${name}-grey`, grey(px), TW, h, 3);
+      manifest.push({ name: `${id}-${name}`, what: `${what}, ${seen}`, tags: { race, cls, view: name } });
+    }
+  }
+  savePng(SHEETS, sheetName, sheet, W, H, scale);
+}
+if (!one) {
+  // Keep earlier classes' entries when only some classes are redrawn.
+  const file = `gallery/${SHEETS}/judge/manifest.json`;
+  mkdirSync(`gallery/${SHEETS}/judge`, { recursive: true });
+  const old = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) as typeof manifest : [];
+  const names = new Set(manifest.map((m) => m.name));
+  writeFileSync(file, JSON.stringify([...old.filter((m) => !names.has(m.name)), ...manifest], null, 1));
+}

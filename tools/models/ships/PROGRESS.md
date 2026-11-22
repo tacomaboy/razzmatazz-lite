@@ -80,3 +80,37 @@ Final audit: `check.mjs` on the published models, 90 ships, 270 supported mounts
 `npx tsc --noEmit -p .` passes.
 
 ALL RACES DONE
+
+# Redesign (REDESIGN.md): a different ship for every race
+
+Review 3 (user, 2026-11-22): the races differ in paint, not in form. REDESIGN.md is the plan. This
+section is the running log: read it first when restarted.
+
+## Tools (phase 1, done)
+
+- `kit.py`: the new shape kit (sweep, loft, blob, box, slab/wall, ring, shard, bipyramid, truss, limb,
+  tendril, exhaust, seeded `rng`). Self-contained: nothing imports `sleek.py` from it.
+- `v2/<race>.py`: the redesigned generators. `redesign.json` lists which classes of each race are
+  redesigned (and, under "published", which races are published in the new design: none yet).
+  `build.py --redesign` builds listed ships from `v2/`, the rest from the sleek generators.
+- `wip.mjs <race> [class]` builds into `tools/models/out/ships/wip` (GLBs) and `.../vox` (voxels), never
+  `tools/models/out/ships` (the sources of the published models) or `public/models`.
+  `wip.mjs lineup` builds all nine races in the redesigned classes, then writes the lineup sheets
+  (`gallery/ships/lineup-<class>.png`), the judge's pictures (`gallery/ships/judge/`) and the overlap
+  matrix (`gallery/ships/overlap.md`), and audits.
+- `check.mjs`: redesigned ships are held to their race's rules (RULES: budgets plus the race's
+  signature on the voxels); all others to the SLEEK envelope as before. `shape.mjs` holds the
+  measurements, `overlap.mjs` the lineup measure, `lineup.ts` the sheets.
+- `tools/judge.mjs --rubric ships` (local model only): silhouette, bow, identity, family, craft,
+  overall per ship; `--pairs race --pairs-only -top` compares races on greyscale top views.
+
+## Baseline (phase 0, done): `gallery/ships/before/`
+
+- `lineup-fighter.png`, `-frigate.png`, `-cruiser.png`, `overlap.md` (all ten classes), `judge/judge.md`.
+- Plan overlap today (mean / highest pair): fighter .70 / .84, frigate .67 / .83, cruiser .70 / .89.
+- Today's averages (solid voxels / surface voxels / height in voxels): fighter 238 / 205 / 4.4,
+  frigate 3895 / 1928 / 10.3, cruiser 13197 / 4947 / 14.3. The other classes are in `overlap.md`.
+
+## Phase 2 (in progress): fighter, frigate, cruiser for all nine races
+
+Status: generators being written. Next: `node tools/models/ships/wip.mjs lineup`, look, iterate.
