@@ -76,6 +76,9 @@ export interface MenuOptions {
   sfxStep(d: number): void;
   music(): number;
   musicStep(d: number): void;
+  /** MUSICAL WEAPONS: shots pitched to the chord and accented with the bar, or the plain sounds (on the same beat either way). */
+  musical(): boolean;
+  musicalToggle(): void;
   sharp(): boolean;
   sharpToggle(): void;
   outlines(): boolean;
@@ -298,6 +301,7 @@ export class GameMenu {
       case 'sound': return [
         { id: 'sfx', label: 'SOUND EFFECTS', value: pct(this.opts.sfx()) },
         { id: 'music', label: 'MUSIC', value: pct(this.opts.music()) },
+        { id: 'musical', label: 'MUSICAL WEAPONS', value: this.opts.musical() ? 'ON' : 'OFF' },
         { id: 'back', label: 'BACK' },
       ];
       case 'display': return [
@@ -468,6 +472,7 @@ export class GameMenu {
       if (d) {
         if (it.id === 'sfx') this.opts.sfxStep(d * 0.1);
         else if (it.id === 'music') this.opts.musicStep(d * 0.1);
+        else if (it.id === 'musical') this.opts.musicalToggle();
         else if (it.id === 'sharp') this.opts.sharpToggle();
         else if (it.id === 'outlines') this.opts.outlinesToggle();
         else if (it.id === 'dof') this.opts.dofToggle();

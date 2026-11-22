@@ -1004,17 +1004,23 @@ export class GuestSession {
     // The turrets of pilots' warships.
     if (Array.isArray(yaws)) for (const r of yaws) w.mirrorYaws(r[0], r.slice(1));
 
-    // Shots: each sounds on this machine's own sixteenth (its hi-hat, if the song has one there), the first still to come.
+    // Shots: each sounds on this machine's own grid, the first line of it still to come: a turret's or a
+    // launcher's on the eighths its beat lines fall on (a pilot's warship fires on the half beat, and a
+    // sixteenth would put it off its line half the time), the rest on the sixteenths (the hi-hat, if the
+    // song has one there).
     const now = this.opts.now();
     for (const rec of fired) {
-      const lineMs = (rec[0] as number) - this.clock.offset;
-      let line = Math.round(this.beatAt(lineMs) * 4) + 1;
-      if (!Number.isFinite(line)) line = 0;
-      let due = this.msOf(line / 4);
-      for (let k = 0; k < 4 && due < now; k++) due = this.msOf(++line / 4);
-      if (due < now || due > now + 1000) due = now;
-      const snd = due >= now ? this.opts.beat?.soundAt(line / 4) : undefined;
-      for (let i = 1; i < rec.length; i++) this.bolts.push({ due, at: snd, w: rec[i] as BoltWire });
+      const beat = this.beatAt((rec[0] as number) - this.clock.offset);
+      for (let i = 1; i < rec.length; i++) {
+        const w = rec[i] as BoltWire, div = w[1] >= 3 && w[1] <= 5 ? 2 : 4;
+        let line = Math.round(beat * div) + 1;
+        if (!Number.isFinite(line)) line = 0;
+        let due = this.msOf(line / div);
+        for (let k = 0; k < 4 && due < now; k++) due = this.msOf(++line / div);
+        if (due < now || due > now + 1000) due = now;
+        const snd = due >= now ? this.opts.beat?.soundAt(line / div) : undefined;
+        this.bolts.push({ due, at: snd, w });
+      }
     }
   }
 

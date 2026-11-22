@@ -28,7 +28,7 @@ import { wingSize } from './game/titans';
 import { drawWarp } from './render/warp';
 import { SunFx } from './render/sun';
 import { sfx, sound } from './audio/sound';
-import { music, type Song } from './audio/music';
+import { lookAhead, music, type Song } from './audio/music';
 import { Intro } from './ui/intro';
 import { GameMenu, type MenuAction } from './ui/gameMenu';
 import { Opening, STARTERS } from './ui/opening';
@@ -256,6 +256,7 @@ async function boot(): Promise<void> {
   const menuOpts = {
     sfx: () => sound.level, sfxStep: (d: number) => { sound.volume(d); },
     music: () => music.level, musicStep: (d: number) => { music.volume(d); },
+    musical: () => sound.musical, musicalToggle: () => { sound.musicalToggle(); },
     sharp: sharpTextOn, sharpToggle: () => { sharpTextToggle(); },
     outlines: () => outlines, outlinesToggle: () => { outlines = !outlines; },
     dof: () => prefs.dof ?? !touchUi, dofToggle: () => { prefs.dof = !(prefs.dof ?? !touchUi); savePrefs(prefs); },
@@ -350,7 +351,7 @@ async function boot(): Promise<void> {
   const adopt = (w: typeof world): void => {
     world = w;
     // Guns and the boost refill keep time with the music (as heard).
-    world.beatClock = () => music.beatsAhead(frameAhead);
+    world.beatClock = () => music.beatsAhead(lookAhead(frameAhead));
     world.beatTime = (b: number) => music.timeOfBeat(b);
     world.hatAt = (t: number) => music.hatNear(t);
     world.hatsActive = (t: number) => music.hatsLately(t);
