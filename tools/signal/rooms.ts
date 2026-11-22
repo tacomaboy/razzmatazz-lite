@@ -10,7 +10,8 @@
  * which carry guests' network addresses; answer them; close the room) needs the host's token, a
  * random secret the room hands out once, when it is opened. A code that is in use cannot be opened
  * again (except by its own host, with that token: a reloaded page takes its session's code back), and each caller's address is held to a few failed lookups (so codes cannot be guessed in
- * bulk), a few new rooms and a steady rate of calls.
+ * bulk), a few new rooms and a steady rate of calls. What the rooms hold is capped too (an offer's size,
+ * how many wait in a room, and how much all rooms hold together), so the object's memory cannot be filled.
  */
 interface Room { opened: number; touched: number; n: number; token: string; offers: { n: number; id: string; sdp: string; t: number }[]; answers: Map<string, { sdp: string; t: number }> }
 
@@ -22,10 +23,18 @@ export interface Caller { token?: string | null; ip?: string | null }
 const CODE = /^[A-Z2-9]{6}$/, ID = /^[a-f0-9]{8,32}$/;
 /** Rooms and their messages go stale: a room after two hours untouched, an offer or answer after two minutes. */
 const ROOM_TTL = 2 * 3600e3, MSG_TTL = 120e3;
-/** Session descriptions are a few kilobytes; anything far bigger is not one. */
-const MAX_SDP = 64 * 1024;
-/** Rooms open at once (each is a few kilobytes at most), and guests waiting in one. */
-const MAX_ROOMS = 5000, MAX_WAITING = 32;
+/** Session descriptions are a few kilobytes (one that lists every network path of a busy machine: under ten); anything bigger is not one. */
+export const MAX_SDP = 16 * 1024;
+/** The largest body a room call may have: an offer or an answer as JSON (its line breaks escaped), with room to spare. */
+export const ROOM_BODY_MAX = 2 * MAX_SDP + 1024;
+/** Rooms open at once (each is a few kilobytes at most), and offers (or answers) waiting in one: a session has at most three guests. */
+const MAX_ROOMS = 5000, MAX_WAITING = 8;
+/**
+ * Characters of session descriptions held in all rooms together (about 8 MB in memory; real use is a
+ * few dozen kilobytes). Past it, new offers and answers are refused (503) until stale ones go, so no
+ * flood of them, from however many addresses, can fill the object's memory (128 MB).
+ */
+const MAX_HELD = 4 * 1024 * 1024;
 /**
  * Per caller address, in fixed windows: calls of any kind (a host polls about 90 a minute, a guest
  * joining about 120; a household may do both at once), rooms opened, and lookups of a code with no
@@ -54,6 +63,8 @@ export class Rooms {
   private rooms = new Map<string, Room>();
   private budgets = new Map<string, Budget>();
   private swept = 0;
+  /** Characters of offers and answers held (counted afresh at each sweep; only added to between). */
+  private held = 0;
 
   handle(method: string, op: string, q: URLSearchParams, body: unknown, now = Date.now(), caller: Caller = {}): Reply {
     this.sweep(now);
@@ -99,6 +110,7 @@ export class Rooms {
     if (op === 'offer' && method === 'POST') {
       if (!valid) return { status: 400, json: { error: 'bad offer' } };
       if (room.offers.length >= MAX_WAITING) return { status: 429, json: { error: 'too many guests waiting' } };
+      if (!this.hold((b.sdp as string).length)) return { status: 503, json: { error: 'busy' } };
       room.offers.push({ n: ++room.n, id: b.id as string, sdp: b.sdp as string, t: now });
       return { status: 200, json: { ok: true } };
     }
@@ -108,6 +120,8 @@ export class Rooms {
     }
     if (op === 'answer' && method === 'POST') {
       if (!valid) return { status: 400, json: { error: 'bad answer' } };
+      if (!room.answers.has(b.id as string) && room.answers.size >= MAX_WAITING) return { status: 429, json: { error: 'too many answers waiting' } };
+      if (!this.hold((b.sdp as string).length)) return { status: 503, json: { error: 'busy' } };
       room.answers.set(b.id as string, { sdp: b.sdp as string, t: now });
       room.offers = room.offers.filter((o) => o.id !== b.id);
       return { status: 200, json: { ok: true } };
@@ -127,6 +141,13 @@ export class Rooms {
     return this.rooms.size;
   }
 
+  /** Room for this many more characters of offers and answers in all? Then they are counted as held. */
+  private hold(chars: number): boolean {
+    if (this.held + chars > MAX_HELD) return false;
+    this.held += chars;
+    return true;
+  }
+
   /** A caller's budget, its windows started afresh where they have run out. */
   private budget(ip: string, now: number): Budget {
     let b = this.budgets.get(ip);
@@ -144,11 +165,15 @@ export class Rooms {
     // (At most once a second: every call would otherwise walk every room.)
     if (now - this.swept < 1000 && now >= this.swept) return;
     this.swept = now;
+    let held = 0;
     for (const [code, r] of this.rooms) {
       if (now - r.touched > ROOM_TTL) { this.rooms.delete(code); continue; }
       r.offers = r.offers.filter((o) => now - o.t < MSG_TTL);
       for (const [id, a] of r.answers) if (now - a.t > MSG_TTL) r.answers.delete(id);
+      for (const o of r.offers) held += o.sdp.length;
+      for (const a of r.answers.values()) held += a.sdp.length;
     }
+    this.held = held;
     const old = Math.max(CALLS.ms, OPENS.ms, MISSES.ms);
     for (const [ip, b] of this.budgets) if (now - Math.max(b.callsT, b.opensT, b.missesT) > old) this.budgets.delete(ip);
   }
