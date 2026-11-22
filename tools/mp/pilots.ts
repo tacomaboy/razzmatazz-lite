@@ -500,7 +500,7 @@ console.log('Crewing a friend\'s warship:');
   byAnn = 0;
   run(cw, 120, (p) => (p === ann ? { fire: true, aimX: x + 500, aimY: y, aimValid: true } : null), count);
   check(byAnn === 0, 'aimed to starboard, outside its arc, the port battery holds its fire');
-  // On the beat: the helm's bow cannon fires every beat, as hard a second as its old reload; a friend at a
+  // On the beat: the helm's bow cannon fires every half beat, as hard a second as its old reload; a friend at a
   // battery lays their gun by hand and hits twice as hard as the same gun at the helm.
   {
     type Hit = Shot & { dmg: number; thick: boolean };
@@ -522,10 +522,10 @@ console.log('Crewing a friend\'s warship:');
     run(cw, 30, (p) => (p === cap ? ahead() : null)); // (the turret swings round)
     for (const b of shots()) seen.add(b);
     run(cw, 300, (p) => (p === cap ? ahead() : null), tally);
-    const beats = 5 * 116 / 60, cannonSpec = WEAPONS[W_CANNON];
-    check(Math.abs(cannon - beats) <= 1.5, `the bow cannon fires on every beat: ${cannon} shots in 5 s (${beats.toFixed(1)} beats; it used to fire 5)`);
+    const halves = 5 * 116 / 60 * 2, cannonSpec = WEAPONS[W_CANNON];
+    check(Math.abs(cannon - halves) <= 2, `the bow cannon fires on every half beat: ${cannon} shots in 5 s (${halves.toFixed(1)} half beats; it used to fire 5)`);
     const old = cannonSpec.dmg * TIER_DMG[helmMounts[0].tier];
-    check(Math.abs(cannonDmg - old * (60 / 116) / cannonSpec.cd) < 1e-6, `each shot weighs what a beat of the old reload did (${cannonDmg.toFixed(1)} a shot, ${old} once a second before)`);
+    check(Math.abs(cannonDmg - old * (30 / 116) / cannonSpec.cd) < 1e-6, `each shot weighs what half a beat of the old reload did (${cannonDmg.toFixed(1)} a shot, ${old} once a second before)`);
   }
 
   // Launching: the ship is back alongside, going her way, as it was.
@@ -550,8 +550,8 @@ console.log('Crewing a friend\'s warship:');
   for (const p of [ann, ben, cyd]) cw.joinCrew(p, cap.ship);
   check(seatOf(ann) === B_PORT && seatOf(ben) === B_STARBOARD && seatOf(cyd) === B_PD && cap.ship.crew.length === 3, 'the seats fill in order: port, starboard, point defence');
   const dm = cap.ship.mounts;
-  check(dm.filter((m) => gunnerOf(cap.ship, m) === ann).length === 2 && dm.filter((m) => gunnerOf(cap.ship, m) === ben).length === 2 && dm.filter((m) => gunnerOf(cap.ship, m) === cyd).length === 3 && dm.filter((m) => gunnerOf(cap.ship, m) === null).length === 1,
-    'two guns to port, two to starboard, two launchers and the flak to point defence; the spinal rail is the helm\'s');
+  check(dm.filter((m) => gunnerOf(cap.ship, m) === ann).length === 4 && dm.filter((m) => gunnerOf(cap.ship, m) === ben).length === 4 && dm.filter((m) => gunnerOf(cap.ship, m) === cyd).length === 3 && dm.filter((m) => gunnerOf(cap.ship, m) === null).length === 1,
+    'four guns to port, four to starboard, two launchers and the flak to point defence; the spinal rail is the helm\'s');
   cw.leaveCrew(ann);
   check(seatOf(ben) === B_STARBOARD && seatOf(cyd) === B_PD && dm.filter((m) => mountBattery(m) === B_PORT).every((m) => gunnerOf(cap.ship, m) === null), 'one launches: the others keep their batteries, and the port guns are the helm\'s again');
   run(cw, 3, (p) => (p === cyd ? { steer: -1 } : null));
@@ -1098,10 +1098,12 @@ console.log('Single-player saves:');
   const thunder = SECTORS[old.sector].planets.find((q) => q.name === 'OLD THUNDER')!;
   const off = Math.hypot(h.ship.x - thunder.x, h.ship.y - thunder.y) - thunder.r;
   check(s3.sectorIndex === old.sector && off > 0 && off < 400 && Math.hypot(h.ship.x - old.x, h.ship.y - old.y) < 1000 && s3.story.id === old.story?.id, 'in its sector, by its place (clear of the planet now there), at its story beat');
-  check(h.missions.length === old.missions.length && same(h.armory, old.armory) && same(h.fitsState(), old.fits), 'with its side jobs, armory and fittings');
+  // (Her class carries more guns now: the old fittings are on the hardpoints they were made for, the new ones stock.)
+  const oldN = old.fits?.length ?? 0;
+  check(h.missions.length === old.missions.length && same(h.armory, old.armory) && same(h.fitsState().slice(0, oldN), old.fits) && h.fitsState().length >= oldN, 'with its side jobs, armory and fittings');
   const d3 = JSON.parse(JSON.stringify(s3.saveState())) as SaveData;
   // What the old game itself wrote on saving this again: the last dock is forgotten, being in another sector.
-  check(same({ ...d3, at: 0, x: 0, y: 0 }, { ...old, at: 0, lastDock: -1, x: 0, y: 0 }), 'and saves again as the old game saved it (but for where the ship now is)');
+  check(same({ ...d3, at: 0, x: 0, y: 0, fits: d3.fits?.slice(0, oldN) }, { ...old, at: 0, lastDock: -1, x: 0, y: 0 }), 'and saves again as the old game saved it (but for where the ship now is, and her new guns)');
 
   // A save in flight from where a station or planet stands now (they were moved apart once) comes back clear of it.
   const sec0 = SECTORS[0];

@@ -48,7 +48,7 @@ export interface PadFrame {
 export const PAD_DEAD = 0.2;
 const B = { A: 0, B: 1, X: 2, Y: 3, LB: 4, RB: 5, LT: 6, RT: 7, BACK: 8, START: 9, L3: 10, R3: 11, UP: 12, DOWN: 13, LEFT: 14, RIGHT: 15 };
 /** In flight, the buttons that stand for keys. */
-const FLIGHT_KEYS: [number, string][] = [[B.A, 'Enter'], [B.Y, 'KeyC'], [B.UP, 'KeyM'], [B.DOWN, 'KeyJ'], [B.LEFT, 'KeyQ'], [B.RIGHT, 'KeyE'], [B.START, 'Escape'], [B.BACK, 'KeyT']];
+const FLIGHT_KEYS: [number, string][] = [[B.A, 'Enter'], [B.Y, 'KeyC'], [B.UP, 'KeyM'], [B.DOWN, 'KeyJ'], [B.LEFT, 'KeyQ'], [B.RIGHT, 'KeyE'], [B.START, 'Escape'], [B.BACK, 'KeyY'], [B.R3, 'KeyT']];
 const MENU_KEYS: [number, string][] = [[B.A, 'Enter'], [B.B, 'Escape'], [B.START, 'Escape'], [B.LB, 'ArrowLeft'], [B.RB, 'ArrowRight']];
 const MENU_HOLD: [number, string][] = [[B.UP, 'ArrowUp'], [B.DOWN, 'ArrowDown'], [B.LEFT, 'ArrowLeft'], [B.RIGHT, 'ArrowRight']];
 

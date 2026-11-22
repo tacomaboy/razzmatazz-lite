@@ -331,6 +331,8 @@ console.log('The host\'s ships on a mirror');
   const raiders = hid(hostWorld).spawnPirates(3, ox + 500, oy + 900, hostWorld.host.ship, [0, 0, 4]);
   let sum = 0, max = 0, n = 0;
   each = () => {
+    // (This is about where ships show, not who wins: the raiders may turn on a guest, who is kept whole.)
+    for (const q of [pilotOf(g1), pilotOf(g2)]) { q.ship.hull = q.ship.hullMax; q.ship.shield = q.ship.shieldMax; }
     const at = g1.session.hostNow() - INTERP_MS;
     for (const s of g1.world.ships) {
       if (s === g1.world.local.ship || !s.alive) continue;
@@ -341,6 +343,11 @@ console.log('The host\'s ships on a mirror');
       while (k > 0 && h[k - 1].t >= at) k--;
       if (k === 0 || h[k].t < at) continue;
       const a = h[k - 1], b = h[k], u = (at - a.t) / (b.t - a.t);
+      // (Not about a blink, the Vex lunge's 500-unit jump: the mirror shows it as a jump the moment it hears
+      // of it, ahead of the smoothing, which is right for a jump and no measure of the gliding.)
+      let blinked = false;
+      for (let j = Math.max(1, k - 1); j < h.length && !blinked; j++) blinked = Math.hypot(h[j].x - h[j - 1].x, h[j].y - h[j - 1].y) > 150;
+      if (blinked) continue;
       const d = Math.hypot(s.x - (a.x + (b.x - a.x) * u), s.y - (a.y + (b.y - a.y) * u));
       sum += d; max = Math.max(max, d); n++;
     }

@@ -551,10 +551,12 @@ const BEAT_HZ = 116 / 60;
 const SIXTEENTH = 1 / (BEAT_HZ * 4);
 /**
  * A warship's guns a pilot works (the helm's, or a friend's at a battery) that fire on the music's
- * beat: cannons on every beat, launchers on every other. Each shot carries the damage its old reload
+ * beat: cannons on every half beat, launchers on every other beat. Each shot carries the damage its old reload
  * gave it over that time, so the guns hit as hard a second as ever, only in step with the song.
  */
-const BEAT_GUNS: Partial<Record<number, number>> = { [W_LASER]: 0.5, [W_CANNON]: 1, [W_MISSILE]: 2 };
+const BEAT_GUNS: Partial<Record<number, number>> = { [W_LASER]: 0.5, [W_CANNON]: 0.5, [W_MISSILE]: 2 };
+/** A light hull's nose cannon fires on every beat (its shells lighter to match: the same damage a second). */
+const FIXED_PACE: Partial<Record<number, number>> = { [W_CANNON]: 4 };
 /**
  * A warship's laser turret fires a beam, not bolts: each pulse reaches at once to the first thing in its
  * way and shows for this long (a pilot's pulse on every half beat, so it flickers to the music). It goes
@@ -2452,7 +2454,7 @@ export class World implements StoryHost {
       const shot = this.hatShot();
       if (shot) p.fixed.forEach((f, i) => {
         if (!f) return;
-        const spec = FIXED[f.weapon], k = Math.max(1, Math.round(spec.cd / SIXTEENTH));
+        const spec = FIXED[f.weapon], k = FIXED_PACE[f.weapon] ?? Math.max(1, Math.round(spec.cd / SIXTEENTH));
         if (shot.line < (pilot.slotNext[i] ?? -1e9)) return;
         // Damage for the time since the slot's last shot in a held burst, so sparse hats keep the damage per second.
         const gap = held ? Math.max(k, Math.min(k + 2, shot.line - (pilot.slotLast[i] ?? -1e9))) : k;
@@ -3256,7 +3258,10 @@ export class World implements StoryHost {
     const note = (text: string): void => {
       if (this.time - pilot.maneuverSaid > 3) { pilot.maneuverSaid = this.time; this.tell(pilot, text, C.orange); }
     };
-    if (p.cls >= C_FRIGATE) { note('TOO HEAVY FOR STUNTS - WARSHIPS DO NOT ROLL'); return false; }
+    if (p.cls >= C_FRIGATE) {
+      if (!pilot.toldHeavy) { pilot.toldHeavy = true; note('TOO HEAVY FOR STUNTS - WARSHIPS DO NOT ROLL'); }
+      return false;
+    }
     if (kind === 'jink' && pilot.flareCool > 0) { note(`FLARES RELOADING (${Math.ceil(pilot.flareCool)} S)`); return false; }
     const cost = MANEUVER_COST[kind];
     if (p.boost < cost) { note('NOT ENOUGH BOOST FOR THAT'); return false; }
@@ -4440,6 +4445,17 @@ export class World implements StoryHost {
         if (d < bd) { bd = d; best = s; }
       }
     this.pick(pilot, best && bd < 70 + pilot.ship.length * 0.2 ? best : null);
+  }
+
+  /** T: the next ship in reach to target, nearest first (hostile ones before the rest), and round again after the last. */
+  cycleTarget(pilot: Pilot): void {
+    const p = pilot.crewOf ?? pilot.ship, reach = 3000 + p.length;
+    const near = (s: Ship): number => Math.hypot(s.x - p.x, s.y - p.y);
+    const list = this.ships.filter((s) => s !== pilot.ship && s !== p && s.alive && !s.stowed && this.veiled(s) !== 2 && near(s) < reach);
+    const order = (s: Ship): number => near(s) + (this.hostile(p, s) ? 0 : 1e6);
+    list.sort((a, b) => order(a) - order(b));
+    const i = pilot.selected ? list.indexOf(pilot.selected) : -1;
+    this.pick(pilot, list.length ? list[(i + 1) % list.length] : null);
   }
 
   /** A pilot's target is now this ship (or none): a lock they held on another lets go (a guest's pick comes this way too). */

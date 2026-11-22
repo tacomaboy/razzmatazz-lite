@@ -147,6 +147,8 @@ export class Pilot {
   maneuverCool = 0;
   flareCool = 0;
   maneuverSaid = -1e9;
+  /** They have been told once that warships do not do stunts: once is enough (a helm double-taps all the time). */
+  toldHeavy = false;
   /** Z this frame and last (a press is the change), and when the pilot was last told why the special would not go. */
   spWant = false;
   spHeld = false;

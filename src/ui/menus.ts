@@ -1644,63 +1644,66 @@ export function drawTarget(fb: FrameBuffer, world: World): void {
   if (!s || !s.alive || world.veiled(s) === 2) return;
   const p = world.local.ship;
   const W = fb.width;
-  // On a narrow screen the panel drops below the objective text it would otherwise cover.
-  const pw = Math.min(136, W - 8), x = W - pw - 3, y = W < 430 ? 52 : 26;
+  // Small and see-through, so the ship it describes still shows behind it. (On a narrow screen it drops
+  // below the objective text it would otherwise cover.)
+  const pw = Math.min(104, W - 8), x = W - pw - 3, y = W < 430 ? 52 : 26;
   const race = RACES[s.race];
   const rc = hex(race.color);
   const role = s.derelict ? 'DERELICT' : s.mother ? 'CARRIER WING' : s.tag === 'boss' ? 'FLAGSHIP' : ['PILOT', 'MERCHANT', 'PATROL', 'PIRATE', 'FLAGSHIP'][s.role];
   const hostile = world.hostile(p, s);
   const turrets = s.mounts.length;
-  const arms = turrets ? `${turrets} TURRETS${s.cls === 8 ? ' + WING' : ''}` : `${s.def.guns} GUNS ${s.def.missiles} MSL`;
+  const arms = turrets ? `${turrets} GUNS${s.cls === 8 ? ' + WING' : ''}` : `${s.def.guns} GUNS ${s.def.missiles} MSL`;
   const st = Math.round(world.local.standing[s.race]);
-  const rows: [string, string, number][] = [
-    ['CLASS', `${s.def.name} ${s.length}M`, WHITE],
-    ['SPEED', `${Math.round(s.speed)}/${Math.round(topSpeed(s.def))}`, WHITE],
-    ['ARMS', arms, WHITE],
-    ['STANDING', s.role >= 3 ? 'OUTLAW' : `${st >= 0 ? '+' : ''}${st} ${standingWord(st)}`, s.role >= 3 || hostile ? ALERT : GREEN],
-    ['RANGE', `${(Math.hypot(s.x - p.x, s.y - p.y) / 1000).toFixed(1)}K`, WHITE],
-  ];
+  const range = `${(Math.hypot(s.x - p.x, s.y - p.y) / 1000).toFixed(1)}K`;
+  const rows: [string, string, number][] = [];
   if (s.derelict) {
     // A dead hull: what matters is what is left aboard.
     const left = world.wreckLeft(s);
-    rows.length = 0;
-    rows.push(['CLASS', `${s.def.name} ${s.length}M`, WHITE]);
-    rows.push(['SALVAGE', left > 0.75 ? 'UNTOUCHED' : left > 0 ? 'PICKED OVER' : 'STRIPPED BARE', left > 0 ? GOLD : DIM]);
-    rows.push(['RANGE', `${(Math.hypot(s.x - p.x, s.y - p.y) / 1000).toFixed(1)}K`, WHITE]);
+    rows.push([s.def.name, left > 0.75 ? 'UNTOUCHED' : left > 0 ? 'PICKED OVER' : 'STRIPPED BARE', left > 0 ? GOLD : DIM]);
+  } else {
+    rows.push([s.def.name, arms, WHITE]);
+    // Standing only where it can change: outlaws are outlaws.
+    if (s.role < 3) rows.push(['STANDING', `${st >= 0 ? '+' : ''}${st} ${standingWord(st)}`, hostile ? ALERT : GREEN]);
+    // Her race's special (specials.ts), while she has it going.
+    if (s.spT > 0) rows.push(['SPECIAL', s.special.name, rc]);
   }
-  // Her race's special (specials.ts), lit while it is in use.
-  if (!s.derelict) rows.push(['SPECIAL', s.special.name, s.spT > 0 ? WHITE : rc]);
   if (s.down.length) rows.push(['DISABLED', s.down.map((d) => SYSTEM_SHORT[d]).join(' '), GOLD]);
   if (s.overloadT >= 0) rows.push(['REACTOR', `CRITICAL ${Math.ceil(s.overloadT)}`, ALERT]);
-  const ph = 33 + rows.length * 7 + 9;
-  fillRect(fb, x, y, pw, ph, hex(0x0c0e18));
-  border(fb, x, y, pw, ph, s === world.local.selected ? CYAN : rc);
+  const ph = 30 + rows.length * 7 + 8;
+  shadeRect(fb, x, y, pw, ph, hex(0x0c0e18));
+  // Corner brackets rather than a full frame: the picked ship in cyan, the lock's candidate in her race's colour.
+  const bc = s === world.local.selected ? CYAN : rc;
+  for (const [cx, cy, dx, dy] of [[x, y, 1, 1], [x + pw - 1, y, -1, 1], [x, y + ph - 1, 1, -1], [x + pw - 1, y + ph - 1, -1, -1]] as const) {
+    fillRect(fb, dx > 0 ? cx : cx - 4, cy, 5, 1, bc);
+    fillRect(fb, cx, dy > 0 ? cy : cy - 4, 1, 5, bc);
+  }
   const maxC = Math.floor((pw - 8) / 4);
   text(fb, s.label.length > maxC ? s.label.slice(0, maxC) : s.label, x + 4, y + 3, rc);
   text(fb, `${race.name} ${role}`, x + 4, y + 10, hostile ? ALERT : DIM);
-  const bw = pw - 44;
+  text(fb, range, x + pw - 4 - textWidth(range), y + 10, WHITE);
+  const bw = pw - 40;
   const barRow = (label: string, v: number, max: number, c: number, yy: number) => {
     text(fb, label, x + 4, yy, DIM);
-    fillRect(fb, x + 24, yy + 1, bw, 3, INK);
-    fillRect(fb, x + 24, yy + 1, Math.round(bw * Math.max(0, Math.min(1, max > 0 ? v / max : 0))), 3, c);
+    fillRect(fb, x + 20, yy + 2, bw, 2, INK);
+    fillRect(fb, x + 20, yy + 2, Math.round(bw * Math.max(0, Math.min(1, max > 0 ? v / max : 0))), 2, c);
     const n = `${Math.max(0, Math.round(v))}`;
     text(fb, n, x + pw - 4 - textWidth(n), yy, WHITE);
   };
-  barRow('HUL', s.hull, s.hullMax, s.hull < s.hullMax * 0.3 ? ALERT : GREEN, y + 18);
-  barRow('SHD', s.shield, s.shieldMax, CYAN, y + 25);
+  barRow('HUL', s.hull, s.hullMax, s.hull < s.hullMax * 0.3 ? ALERT : GREEN, y + 17);
+  barRow('SHD', s.shield, s.shieldMax, CYAN, y + 23);
   rows.forEach(([k, v, c], i) => {
-    text(fb, k, x + 4, y + 33 + i * 7, DIM);
-    text(fb, v, x + pw - 4 - textWidth(v), y + 33 + i * 7, c);
+    text(fb, k, x + 4, y + 30 + i * 7, DIM);
+    text(fb, v, x + pw - 4 - textWidth(v), y + 30 + i * 7, c);
   });
   // Lock status along the bottom.
   const ly = y + ph - 8;
   if (world.local.lock === s) text(fb, 'MISSILE LOCK', x + 4, ly, ALERT);
   else if (world.local.lockOn === s) {
     text(fb, 'LOCKING', x + 4, ly, GOLD);
-    fillRect(fb, x + 36, ly + 1, pw - 42, 3, INK);
-    fillRect(fb, x + 36, ly + 1, Math.round((pw - 42) * world.local.lockT), 3, GOLD);
-  } else if (s.derelict) text(fb, 'ADRIFT - COME ALONGSIDE TO BOARD', x + 4, ly, hex(0xb0a0ff));
+    fillRect(fb, x + 36, ly + 2, pw - 42, 2, INK);
+    fillRect(fb, x + 36, ly + 2, Math.round((pw - 42) * world.local.lockT), 2, GOLD);
+  } else if (s.derelict) text(fb, 'ADRIFT - COME ALONGSIDE', x + 4, ly, hex(0xb0a0ff));
   else if (s.captured) text(fb, 'PRIZE - STRUCK HER COLOURS', x + 4, ly, GOLD);
   else if (world.boardable(world.local, s)) text(fb, 'SHIELDS DOWN - BOARD HER', x + 4, ly, hex(0xff9a4a));
-  else text(fb, hostile ? 'NOT LOCKED' : 'NOT HOSTILE', x + 4, ly, DIM);
+  else text(fb, hostile ? (world.missileArmed(world.local) ? 'NOT LOCKED' : 'TARGETED') : 'NOT HOSTILE', x + 4, ly, DIM);
 }

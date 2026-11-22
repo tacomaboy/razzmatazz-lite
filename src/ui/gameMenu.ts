@@ -297,7 +297,7 @@ export class GameMenu {
         { id: 'sharp', label: 'TEXT', value: this.opts.sharp() ? 'SHARP' : 'PIXEL' },
         { id: 'outlines', label: 'SHIP OUTLINES', value: this.opts.outlines() ? 'ON' : 'OFF' },
         // (A mouse's: on a touch screen two fingers already turn the view.)
-        ...(this.touch ? [] : [{ id: 'freecam', label: 'FREE CAMERA', value: this.opts.freeCam() ? 'ON' : 'OFF', detail: 'DRAG WITH THE RIGHT MOUSE BUTTON TO SWING THE VIEW' }]),
+        ...(this.touch ? [] : [{ id: 'freecam', label: 'FREE CAMERA', value: this.opts.freeCam() ? 'ON' : 'OFF', detail: 'RIGHT MOUSE DRAG SWINGS THE VIEW - MIDDLE BUTTON TARGETS' }]),
         { id: 'back', label: 'BACK' },
       ];
       case 'input': return [

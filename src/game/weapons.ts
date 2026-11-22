@@ -74,10 +74,16 @@ export const LAYOUTS: (Hardpoint[] | null)[] = [
   null, // freighter
   [hp(W_CANNON, 0.7, 0, 0, 130), ...pair(W_LASER, 0.1, 0.6, 75, 115)], // frigate
   [hp(W_CANNON, 0.75, 0, 0, 130), ...pair(W_CANNON, 0.25, 0.6, 80, 110), hp(W_MISSILE, -0.6, 0, 180, 130)], // destroyer
-  [hp(W_PLASMA, 0.75, 0, 0, 125), ...pair(W_CANNON, 0.3, 0.6, 80, 110), ...pair(W_LASER, -0.3, 0.6, 105, 110)], // cruiser
-  [hp(W_RAIL, 0.9, 0, 0, 4), ...pair(W_PLASMA, 0.35, 0.6, 75, 110), ...pair(W_CANNON, -0.25, 0.6, 105, 110), hp(W_MISSILE, -0.62, 0, 180, 130)], // battlecruiser
-  [...pair(W_FLAK, 0.4, 0.65, 70, 115), ...pair(W_MISSILE, -0.4, 0.65, 110, 115)], // carrier (and its fighter wing)
-  [hp(W_RAIL, 0.9, 0, 0, 4), ...pair(W_PLASMA, 0.45, 0.6, 70, 110), ...pair(W_CANNON, 0, 0.65, 90, 115), ...pair(W_MISSILE, -0.45, 0.6, 115, 110), hp(W_FLAK, -0.75, 0, 180, 130)], // dreadnought
+  // (Cruisers and up carry a real broadside: more guns a side, and launchers aft. Added guns come after
+  // the old ones, so a saved fitting still finds the hardpoint it was made for.)
+  [hp(W_PLASMA, 0.75, 0, 0, 125), ...pair(W_CANNON, 0.3, 0.6, 80, 110), ...pair(W_LASER, -0.3, 0.6, 105, 110),
+    ...pair(W_CANNON, 0.02, 0.65, 90, 110), hp(W_MISSILE, -0.65, 0, 180, 130)], // cruiser
+  [hp(W_RAIL, 0.9, 0, 0, 4), ...pair(W_PLASMA, 0.35, 0.6, 75, 110), ...pair(W_CANNON, -0.25, 0.6, 105, 110), hp(W_MISSILE, -0.62, 0, 180, 130),
+    ...pair(W_CANNON, 0.05, 0.65, 90, 110), ...pair(W_LASER, -0.45, 0.6, 110, 110)], // battlecruiser
+  [...pair(W_FLAK, 0.4, 0.65, 70, 115), ...pair(W_MISSILE, -0.4, 0.65, 110, 115),
+    ...pair(W_LASER, 0.1, 0.7, 85, 110), ...pair(W_CANNON, -0.15, 0.7, 95, 110)], // carrier (and its fighter wing)
+  [hp(W_RAIL, 0.9, 0, 0, 4), ...pair(W_PLASMA, 0.45, 0.6, 70, 110), ...pair(W_CANNON, 0, 0.65, 90, 115), ...pair(W_MISSILE, -0.45, 0.6, 115, 110), hp(W_FLAK, -0.75, 0, 180, 130),
+    ...pair(W_CANNON, 0.25, 0.65, 80, 115), ...pair(W_LASER, -0.22, 0.65, 100, 115)], // dreadnought
 ];
 
 /** Turret size (in the hull model's texels) per class: bigger ships, bigger guns. */

@@ -106,7 +106,7 @@ console.log('buttons are keys');
 const at = (id: string): { x: number; y: number } => { const b = pad.buttons.find((q) => q.id === id)!; return { x: b.x + b.w / 2, y: b.y + b.h / 2 }; };
 const held = new Set<string>();
 const press = (id: string, n: number, ms: number): void => { const p = at(id); finger('down', n, p.x, p.y, ms); };
-for (const [id, key] of [['map', 'KeyM'], ['journal', 'KeyJ'], ['pause', 'Escape'], ['context', 'Enter'], ['view', 'KeyC'], ['chat', 'KeyT'], ['missile', 'KeyF']] as const) {
+for (const [id, key] of [['map', 'KeyM'], ['journal', 'KeyJ'], ['pause', 'Escape'], ['context', 'Enter'], ['view', 'KeyC'], ['chat', 'KeyY'], ['missile', 'KeyF']] as const) {
   press(id, 10, 3000);
   finger('up', 10, at(id).x, at(id).y, 3050);
   touchKeys(pad.frame(), input, held);

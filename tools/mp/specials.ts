@@ -165,6 +165,8 @@ console.log('Solar Veil (Helios):');
   run(0.1);
 
   // A raider who cloaks: a pilot's lock on her breaks, and she is neither on sensors nor selectable.
+  // (A lock needs a launcher: into a fighter, which carries missiles.)
+  fly(me, R_HELIOS, C_FIGHTER);
   const raider = npc(R_HELIOS, C_FIGHTER, ROLE_PIRATE, 0, 400);
   me.selected = raider;
   run(4);

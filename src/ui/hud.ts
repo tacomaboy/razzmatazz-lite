@@ -54,6 +54,8 @@ export interface HudState {
    * a gunner's own mounts under their seat with how far each has reloaded (0..1).
    */
   crew?: { title: string; lines: { text: string; color: number; bar?: number }[] } | null;
+  /** The pilot's guns, a line each (a warship's by battery), shown over the ship panel. */
+  weapons?: { text: string; color: number }[] | null;
   messages: HudMessage[];
   docked: boolean;
   jammed: boolean;
@@ -151,8 +153,16 @@ export function drawHud(fb: FrameBuffer, s: HudState): void {
   right(`KILLS ${s.kills}`, 11, WHITE);
   right(`WAVE ${s.wave}`, 18, WHITE);
 
-  // 3. Ship status panel (the cockpit has its own instruments).
+  // 3. Ship status panel (the cockpit has its own instruments), and over it what the ship is armed with.
   if (!s.cockpit) {
+  if (s.weapons?.length) {
+    const top = H - 63 - 9 - s.weapons.length * 7;
+    // (As wide as the longest line needs: a dreadnought's broadside is a mouthful.)
+    const wide = Math.max(98, ...s.weapons.map((l) => textWidth(l.text) + 10));
+    shadeRect(fb, 2, top, wide, 9 + s.weapons.length * 7, PANEL);
+    drawText(fb, 'WEAPONS', 6, top + 3, DIM);
+    s.weapons.forEach((l, i) => drawText(fb, l.text, 6, top + 10 + i * 7, l.color));
+  }
   shadeRect(fb, 2, H - 61, 98, 59, PANEL);
   drawText(fb, s.shipLabel, 6, H - 57, GOLD);
   const hullLow = s.hull < s.hullMax * 0.3;
@@ -306,7 +316,7 @@ export const HELP_PAGES: { tab: string; rows: [string, string][] }[] = [
   {
     tab: 'FIGHT',
     rows: [
-      ['MOUSE', 'AIM'], ['LMB / SPACE', 'FIRE'], ['RMB', 'SELECT A TARGET'], ['MMB / F', 'MISSILE (ONCE LOCKED ON)'],
+      ['MOUSE', 'AIM'], ['LMB / SPACE', 'FIRE'], ['MMB / RMB', 'SELECT A TARGET (RMB: NOT IN FREE CAMERA)'], ['T', 'NEXT TARGET, NEAREST FIRST'], ['F', 'MISSILE (ONCE LOCKED ON)'],
       ['Z', "YOUR SHIP'S RACE SPECIAL"], ['ENTER', 'BOARD (SHIELDS DOWN, CLOSE, SLOW)'], ['ENTER', 'TAKE A CAPTURED SHIP'],
     ],
   },
@@ -320,7 +330,7 @@ export const HELP_PAGES: { tab: string; rows: [string, string][] }[] = [
   },
   {
     tab: 'CO-OP',
-    rows: [['ESC', 'SESSION CODE AND INVITE'], ['T', 'CHAT  (ENTER SENDS)'], ['ENTER', "JOIN A FRIEND'S CREW / LAUNCH"], ['A / D / S', 'GUNNER: PORT / STARBOARD / DEFENCE'], ['', "THE HELM KEEPS HER FORWARD GUNS"]],
+    rows: [['ESC', 'SESSION CODE AND INVITE'], ['Y', 'CHAT  (ENTER SENDS)'], ['ENTER', "JOIN A FRIEND'S CREW / LAUNCH"], ['A / D / S', 'GUNNER: PORT / STARBOARD / DEFENCE'], ['', "THE HELM KEEPS HER FORWARD GUNS"]],
   },
   {
     tab: 'OPTIONS',

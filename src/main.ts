@@ -41,10 +41,10 @@ import { sharpTextBegin, sharpTextDraw, sharpTextOn, sharpTextResolve, sharpText
 import { SECTOR, SECTORS, STATION_MODEL } from './world/sector';
 import { buildSectorImage } from './render/sectorImage';
 import { buildModels } from './game/models';
-import { BATTERY_NAMES, BATTERY_SHORT, B_HELM, ROLE_MERCHANT, ROLE_PATROL, BEAM_LIFE, World, gunBatteries, gunnerOf, isBeam, mountBattery, mountReload, seatOf } from './game/world';
+import { BATTERY_NAMES, BATTERY_SHORT, B_HELM, B_PD, B_PORT, B_STARBOARD, ROLE_MERCHANT, ROLE_PATROL, BEAM_LIFE, World, gunBatteries, gunnerOf, isBeam, mountBattery, mountReload, seatOf } from './game/world';
 import { FOOT_REST } from './game/boarding';
 import { WEAPONS, W_FLAK, W_MISSILE } from './game/weapons';
-import { arcOf } from './game/outfit';
+import { TIER_NAMES, arcOf, type Fit } from './game/outfit';
 import { CameraRig, VIEW_FIRST, VIEW_NAMES, VIEW_THIRD } from './game/cameraRig';
 import { drawCockpit, type CockpitView } from './ui/cockpit';
 import { CLASSES, RACES, topSpeed } from './game/races';
@@ -881,7 +881,8 @@ async function boot(): Promise<void> {
     // (The sim's hints follow the controls last used.)
     if (sim) sim.mode = promptMode(input.source, touchUi);
     const journalWasOpen = journal.open;
-    const startChat = world.multiplayer && input.pressed('KeyT') && !pausedMenu && !journal.open && !jump.menu && !warp.menu && !me.boarding?.busy;
+    // (Y, or /, opens the chat line: T is the next target.)
+    const startChat = world.multiplayer && (input.pressed('KeyY') || input.pressed('Slash')) && !pausedMenu && !journal.open && !jump.menu && !warp.menu && !me.boarding?.busy;
     const typing = chat !== null || startChat;
     if (chat !== null) {
       // Keep Enter and Esc here even on the frame the editor closes.
@@ -1080,10 +1081,12 @@ async function boot(): Promise<void> {
       padFlight = flying || gunning;
       const fire = (flying || gunning) && ((input.mouseDown(0) && !hitAt(mx, my)) || input.down('Space') || (touchLive && tf.fire) || padF.fire);
       // Middle mouse (or F) fires missiles at a completed lock; the right button selects a target.
-      const missile = (flying || gunning) && (input.mousePressed(1) || input.pressed('KeyF') || padF.missile);
-      // (With the free camera the button also drags the view: a click that did not drag picks, on release.)
-      const pick = rig.free ? input.mouseReleased(2) && (rDrag?.moved ?? 0) <= 4 : input.mousePressed(2);
+      const missile = (flying || gunning) && (input.pressed('KeyF') || padF.missile);
+      // The middle button picks the ship under the cursor; so does the right one, unless it is the free camera's.
+      const pick = input.mousePressed(1) || (!rig.free && input.mousePressed(2));
       if ((flying || gunning) && pick && aimValid) world.selectAt(me, aimX, aimY);
+      // T (a pad's right stick click): the next ship in reach, nearest hostile first.
+      if ((flying || gunning) && !typing && input.pressed('KeyT')) world.cycleTarget(me);
       // By touch, a quick tap on the right side picks the ship there.
       if ((flying || gunning) && touchLive && tf.select) { const a = castAim(tf.select.x, tf.select.y); if (a.ok) world.selectAt(me, a.x, a.y); }
       // Quick rhythms on the flight keys call evasive maneuvers (maneuvers.ts); by touch or pad, a flick of the stick.
@@ -1484,6 +1487,32 @@ async function boot(): Promise<void> {
       if (me.crewOf) lines.push({ text: touchLive ? 'STICK - CHANGE BATTERY' : input.source === 'pad' ? 'LEFT STICK - CHANGE BATTERY' : 'A / D / S - CHANGE BATTERY', color: hex(0x6b7288) });
       crewPanel = { title: me.crewOf ? `GUNNER - ${BATTERY_NAMES[seatB]}` : 'YOUR CREW', lines };
     }
+    // What she is armed with: a light hull's nose guns and missiles, a warship's batteries (one a friend
+    // works in their colour). A gunner has the crew panel instead.
+    let weaponsList: HudState['weapons'] = null;
+    if (!me.crewOf && p.alive) {
+      const SHORT = ['LASER', 'CANNON', 'FLAK', 'PLASMA', 'RAIL', 'MISSILE'];
+      const counted = (ws: string[]): string => {
+        const n = new Map<string, number>();
+        for (const w of ws) n.set(w, (n.get(w) ?? 0) + 1);
+        return [...n].map(([w, k]) => (k > 1 ? `${k} ${w}` : w)).join(' ');
+      };
+      const plain = hex(0xb8c0d8), lockC = hex(0xff6a5a);
+      weaponsList = [];
+      if (p.mounts.length) {
+        for (const b of [B_HELM, B_PORT, B_STARBOARD, B_PD]) {
+          const ms = p.mounts.filter((m) => m.weapon >= 0 && mountBattery(m) === b);
+          if (!ms.length) continue;
+          const friend = ms.map((m) => gunnerOf(p, m)).find((g) => g) ?? null;
+          const locked = !friend && me.lock !== null && ms.some((m) => m.weapon === W_MISSILE);
+          weaponsList.push({ text: `${BATTERY_SHORT[b].padEnd(4)} ${counted(ms.map((m) => SHORT[m.weapon]))}${locked ? '  LOCK' : ''}`, color: friend ? hex(friend.color) : locked ? lockC : plain });
+        }
+      } else {
+        const guns = p.fixed.filter((f): f is Fit => f !== null).map((f) => `${SHORT[f.weapon]} ${TIER_NAMES[f.tier]}`);
+        if (guns.length) weaponsList.push({ text: counted(guns), color: plain });
+        if (p.def.missiles > 0) weaponsList.push({ text: `${p.def.missiles > 1 ? `${p.def.missiles} ` : ''}MISSILES${me.lock ? '  LOCK' : ''}`, color: me.lock ? lockC : plain });
+      }
+    }
     // The ship's special: charging, in use, recharging, or ready (READY flashes in on the beat after it comes back).
     const spS = me.ship, spDef = spS.special, beatsNow = world.beatClock?.() ?? t * (116 / 60);
     if (spSeen !== spS) { spSeen = spS; spWas = spS.spCd; spFlash = Infinity; }
@@ -1512,6 +1541,8 @@ async function boot(): Promise<void> {
       shipLabel: p.label,
       hold: `${me.cargoUsed()}/${me.ship.def.cargo}`,
       crew: chat !== null && fb.height < 220 ? null : crewPanel,
+      // (Not on a short screen with the chat open, nor by touch, where the controls need the space.)
+      weapons: (chat !== null && fb.height < 220) || touchUi ? null : weaponsList,
       messages: me.messages,
       docked: false,
       jammed: me.jammed && p.alive,

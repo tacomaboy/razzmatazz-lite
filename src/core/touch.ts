@@ -292,7 +292,7 @@ export class TouchPad {
 
 /** The touch buttons and the keys they stand for (the game already reads those keys everywhere). */
 export const TOUCH_KEYS: Record<TouchButton, string> = {
-  boost: 'ShiftLeft', missile: 'KeyF', special: 'KeyZ', context: 'Enter', view: 'KeyC', map: 'KeyM', journal: 'KeyJ', chat: 'KeyT', mute: 'KeyU', pause: 'Escape',
+  boost: 'ShiftLeft', missile: 'KeyF', special: 'KeyZ', context: 'Enter', view: 'KeyC', map: 'KeyM', journal: 'KeyJ', chat: 'KeyY', mute: 'KeyU', pause: 'Escape',
 };
 
 /** Press the keys a frame's buttons stand for (null: none). `held` keeps the keys held down from frame to frame. */
