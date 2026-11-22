@@ -54,7 +54,8 @@ export function feedbackTests(check: (cond: boolean, what: string) => void): voi
   check(withShot?.shot?.type === 'image/jpeg' && withShot.shot.bytes === 150 * 1024, 'a bug report takes a screenshot (a JPEG, its size counted without decoding it)');
   const shotMail = feedbackEmail(withShot!, { at: new Date() });
   check(shotMail.attachments?.length === 1 && shotMail.attachments[0].filename === 'screenshot.jpg' && shotMail.attachments[0].type === 'image/jpeg'
-    && shotMail.attachments[0].content === jpeg.slice(23) && shotMail.text.includes('Screenshot attached (150 KB)'), 'and the email carries it as screenshot.jpg');
+    && Buffer.from(shotMail.attachments[0].content).equals(Buffer.from(jpeg.slice(23), 'base64')) && shotMail.text.includes('Screenshot attached (150 KB)'),
+  'and the email carries it as screenshot.jpg: the image itself, in bytes, not its base64 text (which Cloudflare would encode again)');
   const shotLog = feedbackLog(withShot!, 'US');
   check(shotLog.shot === '150 KB image/jpeg' && !JSON.stringify(shotLog).includes(jpeg.slice(23, 60)), 'the log copy notes it but never holds the image');
   check(parseFeedback({ ...good, shot: `data:image/png;base64,${image(PNG, 2048)}` })?.shot?.type === 'image/png'

@@ -103,6 +103,14 @@ export function parseFeedback(body: unknown): Feedback | null {
   return { kind, text, contact, ctx, ...(shot ? { shot } : {}) };
 }
 
+/** Base64 as bytes (atob, which Workers and Node both have; a few milliseconds for the largest screenshot). */
+export function base64Bytes(b64: string): Uint8Array {
+  const s = atob(b64);
+  const out = new Uint8Array(s.length);
+  for (let i = 0; i < s.length; i++) out[i] = s.charCodeAt(i);
+  return out;
+}
+
 /** A size for people: "123 KB". */
 function kb(bytes: number): string {
   return `${Math.max(1, Math.round(bytes / 1024))} KB`;
@@ -116,7 +124,7 @@ export function isEmail(s: string): boolean {
 /** The email for one piece of feedback. */
 export function feedbackEmail(fb: Feedback, meta: { country?: string | null; browser?: string; os?: string; at: Date }): {
   subject: string; text: string; replyTo?: string;
-  attachments?: { content: string; filename: string; type: string; disposition: 'attachment' }[];
+  attachments?: { content: Uint8Array; filename: string; type: string; disposition: 'attachment' }[];
 } {
   const first = fb.text.split('\n')[0].replace(/\s+/g, ' ').trim();
   const short = Array.from(first).length > 60 ? `${Array.from(first).slice(0, 57).join('')}...` : first;
@@ -137,7 +145,9 @@ export function feedbackEmail(fb: Feedback, meta: { country?: string | null; bro
     subject: `[Razzmatazz] ${fb.kind}: ${short}`,
     text,
     ...(isEmail(fb.contact) ? { replyTo: fb.contact } : {}),
-    ...(fb.shot ? { attachments: [{ content: fb.shot.base64, filename: `screenshot.${ext}`, type: fb.shot.type, disposition: 'attachment' as const }] } : {}),
+    // The image itself, as bytes: Cloudflare's send() takes a string attachment as text and base64-encodes
+    // it again (a 22 November bug report arrived as base64 of base64), so the screenshot is decoded here.
+    ...(fb.shot ? { attachments: [{ content: base64Bytes(fb.shot.base64), filename: `screenshot.${ext}`, type: fb.shot.type, disposition: 'attachment' as const }] } : {}),
   };
 }
 
