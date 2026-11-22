@@ -29,12 +29,26 @@ export interface ChangelogEntry {
 export const CHANGELOG: ChangelogEntry[] = [
   {
     date: '2026-11-22',
+    name: 'Arcades',
+    added: [
+      'Arcades at some ports: play STARHAND DELUXE again (FLIGHT, WARSHIP or BOARDING) and chase a best score.',
+      'A LEAVE SIM button in the simulator.',
+      'Musical weapons: shots play in the song\'s key, lasers climbing the chord (Options > Sound).',
+      'CHANGELOG in the title and pause menus: what each build added, changed and fixed.',
+    ],
+    fixed: [
+      'Weapons land right on the beat, for guests too, and a busy fight no longer drops your own shots\' sounds.',
+      'A guest joining with a broken pilot can no longer freeze the session.',
+    ],
+  },
+  {
+    date: '2026-11-22',
     name: 'Planets',
+    build: 'T_m6Qchc',
     added: [
       'Planets: fly down to seven inhabited worlds and Lumen Shard, with 23 cities to fly between.',
       'Cities with goods of their own, contracts and shuttles, a patrol contract, and a chart of the surface.',
       'In a session the party goes down to a planet and back up together.',
-      'CHANGELOG in the title and pause menus: what each build added, changed and fixed.',
     ],
     changed: [
       "Missiles leave a warship ahead or abeam and turn for the target: no need to face it.",
