@@ -35,8 +35,9 @@ export function outlinePass(fb: FrameBuffer, cam: Camera): void {
 
 // ---- depth of field ----------------------------------------------------------------------------
 
-/** The circle of confusion (0..255) per 2x2 block of pixels. */
+/** The circle of confusion (0..255) per pixel, and the most of it in each 2x2 block (none: skip the block). */
 let coc = new Uint8Array(0);
+let cocMax = new Uint8Array(0);
 /** The scene at half size, its three channels, and a second set to blur through. */
 let hr = new Int32Array(0), hg = new Int32Array(0), hb = new Int32Array(0);
 let tr = new Int32Array(0), tg = new Int32Array(0), tb = new Int32Array(0);
@@ -74,8 +75,7 @@ function boxPass(a: Int32Array, b: Int32Array, lines: number, len: number, along
  * the scene at half size (weighted toward its blurry pixels, so a sharp hull hardly hazes what is behind
  * it), box-blurred wider than a block, and blended in a block at a time; the blend is continuous, with no dither and no offset taps, so
  * there are no speckles or ghost copies. Open sky (no depth) counts as far, but only up to SKY_MAX.
- * The circle of confusion is worked out per 2x2 block, taking the sharpest of its four pixels (a hull's
- * edge keeps a thin sharp rim).
+ * Each pixel blends by its own circle of confusion, so the space beside a sharp hull blurs right up to it.
  * `focus`: depth of the sharp plane; `dead`: how far from it (depth units) things still stay sharp;
  * `radius`: the soft copy's blur, in half-size pixels. Returns false (and touches nothing) when there
  * is nothing to blur.
@@ -83,12 +83,13 @@ function boxPass(a: Int32Array, b: Int32Array, lines: number, len: number, along
 export function depthOfField(fb: FrameBuffer, focus: number, dead: number, strength: number, radius = 2): boolean {
   if (strength < 0.05) return false;
   const W = fb.width, H = fb.height, hw = (W + 1) >> 1, hh = (H + 1) >> 1, n = hw * hh;
-  if (coc.length !== n) {
-    coc = new Uint8Array(n);
+  if (cocMax.length !== n || coc.length !== W * H) {
+    coc = new Uint8Array(W * H);
+    cocMax = new Uint8Array(n);
     hr = new Int32Array(n); hg = new Int32Array(n); hb = new Int32Array(n);
     tr = new Int32Array(n); tg = new Int32Array(n); tb = new Int32Array(n);
   }
-  const depth = fb.depth, color = fb.color, cc = coc;
+  const depth = fb.depth, color = fb.color, cc = coc, cm = cocMax;
   const inv = 255 / (dead * 2.5);
   let any = false;
   for (let by = 0, b = 0; by < hh; by++) {
@@ -101,8 +102,9 @@ export function depthOfField(fb: FrameBuffer, focus: number, dead: number, stren
       let c1 = ((depth[i1] > focus ? depth[i1] - focus : focus - depth[i1]) - dead) * inv; c1 = c1 <= 0 ? 0 : c1 >= 255 ? 255 : c1;
       let c2 = ((depth[i2] > focus ? depth[i2] - focus : focus - depth[i2]) - dead) * inv; c2 = c2 <= 0 ? 0 : c2 >= 255 ? 255 : c2;
       let c3 = ((depth[i3] > focus ? depth[i3] - focus : focus - depth[i3]) - dead) * inv; c3 = c3 <= 0 ? 0 : c3 >= 255 ? 255 : c3;
-      let c = c0 < c1 ? c0 : c1; if (c2 < c) c = c2; if (c3 < c) c = c3;
-      cc[b] = c;
+      cc[i0] = c0; cc[i1] = c1; cc[i2] = c2; cc[i3] = c3;
+      let c = c0 > c1 ? c0 : c1; if (c2 > c) c = c2; if (c3 > c) c = c3;
+      cm[b] = c;
       if (c > 0) any = true;
       // The half-size copy, each pixel weighted by how blurry it is (and a little for all).
       const w0 = c0 + 8, w1 = c1 + 8, w2 = c2 + 8, w3 = c3 + 8, ws = w0 + w1 + w2 + w3;
@@ -118,19 +120,19 @@ export function depthOfField(fb: FrameBuffer, focus: number, dead: number, stren
     boxPass(a, t, hh, hw, 1, hw, radius);
     boxPass(t, a, hw, hh, hw, 1, radius);
   }
-  // Blend each 2x2 block's pixels toward the soft copy by the block's blur (in 1/256ths: integer sums).
-  // The soft copy is blurred wider than a block, so reading it a block at a time shows no blocks.
+  // Blend each pixel toward the soft copy by its own blur (in 1/256ths: integer sums), so the blur runs
+  // right up to a sharp hull's edge. The soft copy is blurred wider than a block, so reading it a block at
+  // a time shows no blocks.
   const k = (strength * 256) / 255, sky = Math.round(SKY_MAX * k);
   for (let by = 0, b = 0; by < hh; by++) {
     const r0 = by * 2 * W, rows = by * 2 + 1 < H ? 2 : 1;
     for (let bx = 0; bx < hw; bx++, b++) {
-      const c = cc[b];
-      if (c === 0) continue;
-      const w = (c * k) | 0;
-      if (w < 6) continue;
+      if (cm[b] * k < 6) continue;
       const sr = hr[b], sg = hg[b], sb = hb[b], cols = bx * 2 + 1 < W ? 2 : 1;
       for (let ry = 0; ry < rows; ry++)
         for (let rx = 0, i = r0 + ry * W + bx * 2; rx < cols; rx++, i++) {
+          const w = (cc[i] * k) | 0;
+          if (w < 6) continue;
           const ww = depth[i] === Infinity && w > sky ? sky : w;
           const p = color[i], pr = p & 255, pg = (p >> 8) & 255, pb = (p >> 16) & 255;
           color[i] = 0xff000000 | ((pb + (((sb - pb) * ww) >> 8)) << 16) | ((pg + (((sg - pg) * ww) >> 8)) << 8) | (pr + (((sr - pr) * ww) >> 8));
