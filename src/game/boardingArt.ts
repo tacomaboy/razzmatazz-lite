@@ -47,6 +47,8 @@ export const FX_SMOKE = ramp(0x6a6a7c, 0x55556a, 0x444456, 0x34343f, 0x26262e);
 export const FX_SPARK = ramp(0xffffff, 0xfff0a0, 0xffb040);
 export const FX_GOLD = ramp(0xffffff, 0xfff4c0, 0xffd06a, 0xffa040);
 export const FX_RED = ramp(0xffffff, 0xffb0a0, 0xff5040, 0xb02020);
+/** Energy bolts (the arc rifle): blue-white. */
+export const FX_ARC = ramp(0xffffff, 0xd8f4ff, 0x7ad0ff, 0x4060ff);
 export const FX_HEAL = ramp(0xffffff, 0xb0ffc0, 0x5af07a, 0x2a9a4a);
 export const FX_DEBRIS = ramp(0x8a8a96, 0x6a6a76, 0x4a4a54, 0x34343c);
 
@@ -510,7 +512,7 @@ export function buildDoorLamp(color: number): StackModel {
 /** A wall locker (front toward +y), closed or looted with the door swung open. */
 export function buildLocker(body: number, trim: number, open: boolean): StackModel {
   const c = new StackCanvas(5, 7, 9);
-  const BODY = 0, TRIM = 1, DARK = 2, LED = 3, DOOR = 4;
+  const BODY = 0, TRIM = 1, DARK = 2, LED = 3, DOOR = 4, LABEL = 5;
   c.box(0, 0, 0, 4, 3, 8, BODY);
   c.box(0, 0, 8, 4, 3, 8, TRIM);
   if (open) {
@@ -523,10 +525,14 @@ export function buildLocker(body: number, trim: number, open: boolean): StackMod
     c.box(1, 3, 6, 3, 3, 6, DARK);
     c.box(1, 3, 5, 3, 3, 5, TRIM);
     c.set(3, 3, 4, LED);
+    // A lit label strip across the top and a vent low down: it reads as a locker, not a crate.
+    c.box(1, 3, 7, 3, 3, 7, LABEL);
+    c.box(1, 3, 2, 3, 3, 2, DARK);
+    c.set(1, 3, 4, TRIM);
   }
   return new StackModel(open ? 'locker-open' : 'locker', c, {
-    colors: [body, trim, 0x101014, open ? 0x303034 : 0x5aff7a, mixRGB(body, 0xffffff, 0.12)],
-    emissive: open ? [] : [LED],
+    colors: [body, trim, 0x101014, open ? 0x303034 : 0x5aff7a, mixRGB(body, 0xffffff, 0.12), 0x8ff0c0],
+    emissive: open ? [] : [LED, LABEL],
     pivot: [2.5, 2, 0],
   });
 }
@@ -537,7 +543,7 @@ export const GOOD_COLORS = [0xff9a30, 0xb08a5a, 0xff4040, 0xf0f4f8, 0xb050ff, 0x
 /** A sealed cargo pod (front toward +y) with a glowing stripe in its good's colour; opened = lid off, empty. */
 export function buildCargoPod(stripe: number, open: boolean): StackModel {
   const c = new StackCanvas(6, 5, 7);
-  const BODY = 0, RIB = 1, STRIPE = 2, DARK = 3;
+  const BODY = 0, RIB = 1, STRIPE = 2, DARK = 3, HAZ = 4;
   c.box(0, 0, 0, 5, 4, 5, BODY);
   for (const x of [0, 5]) c.box(x, 0, 0, x, 4, 5, RIB);
   if (open) {
@@ -549,9 +555,11 @@ export function buildCargoPod(stripe: number, open: boolean): StackModel {
     c.box(1, 1, 6, 4, 3, 6, BODY);
     c.box(0, 4, 3, 5, 4, 3, STRIPE);
     c.box(2, 1, 6, 3, 3, 6, STRIPE);
+    // Hazard-yellow corner guards: a sealed pod reads as cargo at a glance.
+    for (const x of [0, 5]) for (const y of [0, 4]) c.box(x, y, 4, x, y, 6, HAZ);
   }
   return new StackModel(open ? 'pod-open' : 'pod', c, {
-    colors: [0x5a6068, 0x3a3e46, open ? 0x30343a : stripe, 0x121418],
+    colors: [0x5a6068, 0x3a3e46, open ? 0x30343a : stripe, 0x121418, 0xe8b830],
     emissive: open ? [] : [STRIPE],
     pivot: [3, 2, 0],
   });
@@ -591,6 +599,16 @@ export function buildMedkit(): StackModel {
   c.box(8, 0, 5, 8, 0, 6, HANDLE);
   c.box(3, 0, 6, 8, 0, 6, HANDLE);
   return new StackModel('medkit', c, { colors: [0xf0f4f6, 0xff3040, 0x8a94a4, 0x3a3e48], emissive: [CROSS], pivot: [6, 5, 0] });
+}
+
+/** A battery cell (charge for life support and energy guns): a dark canister, a cyan charge band, a bright terminal on top (drawn at FIG_SCALE). */
+export function buildCell(): StackModel {
+  const c = new StackCanvas(8, 8, 11);
+  const CASE = 0, BAND = 1, CAP = 2, TIP = 3;
+  c.cone(3.5, 3.5, 0, 8, 3.2, 3.2, (_x, _y, z) => (z === 0 || z === 8 ? CAP : z >= 3 && z <= 5 ? BAND : CASE));
+  c.cone(3.5, 3.5, 9, 9, 1.6, 1.6, CAP);
+  c.cone(3.5, 3.5, 10, 10, 0.9, 0.9, TIP);
+  return new StackModel('cell', c, { colors: [0x2a3040, 0x5af0ff, 0x8a94a4, 0xeaffff], emissive: [BAND, TIP], pivot: [4, 4, 0] });
 }
 
 /** Credit chips: stacks of gold coins with a lit top edge, one stack or a heap (drawn at FIG_SCALE). */

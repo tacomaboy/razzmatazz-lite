@@ -14,6 +14,7 @@ import { RACES, R_HELIOS } from './races';
 import type { ManeuverKind } from './maneuvers';
 import type { Boarding } from './boarding';
 import type { BoardSeq, DockSeq, Message, Ship, Station, WarpState } from './world';
+import { defaultGear, type Gear } from './gear';
 
 /** How far off the nose a light hull's fixed guns can bear (radians either side), by class: fighter, shuttle, transport, freighter. */
 export const GUN_ARC = [0.5, 0.6, 0.75, 1.05];
@@ -66,6 +67,8 @@ export class Pilot {
   tracked: Mission | null = null;
   /** Spare guns carried (salvaged from wrecks or bought), up to ARMORY_MAX; fitted from the OUTFIT tab. */
   armory: Fit[] = [];
+  /** Personal gear for boarding: gun, armour, battery and its charge (gear.ts; the weapons shop). */
+  gear: Gear = defaultGear();
   /** Warp fuel in the tank: each jump burns some, and any base refills it for credits. */
   fuel = 7;
   /** Seconds until the warp drive has cooled enough to jump again. */

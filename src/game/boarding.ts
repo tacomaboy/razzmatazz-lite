@@ -32,6 +32,7 @@ import { BAYER4, DEG, TAU, clamp, damp, dampAngle, wrapAngle } from '../core/mat
 import { mulberry32 } from '../core/noise';
 import { sfx, type SfxName } from '../audio/sound';
 import { modelId } from './races';
+import { ARMORS, CELL_PICKUP, GUNS, SUIT_DRAW, battCap, defaultGear, type Gear } from './gear';
 import { voxelFootprint } from './shipModels';
 import {
   ACCENT, B_FREE, B_MACHINE, FLOOR_Z, K_AIRLOCK, K_ARMOURY, K_BRIDGE, K_CORRIDOR, K_ENGINES, K_REACTOR, K_SHIELDS, K_WEAPONS,
@@ -39,8 +40,8 @@ import {
   type Deck, type DoorSpot, type Part,
 } from './boardingDeck';
 import {
-  FX_DEBRIS, FX_FIRE, FX_GOLD, FX_HEAL, FX_RED, FX_SMOKE, FX_SPARK, STYLES, buildCommandConsole, buildDoorLamp, buildDoorLeaf,
-  buildEngine, buildFigureSet, buildLocker, buildMedkit, buildReactor, buildShadow, buildPilotRing, buildCrewRing, buildCargoPod, buildItemCase, buildEmergencyLamp, GOOD_COLORS, buildShields, buildWeapons, mixRGB, muzzleOffset,
+  FX_ARC, FX_DEBRIS, FX_FIRE, FX_GOLD, FX_HEAL, FX_RED, FX_SMOKE, FX_SPARK, STYLES, buildCommandConsole, buildDoorLamp, buildDoorLeaf,
+  buildEngine, buildFigureSet, buildLocker, buildCell, buildMedkit, buildReactor, buildShadow, buildPilotRing, buildCrewRing, buildCargoPod, buildItemCase, buildEmergencyLamp, GOOD_COLORS, buildShields, buildWeapons, mixRGB, muzzleOffset,
   crewLook, pilotLook, scavLook, buildCredits, FIG_SCALE, STRIDE, WALK_FRAMES,
   type FigureSet, type MachinePalette,
 } from './boardingArt';
@@ -69,6 +70,8 @@ export interface BoardingSetup {
    * musters to match: more of them, more heavies, a little tougher (generateDeck, crewHp).
    */
   party?: number;
+  /** Single player: the boarder's gear (gear.ts; omitted: the default). In a session each boarder brings theirs (join). */
+  gear?: Gear;
 }
 
 export interface BoardingResult {
@@ -132,6 +135,17 @@ export interface Avatar {
   suit: number;
   suitT: number;
   stamina: number;
+  /** Run out of breath: no sprinting until stamina is back to WIND (without it, sprint flickered on and off at empty). */
+  winded: boolean;
+  /** Sprinting this frame (what the walk was, for a mirror's replay of it). */
+  sprinting: boolean;
+  /** Their gear: gun and armour (GUNS, ARMORS), battery capacity and charge left. */
+  gun: number;
+  armor: number;
+  cap: number;
+  charge: number;
+  /** Seconds the 'battery flat' warning waits before it may be said again. */
+  flatT: number;
   walk: number;
   moving: boolean;
   fireCd: number;
@@ -179,8 +193,8 @@ export interface BoardWire {
   pickups: number[][];
   /** x*10, y*10, yaw*100, state, hp. */
   crew: number[][];
-  /** id, name, colour, x*10, y*10, yaw*100, hp, dead. */
-  avatars: [number, string, number, number, number, number, number, number][];
+  /** id, name, colour, x*10, y*10, yaw*100, hp, dead, gun, armour, battery capacity, charge. */
+  avatars: [number, string, number, number, number, number, number, number, number, number, number, number][];
 }
 
 /** Something that happened aboard, for the guests' mirrors (see Boarding.mirrorEvent). */
@@ -198,11 +212,16 @@ const ZOOM = 2;
 const GUN_Z = FLOOR_Z + 7.5;
 const R_BODY = 2.2;
 const SPEED = 34;
-const PLAYER_DMG = 10;
 const SEE = 14 * TILE, NOISE = 18 * TILE, ALARM = 25 * TILE;
 /** Crew only open fire within this range (the wide view would otherwise let them shoot from the far side of a hold). */
 const FIRE = 11 * TILE;
 const USE = 9.5;
+/** Stamina a winded boarder must get back before they can sprint again. */
+const WIND = 0.35;
+/** The chance a locker with credits in it keeps a battery cell too. */
+const CELL_ODDS = 0.3;
+/** Near a hull breach (within VAC_R tiles) life support draws VAC_DRAW charge a second. */
+const VAC_R = 3.5, VAC_DRAW = 1.5;
 
 // Crew by type: guard, heavy, officer.
 const C_HP = [30, 80, 45];
@@ -223,7 +242,7 @@ const ROOM_NAME = ['ENGINE ROOM', 'SHIELD GENERATOR', 'FIRE CONTROL', 'REACTOR',
 /** And the line under it: what the room's machine is for, while it still runs. */
 const ROOM_HINT = [
   'WRECK THE ENGINES AND SHE CANNOT RUN', 'WRECK THE GENERATOR AND HER SHIELDS FALL', 'WRECK FIRE CONTROL AND HER GUNS GO QUIET',
-  'BREACH THE CORE - THEN RUN FOR THE AIRLOCK', 'CLEAR IT, THEN HACK THE CONSOLE TO TAKE HER', 'YOUR SHIP IS DOCKED HERE - YOUR WAY OUT',
+  'BREACH THE CORE - THEN RUN FOR THE AIRLOCK', 'HACK THE CONSOLE, THEN BEAT HER CREW TO TAKE HER', 'YOUR SHIP IS DOCKED HERE - YOUR WAY OUT',
 ];
 /** The boarding tube: how far it reaches out from the hull, and its half-width (world units). */
 const TUBE_LEN = 2.4 * TILE, TUBE_HALF = 0.9 * TILE;
@@ -338,7 +357,7 @@ interface Floater {
   t: number;
 }
 
-const PK_CREDITS = 0, PK_MEDKIT = 1;
+const PK_CREDITS = 0, PK_MEDKIT = 1, PK_CELL = 2;
 const SOLO = 0, HOST = 1, MIRROR = 2;
 /** Sounds a mirror works out from what it is shown (shots in the snapshot, its own avatar's hurts), so they are not sent. */
 const DERIVED_SFX: ReadonlySet<string> = new Set(['bGun', 'bGunEnemy', 'bHurt', 'bDoor', 'bCountdown']);
@@ -370,6 +389,49 @@ interface Line {
 
 const BOLTS = 96;
 const r10 = (v: number): number => Math.round(v * 10);
+
+// --------------------------------------------------------------------------------------------
+// Badges: 7x7 pictograms over things aboard, so each reads as what it is on a busy deck
+// --------------------------------------------------------------------------------------------
+
+const GLYPHS: Record<string, string> = {
+  lock: '..###.. .#...#. .#...#. ####### ###.### ###.### #######',
+  open: '..###.. .#...#. .#..... ####### ####### ####### #######',
+  cross: '..###.. ..###.. ####### ####### ####### ..###.. ..###..',
+  cell: '..###.. .#####. .#...#. .#####. .#####. .#####. .#####.',
+  locker: '####### #.....# #.###.# #.....# #.###.# #.....# #######',
+  pod: '####### ##...## #.#.#.# #..#..# #.#.#.# ##...## #######',
+  star: '...#... ..###.. ####### .#####. ..###.. .##.##. .#...#.',
+  guard: '....... ....... #.....# ##...## .##.##. ..###.. ...#...',
+  heavy: '####### ####### ####### ####### .#####. ..###.. ...#...',
+  officer: '...#... ..###.. ####### .#####. ..###.. .##.##. .#...#.',
+  flag: '####... #####.. ####... #...... #...... #...... #......',
+  engines: '...#... ..##... ..###.. .####.. .#####. ##.#### .#####.',
+  shields: '..###.. .#...#. #..#..# #.###.# #..#..# .#...#. ..###..',
+  weapons: '...#... .#####. .#.#.#. ###.### .#.#.#. .#####. ...#...',
+  reactor: '##...## ###.### .##.##. ...#... ....... ..###.. ..###..',
+  bridge: '####### #.....# #.#.#.# #.....# ####### ..###.. .#####.',
+};
+const BADGE_BITS: Record<string, Uint8Array> = {};
+for (const [k, s] of Object.entries(GLYPHS)) BADGE_BITS[k] = Uint8Array.from(s.replace(/ /g, ''), (ch) => (ch === '#' ? 1 : 0));
+const SYS_GLYPH = ['engines', 'shields', 'weapons', 'reactor', 'bridge'];
+/** Her crew by type: guard, heavy, officer. */
+const CREW_GLYPH = ['guard', 'heavy', 'officer'];
+
+/** A badge centred on (cx, y-bottom): a dark tile with a rim and the pictogram in `col`. */
+function badge(fb: FrameBuffer, glyph: string, cx: number, by: number, col: number, rim = col): void {
+  const bits = BADGE_BITS[glyph];
+  if (!bits) return;
+  const x0 = Math.round(cx) - 5, y0 = Math.round(by) - 11;
+  if (x0 < -11 || y0 < -11 || x0 > fb.width || y0 > fb.height) return;
+  fillRect(fb, x0 + 1, y0, 9, 11, INK);
+  fillRect(fb, x0, y0 + 1, 11, 9, INK);
+  fillRect(fb, x0 + 1, y0 + 1, 9, 1, rim);
+  fillRect(fb, x0 + 1, y0 + 9, 9, 1, rim);
+  fillRect(fb, x0 + 1, y0 + 1, 1, 9, rim);
+  fillRect(fb, x0 + 9, y0 + 1, 1, 9, rim);
+  for (let i = 0; i < 49; i++) if (bits[i]) fillRect(fb, x0 + 2 + (i % 7), y0 + 2 + ((i / 7) | 0), 1, 1, col);
+}
 
 export class Boarding {
   /** True once the pilot has left through the airlock, or is dead and the short death beat has played (single player; a shared interior says it avatar by avatar: Avatar.out). */
@@ -422,6 +484,8 @@ export class Boarding {
   private readonly race: number;
   private readonly deck: Deck;
   private readonly rnd: () => number;
+  /** For looks only (sparks off a hurt machine): kept apart from rnd, so the simulation's draws are as they were. */
+  private readonly fxr = mulberry32(0x2f6b1d);
   private readonly down: boolean[];
   private readonly derelict: boolean;
   private readonly pods: LockerRt[] = [];
@@ -456,6 +520,7 @@ export class Boarding {
   private readonly lockers: LockerRt[] = [];
   private readonly pickups: Pickup[] = [];
   private readonly medkit: StackModel;
+  private readonly cell: StackModel;
   private readonly creditModels: StackModel[];
   private readonly floaters: Floater[] = [];
   private readonly consoleInst: StackInstance;
@@ -469,6 +534,8 @@ export class Boarding {
   private readonly blife = new Float32Array(BOLTS);
   private readonly bdmg = new Float32Array(BOLTS);
   private readonly bown = new Uint8Array(BOLTS);
+  /** A boarder's bolt: the gun it came from (GUNS; -1 the crew's), for its reach, its look and what it does to machines. */
+  private readonly bgun = new Int8Array(BOLTS);
   /** The boarder whose shot it is (a kill and a breached reactor are theirs). */
   private readonly bfrom: (Avatar | null)[] = new Array<Avatar | null>(BOLTS).fill(null);
 
@@ -482,6 +549,12 @@ export class Boarding {
   private t = 0;
   private titleT = 0;
   private captured = false;
+  /**
+   * The bridge console is hacked: she is not taken until every one of her crew is down or has
+   * surrendered as well (holdout), and then the capture comes at once. `bridgeBy`: who took it.
+   */
+  bridgeHeld = false;
+  private bridgeBy: Avatar | null = null;
   private consoleCool = 0;
   private overT = 0;
   private overTotal = 0;
@@ -635,6 +708,7 @@ export class Boarding {
     const lockShut = buildLocker(mixRGB(st.ramp[1], 0x5a6070, 0.45), st.trim, false);
     const lockOpen = buildLocker(mixRGB(st.ramp[1], 0x5a6070, 0.45), st.trim, true);
     this.medkit = buildMedkit();
+    this.cell = buildCell();
     this.creditModels = [buildCredits(false), buildCredits(true)];
     const SIDE_YAW = [0, Math.PI, Math.PI / 2, -Math.PI / 2];
     d.lockers.forEach((l, i) => {
@@ -720,7 +794,7 @@ export class Boarding {
     this.entry.y = (iy + 0.5) * TILE;
     this.entry.yaw = d.hatchDir < 0 ? Math.PI / 2 : -Math.PI / 2;
     this.entry.mx = -d.hatchDir;
-    this.me = this.newAvatar(0, '', 0);
+    this.me = this.newAvatar(0, '', 0, setup.gear);
     if (this.mode === SOLO) {
       // Single player: the one boarder, whose tally is the result itself.
       this.me.tally = this.result;
@@ -734,7 +808,7 @@ export class Boarding {
   }
 
   /** A boarder standing just inside the hatch (not yet on the deck's list). */
-  private newAvatar(id: number, name: string, color: number): Avatar {
+  private newAvatar(id: number, name: string, color: number, gear: Gear = defaultGear()): Avatar {
     const e = this.entry, slot = this.avatars.length;
     const set = figureFor(this.mode === SOLO ? 0 : color);
     const inst = makeInstance(set.walk[0], 1999 - (slot & 3));
@@ -748,7 +822,8 @@ export class Boarding {
     ring.scale = FIG_SCALE;
     const n = this.crew.length;
     return {
-      id, name, color, x: e.x, y: e.y, yaw: e.yaw, hp: 100, suit: 60, suitT: 99, stamina: 1, walk: 0, moving: false, fireCd: 0, noiseCd: 0,
+      id, name, color, x: e.x, y: e.y, yaw: e.yaw, hp: 100, suit: 60, suitT: 99, stamina: 1, winded: false, sprinting: false, walk: 0, moving: false, fireCd: 0, noiseCd: 0,
+      gun: GUNS[gear.gun] ? gear.gun : 0, armor: ARMORS[gear.armor] ? gear.armor : 0, cap: battCap(gear), charge: clamp(gear.charge, 0, battCap(gear)), flatT: 0,
       lastMx: e.mx, lastMy: 0, dead: false, deathT: 0, blast: false, out: '', busy: false, set, inst, ring,
       tally: { kills: 0, loot: 0, item: false, cargo: [] }, ctl: { ...FOOT_REST }, ack: -1, held: 0,
       sentCrew: new Int32Array(n), repCrew: new Uint8Array(n), sentMach: '', repMach: 0, samples: [],
@@ -784,8 +859,7 @@ export class Boarding {
    * spread a little) at about that speed, hops, bounces once or twice and settles.
    */
   private addPickup(kind: number, value: number, x: number, y: number, dir = 0, spill = 0): void {
-    const model = kind === PK_MEDKIT ? this.medkit : this.creditModels[value >= 60 ? 1 : 0];
-    const inst = makeInstance(model, 1500 + (this.pickups.length % 90));
+    const inst = makeInstance(this.pickupModel(kind, value), 1500 + (this.pickups.length % 90));
     inst.scale = FIG_SCALE;
     const a = dir + (this.rnd() - 0.5) * 1.5, s = spill * (0.55 + this.rnd() * 0.7);
     const p: Pickup = {
@@ -797,10 +871,14 @@ export class Boarding {
     if (this.mode === HOST) this.ev(['p+', p.id, kind, value, r10(x), r10(y), r10(p.vx), r10(p.vy), r10(p.vh), r10(p.h), Math.round(p.phase * 100)]);
   }
 
+  private pickupModel(kind: number, value: number): StackModel {
+    return kind === PK_MEDKIT ? this.medkit : kind === PK_CELL ? this.cell : this.creditModels[value >= 60 ? 1 : 0];
+  }
+
   /** Mirror: a pickup the host put on the deck, tumbling as it does there. */
   private mirrorPickup(id: number, kind: number, value: number, x: number, y: number, vx: number, vy: number, vh: number, h: number, phase: number): void {
     if (this.pickups.some((p) => p.id === id)) return;
-    const inst = makeInstance(kind === PK_MEDKIT ? this.medkit : this.creditModels[value >= 60 ? 1 : 0], 1500 + (this.pickups.length % 90));
+    const inst = makeInstance(this.pickupModel(kind, value), 1500 + (this.pickups.length % 90));
     inst.scale = FIG_SCALE;
     const p: Pickup = { id, kind, value, x, y, h, vx, vy, vh, inst, taken: false, t: 0, phase };
     this.pickups.push(p);
@@ -880,6 +958,17 @@ export class Boarding {
       if (av.hp >= 100) return;
       p.taken = true;
       this.floater(p.x, p.y, this.heal(av, p.value), 'HP', GREEN);
+      this.ev(['p-', p.id, av.id]);
+      return;
+    }
+    if (p.kind === PK_CELL) {
+      // A battery cell tops up the pack of whoever needs it (a full one leaves it lying for a friend).
+      if (av.charge >= av.cap - 1) return;
+      p.taken = true;
+      const add = Math.min(p.value, av.cap - av.charge);
+      av.charge += add;
+      this.snd('bMedkit', av);
+      this.floater(p.x, p.y, Math.round(add), 'CHARGE', CYAN);
       this.ev(['p-', p.id, av.id]);
       return;
     }
@@ -1209,7 +1298,11 @@ export class Boarding {
 
     this.updateDoors(dt);
     if (this.mode === MIRROR) this.mirrorCrew(dt);
-    else this.updateCrew(dt);
+    else {
+      this.updateCrew(dt);
+      // The bridge is held and the last of her crew has fallen: she is taken.
+      if (this.bridgeHeld && !this.captured && this.holdout() === 0) this.capture(this.bridgeBy && this.avatars.includes(this.bridgeBy) ? this.bridgeBy : this.avatars.find((a) => !a.dead && !a.out) ?? this.me);
+    }
     this.updateBolts(dt);
     this.updateFx(dt);
     this.particles.update(dt, () => FLOOR_Z);
@@ -1258,22 +1351,28 @@ export class Boarding {
 
   /** A boarder's frame on their controls: the suit recovers, they walk, turn and fire. `busy`: at a lock, a console or the log. */
   private stepAvatar(av: Avatar, c: FootControls, dt: number, busy: boolean): void {
-    av.suitT += dt;
-    if (av.suitT > 4) av.suit = Math.min(60, av.suit + 18 * dt);
+    this.lifeSupport(av, dt);
     av.fireCd -= dt;
+    av.flatT -= dt;
     av.busy = busy;
+    av.moving = !busy && (c.ix !== 0 || c.iy !== 0);
+    // Out of breath at empty, a boarder walks until it is back to WIND: sprint no longer flickers on
+    // and off at the bottom of the bar (it did, every frame, for a sprint that never ran out). Breath
+    // comes back standing, walking, or at a console.
+    const arm = ARMORS[av.armor];
+    if (av.stamina <= 0) av.winded = true;
+    else if (av.stamina >= WIND) av.winded = false;
+    const sprint = av.moving && c.sprint && !av.winded;
+    av.sprinting = sprint;
+    av.stamina = clamp(av.stamina + (sprint ? (-dt / 3.5) * arm.tire : dt / 5), 0, 1);
     if (busy) {
-      av.moving = false;
       if (this.mode === HOST && c.aim && Math.hypot(c.aimX - av.x, c.aimY - av.y) > 1) av.yaw = Math.atan2(c.aimX - av.x, c.aimY - av.y);
       return;
     }
-    av.moving = c.ix !== 0 || c.iy !== 0;
-    const sprint = av.moving && c.sprint && av.stamina > 0.02;
-    av.stamina = clamp(av.stamina + (sprint ? -dt / 3.5 : dt / 5), 0, 1);
     if (av.moving) {
       av.lastMx = c.ix;
       av.lastMy = c.iy;
-      const sp = SPEED * (sprint ? 1.5 : 1);
+      const sp = this.footSpeed(av);
       const o = { x: av.x, y: av.y };
       this.move(o, c.ix * sp * dt, c.iy * sp * dt, R_BODY);
       av.x = o.x;
@@ -1286,24 +1385,87 @@ export class Boarding {
       if (ax * ax + ay * ay > 1) av.yaw = Math.atan2(ax, ay);
     } else if (av.moving) av.yaw = Math.atan2(av.lastMx, av.lastMy);
 
-    if (c.fire && av.fireCd <= 0) {
-      av.fireCd = 0.25;
-      if (av === this.me) this.titleT = Math.max(this.titleT, 3);
-      const fx = Math.sin(av.yaw), fy = Math.cos(av.yaw);
-      const mo = muzzleOffset(0);
-      const sx = av.x + fx * mo[1] * 0.8 + fy * mo[0], sy = av.y + fy * mo[1] * 0.8 - fx * mo[0];
-      let dx = fx, dy = fy;
-      if (c.aim) {
-        const ax = c.aimX - sx, ay = c.aimY - sy, al = Math.hypot(ax, ay);
-        if (al > 4) { dx = ax / al; dy = ay / al; }
+    if (c.fire && av.fireCd <= 0) this.fire(av, c);
+  }
+
+  /** How fast a boarder walks this frame: sprinting or not, slowed by heavy armour. */
+  private footSpeed(av: Avatar): number {
+    return SPEED * (av.sprinting ? 1.5 : 1) * ARMORS[av.armor].speed;
+  }
+
+  /**
+   * Life support, on the battery: a few seconds after the last hit the SUIT layer rebuilds, drawing
+   * SUIT_DRAW charge a point; near a hull breach the air is kept up from it too. With the battery
+   * flat the suit stays down, and in a breach it bleeds out. (A mirror only guesses: the host's word
+   * on suit and charge comes with every snapshot.)
+   */
+  private lifeSupport(av: Avatar, dt: number): void {
+    if (av.dead) return;
+    av.suitT += dt;
+    if (av.suitT > 4 && av.suit < 60 && av.charge > 0) {
+      const add = Math.min(60 - av.suit, 18 * dt, av.charge / SUIT_DRAW);
+      av.suit += add;
+      av.charge = Math.max(0, av.charge - add * SUIT_DRAW);
+    }
+    if (this.inVacuum(av)) {
+      if (av.charge > 0) av.charge = Math.max(0, av.charge - VAC_DRAW * dt);
+      else if (this.mode !== MIRROR) {
+        av.suitT = 0;
+        if (av.suit > 0) av.suit = Math.max(0, av.suit - 8 * dt);
+        else {
+          av.hp -= 4 * dt;
+          if (av.hp <= 0) this.kill(av, false);
+        }
       }
-      this.spawnBolt(sx, sy, dx, dy, 210, 0, PLAYER_DMG, av);
-      this.snd('bGun');
-      this.fxMuzzle(sx, sy, dx, dy, 30, FX_GOLD);
-      if (this.mode !== MIRROR && av.noiseCd <= 0) {
-        av.noiseCd = 0.5;
-        this.alert(av.x, av.y, NOISE, false);
+    }
+  }
+
+  /** Close to a hole in her hull, where the air goes out. */
+  private inVacuum(av: Avatar): boolean {
+    const br = this.deck.breaches;
+    if (!br.length) return false;
+    const W = this.deck.W, r = VAC_R * TILE;
+    for (const b of br) {
+      const dx = ((b % W) + 0.5) * TILE - av.x, dy = (((b / W) | 0) + 0.5) * TILE - av.y;
+      if (dx * dx + dy * dy < r * r) return true;
+    }
+    return false;
+  }
+
+  /** A boarder pulls the trigger: their gun's bolts (an energy gun draws on the battery, and with it flat only clicks). */
+  private fire(av: Avatar, c: FootControls): void {
+    const g = GUNS[av.gun] ?? GUNS[0];
+    if (g.draw > 0 && av.charge < g.draw) {
+      av.fireCd = 0.35;
+      if (av.flatT <= 0) {
+        av.flatT = 2.5;
+        if (av === this.me) this.say('BATTERY FLAT - THE ARC RIFLE IS DEAD', ORANGE);
+        this.snd('uiError', av);
       }
+      return;
+    }
+    av.charge -= g.draw;
+    av.fireCd = g.cd;
+    if (av === this.me) this.titleT = Math.max(this.titleT, 3);
+    const fx = Math.sin(av.yaw), fy = Math.cos(av.yaw);
+    const mo = muzzleOffset(0);
+    const sx = av.x + fx * mo[1] * 0.8 + fy * mo[0], sy = av.y + fy * mo[1] * 0.8 - fx * mo[0];
+    let dx = fx, dy = fy;
+    if (c.aim) {
+      const ax = c.aimX - sx, ay = c.aimY - sy, al = Math.hypot(ax, ay);
+      if (al > 4) { dx = ax / al; dy = ay / al; }
+    }
+    const a0 = Math.atan2(dx, dy);
+    for (let k = 0; k < g.pellets; k++) {
+      // A fan for the shotgun (evenly spread, a little jitter), a small wobble for the carbine.
+      const a = a0 + (g.pellets > 1 ? (k / (g.pellets - 1) - 0.5) * g.spread : 0) + (this.rnd() - 0.5) * (g.pellets > 1 ? g.spread * 0.15 : g.spread);
+      this.spawnBolt(sx, sy, Math.sin(a), Math.cos(a), g.speed * (g.pellets > 1 ? 0.9 + this.rnd() * 0.2 : 1), 0, g.dmg, av, av.gun);
+    }
+    this.snd('bGun');
+    this.fxMuzzle(sx, sy, dx, dy, 30, g.draw > 0 ? FX_ARC : FX_GOLD);
+    if (this.mode !== MIRROR && av.noiseCd <= 0) {
+      av.noiseCd = 0.5;
+      this.alert(av.x, av.y, NOISE * g.noise, false);
     }
   }
 
@@ -1365,7 +1527,7 @@ export class Boarding {
       if (dd < best) { best = dd; kind = 6; }
     }
     const canLog = this.derelict && (this.setup.log?.length ?? 0) > 0;
-    if (canLog || (!this.derelict && !this.captured && !this.down[K_BRIDGE])) {
+    if (canLog || (!this.derelict && !this.bridgeHeld && !this.down[K_BRIDGE])) {
       const dd = Math.hypot(this.consoleInst.x - me.x, this.consoleInst.y - me.y);
       if (dd < best + 1) { best = dd; kind = canLog ? 7 : 4; }
     }
@@ -1428,6 +1590,8 @@ export class Boarding {
       if (l.credits > 0) {
         this.spillCredits(l.credits, ox, oy, yaw, 1.2, 16);
         if (this.rnd() < 0.2) this.addPickup(PK_MEDKIT, MEDKIT_HP, ox, oy, yaw, 12);
+        // Some lockers keep a spare battery cell.
+        if (this.rnd() < CELL_ODDS) this.addPickup(PK_CELL, CELL_PICKUP, ox, oy, yaw, 12);
         this.fxBurst(ox, oy, 10, FX_GOLD);
       } else this.addPickup(PK_MEDKIT, MEDKIT_HP, ox, oy, yaw, 12);
       this.ev(['L', i]);
@@ -1527,16 +1691,45 @@ export class Boarding {
       this.ev(['U', door]);
       return;
     }
+    this.bridgeHeld = true;
+    this.bridgeBy = av;
+    this.consoleInst.model = this.consoleModels[1];
+    this.ev(['B']);
+    // Her helm is gone: the hurt and the cornered give up; the rest come to take it back.
+    for (const c of this.crew) if (this.fighting(c) && c.hp < this.crewHp(c.type) * 0.5) this.yieldCrew(c);
+    const left = this.holdout();
+    if (left === 0) { this.capture(av); return; }
+    this.big(`BRIDGE TAKEN - ${left} CREW STILL FIGHTING`, ORANGE);
+    this.alert(this.consoleInst.x, this.consoleInst.y, 1e9, true);
+  }
+
+  /** A crewman still in the fight (not down, not surrendered). */
+  private fighting(c: Crew): boolean {
+    return c.state !== ST_DEAD && c.state !== ST_SURRENDER;
+  }
+
+  /** How many of her crew still fight (the capture waits for none: see bridgeHeld). */
+  holdout(): number {
+    let n = 0;
+    for (const c of this.crew) if (this.fighting(c)) n++;
+    return n;
+  }
+
+  /** A crewman throws down his arms. */
+  private yieldCrew(c: Crew): void {
+    c.state = ST_SURRENDER;
+    c.burst = 0;
+    c.tele = 0;
+    c.inst.model = c.set.up;
+  }
+
+  /** Bridge held and the last of her crew down: she strikes her colours. */
+  private capture(av: Avatar): void {
     this.captured = true;
     this.result.captured = true;
     this.capturedBy = av.id;
-    this.consoleInst.model = this.consoleModels[1];
-    this.big(`BRIDGE TAKEN - ${this.setup.label} STRIKES HER COLOURS`, GOLD);
-    for (const c of this.crew) if (c.state !== ST_DEAD) {
-      c.state = ST_SURRENDER;
-      c.burst = 0;
-      c.tele = 0;
-    }
+    this.big(`${this.setup.label} STRIKES HER COLOURS - SHE IS YOURS`, GOLD);
+    for (const c of this.crew) if (c.state !== ST_DEAD) this.yieldCrew(c);
     this.ev(['C']);
   }
 
@@ -1826,20 +2019,21 @@ export class Boarding {
     this.fxMuzzle(sx, sy, Math.sin(a), Math.cos(a), 25, FX_RED);
   }
 
-  /** A shot: `owner` 0 a boarder's (`by`), 1 the crew's. */
-  private spawnBolt(x: number, y: number, dx: number, dy: number, speed: number, owner: number, dmg: number, by: Avatar | null): void {
-    // (A mirror's own boarder's shots are flown there at once: every other mirror is told.)
-    if (this.mode === HOST) this.shots.push([r10(x), r10(y), Math.round(Math.atan2(dx, dy) * 1000), speed, by ? by.id + 1 : 0]);
+  /** A shot: `owner` 0 a boarder's (`by`, from gun `gun`), 1 the crew's. */
+  private spawnBolt(x: number, y: number, dx: number, dy: number, speed: number, owner: number, dmg: number, by: Avatar | null, gun = -1): void {
+    // (A mirror's own boarder's shots are flown there at once: every other mirror is told, with the gun for its look and reach.)
+    if (this.mode === HOST) this.shots.push([r10(x), r10(y), Math.round(Math.atan2(dx, dy) * 1000), Math.round(speed), by ? by.id + 1 : 0, gun + 1]);
     for (let i = 0; i < BOLTS; i++) {
       if (this.blife[i] > 0) continue;
       this.bx[i] = x;
       this.by[i] = y;
       this.bvx[i] = dx * speed;
       this.bvy[i] = dy * speed;
-      this.blife[i] = 1.2;
+      this.blife[i] = GUNS[gun]?.life ?? 1.2;
       this.bown[i] = owner;
       this.bdmg[i] = dmg;
       this.bfrom[i] = by;
+      this.bgun[i] = gun;
       if (this.shotStop(this.tileAt(x, y))) this.impact(i, x, y);
       return;
     }
@@ -1891,7 +2085,15 @@ export class Boarding {
     const ix = x - this.bvx[i] * back * 1.2, iy = y - this.bvy[i] * back * 1.2;
     this.sparks(ix, iy, GUN_Z, 6, this.bown[i] === 0 ? FX_SPARK : FX_RED);
     const t = this.tileAt(x, y);
-    if (t >= 0 && this.bown[i] === 0 && this.deck.machAt[t] >= 0) this.hitMachine(this.deck.machAt[t], this.bdmg[i], this.bfrom[i]);
+    if (t >= 0 && this.bown[i] === 0 && this.deck.machAt[t] >= 0) this.hitMachine(this.deck.machAt[t], this.bdmg[i] * (GUNS[this.bgun[i]]?.wreck ?? 1), this.bfrom[i]);
+  }
+
+  private fxSparks(x: number, y: number, z: number): void {
+    for (let k = 0; k < 4; k++) {
+      const a = this.fxr() * TAU, sp = 12 + this.fxr() * 30;
+      this.particles.spawn(x, y, z, Math.cos(a) * sp, Math.sin(a) * sp, 10 + this.fxr() * 20, 0.3 + this.fxr() * 0.3, 1, FX_SPARK, 90, 2);
+    }
+    if (this.fxr() < 0.5) this.particles.spawn(x, y, z + 2, (this.fxr() - 0.5) * 4, (this.fxr() - 0.5) * 4, 6 + this.fxr() * 6, 1.2 + this.fxr(), 1.4, FX_SMOKE, 0, 0.4);
   }
 
   private sparks(x: number, y: number, z: number, n: number, rmp: Uint32Array): void {
@@ -1921,6 +2123,12 @@ export class Boarding {
       if (this.mode === HOST) this.ev(['k', this.crew.indexOf(c), Math.round(c.inst.yaw * 100)]);
       return;
     }
+    // With the bridge lost, a crewman shot near to death gives up rather than die for her.
+    if (this.bridgeHeld && c.hp < this.crewHp(c.type) * 0.3) {
+      this.yieldCrew(c);
+      this.say('A CREWMAN SURRENDERS', GREEN, by ?? undefined);
+      return;
+    }
     if (c.state !== ST_COMBAT) {
       c.state = ST_COMBAT;
       c.alert = 1;
@@ -1946,6 +2154,8 @@ export class Boarding {
   private hitPlayer(av: Avatar, dmg: number): void {
     if (av.dead || this.mode === MIRROR) return;
     av.suitT = 0;
+    // Armour takes its share off every hit, before the suit and then the boarder take the rest.
+    dmg *= ARMORS[av.armor].take;
     const absorbed = Math.min(av.suit, dmg);
     av.suit -= absorbed;
     av.hp -= dmg - absorbed;
@@ -2039,6 +2249,11 @@ export class Boarding {
     for (const m of this.machines) {
       m.hitT += dt;
       for (const inst of m.insts) inst.flash = Math.max(0, inst.flash - dt * 5);
+      // Badly hurt, a machine spits sparks and smoke: it is close to going.
+      if (!m.wrecked && m.hp < SYS_HP[m.sys] * 0.5 && this.fxr() < dt * (m.hp < SYS_HP[m.sys] * 0.25 ? 5 : 2)) {
+        const inst = m.insts[(this.fxr() * m.insts.length) | 0] ?? m;
+        this.fxSparks(inst.x + (this.fxr() - 0.5) * 6, inst.y + (this.fxr() - 0.5) * 6, FLOOR_Z + 6 + this.fxr() * 6);
+      }
       // Live machines hum: the reactor and shields shed glowing motes.
       if (!m.wrecked && (m.sys === K_REACTOR || m.sys === K_SHIELDS) && this.rnd() < dt * 6) {
         const a = this.rnd() * TAU;
@@ -2116,12 +2331,13 @@ export class Boarding {
   }
 
   /** Shared: a pilot comes aboard through the airlock. `local`: they are this machine's player. */
-  join(id: number, name: string, color: number, local = false): Avatar {
+  join(id: number, name: string, color: number, local = false, gear?: Gear): Avatar {
     const had = this.avatar(id);
     if (had) return had;
-    const av = this.newAvatar(id, name, color);
+    const av = this.newAvatar(id, name, color, gear);
     this.avatars.push(av);
-    this.ev(['A+', id, name, color]);
+    // (Everyone aboard sees what they carry: the gun and the armour.)
+    this.ev(['A+', id, name, color, av.gun, av.armor]);
     if (local) {
       this.me = av;
       this.here = true;
@@ -2186,7 +2402,7 @@ export class Boarding {
       if (a >= 0) {
         const dr = this.doors[a];
         if (!dr || !dr.locked || !near(dr.x, dr.y, USE)) return;
-      } else if (this.derelict || this.captured || this.down[K_BRIDGE] || !near(this.consoleInst.x, this.consoleInst.y, USE + 1)) return;
+      } else if (this.derelict || this.bridgeHeld || this.down[K_BRIDGE] || !near(this.consoleInst.x, this.consoleInst.y, USE + 1)) return;
       if (what === 'hackFail') this.hackFail(av, a);
       else if (a < 0 && this.bridgeCrew() > 0) this.say('CLEAR THE BRIDGE FIRST', ORANGE, av);
       else this.hackDone(av, a);
@@ -2216,19 +2432,19 @@ export class Boarding {
       lockers: this.lockers.map((l) => (l.open ? 1 : 0)),
       pods: this.pods.map((l) => (l.open ? 1 : 0)),
       item: this.item && this.item.taken ? 1 : 0,
-      captured: this.captured ? 1 : 0,
+      captured: this.captured ? 1 : this.bridgeHeld ? 2 : 0,
       over: this.result.overload ? [Math.round(this.overT * 10) / 10, this.overTotal] : [-1, 0],
       alarm: this.alarmT > 0 ? 1 : 0,
       pickups: this.pickups.filter((p) => !p.taken).map((p) => [p.id, p.kind, p.value, r10(p.x), r10(p.y)]),
       crew: this.crew.map((c) => [r10(c.x), r10(c.y), Math.round((c.state === ST_DEAD ? c.inst.yaw : c.yaw) * 100), c.state, Math.max(0, Math.round(c.hp))]),
-      avatars: this.avatars.map((av) => [av.id, av.name, av.color, r10(av.x), r10(av.y), Math.round(av.yaw * 100), Math.max(0, Math.round(av.hp)), av.dead ? 1 : 0]),
+      avatars: this.avatars.map((av) => [av.id, av.name, av.color, r10(av.x), r10(av.y), Math.round(av.yaw * 100), Math.max(0, Math.round(av.hp)), av.dead ? 1 : 0, av.gun, av.armor, av.cap, Math.round(av.charge)]),
     };
   }
 
   /**
    * Shared: one guest's snapshot of the deck: [reactor seconds x10 (-1: sound), alarm, their own
    * avatar, the other boarders, the crew that changed, the machines' health, the shots fired].
-   *   own:   [ack, held ms, x*10, y*10, hp, suit, stamina*100, flags (1 dead, 2 in the blast), kills, loot]
+   *   own:   [ack, held ms, x*10, y*10, hp, suit, stamina*100, flags (1 dead, 2 in the blast, 4 winded), kills, loot, charge*10]
    *   other: [pilot id, x*10, y*10, yaw*100, hp, flags (1 walking, 2 dead, 4 at a lock, 8 in the blast)]
    *   crew:  [index, x*10, y*10, yaw*20, hp, state | 8 walking | 16 sees a boarder | 32 alerted | 64 winding up]
    * A crewman is in it when something about him changed (twice over, since a snapshot may be lost;
@@ -2237,7 +2453,7 @@ export class Boarding {
   snapWire(id: number, shots: number[][], tick: number): unknown[] {
     const me = this.avatar(id);
     if (!me) return [];
-    const own = [me.ack, Math.round(me.held * 1000), r10(me.x), r10(me.y), Math.max(0, Math.round(me.hp)), Math.round(me.suit), Math.round(me.stamina * 100), (me.dead ? 1 : 0) | (me.blast ? 2 : 0), me.tally.kills, me.tally.loot];
+    const own = [me.ack, Math.round(me.held * 1000), r10(me.x), r10(me.y), Math.max(0, Math.round(me.hp)), Math.round(me.suit), Math.round(me.stamina * 100), (me.dead ? 1 : 0) | (me.blast ? 2 : 0) | (me.winded ? 4 : 0), me.tally.kills, me.tally.loot, Math.round(me.charge * 10)];
     const others: number[][] = [];
     for (const av of this.avatars) {
       if (av === me) continue;
@@ -2291,7 +2507,9 @@ export class Boarding {
     w.lockers.forEach((v, i) => { const l = this.lockers[i]; if (l && v) { l.open = true; l.inst.model = this.lockOpenModel; } });
     w.pods.forEach((v, i) => { const l = this.pods[i]; if (l && v) { l.open = true; l.inst.model = this.podOpenModel; } });
     if (this.item && w.item) this.item.taken = true;
-    if (w.captured) { this.captured = this.result.captured = true; this.consoleInst.model = this.consoleModels[1]; }
+    // (2: the bridge is held, her crew still fighting.)
+    if (w.captured) { this.bridgeHeld = true; this.consoleInst.model = this.consoleModels[1]; }
+    if (w.captured === 1) this.captured = this.result.captured = true;
     if (w.over[0] >= 0) { this.result.overload = true; this.overT = w.over[0]; this.overTotal = w.over[1]; this.alarmT = 1e9; }
     else if (w.alarm) this.alarmT = 1;
     this.pickups.length = 0;
@@ -2306,8 +2524,9 @@ export class Boarding {
       if (state === ST_DEAD) c.inst.yaw = yaw / 100;
     });
     this.avatars.length = 0;
-    for (const [id, name, color, x, y, yaw, hp, dead] of w.avatars) {
-      const av = this.newAvatar(id, name, color);
+    for (const [id, name, color, x, y, yaw, hp, dead, gun, armor, cap, charge] of w.avatars) {
+      const av = this.newAvatar(id, name, color, { ...defaultGear(), gun: gun ?? 0, armor: armor ?? 0 });
+      if (cap > 0) { av.cap = cap; av.charge = clamp(charge ?? cap, 0, cap); }
       av.x = x / 10; av.y = y / 10; av.yaw = yaw / 100; av.hp = hp;
       this.avatars.push(av);
       this.pose(av, 0);
@@ -2340,7 +2559,7 @@ export class Boarding {
         const p = this.pickups.find((q) => q.id === n(1)), av = this.avatar(n(2));
         if (!p) break;
         p.taken = true;
-        if (p.kind === PK_MEDKIT) { if (av) this.fxHeal(av); } else this.fxCollect(p.x, p.y);
+        if (p.kind === PK_MEDKIT || p.kind === PK_CELL) { if (av) this.fxHeal(av); } else this.fxCollect(p.x, p.y);
         break;
       }
       case 'U': {
@@ -2385,14 +2604,20 @@ export class Boarding {
         if (m.sys === K_REACTOR) { this.result.overload = true; this.overTotal = this.overT = n(2); this.alarmT = 1e9; }
         break;
       }
+      case 'B':
+        this.bridgeHeld = true;
+        this.consoleInst.model = this.consoleModels[1];
+        if (this.hack && this.hack.door < 0) this.hack = null;
+        break;
       case 'C':
+        this.bridgeHeld = true;
         this.captured = this.result.captured = true;
         this.consoleInst.model = this.consoleModels[1];
         if (this.hack && this.hack.door < 0) this.hack = null;
         break;
       case 'k': { const c = this.crew[n(1)]; if (c) this.mirrorDead(c, n(2) / 100); break; }
       case 'A+':
-        if (!this.avatar(n(1))) this.avatars.push(this.newAvatar(n(1), String(e[2]), n(3)));
+        if (!this.avatar(n(1))) this.avatars.push(this.newAvatar(n(1), String(e[2]), n(3), { ...defaultGear(), gun: n(4) > 0 ? n(4) : 0, armor: n(5) > 0 ? n(5) : 0 }));
         break;
       case 'A-': {
         const av = this.avatar(n(1));
@@ -2441,7 +2666,12 @@ export class Boarding {
       }
       me.hp = hp;
       me.suit = suit;
+      // Breath runs on both machines; the host's word wins when they drift apart, and on being winded.
       if (Math.abs(me.stamina - stam / 100) > 0.12) me.stamina = stam / 100;
+      if (fl & 4) me.winded = true;
+      // The charge this machine spent on its own shots is not in the host's word yet: only a lower
+      // figure, or a cell picked up (more by a few), is taken.
+      if (own.length >= 11) { const hc = own[10] / 10; if (hc < me.charge || hc > me.charge + 3) me.charge = hc; }
       if (own.length >= 10) { me.tally.kills = own[8]; me.tally.loot = own[9]; }
       if ((fl & 1) && !me.dead) this.kill(me, (fl & 2) !== 0);
       if (!me.dead) {
@@ -2540,7 +2770,9 @@ export class Boarding {
     const flags = (c.sprint ? 1 : 0) | (c.fire ? 2 : 0) | (c.aim ? 4 : 0) | (c.busy ? 8 : 0);
     this.footMsg = [seq, Math.round(c.ix * 100), Math.round(c.iy * 100), flags, c.aim ? r10(c.aimX) : 0, c.aim ? r10(c.aimY) : 0];
     // What the avatar walked this frame (as fast as it was going), without what walls took off it.
-    const sp = me.moving && dt > 0 ? SPEED * (c.sprint && me.stamina > 0.02 ? 1.5 : 1) : 0;
+    // (The speed stepAvatar walked at, sprint and armour and all: judged again here from the stamina left after it, it
+    // could disagree at the bottom of the bar, and the replay walked a different path from the host's.)
+    const sp = me.moving && dt > 0 ? this.footSpeed(me) : 0;
     this.pending.push({ seq, vx: c.ix * sp, vy: c.iy * sp, dt });
     if (this.pending.length > 120) this.pending.shift();
     // What is left of the host's last correction eases in.
@@ -2580,9 +2812,9 @@ export class Boarding {
     }
     let n = 0;
     while (n < this.lateShots.length && this.lateShots[n].at <= this.hostMs) {
-      const [x, y, a, speed, who] = this.lateShots[n++].w;
+      const [x, y, a, speed, who, gun] = this.lateShots[n++].w;
       const dx = Math.sin(a / 1000), dy = Math.cos(a / 1000);
-      this.spawnBolt(x / 10, y / 10, dx, dy, speed, who ? 0 : 1, 0, null);
+      this.spawnBolt(x / 10, y / 10, dx, dy, speed, who ? 0 : 1, 0, null, who && gun > 0 ? gun - 1 : -1);
       if (this.here) sfx(who ? 'bGun' : 'bGunEnemy');
       this.fxMuzzle(x / 10, y / 10, dx, dy, who ? 30 : 25, who ? FX_GOLD : FX_RED);
     }
@@ -2698,11 +2930,13 @@ export class Boarding {
     this.particles.draw(fb, cam);
     for (let i = 0; i < BOLTS; i++) {
       if (this.blife[i] <= 0) continue;
-      const vx = this.bvx[i], vy = this.bvy[i], k = 7 / (Math.hypot(vx, vy) || 1);
+      // Each gun's bolt looks its own: the arc rifle's long and blue-white, shotgun slugs short.
+      const gun = this.bown[i] === 0 ? GUNS[this.bgun[i]] : undefined, arc = (gun?.draw ?? 0) > 0;
+      const vx = this.bvx[i], vy = this.bvy[i], k = (arc ? 12 : gun && gun.pellets > 1 ? 4 : 7) / (Math.hypot(vx, vy) || 1);
       const pl = this.bown[i] === 0;
       // A dark line under every bolt keeps it readable on any deck, gold or red or blue.
       drawBeam(fb, cam, this.bx[i] - vx * k, this.by[i] - vy * k, GUN_Z - 1.4, this.bx[i], this.by[i], GUN_Z - 1.4, BOLT_SHADOW, BOLT_SHADOW, true);
-      drawBeam(fb, cam, this.bx[i] - vx * k, this.by[i] - vy * k, GUN_Z, this.bx[i], this.by[i], GUN_Z, pl ? hex(0xfff6d0) : hex(0xffe0d8), pl ? hex(0xffb040) : hex(0xff3030), true);
+      drawBeam(fb, cam, this.bx[i] - vx * k, this.by[i] - vy * k, GUN_Z, this.bx[i], this.by[i], GUN_Z, arc ? hex(0xeaffff) : pl ? hex(0xfff6d0) : hex(0xffe0d8), arc ? hex(0x4a90ff) : pl ? hex(0xffb040) : hex(0xff3030), true);
     }
 
     if (this.result.overload && !this.me.dead) this.tint(fb, 0.5 + 0.5 * Math.sin(time * 7));
@@ -2829,7 +3063,12 @@ export class Boarding {
       else if (m.sys === K_ENGINES) for (const inst of m.insts) glow(inst.x, inst.y, 2.8 * T, acc, 0.8);
       else glow(m.x, m.y, 2.6 * T, acc, 0.75);
     }
-    if (this.consoleInst.model !== this.consoleModels[2]) glow(this.consoleInst.x, this.consoleInst.y - 2, 2.4 * T, this.captured ? 0xffd86a : STYLES[this.race].glow, 0.8);
+    // The console's screens flicker as they scroll (steady gold once she is taken).
+    const flick = this.bridgeHeld ? 0 : 0.12 * Math.sin(time * 9) + 0.08 * Math.sin(time * 23);
+    if (this.consoleInst.model !== this.consoleModels[2]) glow(this.consoleInst.x, this.consoleInst.y - 2, 2.4 * T, this.bridgeHeld ? 0xffd86a : STYLES[this.race].glow, 0.8 + flick);
+    // Lockers and cargo pods not yet opened glow faintly: a green lock light, the pod's stripe.
+    for (const l of this.lockers) if (!l.open && this.onScreen(l.x, l.y)) glow(l.x, l.y, 0.8 * T, 0x40ff80, 0.35 + 0.1 * Math.sin(time * 2 + l.x));
+    for (const p of this.pods) if (!p.open && this.onScreen(p.x, p.y)) glow(p.x, p.y, 1.1 * T, GOOD_COLORS[p.good] ?? 0xffffff, 0.45);
     if (!this.derelict)
       for (const dr of this.doors) {
         const lc = dr.locked ? 0xff3030 : 0x40ff70;
@@ -2844,7 +3083,7 @@ export class Boarding {
     const f = this.fires;
     for (let i = 0; i < f.length; i += 3) glow(f[i], f[i + 1], 1.5 * T, 0xff7a20, 0.6 + 0.25 * Math.sin(time * 11 + i));
     // Pickups throw a little light of their own: gold for credits, red for a medkit's cross.
-    for (const p of this.pickups) if (!p.taken) glow(p.x, p.y, (p.kind === PK_MEDKIT ? 1.1 : 1) * T, p.kind === PK_MEDKIT ? 0xff4058 : 0xffc040, 0.6 + 0.2 * Math.sin(time * 4 + p.phase));
+    for (const p of this.pickups) if (!p.taken) glow(p.x, p.y, (p.kind === PK_MEDKIT ? 1.1 : 1) * T, p.kind === PK_MEDKIT ? 0xff4058 : p.kind === PK_CELL ? 0x40d8ff : 0xffc040, 0.6 + 0.2 * Math.sin(time * 4 + p.phase));
   }
 
   private drawShadow(stacks: StackRenderer, x: number, y: number): void {
@@ -3061,7 +3300,7 @@ export class Boarding {
     if (!this.derelict && kind < K_BRIDGE) {
       const m = this.machines.find((q) => q.sys === kind);
       if (!m || m.wrecked) hint = `${SYS_LABEL[kind]} DESTROYED`;
-    } else if (kind === K_BRIDGE && !this.derelict && (this.captured || this.down[K_BRIDGE])) hint = this.captured ? 'SHE IS YOURS - GET BACK TO THE AIRLOCK' : '';
+    } else if (kind === K_BRIDGE && !this.derelict && (this.bridgeHeld || this.down[K_BRIDGE])) hint = this.captured ? 'SHE IS YOURS - GET BACK TO THE AIRLOCK' : this.bridgeHeld ? 'BRIDGE HELD - DEFEAT THE REST OF HER CREW' : '';
     const fade = age > 2.4 ? (age - 2.4) / 0.6 : 0;
     const acc = kind <= K_AIRLOCK ? hex(ACCENT[kind]) : kind === K_ARMOURY ? hex(ACCENT[K_ARMOURY]) : hex(0xd8dce8);
     const y = this.result.overload ? 36 : 26;
@@ -3086,6 +3325,7 @@ export class Boarding {
       fillRect(fb, x, y - r, 1, 2 * r + 1, p.kind === PK_MEDKIT ? hex(0xffc0c8) : arm);
       fillRect(fb, x, y, 1, 1, spark);
     }
+    this.drawBadges(fb, time);
     // What was just picked up, rising and fading.
     for (const f of this.floaters) {
       if (!projectPoint(this.cam, f.x, f.y, FLOOR_Z + 7 + f.t * 10, pp)) continue;
@@ -3114,7 +3354,9 @@ export class Boarding {
       if (!projectPoint(this.cam, m.x, m.y, m.top + 2, pp)) continue;
       const w = 24, x = Math.round(pp.sx - w / 2), y = Math.round(pp.sy - 6), acc = hex(ACCENT[m.sys]);
       fillRect(fb, x - 1, y - 1, w + 2, 4, INK);
-      fillRect(fb, x, y, Math.round((w * m.hp) / SYS_HP[m.sys]), 2, acc);
+      fillRect(fb, x, y, Math.round((w * m.hp) / SYS_HP[m.sys]), 2, m.hp < SYS_HP[m.sys] * 0.35 && (time * 4) % 1 < 0.5 ? WHITE : acc);
+      // Its pictogram, at the left end of the bar.
+      badge(fb, SYS_GLYPH[m.sys], x - 7, y + 4, acc, mix(acc, INK, 0.45));
       if (near && (this.roomAt === this.deck.systemRoom[m.sys] || Math.hypot(m.x - this.me.x, m.y - this.me.y) < 6 * TILE)) {
         const t = `${SYS_LABEL[m.sys]} - SHOOT IT`, tw = textWidth(t);
         drawText(fb, t, Math.round(pp.sx - tw / 2), y - 8, acc, INK);
@@ -3122,9 +3364,10 @@ export class Boarding {
     }
     // The bridge's command console, the one thing aboard that is hacked rather than shot.
     const ci = this.consoleInst;
-    if (!this.derelict && !this.captured && !this.down[K_BRIDGE] && Math.hypot(ci.x - this.me.x, ci.y - this.me.y) < 10 * TILE && projectPoint(this.cam, ci.x, ci.y, FLOOR_Z + 12, pp)) {
-      const t = 'COMMAND CONSOLE - HACK IT', tw = textWidth(t);
-      drawText(fb, t, Math.round(pp.sx - tw / 2), Math.round(pp.sy - 8), hex(ACCENT[K_BRIDGE]), INK);
+    if (!this.derelict && !this.bridgeHeld && !this.down[K_BRIDGE] && Math.hypot(ci.x - this.me.x, ci.y - this.me.y) < 10 * TILE && projectPoint(this.cam, ci.x, ci.y, FLOOR_Z + 12, pp)) {
+      const t = 'COMMAND CONSOLE - HACK IT', tw = textWidth(t), acc = hex(ACCENT[K_BRIDGE]);
+      drawText(fb, t, Math.round(pp.sx - tw / 2), Math.round(pp.sy - 8), acc, INK);
+      badge(fb, 'bridge', pp.sx, pp.sy - 10, acc, mix(acc, INK, 0.45));
     }
     // The rest of the party: each under their name.
     for (const av of this.avatars) {
@@ -3142,6 +3385,48 @@ export class Boarding {
         fillRect(fb, x, y, Math.max(1, Math.round((w * c.hp) / max)), 2, c.hitT < 0.15 ? WHITE : ALERT);
       }
       if (c.alert > 0) drawText(fb, '!', Math.round(pp.sx - 1), Math.round(pp.sy - 9), ALERT, INK);
+    }
+  }
+
+  /**
+   * What each thing aboard is, as a pictogram over it while the boarder is near: lockers and cargo
+   * pods not yet opened, locked doors, medkits, battery cells, the quest item, and her crew by type
+   * (a white flag over those who have given up: they are out of the fight). Further off, nothing:
+   * the deck stays readable.
+   */
+  private drawBadges(fb: FrameBuffer, time: number): void {
+    const pp = this.pp, me = this.me, R = 9 * TILE;
+    // (Not right beside the boarder either: there the prompt says what it is, and a badge would sit on top of them.)
+    const near = (x: number, y: number): boolean => Math.abs(x - me.x) < R && Math.abs(y - me.y) < R && Math.hypot(x - me.x, y - me.y) > USE + 1;
+    const bob = (ph: number): number => Math.round(Math.sin(time * 3 + ph) * 0.8);
+    const at = (x: number, y: number, z: number): boolean => projectPoint(this.cam, x, y, z, pp);
+    for (const l of this.lockers) {
+      if (l.open || !near(l.x, l.y) || !at(l.x, l.y, FLOOR_Z + 13)) continue;
+      badge(fb, 'locker', pp.sx, pp.sy + bob(l.x), hex(0x8ff0c0), hex(0x2a6a50));
+    }
+    for (const p of this.pods) {
+      if (p.open || !near(p.x, p.y) || !at(p.x, p.y, FLOOR_Z + 11)) continue;
+      const c = hex(GOOD_COLORS[p.good] ?? 0xd0d0d0);
+      badge(fb, 'pod', pp.sx, pp.sy + bob(p.y), c, mix(c, INK, 0.5));
+    }
+    if (!this.derelict)
+      for (const dr of this.doors) {
+        if (!dr.locked || !near(dr.x, dr.y) || !at(dr.x, dr.y, FLOOR_Z + 16)) continue;
+        const c = dr.cool > 0 ? ORANGE : hex(0xff5a5a);
+        badge(fb, 'lock', pp.sx, pp.sy, c, mix(c, INK, 0.5));
+      }
+    for (const p of this.pickups) {
+      if (p.taken || p.kind === PK_CREDITS || !near(p.x, p.y) || !at(p.x, p.y, FLOOR_Z + p.h + 9)) continue;
+      const c = p.kind === PK_MEDKIT ? hex(0xff5060) : hex(0x5af0ff);
+      badge(fb, p.kind === PK_MEDKIT ? 'cross' : 'cell', pp.sx, pp.sy + bob(p.phase), c, mix(c, INK, 0.5));
+    }
+    if (this.item && !this.item.taken && near(this.item.x, this.item.y) && at(this.item.x, this.item.y, FLOOR_Z + 12)) badge(fb, 'star', pp.sx, pp.sy + bob(1), GOLD, hex(0x806020));
+    for (const c of this.crew) {
+      if (c.state === ST_DEAD || !near(c.x, c.y) || !at(c.x, c.y, FLOOR_Z + 22)) continue;
+      if (c.state === ST_SURRENDER) { badge(fb, 'flag', pp.sx, pp.sy + bob(c.x), WHITE, DIM); continue; }
+      // Guard, heavy, officer: their mark in the colour of their ring, so a heavy is known before he is shot at.
+      const col = [hex(0xd0d4dc), hex(0xff9a50), GOLD][c.type] ?? WHITE;
+      badge(fb, CREW_GLYPH[c.type] ?? 'guard', pp.sx, pp.sy, col, mix(col, INK, 0.5));
     }
   }
 
@@ -3171,7 +3456,9 @@ export class Boarding {
     // Top-left: ship, health, suit, objectives.
     const label = `${this.derelict ? 'DERELICT' : 'BOARDING'}: ${this.setup.label}`;
     const itemLine = this.item ? `${this.itemName()}: ${this.item.taken ? 'RECOVERED' : 'ABOARD'}` : '';
-    shadeRect(fb, 0, 0, Math.max(106, textWidth(label) + 9, textWidth(itemLine) + 9), this.derelict ? (this.item ? 62 : 55) : 75, INK);
+    const holdout = this.bridgeHeld && !this.captured ? this.holdout() : 0;
+    const top = (this.derelict ? (this.item ? 62 : 55) : 75 + (holdout ? 7 : 0)) + 18;
+    shadeRect(fb, 0, 0, Math.max(106, textWidth(label) + 9, textWidth(itemLine) + 9), top, INK);
     drawText(fb, label, 4, 4, GOLD, INK);
     const bar = (y: number, name: string, v: number, max: number, col: number) => {
       drawText(fb, name, 4, y, DIM, INK);
@@ -3180,9 +3467,21 @@ export class Boarding {
       drawText(fb, `${Math.ceil(clamp(v, 0, max))}`, 78, y, WHITE, INK);
     };
     bar(12, 'HP', me.hp, 100, me.hp < 30 ? (blink ? ALERT : hex(0x802020)) : hex(0x5ae07a));
-    bar(19, 'SUIT', me.suit, 60, CYAN);
-    if (me.stamina < 1) fillRect(fb, 23, 25, Math.round(50 * me.stamina), 1, hex(0xd8d8a0));
-    let y = 29;
+    // The suit's layer is life support: it rebuilds from the battery, so with the battery flat it reads grey.
+    bar(19, 'SUIT', me.suit, 60, me.charge > 0 ? CYAN : hex(0x506070));
+    const lowBatt = me.charge < me.cap * 0.2;
+    bar(26, 'BATT', me.charge, me.cap, lowBatt ? (blink ? ALERT : hex(0x806020)) : hex(0x5af0ff));
+    // Breath: a thin bar of its own under the three, red while winded (no sprinting until it is back past the mark).
+    drawText(fb, 'RUN', 4, 33, DIM, INK);
+    fillRect(fb, 22, 34, 52, 3, INK);
+    fillRect(fb, 23, 35, Math.round(50 * clamp(me.stamina, 0, 1)), 1, me.winded ? (blink ? ALERT : hex(0x802020)) : hex(0xd8d8a0));
+    fillRect(fb, 23 + Math.round(50 * WIND), 34, 1, 3, hex(0x404860));
+    // What they carry.
+    const g = GUNS[me.gun] ?? GUNS[0], arm = ARMORS[me.armor];
+    // (By a hull breach the air comes from the battery: say so, and loudly once it is flat.)
+    if (!me.dead && this.inVacuum(me)) drawText(fb, me.charge > 0 ? 'VACUUM - AIR FROM BATTERY' : 'VACUUM - NO AIR LEFT', 4, 39, me.charge > 0 ? ORANGE : blink ? ALERT : hex(0x802020), INK);
+    else drawText(fb, `${g.name}${g.draw ? ` ${g.draw}/SHOT` : ''}${me.armor ? `  ${arm.name}` : ''}`, 4, 39, g.draw && me.charge < g.draw ? ALERT : DIM, INK);
+    let y = 47;
     if (this.derelict) {
       // Salvage list instead of the five systems.
       const cnt = (list: LockerRt[]) => `${list.filter((l) => l.open).length}/${list.length}`;
@@ -3200,6 +3499,7 @@ export class Boarding {
       let state = 'ONLINE', col = ORANGE;
       if (s === K_BRIDGE) {
         if (this.captured) { state = 'CAPTURED'; col = GOLD; }
+        else if (this.bridgeHeld) { state = 'HELD'; col = GREEN; }
         else if (this.down[K_BRIDGE]) { state = 'DESTROYED'; col = DIM; }
       } else {
         const m = this.machines.find((q) => q.sys === s);
@@ -3210,8 +3510,13 @@ export class Boarding {
       drawText(fb, state, 41, y, col, INK);
       y += 7;
     }
+    if (holdout) {
+      // Taking her needs the bridge AND every one of her crew down or surrendered.
+      drawText(fb, `${holdout} CREW STILL FIGHTING`, 4, y + 1, blink ? ORANGE : hex(0xc06040), INK);
+      y += 7;
+    }
     if (!this.derelict) drawText(fb, `KILLS ${me.tally.kills}  LOOT ${me.tally.loot} CR`, 4, y + 1, DIM, INK);
-    if (this.mode !== SOLO) this.drawParty(fb, this.derelict ? (this.item ? 62 : 55) : 75, blink);
+    if (this.mode !== SOLO) this.drawParty(fb, top, blink);
 
     this.drawMinimap(fb, blink);
     this.drawRoomCard(fb, time);
@@ -3345,8 +3650,10 @@ export class Boarding {
       fillRect(fb, mx, my, 2, 2, hex(ACCENT[sIdx]));
     }
     // Hostiles in sight, and the pilot.
+    const hunt = this.bridgeHeld && !this.captured;
     for (const c of this.crew) {
-      if (c.state !== ST_COMBAT || !c.sees) continue;
+      // (Once the bridge is held, all who still fight: the last of them are hunted, not searched for.)
+      if (hunt ? !this.fighting(c) || !blink : c.state !== ST_COMBAT || !c.sees) continue;
       fillRect(fb, x0 + Math.floor((c.x / TILE) * s), y0 + Math.floor((d.H - c.y / TILE) * s), 1, 1, cRed);
     }
     // The rest of the boarding party, each in their colour.
@@ -3357,7 +3664,7 @@ export class Boarding {
   /** A session's boarding party under the boarder's own panel: each name in its colour with their health, and how the boarder's own ship outside is faring. */
   private drawParty(fb: FrameBuffer, top: number, blink: boolean): void {
     const rows = this.avatars.length + (this.outside ? 1 : 0);
-    shadeRect(fb, 0, top, 106, 3 + rows * 7, INK);
+    shadeRect(fb, 0, top, 128, 3 + rows * 7, INK);
     let y = top + 2;
     for (const av of this.avatars) {
       const name = (av === this.me ? 'YOU' : av.name).slice(0, 9);
@@ -3365,6 +3672,9 @@ export class Boarding {
       fillRect(fb, 50, y, 32, 5, INK);
       if (!av.dead) fillRect(fb, 51, y + 1, Math.round((30 * clamp(av.hp, 0, 100)) / 100), 3, av.hp < 30 ? ALERT : hex(0x5ae07a));
       drawText(fb, av.dead ? 'DOWN' : av.busy ? 'HACK' : `${Math.ceil(clamp(av.hp, 0, 100))}`, 85, y, av.dead ? ALERT : WHITE, INK);
+      // What each carries: the gun's tag, and a pip of plate per grade of armour.
+      drawText(fb, (GUNS[av.gun] ?? GUNS[0]).tag, 102, y, (GUNS[av.gun]?.draw ?? 0) > 0 ? hex(0x7ad0ff) : DIM, INK);
+      for (let k = 0; k < av.armor; k++) fillRect(fb, 118 + k * 3, y + 1, 2, 3, hex(0xb8c0d0));
       y += 7;
     }
     const o = this.outside;

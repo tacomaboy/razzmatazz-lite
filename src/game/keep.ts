@@ -19,6 +19,7 @@ import { CLASSES, RACES } from './races';
 import { GOODS } from './economy';
 import { WEAPONS } from './weapons';
 import { ARMORY_MAX, MAX_TIER, type Fit } from './outfit';
+import { cleanGear } from './gear';
 import { SAVE_VERSION, SESSION_SLOTS, readSession, type PilotSave, type SessionSave, type SessionSlot } from './save';
 
 /** A pilot as a host last sent it, and when (the host's clock, ms since 1970). */
@@ -106,6 +107,7 @@ export function cleanPilot(raw: unknown): PilotSave | null {
     missions: (Array.isArray(d.missions) ? d.missions.filter(okMission) : []).slice(0, 16).map((m) => ({ ...(m as object) })),
     ...(Array.isArray(d.fits) ? { fits: d.fits.slice(0, 16).map(cleanFit) } : {}),
     armory: (Array.isArray(d.armory) ? d.armory.map(cleanFit).filter((f): f is Fit => f !== null) : []).slice(0, ARMORY_MAX),
+    ...(d.gear !== undefined ? { gear: cleanGear(d.gear) } : {}),
   };
 }
 

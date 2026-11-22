@@ -42,6 +42,7 @@ import { Tutorial } from './tutorial';
 import { MANEUVER_COST, MANEUVER_DUR, MANEUVER_NAME, type ManeuverKind } from './maneuvers';
 import { SPECIALS, Specials, makeDrone, specialOf, type SpecialDef } from './specials';
 import { ARMORY_MAX, FIXED, MAX_TIER, SIZE_NAMES, TIER_DMG, arcOf, fits, gunName, gunPrice, mountSize, paintPrice, resale, stockAt, type Fit } from './outfit';
+import { cleanGear, isDefault, rechargeGear, sellsArms, shopGear, type Gear } from './gear';
 import { PILOT_COLORS, Pilot, SCAN_TIME, noseArcFor, type Controls } from './pilot';
 import { SAVE_VERSION, type PilotSave, type SaveData, type SessionPilot, type SessionSave } from './save';
 import type { PortActions, PortResult, PortVerb } from './port';
@@ -657,7 +658,7 @@ export interface SectorWire { i: number; t: number; wave: number; yaws: number[]
  */
 export type PilotWire = [number, string, number, number, number, number, number, number, number, number, number];
 /** What is a pilot's own and changes now and then (their purse, hold, standing, guns). */
-export interface OwnWire { credits: number; kills: number; fuel: number; warpCool: number; cargo: number[]; cargoCost: number[]; standing: number[]; armory: Fit[]; fits: (Fit | null)[]; paint: number }
+export interface OwnWire { credits: number; kills: number; fuel: number; warpCool: number; cargo: number[]; cargoCost: number[]; standing: number[]; armory: Fit[]; fits: (Fit | null)[]; paint: number; gear: Gear }
 /**
  * A pilot's docking or landing as it stands: pilot id, the station docked at (-1), the sequence's
  * phase, t x100 and length x100, its station (-1), the pad x100 (three numbers), where it began
@@ -1092,6 +1093,8 @@ export class World implements StoryHost {
       armory: pilot.armory.map((f) => ({ ...f })),
       // (Stock paint is not written: a save from before paint shops saves again as it was.)
       ...(p.finish ? { paint: p.finish } : {}),
+      // (Nor is the default gear: a save from before the weapons shop saves again as it was.)
+      ...(isDefault(pilot.gear) ? {} : { gear: { ...pilot.gear } }),
     };
   }
 
@@ -1124,6 +1127,7 @@ export class World implements StoryHost {
     // (Saves from before paint shops: stock paint.)
     const paint = d.paint === FIN_GOLD || d.paint === FIN_CHROME ? d.paint : FIN_STOCK;
     if (pilot.ship.finish !== paint) this.paintShip(pilot.ship, paint);
+    pilot.gear = cleanGear(d.gear);
   }
 
   /** The rest, once their sector is loaded: where they were (or the base they were docked at), hull damage, fittings, armory, fuel. */
@@ -3347,8 +3351,8 @@ export class World implements StoryHost {
           for (const o of this.pilots) if (o.boarding === raid) this.tell(o, `${pilot.name} IS ABOARD WITH YOU`, C.cyan);
           pilot.boarding = raid;
           pilot.stranded = false;
-          raid.join(pilot.id, pilot.name, pilot.color, pilot === this.local);
-        } else pilot.boarding = new Boarding(this.boardingSetup(s));
+          raid.join(pilot.id, pilot.name, pilot.color, pilot === this.local, pilot.gear);
+        } else pilot.boarding = new Boarding({ ...this.boardingSetup(s), gear: { ...pilot.gear } });
       }
     } else if (q.phase === 3) {
       p.x = tg.x; p.y = tg.y; p.heading = tg.h;
@@ -3456,6 +3460,9 @@ export class World implements StoryHost {
     if (shared) b.remove(pilot.id);
     const r: Tally = av ? av.tally : shared ? { kills: 0, loot: 0, item: false, cargo: [] } : b.result;
     const died = shared ? lost || (av !== null && (av.dead || av.out === 'died')) : b.result.died;
+    // The battery comes back as spent as it is (a port tops it up).
+    const was = shared ? av : b.avatar(0);
+    if (was) pilot.gear.charge = Math.max(0, Math.min(was.cap, was.charge));
     if (r.loot > 0) {
       pilot.credits += r.loot;
       this.tell(pilot, `LOOTED ${r.loot} CR ABOARD`, C.gold);
@@ -3990,6 +3997,9 @@ export class World implements StoryHost {
       case 'buy': if (good) text = this.buy(pilot, n(0), clamp(n(1), 1, 100)); break;
       case 'sell': if (good) text = this.sell(pilot, n(0), clamp(n(1), 1, 100)); break;
       case 'buyShip': if (st.def.yard.includes(n(0)) && CLASSES[n(1)]) text = this.buyShip(pilot, n(0), n(1)); break;
+      // (Equipping what the pilot owns is free, and goes through anywhere; buying needs a weapons shop.)
+      case 'gear': return shopGear(pilot, n(0), n(1), sellsArms(st));
+      case 'recharge': text = rechargeGear(pilot).text; break;
       case 'paint': if (st.def.yard.length && n(0) >= FIN_STOCK && n(0) <= FIN_CHROME) text = this.paintHull(pilot, n(0)); break;
       case 'fitGun': if (sells(n(1), n(2))) text = this.fitGun(pilot, n(0), { weapon: n(1), tier: n(2) }); break;
       case 'buySpare': if (sells(n(0), n(1))) text = this.buySpare(pilot, { weapon: n(0), tier: n(1) }); break;
@@ -5947,7 +5957,7 @@ export class World implements StoryHost {
     return {
       credits: pilot.credits, kills: pilot.kills, fuel: pilot.fuel, warpCool: Math.ceil(pilot.warpCool),
       cargo: [...pilot.cargo], cargoCost: pilot.cargoCost.map((v) => Math.round(v)), standing: pilot.standing.map((v) => Math.round(v * 10) / 10),
-      armory: pilot.armory.map((g) => ({ ...g })), fits: pilot.fitsState(), paint: pilot.ship.finish,
+      armory: pilot.armory.map((g) => ({ ...g })), fits: pilot.fitsState(), paint: pilot.ship.finish, gear: { ...pilot.gear },
     };
   }
 
@@ -6315,6 +6325,7 @@ export class World implements StoryHost {
     const now = me.fitsState();
     if (JSON.stringify(now) !== JSON.stringify(d.fits)) this.loadFits(me, d.fits);
     if (me.ship.finish !== d.paint) this.paintShip(me.ship, d.paint);
+    if (d.gear) me.gear = cleanGear(d.gear);
   }
 
   /**

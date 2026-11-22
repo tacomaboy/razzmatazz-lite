@@ -42,7 +42,7 @@ import type { BoardEvent, BoardWire } from '../game/boarding';
 import type { PilotSave } from '../game/save';
 import type { BoltWire, DockWire, MissionsWire, OwnWire, PickupWire, PilotWire, PortWire, RockWire, SectorWire, ShipWire } from '../game/world';
 
-export const PROTOCOL = 10;
+export const PROTOCOL = 11;
 export const MAX_PILOTS = 4;
 /** Snapshots a second. */
 export const SNAP_HZ = 20;
