@@ -29,7 +29,16 @@ export interface ChangelogEntry {
 export const CHANGELOG: ChangelogEntry[] = [
   {
     date: '2026-11-23',
+    name: 'Bridge crew',
+    fixed: [
+      'Bridge crews show at their stations, heads and shoulders above the consoles.',
+      'Morvak and Dreyne freighters no longer show a glowing strip of their own hull across the view.',
+    ],
+  },
+  {
+    date: '2026-11-23',
     name: 'Cockpits',
+    build: 'Dk0wST4q',
     changed: [
       'Every race flies from its own cockpit and bridge: Helios arches, Kaelos crystal, Ixara honeycomb, and more.',
       'Cockpits grow with the hull, from a fighter\'s canopy to a hauler\'s cab; bridges from a frigate\'s to a dreadnought\'s.',
