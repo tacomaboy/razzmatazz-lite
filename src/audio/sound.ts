@@ -488,8 +488,9 @@ class Engine {
   unlock(): void {
     if (typeof AudioContext === 'undefined') return;
     if (!this.ac) {
-      this.open(new AudioContext({ latencyHint: 'interactive' }));
-      void this.load();
+      // (Whatever goes wrong building the effects' graph, the recorded effects still load.)
+      try { this.open(new AudioContext({ latencyHint: 'interactive' })); }
+      finally { if (this.ac) void this.load(); }
     }
     if (this.ac!.state === 'suspended') void this.ac!.resume();
   }
@@ -511,7 +512,7 @@ class Engine {
     this.dry.connect(this.master);
     // A reverb tail from a made impulse: a short bright early part and a long dark decay, wide in stereo.
     this.wet = ac.createConvolver();
-    this.wet.buffer = this.impulse(ac, 2.4);
+    this.reverb(ac, this.wet);
     const wg = ac.createGain();
     wg.gain.value = 0.55;
     this.wet.connect(wg).connect(this.master);
@@ -526,17 +527,30 @@ class Engine {
     for (const b of bufs) this.leads.set(b, attackOf(b));
   }
 
-  private impulse(ac: AudioContext, seconds: number): AudioBuffer {
-    const n = Math.floor(ac.sampleRate * seconds), b = ac.createBuffer(2, n, ac.sampleRate);
+  /**
+   * The reverb's impulse, made at the context's rate. A browser can refuse it when the sound device
+   * changes rate while the context is being made (headphones connecting or switching mode, a new
+   * default output: "the buffer sample rate of 48000 does not match the context rate of 44100 Hz", 23
+   * November): it is then made at the other usual rates, and if every one is refused the effects play
+   * without reverb, rather than the whole graph (and every effect after it) being lost.
+   */
+  private reverb(ac: AudioContext, wet: ConvolverNode): void {
+    for (const rate of new Set([ac.sampleRate, 48000, 44100])) {
+      try { wet.buffer = this.impulse(ac, 2.4, rate); return; } catch { /* refused at this rate: the next */ }
+    }
+  }
+
+  private impulse(ac: AudioContext, seconds: number, rate = ac.sampleRate): AudioBuffer {
+    const n = Math.floor(rate * seconds), b = ac.createBuffer(2, n, rate);
     for (let c = 0; c < 2; c++) {
       const d = b.getChannelData(c);
       let lp = 0;
       for (let i = 0; i < n; i++) {
-        const t = i / ac.sampleRate;
+        const t = i / rate;
         // The tail darkens as it decays: a one-pole low-pass whose cut-off falls with time.
         const k = 0.15 + 0.8 * Math.exp(-t * 3);
         lp += k * ((Math.random() * 2 - 1) - lp);
-        d[i] = lp * Math.exp(-t * 2.6) * (i < ac.sampleRate * 0.012 ? i / (ac.sampleRate * 0.012) : 1);
+        d[i] = lp * Math.exp(-t * 2.6) * (i < rate * 0.012 ? i / (rate * 0.012) : 1);
       }
     }
     return b;

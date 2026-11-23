@@ -29,7 +29,15 @@ export interface ChangelogEntry {
 export const CHANGELOG: ChangelogEntry[] = [
   {
     date: '2026-11-23',
+    name: 'Sound fix',
+    fixed: [
+      'Sound no longer stays silent for a whole visit when your headphones or speakers switch as the game starts.',
+    ],
+  },
+  {
+    date: '2026-11-23',
     name: 'Bugs',
+    build: 'DotqedEN',
     added: [
       'Giant flying bugs over LUMEN SHARD: skitter swarms that bite through shields, acid spitters, diving lancers.',
       'The broodmother rises from the cloud at the hive mouth: three phases, gland sacs to burst, a final charge.',
