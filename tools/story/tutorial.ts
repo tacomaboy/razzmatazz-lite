@@ -231,7 +231,8 @@ function playBoarding(w: World): void {
   check(i.crew.length === 2 && i.doors.filter((q) => q.locked).length === 1, `deck: a small training deck (${i.crew.length} crew, one locked door)`);
   // The deck: walking alone is not it; walk, run and fire.
   const dirs: [number, number][] = [[0, 1], [1, 0], [0, -1], [-1, 0]];
-  for (let f = 0; f < 150; f++) { const [ix, iy] = dirs[Math.floor(f / 25) % 4]; foot(w, { ix, iy }); }
+  // (200 frames: the redesigned Helios frigate's training deck turns the blind walk into its walls more often.)
+  for (let f = 0; f < 200; f++) { const [ix, iy] = dirs[Math.floor(f / 25) % 4]; foot(w, { ix, iy }); }
   check(step() === 'deck' && sim.clear < 0 && b.drill.walked >= 40, `deck: walking alone leaves it pending (${b.drill.walked.toFixed(0)} walked)`);
   for (let f = 0; f < 240 && b.drill.breath > 0.7; f++) { const [ix, iy] = dirs[Math.floor(f / 25) % 4]; foot(w, { ix, iy, sprint: true }); }
   check(b.drill.breath <= 0.75, `deck: running dips the breath bar (to ${b.drill.breath.toFixed(2)})`);
