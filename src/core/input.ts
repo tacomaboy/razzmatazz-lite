@@ -160,6 +160,27 @@ export class Input implements KeySink {
     else { this.virtualDown.delete(code); this.keysReleased.add(code); }
   }
 
+  /**
+   * The pad's pointer (ui/padPointer.ts): the mouse put at (x, y) in CSS pixels, and with `click` a
+   * press and release of the left button this frame, as a real click would be.
+   */
+  padPointer(x: number, y: number, click: boolean): void {
+    this.mouseX = x;
+    this.mouseY = y;
+    this.mouseInside = true;
+    if (click) { this.buttonsPressed.add(0); this.buttonsReleased.add(0); }
+  }
+
+  /** Take back a press this frame (a pad's START that opened the pause menu, not a step back). */
+  unpress(code: string): void {
+    this.keysPressed.delete(code);
+  }
+
+  /** Text typed by a pad's on-screen keyboard (ui/osk.ts), as if typed on a real one. */
+  type(text: string): void {
+    this.typed += text;
+  }
+
   mouseDown(button: number): boolean {
     return this.mouseDownSet.has(button);
   }

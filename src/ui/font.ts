@@ -32,6 +32,18 @@ export const GLYPH_W = 3;
 export const GLYPH_H = 5;
 export const ADVANCE = 4;
 
+/** A letter's 15 bits (5 rows of 3, top row first), for drawing letters elsewhere (ui/glyphs.ts). */
+export function glyphBits(ch: string): number {
+  return GLYPH.get(ch.toUpperCase()) ?? GLYPH.get('?')!;
+}
+/**
+ * Pad button pictures in text (ui/glyphs.ts): a character from TOKEN_BASE draws an icon there, and
+ * TOKEN_FILL characters after it hold the rest of its width (each one letter cell, drawing nothing).
+ */
+export const TOKEN_BASE = 0xe000, TOKEN_FILL = 0xe0ff;
+let tokenDrawer: ((fb: FrameBuffer, code: number, x: number, y: number, s: number) => void) | null = null;
+export function setTokenDrawer(fn: typeof tokenDrawer): void { tokenDrawer = fn; }
+
 export function textWidth(text: string): number {
   return text.length > 0 ? text.length * ADVANCE - 1 : 0;
 }
@@ -57,6 +69,12 @@ function drawRaw(fb: FrameBuffer, text: string, x: number, y: number, color: num
   y = Math.round(y);
   const rec = fb === sharp.fb && sharp.on;
   for (let n = 0; n < text.length; n++) {
+    const code = text.charCodeAt(n);
+    if (code >= TOKEN_BASE && code <= TOKEN_FILL) {
+      // A pad button's picture (it brings its own dark rim, so the shadow pass leaves it be).
+      if (code < TOKEN_FILL && !isShadow && tokenDrawer) tokenDrawer(fb, code, x + n * ADVANCE * s, y, s);
+      continue;
+    }
     const ch = text[n].toUpperCase();
     const bits = GLYPH.get(ch) ?? GLYPH.get('?')!;
     const gx = x + n * ADVANCE * s;

@@ -11,6 +11,7 @@ import { sfx } from '../audio/sound';
 import { journalEntries } from '../game/quests';
 import { hex, PAL } from '../render/color';
 import { fillRect, textWidth } from './font';
+import { keys } from './prompts';
 import { border, button, region, text, wrap } from './menus';
 
 const INK = hex(PAL.ink), GOLD = hex(PAL.gold), WHITE = hex(PAL.white), CYAN = hex(PAL.cyan), ALERT = hex(PAL.alert);
@@ -121,10 +122,10 @@ export class Journal {
     // Buttons.
     const by = py + ph - 13;
     if (e.mission) {
-      const bw = button(fb, e.tracked ? 'UNTRACK (T)' : 'TRACK (T)', px + 6, by, 'jr:track', CYAN);
-      button(fb, this.confirm ? 'SURE? PRESS AGAIN' : 'GIVE UP (X)', px + 10 + bw, by, 'jr:drop', this.confirm ? ALERT : DIM);
-    } else text(fb, 'W/S OR CLICK TO SELECT', px + 8, by + 2, DIM);
-    const cl = 'CLOSE (J)';
+      const bw = button(fb, keys(e.tracked ? 'UNTRACK (T)' : 'TRACK (T)'), px + 6, by, 'jr:track', CYAN);
+      button(fb, this.confirm ? 'SURE? PRESS AGAIN' : keys('GIVE UP (X)'), px + 10 + bw, by, 'jr:drop', this.confirm ? ALERT : DIM);
+    } else text(fb, keys('W/S OR CLICK TO SELECT'), px + 8, by + 2, DIM);
+    const cl = keys('CLOSE (J)');
     button(fb, cl, px + pw - 12 - textWidth(cl), by, 'jr:close', GOLD);
     if (this.msgT > 0 && this.msg) text(fb, this.msg.slice(0, Math.floor((pw - 16) / 4)), px + 8, by - 9, GOLD);
   }

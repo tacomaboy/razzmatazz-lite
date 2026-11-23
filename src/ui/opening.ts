@@ -27,6 +27,7 @@ import { makeInstance, type StackRenderer } from '../render/stack';
 import { hex, mix, shade } from '../render/color';
 import { sfx } from '../audio/sound';
 import { drawText, fillRect, textWidth } from './font';
+import { keys } from './prompts';
 import { border, region, text, wrap } from './menus';
 import { CONTACT_LOOKS, Portrait, PH, PW } from './portraits';
 import { CONTACTS } from '../game/story';
@@ -492,7 +493,7 @@ export class Opening {
     this.drawCaption(fb);
     this.drawPanel(fb, dt);
     // SKIP, quietly in the corner.
-    const sk = 'ESC  SKIP';
+    const sk = keys('ESC  SKIP');
     const sx = W - textWidth(sk) - 6;
     const hot = region(sx - 3, 3, textWidth(sk) + 6, 10, 'op:skip');
     fillRect(fb, sx - 3, 3, textWidth(sk) + 6, 10, hot ? H_(0x2a3150) : H_(0x0c0e18));
@@ -1029,9 +1030,9 @@ export class Opening {
         if (sel || hot) fillRect(fb, px + tx - 2, ry - 1, pw - tx - 4, 9, sel ? SEL : HOVER);
         text(fb, `${i + 1}  ${o.text}`, px + tx, ry + 1, sel ? GOLD : hot ? WHITE : H_(0xb8c0d8));
       });
-      const hint = 'REPLY: 1-3, W/S + ENTER OR CLICK';
+      const hint = keys('REPLY: 1-3, W/S + ENTER OR CLICK');
       text(fb, hint, px + pw - 6 - textWidth(hint), py + ph - 9, DIM);
-    } else if (cur && this.chars >= full.length && Math.floor(this.t * 2.5) % 2 === 0) text(fb, 'ENTER >', px + pw - 32, py + ph - 9, GOLD);
+    } else if (cur && this.chars >= full.length && Math.floor(this.t * 2.5) % 2 === 0) text(fb, keys('ENTER >'), px + pw - 32, py + ph - 9, GOLD);
   }
 
   // ---- the ship ------------------------------------------------------------------------------------
@@ -1181,7 +1182,7 @@ export class Opening {
       }
     }
     // Back, and on (or launch).
-    const hint = step === 'race' ? 'W/S CHOOSE   A/D READ   ENTER NEXT' : step === 'hull' ? 'W/S CHOOSE   ENTER NEXT   ESC BACK' : 'W/S CHOOSE   ENTER LAUNCH   ESC BACK';
+    const hint = keys(step === 'race' ? 'W/S CHOOSE   A/D READ   ENTER NEXT' : step === 'hull' ? 'W/S CHOOSE   ENTER NEXT   ESC BACK' : 'W/S CHOOSE   ENTER LAUNCH   ESC BACK');
     text(fb, hint, lx, H - 15, DIM);
     const lb = step === 'diff' ? `LAUNCH IN THE ${c.name}` : 'NEXT >';
     const lbw = textWidth(lb) + 10, lbx = W - 8 - lbw, ly = H - 18;
@@ -1245,7 +1246,7 @@ export class Opening {
       border(fb, sx - 1, sy - 1, 17, 13, sel ? GOLD : hot ? H_(0x9aa4c8) : H_(0x3a4060));
     });
     text(fb, RAZZ_TONE_NAMES[this.tone], sx0 + RAZZ_TONES.length * 17 + 4, sy + 3, WHITE);
-    const hint = 'A/D CHOOSE LOOK   W/S SKIN   ENTER CONFIRM';
+    const hint = keys('A/D CHOOSE LOOK   W/S SKIN   ENTER CONFIRM');
     text(fb, hint, x0, H - 15, DIM);
     const lb = "THAT'S RAZZ";
     const lw = textWidth(lb) + 10, lx = x0 + cw * 2 + gap - lw, ly = H - 18;

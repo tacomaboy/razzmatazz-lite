@@ -446,6 +446,8 @@ class Engine {
   dropped = 0;
   /** Debug and the timing tests: every sound asked for, before anything else is decided. */
   tap: ((name: SfxName, o: SfxOpts) => void) | null = null;
+  /** Hears every sound asked for, as `tap` does (main.ts: the pad's rumble follows the game's sounds). */
+  watch: ((name: SfxName, o: SfxOpts) => void) | null = null;
   private voices = 0;
   private lx = 0;
   private ly = 0;
@@ -886,6 +888,7 @@ export const sound = new Engine();
 /** Ask for a sound. Safe to call from anywhere, any number of times a frame. */
 export function sfx(name: SfxName, o?: SfxOpts): void {
   sound.tap?.(name, o ?? {});
+  sound.watch?.(name, o ?? {});
   sound.play(name, o);
 }
 

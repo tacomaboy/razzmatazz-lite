@@ -3,6 +3,7 @@
 import { hex, mix, shade } from '../render/color';
 import { Camera } from '../render/camera';
 import { textWidth } from './font';
+import { keys } from './prompts';
 import { region, text } from './menus';
 import type { FrameBuffer } from '../render/framebuffer';
 import type { StackRenderer } from '../render/stack';
@@ -180,7 +181,7 @@ export class PortWalk {
         else if (b < d) px[i] = INK;
       }
     region(0, 0, W, H, 'walk');
-    const sk = 'ENTER  SKIP';
+    const sk = keys('ENTER  SKIP');
     text(fb, sk, W - textWidth(sk) - 6, H - 11, hex(0x6b7288));
   }
 }

@@ -19,6 +19,7 @@ import { projectPoint } from '../render/particles';
 import { hex, mix, PAL } from '../render/color';
 import { worldBeat } from '../render/worldBeat';
 import { drawText, drawTextScaled, textWidth, fillRect, shadeRect } from './font';
+import { keys } from './prompts';
 import type { Input } from '../core/input';
 import { sfx } from '../audio/sound';
 import type { Pilot, Ship, Station, World } from '../game/world';
@@ -102,6 +103,21 @@ export function over(x: number, y: number, w: number, h: number): boolean {
 export function region(x: number, y: number, w: number, h: number, id: string): boolean {
   hits.push({ x, y, w, h, id });
   return over(x, y, w, h);
+}
+
+/**
+ * A pad's buttons for a port screen's own keys (core/gamepad.ts PadReader.extra; docs/controllers.md):
+ * at the OUTFIT counter X upgrades (U), Y stores in the armory (R), RT buys a spare (G), LT strips and
+ * sells (X). Elsewhere none.
+ */
+export function dockPadExtras(menu: DockMenu): Record<number, string> {
+  if (menu.view === 'panel' && menu.tab === TAB_OUTFIT) return { 2: 'KeyU', 3: 'KeyR', 7: 'KeyG', 6: 'KeyX' };
+  return {};
+}
+
+/** Last frame's click regions (the pad's pointer hops between them: ui/padPointer.ts). */
+export function hitRects(): readonly Hit[] {
+  return hits;
 }
 
 /** By touch a fingertip may land a little off a button: this many pixels round each region still count. */
@@ -584,7 +600,7 @@ export class DockMenu {
       if (pick === 0) {
         world.port.do('takeJob', [world.missionId(offer)], (r) => {
           if (r.text.startsWith('JOB TAKEN')) {
-            this.barSay('DONE. IT IS IN YOUR JOURNAL: PRESS J. THE CYAN MARKER WILL TAKE YOU THERE.');
+            this.barSay(keys('DONE. IT IS IN YOUR JOURNAL: PRESS J. THE CYAN MARKER WILL TAKE YOU THERE.'));
             this.flash(r.text);
           } else { sfx('uiError'); this.barSay(r.text.startsWith('THREE') ? `${r.text}. FINISH SOMETHING FIRST.` : `${r.text || 'NOT TONIGHT'}.`); }
         });
@@ -736,7 +752,7 @@ export class DockMenu {
         fillRect(fb, 0, barY - 2, W, 13, hex(0x0c0e18));
         fillRect(fb, 0, barY - 3, W, 1, hex(0x2a3150));
         text(fb, ROOM_NAME[this.room], 5, barY + 2, hex(RACES[st.def.race].color));
-        const use = `ENTER ${ROOM_USE[this.room]}`, out = 'ESC BACK OUT';
+        const use = keys(`ENTER ${ROOM_USE[this.room]}`), out = keys('ESC BACK OUT');
         const uw = textWidth(use) + 6, ow = textWidth(out) + 6;
         let bx = Math.max(textWidth(ROOM_NAME[this.room]) + 14, Math.floor((W - uw - ow - 4) / 2));
         const w1 = button(fb, use, bx, barY, 'room:use', roomLit === 'use' ? WHITE : GOLD);
@@ -821,7 +837,7 @@ export class DockMenu {
     region(px, py, pw, ph, 'barpanel');
     this.keeper(st.def.race).draw(fb, px + 4, py + 4, rc, dt, this.clock, this.barLine, this.barChars);
     text(fb, `${race.name} BARKEEP`, px + tx, py + 4, rc);
-    const hint = 'ESC LEAVE';
+    const hint = keys('ESC LEAVE');
     text(fb, hint, px + pw - 5 - textWidth(hint), py + 4, DIM);
     let left = Math.floor(this.barChars);
     lines.forEach((l, i) => {
@@ -871,7 +887,7 @@ export class DockMenu {
       drawText(fb, TABS[i], tx + 1, py + 30, i === this.tab ? WHITE : hot ? hex(0xb8c0d8) : DIM);
       tx += w + 2;
     }
-    text(fb, 'Q/E', px + pw - 18, py + 30, DIM);
+    text(fb, keys('Q/E'), px + pw - 6 - textWidth(keys('Q/E')), py + 30, DIM);
     fillRect(fb, px + 4, py + 38, pw - 8, 1, DIM);
     const cy = py + 42;
     if (this.tab === TAB_MARKET) this.drawMarket(fb, world, st, px, cy, pw);
@@ -883,9 +899,9 @@ export class DockMenu {
     else if (this.tab === TAB_ARMS) this.drawArms(fb, world, st, px, cy, pw);
     else this.drawInfo(fb, world, st, px, cy, pw);
     // Footer.
-    const foot = this.tab === TAB_MARKET ? 'CLICK OR W/S + D BUY / A SELL  SHIFT X10' : this.tab === TAB_YARD ? 'W/S HULL  A/D MAKER  ENTER BUY' : this.tab === TAB_UPGRADES ? 'W/S SYSTEM  ENTER BUY' : this.tab === TAB_CONTRACTS ? 'CLICK OR W/S + ENTER ACCEPT' : this.tab === TAB_REPAIR ? 'ENTER REPAIR   F REFUEL' : this.tab === TAB_OUTFIT ? 'A/D HARDPOINT  W/S GUN  ENTER FIT  U UPGRADE' : this.tab === TAB_ARMS ? 'CLICK OR W/S + ENTER BUY/EQUIP   F RECHARGE' : '';
+    const foot = keys(this.tab === TAB_MARKET ? 'CLICK OR W/S + D BUY / A SELL  SHIFT X10' : this.tab === TAB_YARD ? 'W/S HULL  A/D MAKER  ENTER BUY' : this.tab === TAB_UPGRADES ? 'W/S SYSTEM  ENTER BUY' : this.tab === TAB_CONTRACTS ? 'CLICK OR W/S + ENTER ACCEPT' : this.tab === TAB_REPAIR ? 'ENTER REPAIR   F REFUEL' : this.tab === TAB_OUTFIT ? 'A/D HARDPOINT  W/S GUN  ENTER FIT  U UPGRADE' : this.tab === TAB_ARMS ? 'CLICK OR W/S + ENTER BUY/EQUIP   F RECHARGE' : '');
     text(fb, foot, px + 6, py + ph - 10, DIM);
-    const bl = 'BACK (ESC)';
+    const bl = keys('BACK (ESC)');
     button(fb, bl, px + pw - 10 - textWidth(bl), py + ph - 12, 'back', CYAN);
   }
 
@@ -1011,7 +1027,7 @@ export class DockMenu {
     const sp = specialOf(race), spY = y + 11 + CLASSES.length * 8 + 4;
     const footer = y + ph - 54;
     if (spY + 6 < footer) {
-      text(fb, `Z  ${sp.name}`, px + 8, spY, hex(RACES[race].color));
+      text(fb, keys(`Z  ${sp.name}`, 'flight'), px + 8, spY, hex(RACES[race].color));
       const lines = clamp(Math.floor((footer - spY - 8) / 7), 0, 2);
       wrap(sp.line, listW - 8).slice(0, lines).forEach((l, i) => text(fb, l, px + 8, spY + 8 + i * 7, DIM));
     }
@@ -1203,7 +1219,7 @@ export class DockMenu {
     ly += 22;
     bar('WARP FUEL', world.local.fuel, world.local.fuelMax, hex(0xc890ff), ly);
     const full = world.local.fuel >= world.local.fuelMax;
-    button(fb, full ? 'TANK FULL' : `REFUEL - ${world.refuelCost(world.local)} CR  (F)`, px + 8, ly + 16, 'refuel', hex(0xc890ff), !full && world.local.credits > 0);
+    button(fb, full ? 'TANK FULL' : keys(`REFUEL - ${world.refuelCost(world.local)} CR  (F)`), px + 8, ly + 16, 'refuel', hex(0xc890ff), !full && world.local.credits > 0);
     const bx = px + listW + 10, tw = pw - listW - 16, bh = Math.min(ph - 70, 96);
     this.turntable(fb, stacks, modelId(p.race, p.cls), bx, y, tw, bh, p.finish);
   }
@@ -1248,12 +1264,12 @@ export class DockMenu {
         if (f.tier < MAX_TIER) {
           const next = { weapon: f.weapon, tier: f.tier + 1 }, cost = world.upgradeCost(f);
           const here = stockAt(st.def.type).some((g) => g.weapon === next.weapon && g.tier === next.tier);
-          if (here) button(fb, `UPGRADE TO ${gunName(next).split(' ').slice(1).join(' ')} - ${cost} CR (U)`, px + 8, yy, 'upgrade', GOLD, cost <= world.local.credits);
+          if (here) button(fb, keys(`UPGRADE TO ${gunName(next).split(' ').slice(1).join(' ')} - ${cost} CR (U)`), px + 8, yy, 'upgrade', GOLD, cost <= world.local.credits);
           else text(fb, `NO ${gunName(next)} PARTS HERE`, px + 8, yy + 2, DIM);
         } else text(fb, 'MK III: THE BEST THERE IS', px + 8, yy + 2, DIM);
         yy += 12;
-        const w = button(fb, 'TO ARMORY (R)', px + 8, yy, 'store', CYAN, world.local.armory.length < ARMORY_MAX);
-        button(fb, `SELL ${resale(f.weapon, f.tier)} CR (X)`, px + 8 + w + 4, yy, 'strip', RED);
+        const w = button(fb, keys('TO ARMORY (R)'), px + 8, yy, 'store', CYAN, world.local.armory.length < ARMORY_MAX);
+        button(fb, keys(`SELL ${resale(f.weapon, f.tier)} CR (X)`), px + 8 + w + 4, yy, 'strip', RED);
       }
     }
     // The port's stock that fits this hardpoint, then the armory: one list, W/S through both.
@@ -1299,14 +1315,14 @@ export class DockMenu {
       const net = gunPrice(f.weapon, f.tier) - (h.fit ? resale(h.fit.weapon, h.fit.tier) : 0);
       const price = `${net < 0 ? '+' : net > 0 ? '-' : ''}${Math.abs(net)} CR`;
       const w = button(fb, `FIT TO ${this.hpSel + 1} ${price}`, rx, sy + 3, `fit:${this.sel}`, GOLD, net <= world.local.credits);
-      button(fb, 'SPARE (G)', rx + w + 4, sy + 3, 'spare', CYAN, spares.length < ARMORY_MAX && gunPrice(f.weapon, f.tier) <= world.local.credits);
+      button(fb, keys('SPARE (G)'), rx + w + 4, sy + 3, 'spare', CYAN, spares.length < ARMORY_MAX && gunPrice(f.weapon, f.tier) <= world.local.credits);
     } else {
       const k = this.sel - stock.length, f = spares[k];
       if (!f) return;
       const ok = fits(f.weapon, h.size);
       for (const l of wrap(ok ? gunLine(f, h.fixed, world.local.arcOn(this.hpSel, f.weapon)) : f.weapon === W_RAIL ? 'THE RAIL NEEDS A SPINAL MOUNT' : `TOO BIG FOR A ${SIZE_NAMES[h.size]} HARDPOINT`, rw - 4)) { text(fb, l, rx, sy, ok ? INFO : BAD); sy += 7; }
       const w = button(fb, `FIT TO ${this.hpSel + 1}`, rx, sy + 3, `fit:${this.sel}`, GOLD, ok);
-      button(fb, `SELL ${resale(f.weapon, f.tier)} CR (DEL)`, rx + w + 4, sy + 3, 'sellspare', RED);
+      button(fb, keys(`SELL ${resale(f.weapon, f.tier)} CR (DEL)`), rx + w + 4, sy + 3, 'sellspare', RED);
     }
   }
 
@@ -1391,8 +1407,9 @@ export function drawComms(fb: FrameBuffer, world: World, time: number, dt: numbe
       if (sel || hot) fillRect(fb, px + tx - 2, ry - 1, pw - tx - 4, 9, sel ? SEL : HOVER);
       text(fb, `${i + 1}  ${o.text}`, px + tx, ry + 1, sel ? GOLD : hot ? WHITE : hex(0xb8c0d8));
     });
-    text(fb, 'REPLY: 1-3, W/S + ENTER OR CLICK', px + pw - 6 - textWidth('REPLY: 1-3, W/S + ENTER OR CLICK'), py + ph - 9, DIM);
-  } else if (story.chars >= full.length && Math.floor(time * 2.5) % 2 === 0) text(fb, 'ENTER >', px + pw - 32, py + ph - 9, GOLD);
+    const reply = keys('REPLY: 1-3, W/S + ENTER OR CLICK');
+    text(fb, reply, px + pw - 6 - textWidth(reply), py + ph - 9, DIM);
+  } else if (story.chars >= full.length && Math.floor(time * 2.5) % 2 === 0) text(fb, keys('ENTER >'), px + pw - 32, py + ph - 9, GOLD);
 }
 
 /** Route menu at a hub gate: every linked sector with its threat and whether the route is open. */
@@ -1423,7 +1440,7 @@ export function drawJumpMenu(fb: FrameBuffer, world: World): void {
     const sub = open ? def.blurb : `LOCKED - OPENS IN CHAPTER ${chapterOfStage(def.unlockBeat)}`;
     text(fb, sub, px + 15, ry + 7, open ? DIM : hex(0xa05a5a));
   });
-  text(fb, 'W/S + ENTER OR CLICK', px + 6, py + ph - 9, DIM);
+  text(fb, keys('W/S + ENTER OR CLICK'), px + 6, py + ph - 9, DIM);
   const cl = 'CLOSE';
   button(fb, cl, px + pw - 10 - textWidth(cl), py + ph - 11, 'jump:close', GATE);
 }
@@ -1456,7 +1473,7 @@ export function drawNavMenu(fb: FrameBuffer, world: World): void {
     const d = `${need}F  ${(Math.hypot(t.x - p.x, t.y - p.y) / 1000).toFixed(1)}K`;
     text(fb, d, px + pw - 8 - textWidth(d), ry, need > world.local.fuel ? ALERT : DIM);
   });
-  text(fb, 'W/S + ENTER OR CLICK  M CLOSE', px + 6, py + ph - 10, DIM);
+  text(fb, keys('W/S + ENTER OR CLICK  M CLOSE'), px + 6, py + ph - 10, DIM);
   const cl = 'CLOSE';
   button(fb, cl, px + pw - 10 - textWidth(cl), py + ph - 12, 'nav:close', CYAN);
 }
