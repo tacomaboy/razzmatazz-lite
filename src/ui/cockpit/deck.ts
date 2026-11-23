@@ -5,9 +5,10 @@
  * Near: the side consoles, railing and steps, and the captain's chair with its armrests.
  */
 import { hex, mix } from '../../render/color';
-import { Ctx, Kind, bevel, h32, keypad, switchBank, vent } from './kit';
+import { Ctx, Kind, bevel, bezel, h32, keypad, switchBank, vent } from './kit';
 import { bridgeFlair } from './races';
-import { box, radial, shadow } from './persp';
+import { radial, shadow } from './persp';
+import type { Station } from './design';
 import { BAYER4 } from '../../core/math';
 
 const HEADS = ['round', 'antenna', 'square', 'tendril', 'diamond', 'hood', 'dome'];
@@ -24,11 +25,13 @@ export interface DeckGeom {
   k: number;
 }
 
-/** Layout numbers shared by the three bridge layers. */
+/** Layout numbers shared by the three bridge layers, from the race's own bridge (cockpit/design.ts). */
 export function deckGeom(ctx: Ctx): DeckGeom {
-  const { W, H, cls } = ctx;
-  const sill = ctx.win.sill, k = cls - 5, crew = [2, 3, 4, 4, 5][k];
-  return { sill, floorTop: Math.round(sill + 5), cTop: Math.round(sill + H * 0.04), cBot: Math.round(sill + H * 0.12), crew, slot: (W * 0.8) / crew, r: Math.max(3, H * 0.019), k };
+  const { H } = ctx;
+  const plan = ctx.deck!, st = plan.stations;
+  const cTop = Math.min(...st.map((s) => s.y0)), cBot = Math.max(...st.map((s) => s.y1));
+  const slot = st.reduce((a, s) => a + s.x1 - s.x0, 0) / st.length;
+  return { sill: plan.sill, floorTop: Math.round(plan.sill + 5), cTop, cBot, crew: st.length, slot, r: Math.max(3, H * 0.019), k: ctx.cls - 4 };
 }
 
 /** Far layer: the window wall's sill, ceiling structure, converging wall and ceiling seams, an underlay. */
@@ -47,62 +50,91 @@ export function deckFar(ctx: Ctx, g: DeckGeom): void {
   for (let i = 0; i < 12; i++) { const x = W * (0.04 + i * 0.08); radial(ctx, x, 0, H * 0.12, lo); radial(ctx, x + 1, 0, H * 0.12, mix(R[2], R[3], 0.4)); }
 }
 
-/** Middle layer: the deck, the console row with its stations, crew and chairs, the table. */
+/** Middle layer: the deck, the race's stations with their screens, crew and chairs, the table. */
 export function deckMid(ctx: Ctx, g: DeckGeom, saveBase?: () => void): void {
   const { L, R, W, H, cls, SCREEN } = ctx;
-  const { cTop, cBot, crew, slot, r, k } = g;
+  const { r, k } = g;
+  const plan = ctx.deck!;
   const cx = W / 2, lo = mix(R[0], hex(0x000000), 0.35);
   floor(ctx, g.floorTop);
   saveBase?.();
-  // Console row: its lit top surface recedes toward the window, then a faced body and a dark kick plate.
-  const x0 = Math.round(W * 0.1), x1 = Math.round(W * 0.9);
-  box(ctx, x0, cTop, x1, cBot, 0.06, (_x, y) => (y < cTop + 2 ? R[3] : y < cTop + 4 ? mix(R[2], R[3], 0.4) : mix(R[2], R[1], ((y - cTop) / (cBot - cTop)) * 0.8)), mix(R[2], R[3], 0.5), R[1]);
-  L.rect(x0, cBot, x1, cBot + 2, R[0]);
-  L.rect(x0, cBot + 2, x1, cBot + 4, lo);
-  L.rect(x0 - 2, cTop, x0, cBot + 4, R[1]);
-  L.rect(x1, cTop, x1 + 2, cBot + 4, R[1]);
-  shadow(L, x0, x1, cBot + 4, 6, hex(0x05050a));
   const lights: number[] = [];
-  if (cls >= 7) ctx.widget('walker', W * 0.14, cBot - 4, W * 0.72, H * 0.16, k);
-  for (let i = 0; i < crew; i++) {
-    const sx = W * 0.1 + slot * i;
-    const x = Math.round(sx + slot * 0.1), w = Math.round(slot * 0.52), sh = cBot - 7 - (cTop + 4);
-    L.rect(sx - 1, cTop + 2, sx, cBot, lo);
-    L.rect(sx, cTop + 2, sx + 1, cBot, mix(R[2], R[3], 0.4));
-    const kind: Kind = i === 0 ? 'status' : i === crew - 1 ? 'speed' : STATION[(i * 2 + cls) % STATION.length];
-    ctx.screen(kind, x, cTop + 4, w, sh);
-    const x2 = x + w + 3, w2 = Math.round(slot * 0.2);
-    ctx.screen(i % 2 ? 'bars' : kind === 'hex' ? 'wave' : 'hex', x2, cTop + 4, w2, sh);
+  if (cls >= 7) ctx.widget('walker', W * 0.14, g.cBot - 4, W * 0.72, H * 0.16, k);
+  // Farthest first: a nearer station and its officer stand in front of a farther one.
+  const order = plan.stations.map((_s, i) => i).sort((a, b) => plan.stations[a].y1 - plan.stations[b].y1);
+  for (const i of order) {
+    const s = plan.stations[i];
+    const { x0, x1, y0, y1 } = s, w = x1 - x0, hh = y1 - y0;
+    stationBody(ctx, s);
+    const sh = Math.max(6, hh - 11), x = Math.round(x0 + w * 0.08), mw = Math.round(w * 0.5);
+    const kind: Kind = s.kind === 'hex' ? STATION[(i * 2 + cls) % STATION.length] : s.kind;
+    ctx.screen(kind, x, y0 + 4, mw, sh);
+    const x2 = x + mw + 3, w2 = Math.round(w * 0.2);
+    ctx.screen(i % 2 ? 'bars' : kind === 'hex' ? 'wave' : 'hex', x2, y0 + 4, w2, sh);
     const gx = x2 + w2 + 4;
-    if (gx + 8 < sx + slot - 2) {
-      bevel(L, gx - 1, cTop + 4, gx + 7, cTop + 4 + sh, R[0], mix(R[1], R[3], 0.3), lo, false);
-      L.rect(gx, cTop + 5, gx + 6, cTop + 3 + sh, SCREEN);
-      ctx.widget('bars', gx, cTop + 5, 6, sh - 2);
+    if (gx + 8 < x1 - 2) {
+      bevel(L, gx - 1, y0 + 4, gx + 7, y0 + 4 + sh, R[0], mix(R[1], R[3], 0.3), lo, false);
+      L.rect(gx, y0 + 5, gx + 6, y0 + 3 + sh, SCREEN);
+      ctx.widget('bars', gx, y0 + 5, 6, sh - 2);
     }
-    const ky = cBot - 5;
-    for (let kx = x; kx < x + w; kx += 3) L.rect(kx, ky, kx + 2, ky + 2, h32(kx, i) > 0.82 ? ctx.GLOW : mix(R[1], R[3], 0.25));
+    const ky = y1 - 5;
+    for (let kx = x; kx < x + mw; kx += 3) L.rect(kx, ky, kx + 2, ky + 2, h32(kx, i) > 0.82 ? ctx.GLOW : mix(R[1], R[3], 0.25));
     switchBank(ctx, x2, ky - 1, Math.max(2, Math.floor(w2 / 5)), 1, 5, 70 + i, R[1], R[3]);
-    for (let q = 0; q < 3; q++) lights.push(Math.round(sx + slot * 0.78 + q * 4), cTop + 3);
-    // The officer: stations nearer the ends of the arc are nearer the viewer and drawn larger.
-    const near = 1 + 0.35 * Math.abs((i + 0.5) / crew - 0.5) * 2;
-    const rr = r * near, hx = sx + slot * 0.5, hy = cBot + H * 0.035 - rr * 0.2 + (near - 1) * H * 0.02;
+    for (let q = 0; q < 3; q++) lights.push(Math.round(x0 + w * 0.78 + q * 4), y0 + 3);
+    // The officer, nearer (lower) stations drawn larger.
+    const near = 1 + 0.6 * Math.max(0, (y1 - g.cTop - (H * 0.08)) / (H * 0.1));
+    const rr = r * near, hx = x0 + w * 0.5, hy = y1 + H * 0.035 - rr * 0.2;
     chairBack(ctx, hx, hy, rr);
-    ctx.widget('crew', hx, hy, rr, cBot - 3 - hy + rr, i, Math.max(0, HEADS.indexOf(ctx.st.head)));
+    ctx.widget('crew', hx, hy, rr, y1 - 3 - hy + rr, i, Math.max(0, HEADS.indexOf(ctx.st.head)));
   }
   for (let i = 0; i < lights.length; i += 2) ctx.rlamp(lights[i], lights[i + 1], i % 3 === 0 ? 3 : 1, 400 + i);
   if (cls >= 7) {
-    const tw = W * 0.2, tcy = H * 0.745;
-    ctx.widget('table', cx - tw / 2, cTop, tw, tcy + 4 - cTop, W * 0.035, H * (0.79 - k * 0.01));
+    const tw = W * 0.2, tcy = H * 0.78;
+    ctx.widget('table', cx - tw / 2, g.cTop, tw, tcy + 4 - g.cTop, W * 0.035, H * (0.82 - k * 0.005));
   }
-  ctx.lamp(W * 0.2 - 8, Math.round(g.sill + H * 0.045), 2, 1, 0, 0, 8, 3);
-  bridgeFlair(ctx, { sill: g.sill, cTop, cBot, floorTop: g.floorTop, slot, crew, r });
+  ctx.lamp(W * 0.2 - 8, Math.round(g.sill + H * 0.02), 2, 1, 0, 0, 8, 3);
+  bridgeFlair(ctx, { sill: g.sill, cTop: g.cTop, cBot: g.cBot, floorTop: g.floorTop, slot: g.slot, crew: g.crew, r });
+}
+
+/** A station's body in the race's manner: its lit top receding toward the window, a faced front and kick plate. */
+function stationBody(ctx: Ctx, s: Station): void {
+  const { L, R, W, st, TRIM, GLOW } = ctx;
+  const { x0, x1, y0, y1 } = s, w = x1 - x0, mx = (x0 + x1) / 2, lo = mix(R[0], hex(0x000000), 0.35);
+  const front = (_x: number, y: number) => (y < y0 + 2 ? R[3] : y < y0 + 4 ? mix(R[2], R[3], 0.4) : mix(R[2], R[1], ((y - y0) / (y1 - y0)) * 0.8));
+  let inside: (x: number, y: number) => boolean;
+  switch (st.motif) {
+    case 'sun': inside = (x, y) => y >= y0 + Math.abs(x - mx) / (w / 2) * -2 && x >= x0 && x < x1 && y < y1 + 4; break; // a lectern, its top bowed
+    case 'chitin': inside = (x, y) => x >= x0 && x < x1 - Math.max(0, (y0 + 6 - y)) * 2 && y >= y0 && y < y1 + 4; break; // its end hooked
+    case 'vine': inside = (x, y) => ((x - mx) / (w / 2)) ** 2 + ((y - (y0 + y1) / 2 - 2) / ((y1 - y0) / 2 + 3)) ** 2 < 1; break; // a pod
+    case 'facet': inside = (x, y) => y >= y0 && y < y1 + 4 && x >= x0 + Math.max(0, y1 - y) * (mx < W / 2 ? 0.4 : 0) && x < x1 - Math.max(0, y1 - y) * (mx < W / 2 ? 0 : 0.4); break; // a prism leaning in
+    case 'hex': inside = (x, y) => { const dx = Math.abs(x - mx), dy = Math.abs(y - (y0 + y1) / 2 - 1), r = Math.max(w / 2 / 0.866, (y1 - y0 + 6) / 2); return dx <= w / 2 && dx * 0.5 + dy * 0.866 <= r * 0.866 && dy <= (y1 - y0) / 2 + 3; }; break;
+    case 'patch': inside = (x, y) => x >= x0 && x < x1 && y >= y0 + (x > x0 + w * 0.7 ? 3 : 0) && y < y1 + 4; break; // a notch where something was cut off
+    default: inside = (x, y) => x >= x0 && x < x1 && y >= y0 && y < y1 + 4; break;
+  }
+  L.fill((x, y) => x >= x0 - 2 && x < x1 + 2 && inside(x, y), (x, y) => {
+    if (!inside(x, y - 1)) return mix(R[3], TRIM, 0.2);
+    if (!inside(x - 1, y)) return mix(R[2], R[3], 0.5);
+    if (!inside(x + 1, y)) return R[1];
+    if (y >= y1 + 2) return lo;
+    if (y >= y1) return R[0];
+    return front(x, y);
+  }, y0 - 3, y1 + 5);
+  switch (st.motif) {
+    case 'rivet': for (let x = x0; x < x1; x++) for (let y = y1; y < y1 + 2; y++) L.on(x, y, ((x + y) >> 1) & 1 ? hex(0xf2c14e) : hex(0x1a1a1a)); break;
+    case 'deco': L.rect(x0, y0 + 2, x1, y0 + 3, TRIM, true); L.rect(x0, y1 - 1, x1, y1, TRIM, true); break;
+    case 'slit': for (let x = x0 + 2; x < x1 - 1; x += 6) { L.on(x, y0 + 2, R[3]); L.on(x, y1 + 2, R[3]); } break;
+    case 'vine': for (let x = x0 + 3; x < x1 - 3; x += 3) ctx.glow(x, y1 + 1, x * 0.2, 1.3, 0); break;
+    case 'facet': L.line(x0 + 2, y0 + 1, x1 - 2, y0 + 1, 1, mix(R[3], GLOW, 0.4), true); break;
+    default: break;
+  }
+  shadow(L, x0, x1, y1 + 4, 5, hex(0x05050a));
 }
 
 /** Near layer: the side consoles, the railing and steps, the captain's chair and armrests. */
 export function deckNear(ctx: Ctx): void {
   const { L, R, W } = ctx, cx = W / 2;
   sideConsoles(ctx);
-  rails(ctx, cx);
+  if (ctx.deck!.rails) rails(ctx, cx);
   captainChair(ctx, cx);
   void L; void R;
 }
@@ -193,10 +225,10 @@ function ceiling(ctx: Ctx): void {
 /** Side consoles angled toward the captain: radar left, sector map right. */
 function sideConsoles(ctx: Ctx): void {
   const { L, R, W, H, SCREEN, narrow } = ctx;
-  const sideTop = H * 0.76, lo = mix(R[0], hex(0x000000), 0.35);
+  const sideTop = H * ctx.deck!.sideTop, lo = mix(R[0], hex(0x000000), 0.35);
   for (const s of [-1, 1]) {
     const f = (x: number) => (s < 0 ? x / W : 1 - x / W);
-    const edge = (x: number) => sideTop - (0.3 - f(x)) * H * 0.18;
+    const edge = (x: number) => sideEdge(ctx.st.motif, 0.3 - f(x), sideTop, H);
     L.fill((x, y) => y > edge(x) && f(x) < 0.3, (x, y) => (y < edge(x) + 2 ? R[3] : y < edge(x) + 4 ? mix(R[2], R[3], 0.4) : mix(R[2], R[1], Math.min(1, (y - edge(x)) / (H * 0.2)))));
     L.fill((x, y) => Math.abs(f(x) - 0.3) < 0.004 && y > edge(x) + 1, lo);
     // Console face: sloped inset panels with seams, a label plate, screws and a lamp row.
@@ -216,15 +248,29 @@ function sideConsoles(ctx: Ctx): void {
     vent(L, Math.round(vx), Math.round(H * 0.8), narrow ? 14 : 22, 8, ctx.INK, mix(R[1], R[0], 0.4));
     switchBank(ctx, Math.round(s < 0 ? W * 0.215 : W * 0.7), Math.round(H * 0.85), narrow ? 3 : 5, 2, 5, 90 + (s > 0 ? 1 : 0), R[1], R[3]);
   }
-  const ss = H * 0.15;
-  L.disc(W * 0.14, H * 0.87, ss / 2 + 2, R[0]);
-  L.disc(W * 0.14, H * 0.87, ss / 2, SCREEN);
-  ctx.widget('radar', W * 0.14 - ss / 2, H * 0.87 - ss / 2, ss, ss);
+  const ss = H * 0.15, rx = ctx.deck!.radarLeft ? W * 0.14 : W * 0.86, ny = H * (0.9 - (0.82 - ctx.deck!.sideTop) * 0.3);
+  bezel(ctx, rx, ny, ss / 2 - 2);
+  L.disc(rx, ny, ss / 2, SCREEN);
+  ctx.widget('radar', rx - ss / 2, ny - ss / 2, ss, ss);
   const ns = Math.min(W * 0.17, H * 0.19);
-  ctx.screen('nav', W * 0.86 - ns / 2, H * 0.87 - ns / 2, ns, ns);
+  ctx.screen('nav', W - rx - ns / 2, ny - ns / 2, ns, ns);
   keypad(ctx, Math.round(W * 0.05), Math.round(H * 0.91), 3, 2, mix(R[2], R[3], 0.2), R[0]);
   ctx.rlamp(W * 0.05 + 12, H * 0.92, 3, 31, 0);
   ctx.rlamp(W * 0.05 + 14, H * 0.92, 1, 32, 0);
+}
+
+/** The top edge of a side console, d in from its inner end (fractions of the width): each race shapes it. */
+function sideEdge(m: string, d: number, top: number, H: number): number {
+  const e = top - d * H * 0.18;
+  switch (m) {
+    case 'vine': return e - Math.sin((d / 0.3) * Math.PI) * H * 0.035; // a swelling
+    case 'facet': return top - (d < 0.12 ? d * 0.45 : 0.054 - (d - 0.12) * 0.1) * H; // a ridge, then a falling facet
+    case 'slit': case 'rivet': case 'patch': return top - Math.round((d * 0.18) / 0.02) * 0.02 * H; // stepped plate
+    case 'hex': return top - Math.min(d, 0.16) * H * 0.3; // a level hex shelf
+    case 'chitin': return e - (d > 0.24 ? (d - 0.24) * H * 0.9 : 0); // hooked up at the wall
+    case 'deco': return top - Math.round((d * 0.18) / 0.012) * 0.012 * H; // fine deco steps
+    default: return e;
+  }
 }
 
 /** A railing with posts on either side of the captain's pit, and steps going down beyond it. */

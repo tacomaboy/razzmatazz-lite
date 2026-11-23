@@ -1,16 +1,14 @@
 /**
- * First-person interiors: a cockpit for small craft and a bridge for capital ships,
- * different for every race and hull class.
+ * First-person interiors: a cockpit for small craft and a bridge for a frigate and up, each race's own and
+ * scaled to the hull (the glass, the dash's pods and the bridge's stations: cockpit/design.ts).
  *
  * The frame is painted once per (race, class, screen size) onto a transparent layer:
  * the whole screen is plated, the windows are cut out of it, the race's materials and
  * details go on top (see `cockpit/`), the surfaces catch light from the glass, and a
- * handful of faint glass effects are recorded for the draw. Small craft get a canopy (a
- * fighter's bubble opens wide; a freighter's flight deck has a three-pane windshield and
- * an overhead panel); capital ships get a panoramic bridge window, a console row with
- * crew at their stations, side consoles and the captain's chair. Each race brings its
- * own motifs: Helios ivory and gold sunbursts, Nadir bare bolted plate and pipes, Vex
- * chitin ribs and amber sacs, Ossar riveted stone with hazard stripes, Thyren vines with
+ * handful of faint glass effects are recorded for the draw. Every design keeps its dash or
+ * sill lowest in the middle, where the ship's own bow and forward turrets are. Each race
+ * brings its own motifs: Helios ivory and gold sunbursts, Nadir bare bolted plate and pipes,
+ * Vex chitin ribs and amber sacs, Ossar riveted stone with hazard stripes, Thyren vines with
  * glowing veins, Kaelos crystal facets, Morvak patched scrap and dangling cables, Dreyne
  * gilded art-deco on plum velvet, Ixara white honeycomb. Live instruments and animated
  * props are drawn every frame by `cockpit/live.ts`.
@@ -21,7 +19,8 @@ import { BPM } from '../audio/music';
 import { mountFireBeats, mountReload, type Mount } from '../game/world';
 import { Built, Ctx, DepthLayer, Layer, MARGIN, Style, WindowShape, h32 } from './cockpit/kit';
 import { chamfer, glassTints, paintBase, scatterDetail, shadeAll } from './cockpit/surface';
-import { dashFar, dashGeom, dashLip, dashMid, dashNear } from './cockpit/dash';
+import { dashFar, dashGeom, dashMid, dashNear } from './cockpit/dash';
+import { bridgeGlazing, cockpitGlazing, dashPlan, deckPlan, glassTest, horizon, isBridge } from './cockpit/design';
 import { deckFar, deckGeom, deckMid, deckNear } from './cockpit/deck';
 import { haze, nose, pillarFaces } from './cockpit/persp';
 import { wallFlair } from './cockpit/races';
@@ -85,18 +84,20 @@ function build(race: number, cls: number, W: number, H: number, real = false, bo
   const st = STYLES[race] ?? STYLES[0];
   const ctx = new Ctx(st, race, cls, W, H);
   const { L } = ctx;
-  const bridge = cls >= 5;
+  const bridge = isBridge(cls);
+  if (bridge) ctx.deck = deckPlan(race, cls, W, H);
+  else ctx.dash = dashPlan(race, cls, W, H, ctx.narrow);
 
   // FAR: plated walls, the windows cut out, the ship's own bow beyond the glass, roof and sill.
   ctx.cur = 0;
   const plates = paintBase(ctx);
-  ctx.win = bridge ? bridgeWindow(st, cls, W, H) : cockpitWindow(st, cls, W, H);
+  ctx.win = bridge ? bridgeWindow(ctx) : cockpitWindow(ctx);
   L.fill(ctx.win.inside, 0);
   const glass = new Uint8Array(W * H);
   for (let i = 0; i < glass.length; i++) glass[i] = L.px[i] ? 0 : 1;
   ctx.dist = chamfer(glass, W, H);
   const preBow = L.px.slice();
-  if (!real || bow) nose(ctx, bridge ? 0.25 : cls === 0 ? 0.2 : 0.17, bridge ? 0.1 : 0.065, bridge ? 0 : Math.round(dashLip(cls, W, H)(W / 2) - H * 0.052));
+  if (!real || bow) nose(ctx, bridge ? 0.25 : cls === 0 ? 0.2 : 0.17, bridge ? 0.1 : 0.065, bridge ? 0 : Math.round(ctx.dash!.lip(W / 2) - 2));
   // (Which pixels are the bow: in real 3D they stand out beyond the frame.)
   const bowMask = new Uint8Array(W * H);
   for (let i = 0; i < bowMask.length; i++) if (L.px[i] !== preBow[i]) bowMask[i] = 1;
@@ -188,13 +189,11 @@ function build(race: number, cls: number, W: number, H: number, real = false, bo
           mid[i] = 0;
         }
       }
+      const pods = ctx.dash?.pods ?? [];
       const mainSolid = (x: number, y: number): boolean => {
-        if (kg) return x >= Math.round(W * 0.1) - 2 && x < Math.round(W * 0.9) + 2 && y >= kg.cTop && y < kg.cBot + 4;
-        if (!dg) return false;
-        if (y < dg.binTop) return y > dg.top - H * 0.05 && y < dg.top + 2 && Math.abs(x - W / 2) < W * 0.11 - (dg.top - y) * 0.6;
-        if (x >= W * 0.19 && x <= W * 0.81) return y < dg.binBot;
-        if (x >= W * 0.015 && x < W * 0.185) return y < dg.binTop + (ctx.narrow ? 38 : 34);
-        return x >= W * 0.815 && x < W * 0.985 && y < dg.binTop + Math.round(dg.nw) + 8;
+        if (ctx.deck) return ctx.deck.solid(x, y);
+        for (const p of pods) if (x >= p.x0 - 1 && x <= p.x1 + 1 && y >= p.y0 - 1 && y <= p.y1 && p.inside(x, y)) return true;
+        return false;
       };
       const sideSolid = (x: number, y: number): boolean => {
         const f = Math.min(x, W - x) / W;
@@ -230,7 +229,7 @@ function build(race: number, cls: number, W: number, H: number, real = false, bo
 /** A thin sight ring and tick marks floating in the canopy (blended, not opaque). */
 function hudRing(ctx: Ctx): void {
   const { W, H, GLOW } = ctx;
-  const cx = Math.round(W / 2), cy = Math.round(H * 0.36), r = Math.round(H * 0.095);
+  const cx = Math.round(W / 2), cy = Math.round(H * horizon(ctx.cls)), r = Math.round(H * 0.095);
   const put = (x: number, y: number, a: number) => {
     x = Math.round(x); y = Math.round(y);
     if (x >= 0 && y >= 0 && x < W && y < H && !ctx.L.px[y * W + x]) ctx.tint(x, y, GLOW, a);
@@ -240,93 +239,28 @@ function hudRing(ctx: Ctx): void {
   put(cx, cy, 11); put(cx - 1, cy, 8); put(cx + 1, cy, 8); put(cx, cy - 1, 8); put(cx, cy + 1, 8);
 }
 
-/** Canopy: A-pillars converging toward the roof, optional side glass and mullions. */
-function cockpitWindow(st: Style, cls: number, W: number, H: number): WindowShape {
-  // fighter, shuttle, transport, freighter, frigate
-  const roofV = [-0.18, 0.05, 0.067, 0.082, 0.058][cls];
-  const pb = [0.09, 0.065, 0.045, 0.036, 0.064][cls]; // pillar foot
-  const pt = [0.29, 0.22, 0.19, 0.14, 0.21][cls]; // pillar head
-  const gauge = st.motif === 'slit' ? 1.25 : st.motif === 'rivet' ? 1.15 : 1;
-  const pw = Math.max(1.5, [0.007, 0.01, 0.011, 0.014, 0.012][cls] * Math.min(W, H * 1.65) * gauge);
-  const quarterLight = [0, 0, 0.24, 0.28, 0.23][cls];
-  const lip = dashLip(cls, W, H);
-  const dashS = lip(0) / H;
-  const roofY = (u: number) => (roofV + 0.047 * ((u - 0.5) * 2) ** 2) * H;
-  const asym = st.motif === 'chitin' ? 1.3 : 1;
-  const pillarX = (side: -1 | 1, y: number) => {
-    const t = Math.max(0, Math.min(1, (dashS * H - y) / Math.max(1, dashS * H - roofV * H)));
-    const u = pb + (pt - pb) * t;
-    return (side < 0 ? u : 1 - u) * W;
-  };
-  const inside = (x: number, y: number): boolean => {
-    const u = x / W;
-    if (y >= lip(x) - 2) return false;
-    if (y <= roofY(u)) return false;
-    const lx = pillarX(-1, y), rx = pillarX(1, y);
-    const lw = pw * asym, rw = pw;
-    if (Math.abs(x - lx) < lw || Math.abs(x - rx) < rw) return false;
-    if (x < lx || x > rx) {
-      // Side glass, framed against the cockpit wall.
-      if (cls === 3) return false;
-      const edge = 0.018 * W;
-      if (x < edge || x > W - edge) return false;
-      return y > roofY(u) + 0.05 * H && y < lip(x) - 0.032 * H;
-    }
-    if (quarterLight && Math.abs(Math.min(u, 1 - u) - quarterLight) * W < pw * 0.45) return false;
-    // A fighter's bubble canopy has a thin bow across it.
-    if (cls === 0 && Math.abs(y - (0.04 + 0.22 * ((u - 0.5) * 2) ** 2) * H) < 1.2) return false;
-    return true;
-  };
-  const struts = [pb * W, dashS * H, pt * W, roofV * H, (1 - pb) * W, dashS * H, (1 - pt) * W, roofV * H];
-  return { inside, sill: lip(W / 2), struts, roof: Math.max(0, roofV * H) };
+/** Canopy: the race's own glass (cockpit/design.ts) down to the foot of its dash. */
+function cockpitWindow(ctx: Ctx): WindowShape {
+  const { race, cls, W, H } = ctx;
+  const plan = ctx.dash!, g = cockpitGlazing(race, cls, W, H);
+  const struts: number[] = [];
+  for (let i = 0; i < g.bars.length; i += 5) struts.push(g.bars[i], Math.min(g.bars[i + 1], H), g.bars[i + 2], Math.min(g.bars[i + 3], H));
+  return { inside: glassTest(g, plan.lip), sill: plan.lip(W / 2), struts, roof: Math.max(0, g.roof) };
 }
 
-/** Bridge: a panoramic window of N panes under the ceiling, shaped by the race. */
-function bridgeWindow(st: Style, cls: number, W: number, H: number): WindowShape {
-  const k = cls - 5; // destroyer .. dreadnought
-  const ceil = [0.075, 0.073, 0.065, 0.085, 0.055][k] * H;
-  const sill = [0.61, 0.625, 0.635, 0.62, 0.65][k] * H;
-  // Put structural posts beside the pilot's sight line. Larger bridges have clerestory-like
-  // side panes, with a single uninterrupted piece of glass above the command aisle.
-  const outer = 0.028, shoulder = [0.22, 0.25, 0.27, 0.24, 0.28][k];
-  const wing = W / H > 1.35 && k >= 2;
-  const posts = (wing ? [outer, 0.12, shoulder, 1 - shoulder, 0.88, 1 - outer]
-    : [outer, shoulder, 1 - shoulder, 1 - outer]).map(u => u * W);
-  const halfPost = Math.max(2, Math.min(W, H * 1.6) * (st.motif === 'slit' ? 0.009 : 0.006));
-  const archH = 0.055 * H;
-  const inside = (x: number, y: number): boolean => {
-    if (x < posts[0] || x >= posts[posts.length - 1] || y >= sill || y <= ceil) return false;
-    let i = 0;
-    while (x >= posts[i + 1]) i++;
-    const a = posts[i] + halfPost, b = posts[i + 1] - halfPost;
-    if (x < a || x > b) return false;
-    const xm = ((x - a) / (b - a)) * 2 - 1; // -1..1 across the pane
-    let top = ceil;
-    switch (st.motif) {
-      case 'sun': case 'deco': top += archH * (1 - Math.sqrt(Math.max(0, 1 - xm * xm))); break; // round arches
-      case 'chitin': top += archH * Math.abs(xm); break; // pointed
-      case 'facet': case 'hex': top += archH * Math.max(0, (Math.abs(xm) - 0.55) / 0.45); break; // chamfered
-      case 'vine': top += archH * 0.8 * xm * xm; break; // soft, organic
-      default: break;
-    }
-    if (st.motif === 'hex' || st.motif === 'facet') {
-      // Chamfered bottoms too.
-      if (y > sill - archH * Math.max(0, (Math.abs(xm) - 0.55) / 0.45)) return false;
-    }
-    return y > top;
-  };
+/** Bridge: the race's own window wall (cockpit/design.ts) down to the sill. */
+function bridgeWindow(ctx: Ctx): WindowShape {
+  const { race, cls, W, H } = ctx;
+  const sill = ctx.deck!.sill, g = bridgeGlazing(race, cls, W, H, sill);
   const struts: number[] = [];
-  for (let i = 1; i < posts.length - 1; i++) {
-    const x = posts[i];
-    struts.push(x, ceil, x, sill);
-  }
-  return { inside, sill, struts, roof: ceil };
+  for (let i = 0; i < g.bars.length; i += 5) struts.push(g.bars[i], Math.max(g.roof, Math.min(g.bars[i + 1], sill)), g.bars[i + 2], Math.max(g.roof, Math.min(g.bars[i + 3], sill)));
+  return { inside: glassTest(g, () => sill), sill, struts, roof: Math.max(0, g.roof) };
 }
 
 
 /** Race details on the structure. */
 function motifs(L: Layer, st: Style, cls: number, W: number, H: number, R: number[], TRIM: number, win: WindowShape): void {
-  const bridge = cls >= 5;
+  const bridge = isBridge(cls);
   const solid = (x: number, y: number) => L.get(x, y) !== 0;
   const cx = W / 2;
   switch (st.motif) {

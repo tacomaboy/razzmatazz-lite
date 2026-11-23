@@ -6,12 +6,13 @@
  */
 import { hex, mix } from '../../render/color';
 import { Ctx, Layer } from './kit';
+import { horizon } from './design';
 
 type Paint = number | ((x: number, y: number) => number);
 
 /** The vanishing point: where the pilot looks. */
 export function vanish(ctx: Ctx): [number, number] {
-  return [ctx.W / 2, ctx.H * (ctx.bridge ? 0.33 : 0.36)];
+  return [ctx.W / 2, ctx.H * horizon(ctx.cls)];
 }
 
 /** Fill a polygon (even-odd) with a colour or colour function. */

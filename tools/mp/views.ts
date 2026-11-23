@@ -142,13 +142,13 @@ for (let race = 0; race < RACES.length; race++)
   }
 
 // The changing speed pixels follow their screen when the head translates without changing its distance.
-for (const [cls, ymin, ymax, xmin] of [[0, 0.77, 0.83, 0.56], [6, 0.68, 0.73, 0.57]]) {
+for (const [cls, ymin, ymax, xmin, xmax] of [[0, 0.69, 0.76, 0.8, 0.99], [6, 0.7, 0.78, 0.6, 0.82]]) {
   const head = { x: 0, y: 0, z: 0, fov: cls >= 5 ? 1.2566 : 1.3963, sun: 0.5, bow: false };
   function speedPixels(x: number): number[] {
     const stop = interior(0, cls, { ...head, x }, 0), moving = interior(0, cls, { ...head, x });
     const changes: number[] = [];
     for (let y = Math.round(H * ymin); y < H * ymax; y++)
-      for (let px = Math.round(W * xmin); px < W * 0.82; px++) {
+      for (let px = Math.round(W * xmin); px < W * xmax; px++) {
         const i = y * W + px;
         if (stop[i] !== moving[i]) changes.push(i);
       }
