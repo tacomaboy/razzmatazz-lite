@@ -294,7 +294,7 @@ interface Layout {
 /** `party`: in a session, how many boarders her crew musters against (1..4; see BoardingSetup.party). */
 export function generateDeck(cls: number, seed: number, damage: number, down: boolean[], derelict = false, footprint: Footprint | null = null, party = 1): Deck {
   const ci = clamp(Math.round(cls), 4, DECK_MASSIVE) - 4;
-  const shape = footprint ? hullShape(footprint, ci) : null;
+  const shape = footprint ? heldShape(footprint, ci) : null;
   if (shape)
     for (let a = 0; a < 40; a++) {
       const rnd = mulberry32((seed + Math.imul(a, 0x9e3779b1)) >>> 0);
@@ -370,12 +370,42 @@ function components(m: Uint8Array, W: number, H: number): number[][] {
   return out;
 }
 
+/** The most floor a hull's deck may have, against the class's plain deck: a sickle or a fork round an open well, taken at full size, came out at up to twice it, and twice as long to board. */
+const HULL_FLOOR_MAX = 1.4;
+
+/** Tiles of the class's plain deck (walls and floor: every tile that is not void), the yardstick for HULL_FLOOR_MAX. */
+function taperTiles(ci: number): number {
+  const H = LEN[ci], W = BEAM[ci];
+  let n = 0;
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if (Math.abs(x + 0.5 - W / 2) <= taperHalf(ci, y)) n++;
+  return n;
+}
+
+/**
+ * The hull's shape, scaled down evenly (her outline kept) until its deck is no more than HULL_FLOOR_MAX of
+ * the plain deck. Measured on the shape as the deck gets it (gaps filled, the core thickened): every hull
+ * tile is a deck tile. Only a function of the footprint, so host and guests build the same deck.
+ */
+function heldShape(fp: Footprint, ci: number): HullShape | null {
+  const limit = taperTiles(ci) * HULL_FLOOR_MAX;
+  let k = 1, shape = hullShape(fp, ci, k);
+  for (let a = 0; shape && a < 6; a++) {
+    let n = 0;
+    for (let i = 0; i < shape.hull.length; i++) n += shape.hull[i];
+    if (n <= limit) break;
+    // Area goes as the square of the scale; a little under, as rounding and the fixed core give some back.
+    k *= Math.sqrt(limit / n) * 0.985;
+    shape = hullShape(fp, ci, k);
+  }
+  return shape;
+}
+
 /**
  * Scale a ship's footprint onto the deck grid: the keel to the class's deck length, the main body toward the
  * class's beam (slim hulls are widened, broad ones squeezed, within limits), thin fins and struts dropped below
  * tile size (they stay in the voxel skin), gaps filled, and a minimum core beam kept so the deck stays playable.
  */
-function hullShape(fp: Footprint, ci: number): HullShape | null {
+function hullShape(fp: Footprint, ci: number, k = 1): HullShape | null {
   const { sx, sy, cols } = fp;
   if (sx < 4 || sy < 8 || cols.length < sx * sy) return null;
   const solid = (x: number, y: number) => x >= 0 && y >= 0 && x < sx && y < sy && cols[y * sx + x] > 0;
@@ -401,9 +431,12 @@ function hullShape(fp: Footprint, ci: number): HullShape | null {
   }
   widths.sort((p, q) => p - q);
   const body = widths.length ? widths[Math.floor(widths.length * 0.65)] : bw * 0.3;
-  const ky = HULL_LEN[ci] / L;
-  let kx = clamp(BEAM[ci] / Math.max(1, body), ky * 0.8, ky * 1.6);
-  if (bw * kx > HULL_WMAX[ci]) kx = Math.max(HULL_WMAX[ci] / bw, ky * 0.6);
+  const ky0 = HULL_LEN[ci] / L;
+  let kx = clamp(BEAM[ci] / Math.max(1, body), ky0 * 0.8, ky0 * 1.6);
+  if (bw * kx > HULL_WMAX[ci]) kx = Math.max(HULL_WMAX[ci] / bw, ky0 * 0.6);
+  // (k < 1: held down to its floor, heldShape. Both ways at once, so the outline keeps its proportions.)
+  kx *= k;
+  const ky = ky0 * k;
   const M = 3;
   let W = Math.round(bw * kx) + 2 * M;
   if (W % 2 === 0) W++;
