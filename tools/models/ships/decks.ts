@@ -26,7 +26,7 @@ for (let ci = 4; ci <= 9; ci++) {
       const k = floor(d) / floor(plain);
       note = `${d.W}x${d.H} ${d.rooms.length}r x${k.toFixed(2)}`;
       if (!d.fromHull) note += ' BOX';
-      if (!d.fromHull || d.rooms.length < plain.rooms.length * 0.75 || k < 0.6 || k > 1.6) { bad++; note += ' !'; }
+      if (!d.fromHull || d.rooms.length < plain.rooms.length * 0.75 || k < 0.6 || k > 1.4) { bad++; note += ' !'; }
     } catch (e) { bad++; note = `THROWS ${(e as Error).message}`; }
     row.push(`${r.key} ${note}`);
   }

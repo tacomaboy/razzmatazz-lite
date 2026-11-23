@@ -29,7 +29,32 @@ export interface ChangelogEntry {
 export const CHANGELOG: ChangelogEntry[] = [
   {
     date: '2026-11-22',
+    name: 'Upgrades',
+    added: [
+      'An UPGRADES tab at shipyards: SHIELDS, ENGINES, the new THRUSTERS (turning) and BOOST.',
+    ],
+    changed: [
+      'Each upgrade Mk is felt more: at MK III shields +60%, engines +30% speed, thrusters +40% turn, boost +60%.',
+      'Your old ENGINES level carries over to THRUSTERS too.',
+    ],
+    fixed: [
+      'Light hulls too wide for a landing pad dock at a berth alongside instead of clipping the station.',
+      'Boarding the widest hulls no longer gives a deck twice the usual size.',
+      'The fit button shows what a swap pays you as +CR instead of a double minus.',
+    ],
+  },
+  {
+    date: '2026-11-22',
+    name: 'Focus',
+    build: 'RoljRxZC',
+    fixed: [
+      'Depth of field keeps nearby stations and ships sharp: only the far scenery softens.',
+    ],
+  },
+  {
+    date: '2026-11-22',
     name: 'Light show',
+    build: 'CXCPIA4S',
     added: [
       'Maneuvers light up on the beat: glowing ribbons on a barrel roll, a shockwave on the 180.',
       'A retro blast on the reverse kick, and afterimages and hot sparks on the jink.',

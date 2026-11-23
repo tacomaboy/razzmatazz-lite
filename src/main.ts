@@ -758,7 +758,8 @@ async function boot(): Promise<void> {
     tickNo++;
     // ---- touch, pads and the screen (docs/mobile-plan.md) -------------------------------------
     // A pad's buttons arrive as keys (menus) or as flight controls (merged below).
-    const padF = pads.poll(typeof navigator.getGamepads === 'function' ? navigator.getGamepads() : null, now / 1000, padFlight, input);
+    const portTabs = !!world.local.docked && menu.view === 'panel' && !pausedMenu;
+    const padF = pads.poll(typeof navigator.getGamepads === 'function' ? navigator.getGamepads() : null, now / 1000, padFlight, input, portTabs);
     if (padF.active) input.source = 'pad';
     const padFlightWas = padFlight;
     padFlight = false;

@@ -415,6 +415,9 @@ console.log('A fight');
   // (12 before the third balance pass halved a nose gun's shot. No shield to come back: a race special that
   // restores it, on whichever race the dice give her, outlasts a few light shots.)
   prey.hull = 6; prey.shield = 0; prey.shieldMax = 0;
+  // Her special held back too: the test is whose kill it is, and an aegis lit on a lucky roll of the
+  // world's dice (a shield back mid-fight) would make it a test of the dice instead.
+  prey.spCd = 1e6;
   const kills = p.kills, credits = p.credits;
   let own = 0, seen = 0;
   g1.fly = () => ({ fire: true, aimX: prey.x, aimY: prey.y, aimValid: true, steer: 0 });
@@ -676,7 +679,9 @@ const adaBefore = { credits: 0, cargo: [] as number[] };
   // the host paints the hull, and everyone sees it; an NPC the host dresses in chrome is chrome everywhere.
   const purse = p.credits;
   const gold = portDo(g1, 'paint', FIN_GOLD);
-  const npc = hostWorld.ships.filter((s) => !s.pilot && s.alive && g2.world.mirrorShipOf(s.inst.id)).sort((x, y) => Math.hypot(x.x - p.ship.x, x.y - p.ship.y) - Math.hypot(y.x - p.ship.x, y.y - p.ship.y))[0];
+  // (Nearest both guests: a ship far from one is only told of every FAR_EVERY ticks, over a lossy line, and the check gives it half a second.)
+  const apart = (s: Ship): number => Math.max(Math.hypot(s.x - p.ship.x, s.y - p.ship.y), Math.hypot(s.x - pilotOf(g2).ship.x, s.y - pilotOf(g2).ship.y));
+  const npc = hostWorld.ships.filter((s) => !s.pilot && s.alive && g2.world.mirrorShipOf(s.inst.id)).sort((x, y) => apart(x) - apart(y))[0];
   hostWorld.paintShip(npc, FIN_CHROME);
   const wrong = portDo(g1, 'buyShip', 8, 9);
   run(0.5);
@@ -1286,6 +1291,8 @@ console.log('Crewing a friend\'s warship');
   g2.world.local.dockedEvent = null;
   g2.world.undock(m2());
   run(3);
+  // (A Helios frigate is wider than a pad: she leaves from a berth, a longer run out than a pad's.)
+  for (let i = 0; i < 4 * 60 && p2.dockSeq.phase !== 0; i++) frame();
   // As they were for what follows.
   give(p2, hull2.race, hull2.cls);
   run(1);
@@ -2024,16 +2031,16 @@ console.log('Keeping pilots through a lost session');
   p.credits = 60000;
   const stockShield = p.ship.shieldMax, stockTurn = p.ship.def.turn, stockBoost = p.ship.boostMax;
   const cls = buyer.world.local.ship.cls;
-  const systems = [0, 1, 2].map((line) => portDo(buyer, 'upgradeHull', line, 1, cls));
+  const systems = [0, 1, 2, 3].map((line) => portDo(buyer, 'upgradeHull', line, 1, cls));
   const repeat = portDo(buyer, 'upgradeHull', 0, 1, cls);
   check(buyer.world.local.ship.upgrades.every((mk) => mk === 0), 'the guest waits for the host to fit the upgrades');
   run(0.5);
-  check(systems.every((order) => order.r?.ok) && repeat.r?.ok === false && p.credits === 60000 - 3 * upgradePrice(p.ship.cls, 1),
-    'the host fits the three Mk I systems, charges for each once and declines the stale order');
+  check(systems.every((order) => order.r?.ok) && repeat.r?.ok === false && p.credits === 60000 - 4 * upgradePrice(p.ship.cls, 1),
+    'the host fits the four Mk I systems, charges for each once and declines the stale order');
   const other = watcher.world.mirrorShipOf(p.ship.inst.id);
   check(p.ship.shieldMax > stockShield && p.ship.def.turn > stockTurn && p.ship.boostMax > stockBoost
     && [p.ship, buyer.world.local.ship, other].every((s) => s && s.upgrades.every((mk) => mk === 1) && s.shieldMax === p.ship.shieldMax
-      && s.def.accel === p.ship.def.accel && s.def.turn === p.ship.def.turn && s.boostMax === p.ship.boostMax)
+      && s.def.accel === p.ship.def.accel && s.def.turn === p.ship.def.turn && s.def.turnResp === p.ship.def.turnResp && s.boostMax === p.ship.boostMax)
     && buyer.world.local.credits === p.credits, 'the host, the buyer and the other guest all see the upgraded flight stats');
   const hull = portDo(buyer, 'buyShip', hostWorld.stations[YARD].def.yard[0], 2);
   run(0.8);

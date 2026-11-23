@@ -8,7 +8,7 @@
 import { sectorName } from '../world/surface';
 import { CLASSES, RACES } from './races';
 import type { StorySave } from './story';
-import type { Upgrades } from './outfit';
+import type { SavedUpgrades } from './outfit';
 import type { Gear } from './gear';
 
 export const SAVE_VERSION = 1;
@@ -51,8 +51,8 @@ export interface PilotSave {
   razzTone?: number;
   /** The hull's finish from a shipyard's paint shop (metal.ts; older saves have none: stock paint). */
   paint?: number;
-  /** Fitted shield, engine and boost levels. Omitted on stock hulls. */
-  upgrades?: Upgrades;
+  /** Fitted shield, engine, thruster and boost levels. Older saves share the engine level with thrusters. */
+  upgrades?: SavedUpgrades;
   /** Personal gear for boarding (gear.ts; older saves have none: the pistol, no armour, a charged standard cell; the default is not written). */
   gear?: Gear;
 }

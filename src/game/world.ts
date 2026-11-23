@@ -141,6 +141,10 @@ export class Ship {
   half: number;
   rad: number;
   length: number;
+  /** Her full width (world units), wingtip to wingtip as the model has it. */
+  beam: number;
+  /** She docks at a station's berths, not its pads: a capital hull, or one too wide for a pad. */
+  takesBerth: boolean;
   guns: number[];
   engines: number[];
   /** Retro nozzles near the nose (local x, y, z triples), fired forward to slow or reverse. */
@@ -166,7 +170,7 @@ export class Ship {
   /** Light hulls: what is fitted in each nose hardpoint (null: empty). Only the pilot's are used; others fire their class guns. */
   fixed: (Fit | null)[] = [];
   alive = true;
-  upgrades: Upgrades = [0, 0, 0];
+  upgrades: Upgrades = [0, 0, 0, 0];
   boostMax = 1;
   boostPulse = BOOST_PULSE;
   private fittedShieldRegen = 0;
@@ -288,6 +292,8 @@ export class Ship {
     this.length = this.def.length;
     this.half = this.length * 0.42;
     this.rad = Math.max(4, w * this.scale * 0.36);
+    this.beam = w * this.scale;
+    this.takesBerth = this.length >= CAPITAL_LEN || this.beam > PAD_BEAM;
     this.rangeMul = 1 + Math.max(0, this.length - 150) / 1600;
     this.guns = [];
     const n = this.def.guns;
@@ -338,12 +344,12 @@ export class Ship {
   }
 
   /** Rebuild from stock so a saved fitting or repeated host update never compounds a bonus. */
-  setUpgrades(levels?: Upgrades): void {
+  setUpgrades(levels: unknown): void {
     const next = cleanUpgrades(levels);
     if (next.every((v, i) => v === this.upgrades[i])) return;
     const stats = upgradeStats(this.cls, next), stock = CLASSES[this.cls];
     this.upgrades = next;
-    this.def = next.some(Boolean) ? { ...stock, shield: stats.shield, accel: stats.accel, turn: stats.turn } : stock;
+    this.def = next.some(Boolean) ? { ...stock, shield: stats.shield, accel: stats.accel, turn: stats.turn, turnResp: stats.turnResp } : stock;
     this.shield = clamp(this.shield + (stats.shield - this.shieldMax), 0, stats.shield);
     this.shieldMax = stats.shield;
     this.fittedShieldRegen = stats.shieldRegen;
@@ -681,6 +687,12 @@ const WARP_HOT = 12, WARP_KNOCK = 1.5;
 const FUEL_RANGE = 3200;
 /** Hulls at least this long are capital ships: solid to smaller craft, shove rocks aside. */
 const CAPITAL_LEN = 120;
+/**
+ * The widest hull a station's pad takes (world units): the pads were laid out for a frigate of beam 0.4
+ * of her 90 (tools/models/stations/check.mjs). A wider light hull (a crescent, a sickle, a fork) would
+ * clip the station there, so she takes a berth alongside like a capital ship.
+ */
+const PAD_BEAM = 36;
 /** The share of elite NPCs (big pirate hulls, Helios warships, merchants' freighters, wanted aces) that fly in GOLD or CHROME. */
 export const ELITE_ODDS = 0.06;
 /** A metal elite's hull and shields against a stock one's, and her bounty. */
@@ -3217,7 +3229,7 @@ export class World implements StoryHost {
     d.st = st;
     // A hull bought here may need a berth where the old one had a pad (or the reverse).
     if (d.mode !== 'planet') {
-      const cap = p.length >= CAPITAL_LEN;
+      const cap = p.takesBerth;
       if ((d.mode === 'berth') !== cap) {
         d.mode = cap ? 'berth' : 'pad';
         // (A mirror waits for the host's word on which: it holds the claims.)
@@ -3329,7 +3341,7 @@ export class World implements StoryHost {
 
   /** The free point of a station that fits this hull, nearest where she comes in from (-1: every one taken). */
   private pickPoint(st: Station, s: Ship): number {
-    const pts = this.dockPoints(st), cap = s.length >= CAPITAL_LEN, P = this.poseT;
+    const pts = this.dockPoints(st), cap = s.takesBerth, P = this.poseT;
     let best = -1, bd = Infinity;
     for (let i = 0; i < pts.length; i++) {
       if (pts[i].cap !== cap || this.pointHolder(st, i)) continue;
@@ -3593,7 +3605,7 @@ export class World implements StoryHost {
     for (const q of list) {
       const st = q.dockHold!;
       if (this.pickPoint(st, q.ship) >= 0) this.beginDock(q, st);
-      else this.makeRoom(st, q.ship.length >= CAPITAL_LEN);
+      else this.makeRoom(st, q.ship.takesBerth);
     }
   }
 
@@ -3618,7 +3630,7 @@ export class World implements StoryHost {
       if (!holder || (leaving && holder instanceof Ship && holder.visit!.phase < 0)) free++;
     }
     for (const q of this.pilots) {
-      if ((q.ship.length >= CAPITAL_LEN) !== cap || !(q.dockHold === st || (st.lawful && q.standing[st.def.race] > -50))) continue;
+      if (q.ship.takesBerth !== cap || !(q.dockHold === st || (st.lawful && q.standing[st.def.race] > -50))) continue;
       const d = q.dockSeq;
       if (d.st !== st || pts[d.pt]?.cap !== cap || this.pointHolder(st, d.pt) !== q) free--;
     }
@@ -3630,7 +3642,7 @@ export class World implements StoryHost {
     let short = -this.sparePoints(st, cap, true);
     if (short <= 0) return;
     const guests = st.taken.filter((s): s is Ship => s instanceof Ship && s.alive && s.visit?.st === st
-      && s.visit.phase === 4 && (s.length >= CAPITAL_LEN) === cap);
+      && s.visit.phase === 4 && s.takesBerth === cap);
     guests.sort((a, b) => b.visit!.t - a.visit!.t);
     for (const s of guests) {
       this.liftOff(s.visit!);
@@ -3674,7 +3686,7 @@ export class World implements StoryHost {
   private startVisit(s: Ship, st: Station, inPort = false): boolean {
     if (!this.visits(s.role, st) || s.visit) return false;
     const pts = this.dockPoints(st);
-    if (this.sparePoints(st, s.length >= CAPITAL_LEN) <= 0) return false;
+    if (this.sparePoints(st, s.takesBerth) <= 0) return false;
     const i = this.pickPoint(st, s);
     if (i < 0) return false;
     const d: DockSeq = {
@@ -3709,7 +3721,7 @@ export class World implements StoryHost {
       if (!s.alive || s.pilot || s.visit || s.target || s.fleeFrom || s.captured || s.mother || s.titan || s.job || s.tag || s.escortOf || s.provoked > 0) continue;
       const st = s.role === ROLE_MERCHANT ? s.dest : s.role === ROLE_PATROL ? s.home : s.role === ROLE_PIRATE && !s.stalk ? den : null;
       if (st && this.visits(s.role, st) && Math.hypot(st.x - s.x, st.y - s.y) < st.dockRange + 1500
-        && this.sparePoints(st, s.length >= CAPITAL_LEN) > 0) pick.push([s, st]);
+        && this.sparePoints(st, s.takesBerth) > 0) pick.push([s, st]);
     }
     if (pick.length) {
       const [s, st] = pick[Math.floor(this.vrnd() * pick.length)];
