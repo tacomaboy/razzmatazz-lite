@@ -96,7 +96,8 @@ export class Pilot {
   lockT = 0;
   lock: Ship | null = null;
   /** Seconds to the next lock-building tick sound. */
-  lockTickT = 0;
+  lockWait = 0;
+  lockTickLine = -1;
 
   /** The boost ran dry and has not recovered enough to fire again. */
   boostSpent = false;

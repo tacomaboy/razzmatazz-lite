@@ -34,6 +34,7 @@ const TAIL = [hex(0x6ff3ff), hex(0xa890ff), hex(0x5aa0ff)];
 const HEAD = hex(0xffffff);
 const FLASH = hex(0xf4f8ff);
 const VOID = hex(0x060818);
+const GATE_GLOW = hex(0x547ba6);
 
 function smooth(a: number, b: number, x: number): number {
   const t = Math.max(0, Math.min(1, (x - a) / (b - a)));
@@ -43,12 +44,13 @@ function smooth(a: number, b: number, x: number): number {
 /**
  * `k`: progress through the phase (0..1); `cx, cy`: the vanishing point (the ship on screen, or the point she is
  * flying at). With `radial` false the streaks run parallel instead, along the unit screen direction (`ux`, `uy`) of her course.
+ * Gate jumps use a dark transit with a soft edge glow.
  */
-export function drawWarp(fb: FrameBuffer, phase: number, k: number, cx: number, cy: number, time: number, ux = 0, uy = -1, radial = true): void {
+export function drawWarp(fb: FrameBuffer, phase: number, k: number, cx: number, cy: number, time: number, ux = 0, uy = -1, radial = true, gate = false): void {
   if (phase === 0) return;
   const W = fb.width, H = fb.height, px = fb.color;
   const maxR = Math.hypot(Math.max(cx, W - cx), Math.max(cy, H - cy));
-  let count = 0, len = 0, speed = 1, white = 0, edge = 0, dark = false;
+  let count = 0, len = 0, speed = 1, white = 0, edge = 0, dark = 0;
   k = Math.max(0, Math.min(1, k));
   if (phase === 1) {
     count = Math.floor(N * 0.5 * smooth(0.2, 1, k));
@@ -59,7 +61,7 @@ export function drawWarp(fb: FrameBuffer, phase: number, k: number, cx: number, 
     count = N;
     len = 22 + 60 * k;
     speed = 2.6;
-    dark = true;
+    dark = 0.75;
     white = smooth(0.4, 1, k);
   } else {
     count = Math.floor(N * 0.45 * (1 - k));
@@ -67,11 +69,16 @@ export function drawWarp(fb: FrameBuffer, phase: number, k: number, cx: number, 
     speed = 1.6 * (1 - k) + 0.2;
     white = 1 - smooth(0, 0.65, k);
   }
+  if (gate) {
+    edge = phase === 1 ? edge * 0.55 : white * 0.5;
+    dark = phase === 2 ? 0.75 * smooth(0, 0.3, k) : phase === 3 ? 0.75 * white : 0;
+    white = 0;
+  }
 
   // Transit: the outside world drops away behind a dithered void.
   if (dark)
     for (let y = 0; y < H; y++)
-      for (let x = y & 1; x < W; x += 2) px[y * W + x] = mix(px[y * W + x], VOID, 0.75);
+      for (let x = y & 1; x < W; x += 2) px[y * W + x] = mix(px[y * W + x], VOID, dark);
 
   // Seen from above: stars streaming astern along the course, each in its own lane.
   if (!radial) {
@@ -117,7 +124,7 @@ export function drawWarp(fb: FrameBuffer, phase: number, k: number, cx: number, 
           const dx = x - cx;
           a = Math.max(a, edge * (dx * dx + dy * dy) * inv * 1.6 - 0.25);
         }
-        if (th < a) px[y * W + x] = FLASH;
+        if (th < a) px[y * W + x] = gate ? mix(px[y * W + x], GATE_GLOW, 0.3) : FLASH;
       }
     }
   }

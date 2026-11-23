@@ -995,7 +995,7 @@ const adaSaved = { credits: 0, race: 0, cls: 0, cargo: '', fits: '', armory: '',
   run(1);
   check(warned && lifted && p2.docked === null, 'the host jumps: the guest in port is warned and launched');
   check(g1.world.jump.phase === 1, 'the gate charges on the mirrors');
-  run(4.5);
+  run(5.3);
   each = null;
   check(w.sectorIndex === dest && dest !== from && w.jump.phase === 0, `the party is through (sector ${from} to ${dest})`);
   check(g1.world.sectorIndex === dest && g2.world.sectorIndex === dest, 'both mirrors are in the new sector');

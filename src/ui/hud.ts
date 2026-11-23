@@ -5,6 +5,7 @@
  */
 import type { FrameBuffer } from '../render/framebuffer';
 import { hex, mix, PAL } from '../render/color';
+import { worldBeat } from '../render/worldBeat';
 import { drawText, textWidth, fillRect, shadeRect } from './font';
 import { region, wrap } from './menus';
 
@@ -266,7 +267,8 @@ export function drawHud(fb: FrameBuffer, s: HudState): void {
     // Brackets close in while the lock builds; solid red once it holds.
     const done = s.lockProgress >= 1;
     const r = Math.round(6 + (1 - s.lockProgress) * 12);
-    const c = done ? ALERT : blink ? GOLD : hex(0x8a6a2a);
+    const base = done ? ALERT : GOLD;
+    const c = mix(base, WHITE, worldBeat.kick * 0.12);
     const x0 = Math.round(s.lockX) - r, y0 = Math.round(s.lockY) - r, x1 = x0 + r * 2, y1 = y0 + r * 2;
     for (let i = 0; i < 3; i++) {
       put(fb, x0 + i, y0, c); put(fb, x0, y0 + i, c);
@@ -275,7 +277,7 @@ export function drawHud(fb: FrameBuffer, s: HudState): void {
       put(fb, x1 - i, y1, c); put(fb, x1, y1 - i, c);
     }
     const t = done ? 'LOCK' : `${Math.round(s.lockProgress * 100)}%`;
-    textShadow(fb, t, Math.round(s.lockX) - textWidth(t) / 2, y1 + 3, c);
+    textShadow(fb, t, Math.round(s.lockX) - textWidth(t) / 2, y1 + 3, base);
   }
 
   // 8. Crosshair: four 3px arms with a 2px gap, ink-capped, gold centre.
@@ -284,7 +286,7 @@ export function drawHud(fb: FrameBuffer, s: HudState): void {
     put(fb, cx + ux * 6, cy + uy * 6, INK);
     for (let r = 3; r <= 5; r++) put(fb, cx + ux * r, cy + uy * r, WHITE);
   }
-  put(fb, cx, cy, GOLD);
+  put(fb, cx, cy, mix(GOLD, WHITE, worldBeat.kick * 0.24));
 
   // 9. Debug overlay.
   if (s.debug) for (let i = 0; i < s.debug.length; i++) textShadow(fb, s.debug[i], 4, 32 + i * 7, WHITE);

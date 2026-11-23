@@ -15,8 +15,9 @@
  */
 import { NEAR_DIST, type Camera } from './camera';
 import type { FrameBuffer } from './framebuffer';
-import { buildShadeTable, hex, mix, SHADE_LEVELS } from './color';
+import { buildShadeTable, hex, mix, shade, SHADE_LEVELS } from './color';
 import { BAYER4 } from '../core/math';
+import { worldBeat } from './worldBeat';
 
 // --------------------------------------------------------------------------------------------
 // Authoring: paint a stack of layers.
@@ -138,6 +139,11 @@ export interface ModelOptions {
 }
 
 export class StackModel {
+  readonly rhythm: 'kick' | 'ore' | 'pickup' | 'city' | 'gate' | null;
+  readonly ringSector: Uint8Array | null;
+  readonly ringShades: Uint32Array | null;
+  readonly pulseShades: Uint32Array | null;
+  pulseLevel = -1;
   readonly count: number;
   readonly vx: Float32Array;
   readonly vy: Float32Array;
@@ -241,6 +247,35 @@ export class StackModel {
       Array.from(emissive, (e) => e === 1),
     );
     this.glint = opts.metal?.glint ?? null;
+    const kind = name.split('#', 1)[0];
+    this.rhythm = kind === 'jump_gate_ring' ? 'gate'
+      : kind === 'asteroid' ? 'ore'
+      : /^(crate|gunCrate|ore|credits|credits-heap|medkit|cell|item-case)$/.test(kind) ? 'pickup'
+      : kind.startsWith('city_') ? 'city'
+      : /^(station|refinery|den|mining|jump_gate|deck-|em-lamp|door-lamp|console-live)/.test(kind) ? 'kick' : null;
+    this.pulseShades = this.rhythm && this.rhythm !== 'gate' && emissive.some((e) => e) ? this.shades.slice() : null;
+    this.ringSector = this.rhythm === 'gate'
+      ? Uint8Array.from(this.col, (c, i) => emissive[c] ? (Math.floor((Math.atan2(this.vz[i], this.vy[i]) / (2 * Math.PI) + 1) * 16) & 15) : 255)
+      : null;
+    this.ringShades = this.ringSector
+      ? Uint32Array.from({ length: emissive.length * 5 }, (_, i) => shade(this.shades[Math.floor(i / 5) * SHADE_LEVELS], 1 - 0.045 * (i % 5)))
+      : null;
+  }
+
+  /** Tint just the emissive entries, once for all instances of a model at this beat. */
+  beatShades(): Uint32Array {
+    const out = this.pulseShades;
+    if (!out || !worldBeat.enabled) return this.shades;
+    const pulse = this.rhythm === 'ore' ? worldBeat.offbeat : worldBeat.kick;
+    if (pulse !== this.pulseLevel) {
+      this.pulseLevel = pulse;
+      for (let k = 0; k < this.emissive.length; k++) if (this.emissive[k]) {
+        const row = k * SHADE_LEVELS, base = this.shades[row];
+        const strength = this.rhythm === 'city' && k === 4 ? 0.18 : this.rhythm === 'ore' ? 0.19 : 0.13;
+        out.fill(shade(base, 1 - strength * (1 - pulse)), row, row + SHADE_LEVELS);
+      }
+    }
+    return out;
   }
 }
 
@@ -412,7 +447,8 @@ export class StackRenderer {
     const cxv = (this.m02 * cam.rx + this.m12 * cam.ry) * s;
     const cyv = (this.m02 * cam.ux + this.m12 * cam.uy + this.m22 * cam.uz) * s;
     const czv = (this.m02 * cam.fx + this.m12 * cam.fy + this.m22 * cam.fz) * s;
-    const dx = inst.x - cam.tx, dy = inst.y - cam.ty, dz = inst.z - cam.tz;
+    const bob = model.rhythm === 'pickup' ? 0.8 * worldBeat.kick : 0;
+    const dx = inst.x - cam.tx, dy = inst.y - cam.ty, dz = inst.z - cam.tz + bob;
     const ox = dx * cam.rx + dy * cam.ry;
     const oy = dx * cam.ux + dy * cam.uy + dz * cam.uz;
     const oz = dx * cam.fx + dy * cam.fy + dz * cam.fz;
@@ -453,7 +489,11 @@ export class StackRenderer {
     const k = cam.k, nearW = k * this.near, ccx = cam.cx, ccy = cam.cy, cap = this.splatMax;
 
     const color = fb.color, depth = fb.depth, ids = fb.ids;
-    const { vx, vy, vz, nx, ny, nz, ao, col, faces, shades, count } = model;
+    const { vx, vy, vz, nx, ny, nz, ao, col, faces, count } = model;
+    const shades = model.beatShades();
+    const ring = worldBeat.enabled ? model.ringSector : null;
+    const ringShades = model.ringShades;
+    const chase = Math.floor(worldBeat.sixteenth) & 15;
     const id = inst.id;
     const bright = inst.bright * this.light;
     const flash = inst.flash;
@@ -543,6 +583,10 @@ export class StackRenderer {
       } else {
         if (level > SHADE_LEVELS - 1) level = SHADE_LEVELS - 1;
         c = shades[col[i] * SHADE_LEVELS + level];
+      }
+      if (ring && ringShades && ring[i] < 16) {
+        const tail = (chase - ring[i]) & 15;
+        c = ringShades[col[i] * 5 + Math.min(4, tail)];
       }
       if (light && !echo) {
         const stripe = Math.max(0, 1 - Math.abs(mx * invR - sweepAt) * 4);

@@ -21,6 +21,7 @@ import { PlanetRenderer } from './render/planets';
 import { NebulaGas } from './render/nebula';
 import { outlinePass, depthOfField, dofStrength } from './render/post';
 import { drawBeam, projectPoint } from './render/particles';
+import { drawDockLights } from './render/dockLights';
 import { drawBarrier, drawShieldAlarm } from './render/barrier';
 import { drawManeuverEcho, drawManeuverFx, maneuverFx, maneuverLight } from './render/maneuverFx';
 import { drawSpecialFx } from './render/specialFx';
@@ -29,7 +30,8 @@ import { wingSize } from './game/titans';
 import { drawWarp } from './render/warp';
 import { SunFx } from './render/sun';
 import { sfx, sound } from './audio/sound';
-import { lookAhead, music, type Song } from './audio/music';
+import { BPM, lookAhead, music, type Song } from './audio/music';
+import { setWorldBeat } from './render/worldBeat';
 import { Intro } from './ui/intro';
 import { GameMenu, type MenuAction } from './ui/gameMenu';
 import { Opening, STARTERS } from './ui/opening';
@@ -46,7 +48,7 @@ import { isSurface, parentSector, sectorDef, surfaceDefOf } from './world/surfac
 import { TerrainRenderer, buildSurfaceImage, drawDescentHaze } from './render/terrain';
 import { buildSectorImage } from './render/sectorImage';
 import { buildModels } from './game/models';
-import { BATTERY_NAMES, BATTERY_SHORT, B_HELM, B_PD, B_PORT, B_STARBOARD, ROLE_MERCHANT, ROLE_PATROL, BEAM_LIFE, World, gunBatteries, gunnerOf, isBeam, mountBattery, mountReload, seatOf } from './game/world';
+import { BATTERY_NAMES, BATTERY_SHORT, B_HELM, B_PD, B_PORT, B_STARBOARD, ROLE_MERCHANT, ROLE_PATROL, BEAM_LIFE, World, dockPose, gunBatteries, gunnerOf, isBeam, mountBattery, mountReload, seatOf } from './game/world';
 import { FOOT_REST } from './game/boarding';
 import { WEAPONS, W_FLAK, W_MISSILE } from './game/weapons';
 import { TIER_NAMES, arcOf, type Fit } from './game/outfit';
@@ -83,7 +85,7 @@ import { startPulse, watchErrors } from './net/pulse';
 import { setRazzLook, razzLook, setRazzTone, razzTone, RAZZ_TONES, RAZZ_TONE_DEFAULT } from './ui/scenes/razz';
 import { PortWalk, WALK_AGAIN, WALK_FIRST, WALK_STARTER, type WalkDirection } from './ui/walkScene';
 import type { SceneContext } from './ui/baseScene';
-import type { Ship, Station } from './game/world';
+import type { DockPose, Ship, Station } from './game/world';
 
 
 const canvas = document.getElementById('screen') as HTMLCanvasElement;
@@ -261,6 +263,7 @@ async function boot(): Promise<void> {
   const intro = new Intro();
   /** How far ahead the world looks for the music's grid lines: about a frame, so it catches each one just before it sounds. */
   let frameAhead = 1 / 60;
+  let transportBeat: number | null = null;
   /** Seconds the combat music holds on after the last sign of danger. */
   let danger = 0;
   // ---- menus, saving and loading
@@ -271,6 +274,8 @@ async function boot(): Promise<void> {
     sharp: sharpTextOn, sharpToggle: () => { sharpTextToggle(); },
     outlines: () => outlines, outlinesToggle: () => { outlines = !outlines; },
     dof: () => prefs.dof ?? !touchUi, dofToggle: () => { prefs.dof = !(prefs.dof ?? !touchUi); savePrefs(prefs); },
+    worldPulse: () => prefs.worldPulse !== false,
+    worldPulseToggle: () => { prefs.worldPulse = prefs.worldPulse === false; savePrefs(prefs); },
     controls: () => PREF_NAMES[prefs.controls],
     controlsStep: (d: number) => { const i = PREF_ORDER.indexOf(prefs.controls); prefs.controls = PREF_ORDER[(i + d + PREF_ORDER.length) % PREF_ORDER.length]; savePrefs(prefs); },
     lefty: () => prefs.lefty, leftyToggle: () => { prefs.lefty = !prefs.lefty; savePrefs(prefs); },
@@ -365,7 +370,7 @@ async function boot(): Promise<void> {
   const adopt = (w: typeof world): void => {
     world = w;
     // Guns and the boost refill keep time with the music (as heard).
-    world.beatClock = () => music.beatsAhead(lookAhead(frameAhead));
+    world.beatClock = () => transportBeat;
     world.beatTime = (b: number) => music.timeOfBeat(b);
     // (A session autosaves into a slot of its own, on its host: never over the single player's.)
     world.onAutosave = () => {
@@ -685,6 +690,7 @@ async function boot(): Promise<void> {
   const instances: StackInstance[] = [];
   const maneuvers = new Map<StackInstance, [Ship, NonNullable<ReturnType<typeof maneuverFx>>]>();
   const tethers: number[] = [];
+  const guidePose: DockPose = { x: 0, y: 0, z: 0, h: 0, cx: 0, cy: 0, cz: 0, ax: 0, ay: 0, gx: 0, gy: 0, ex: 0, ey: 0, eh: 0 };
   const blipColor = {
     merchant: hex(0xc8ccd8), patrol: hex(0x5aa0ff), pirate: hex(0xff4a4a), loot: hex(0x6ff3ff), rock: hex(0x4c4a52), objective: hex(0xf2d36b),
     gate: hex(0xe0a8ff), gateDim: hex(0x8a5ab0), wreck: hex(0x8a7ac8), job: hex(0x6ff3ff),
@@ -766,6 +772,10 @@ async function boot(): Promise<void> {
     input.fbScale = (window.devicePixelRatio || 1) / pixelScale;
     // A guest: the host's news first (in the lobby too: the clocks are meeting).
     guestS?.before();
+    const ahead = lookAhead(frameAhead);
+    transportBeat = music.beatsAhead(ahead);
+    const beatsNow = transportBeat ?? now * (BPM / 60000);
+    setWorldBeat(transportBeat === null ? beatsNow : music.heardBeat(transportBeat, ahead), prefs.worldPulse !== false);
     // The pilot this machine flies and shows: the camera, HUD, menus, music and sounds are theirs.
     const me = world.local;
     // The ship the pilot is in: their own, or the friend's warship they crew (the camera, the instruments and the sounds are hers).
@@ -1409,6 +1419,14 @@ async function boot(): Promise<void> {
     if (outlines) outlinePass(fb, cam);
 
     world.particles.draw(fb, cam);
+    const dock = me.dockSeq;
+    if (dock.st && (dock.phase === 1 || dock.phase === 2)) {
+      const point = world.dockPoints(dock.st)[dock.pt];
+      if (point) {
+        dockPose(stacks, dock.st.inst, point, pl, guidePose);
+        drawDockLights(fb, cam, guidePose, Math.max(14, pl.rad * 0.8));
+      }
+    }
     for (const b of world.bolts) {
       if (b.missile) continue;
       const l = b.len;
@@ -1530,7 +1548,7 @@ async function boot(): Promise<void> {
     }
     const t = performance.now() / 1000;
     // Gate jumps and the in-sector warp drive share one effect.
-    if (jump.phase > 0) drawWarp(fb, jump.phase, jump.t / [0, 2.2, 0.55, 1.1][jump.phase], hx, hy, t);
+    if (jump.phase > 0) drawWarp(fb, jump.phase, jump.t / [0, 2.2, 0.55, 1.1][jump.phase], hx, hy, t, 0, -1, true, true);
     else if (warp.phase >= 2) {
       // Her course on screen: from above the stars stream along it, from behind they open out of the point ahead.
       const hd = pl.heading, fwdX = Math.sin(hd), fwdY = Math.cos(hd);
@@ -1669,7 +1687,7 @@ async function boot(): Promise<void> {
       }
     }
     // The ship's special: charging, in use, recharging, or ready (READY flashes in on the beat after it comes back).
-    const spS = me.ship, spDef = spS.special, beatsNow = world.beatClock?.() ?? t * (116 / 60);
+    const spS = me.ship, spDef = spS.special;
     if (spSeen !== spS) { spSeen = spS; spWas = spS.spCd; spFlash = Infinity; }
     if (spWas > 0 && spS.spCd <= 0) spFlash = Math.ceil(beatsNow);
     spWas = spS.spCd;
@@ -1709,7 +1727,7 @@ async function boot(): Promise<void> {
       time: t,
       mouseX: me.docked || jump.menu || warp.menu || story.choosing || journal.open || !aimOn ? -100 : aimSx,
       mouseY: me.docked || jump.menu || warp.menu || story.choosing || journal.open || !aimOn ? -100 : aimSy,
-      locked, lockX, lockY, lockProgress: me.lockT,
+      locked, lockX, lockY, lockProgress: me.lock === lockShip ? me.lockT : Math.min(0.99, me.lockT),
       feedBottom: promptY - 8,
       feedInGap: showChat,
       multiplayer: world.multiplayer,
@@ -1741,8 +1759,7 @@ async function boot(): Promise<void> {
     const shieldsDown = pl.alive && !me.docked && !me.boarding && pl.shieldMax > 0 && pl.shield <= pl.shieldMax * 0.01;
     shieldAlarm += ((shieldsDown ? 1 : 0) - shieldAlarm) * (1 - Math.exp(-dtRaw * (shieldsDown ? 5 : 2.5)));
     if (shieldAlarm > 0.005) {
-      const beats = world.beatClock?.() ?? t * (116 / 60);
-      drawShieldAlarm(fb, shieldAlarm * (0.72 + 0.28 * Math.exp(-3 * (((beats % 2) + 2) % 2))));
+      drawShieldAlarm(fb, shieldAlarm * (prefs.worldPulse === false ? 0.72 : 0.72 + 0.28 * Math.exp(-3 * (((beatsNow % 2) + 2) % 2))));
     }
     if (sim) drawSimView(fb, sim, cam, t);
     drawHud(fb, hud);
@@ -1862,6 +1879,7 @@ async function boot(): Promise<void> {
     while (left > 0.001) {
       const dt = Math.min(left, 1 / 30);
       left -= dt;
+      transportBeat = music.beatsAhead(lookAhead(frameAhead));
       world.beginFrame();
       // (Aboard a boarded ship: this machine's boarder stands still.)
       world.local.boarding?.frame(dt, FOOT_REST);

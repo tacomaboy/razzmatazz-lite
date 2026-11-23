@@ -9,6 +9,8 @@
  */
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
+import { BPM } from '../../src/audio/music';
+import { setWorldBeat } from '../../src/render/worldBeat';
 
 class NodeImageData {
   data: Uint8ClampedArray;
@@ -52,6 +54,44 @@ export function savePng(set: string, name: string, color: Uint32Array, W: number
 export function saveManifest(set: string, shots: Shot[]): void {
   mkdirSync(`${OUT}/${set}`, { recursive: true });
   writeFileSync(`${OUT}/${set}/manifest.json`, JSON.stringify(shots, null, 1));
+}
+
+/** Compare the same scene at a bar downbeat and between beats. Time draws without PNG I/O. */
+export function beatPair(set: string, shot: Shot, shots: Shot[], render: () => void, save: (name: string) => void): void {
+  for (const [phase, beat] of [['peak', 32], ['between', 32.9]] as const) {
+    setWorldBeat(beat);
+    render();
+    const name = `${shot.name}_beat_${phase}`;
+    save(name);
+    shots.push({ ...shot, name, what: `${shot.what} (beat ${phase})`, tags: { ...shot.tags, beat: phase } });
+  }
+  const measure = (beat: number, enabled: boolean): number => {
+    const start = performance.now();
+    setWorldBeat(beat, enabled);
+    render();
+    return performance.now() - start;
+  };
+  const on: number[] = [], off: number[] = [], delta: number[] = [];
+  for (let i = -20; i < 124; i++) {
+    // A bar at 60 fps lets the renderer update its pulse colors as it would during play.
+    const beat = 32 + i * BPM / 3600;
+    // Alternate order to keep drift or extra work in the first draw from favoring either side.
+    const firstOn = i % 2 === 0, first = measure(beat, firstOn), second = measure(beat, !firstOn);
+    if (i >= 0) {
+      const a = firstOn ? first : second, b = firstOn ? second : first;
+      on.push(a);
+      off.push(b);
+      delta.push(a - b);
+    }
+  }
+  setWorldBeat(0, false);
+  const median = (runs: number[]): number => {
+    runs.sort((a, b) => a - b);
+    const mid = runs.length / 2;
+    return (runs[mid - 1] + runs[mid]) / 2;
+  };
+  const a = median(on), b = median(off);
+  console.log(`${set} beat frame median: ${a.toFixed(3)} ms on, ${b.toFixed(3)} ms off, ${median(delta).toFixed(3)} ms paired difference`);
 }
 
 /** An Input that answers from scripted sets (same methods as src/core/input.ts). */

@@ -4,6 +4,8 @@
  */
 import type { Camera } from './camera';
 import type { FrameBuffer } from './framebuffer';
+import { mix } from './color';
+import { worldBeat } from './worldBeat';
 
 export class Particles {
   private x: Float32Array;
@@ -18,6 +20,7 @@ export class Particles {
   private gravity: Float32Array;
   private drag: Float32Array;
   private ramps: Uint32Array[];
+  private exhaust: Uint8Array;
   private n: number;
 
   constructor(capacity: number = 4096) {
@@ -33,10 +36,11 @@ export class Particles {
     this.gravity = new Float32Array(capacity);
     this.drag = new Float32Array(capacity);
     this.ramps = new Array<Uint32Array>(capacity);
+    this.exhaust = new Uint8Array(capacity);
     this.n = 0;
   }
 
-  spawn(x: number, y: number, z: number, vx: number, vy: number, vz: number, life: number, size: number, ramp: Uint32Array, gravity: number = 0, drag: number = 0): void {
+  spawn(x: number, y: number, z: number, vx: number, vy: number, vz: number, life: number, size: number, ramp: Uint32Array, gravity: number = 0, drag: number = 0, exhaust = false): void {
     if (this.n >= this.x.length) return;
     const i = this.n++;
     this.x[i] = x;
@@ -51,6 +55,7 @@ export class Particles {
     this.gravity[i] = gravity;
     this.drag[i] = drag;
     this.ramps[i] = ramp;
+    this.exhaust[i] = exhaust ? 1 : 0;
   }
 
   update(dt: number, groundZ: (x: number, y: number) => number, onSplash?: (x: number, y: number) => void): void {
@@ -92,6 +97,7 @@ export class Particles {
       z[i] += vz[i] * dt;
 
       this.ramps[live] = this.ramps[i];
+      this.exhaust[live] = this.exhaust[i];
       this.x[live] = x[i];
       this.y[live] = y[i];
       this.z[live] = z[i];
@@ -111,7 +117,8 @@ export class Particles {
   }
 
   draw(fb: FrameBuffer, cam: Camera): void {
-    const { x, y, z, age, life, size, ramps, n } = this;
+    const { x, y, z, age, life, size, ramps, exhaust, n } = this;
+    const pulse = worldBeat.kick * 0.13;
     const { width, height, color, depth } = fb;
     const { tx, ty, tz, fx, fy, fz, rx, ry, ux, uy, uz, cx, cy, zoom, nearW } = cam;
 
@@ -129,7 +136,7 @@ export class Particles {
 
       const ramp = ramps[i];
       const idx = Math.min(ramp.length - 1, Math.floor(age[i] / life[i] * ramp.length));
-      const c = ramp[idx];
+      const c = pulse > 0 && exhaust[i] ? mix(ramp[idx], 0xffffffff, pulse) : ramp[idx];
 
       const half = Math.min(12, 0.5 * size[i] * zoom * iw);
       let x0 = Math.floor(sx - half + 0.5);

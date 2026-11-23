@@ -167,13 +167,19 @@ const RECIPES: Record<SfxName, (v: Voice) => void> = {
   warpArrive: (v) => { hiss(v, 'bandpass', 180, 3400, 0.3, 0.3, 0, 1, 0.05); hiss(v, 'lowpass', 3000, 120, 0.6, 0.3, 0.25); tone(v, 'sine', 420, 70, 0.5, 0.25, 0.22); },
   warpFail: (v) => { tone(v, 'sawtooth', 430, 60, 0.4, 0.14); hiss(v, 'lowpass', 2000, 200, 0.3, 0.12); notes(v, 'square', [180, 150], 0.12, 0.1, 0.07, 0.15); },
   gateJump: (v) => {
-    for (const f of [220, 277, 330, 440]) tone(v, 'sine', f, f * 3, 1.3, 0.07, 0, 0.6);
-    hiss(v, 'bandpass', 400, 6000, 1.3, 0.14, 0, 2, 0.9);
-    hiss(v, 'lowpass', 8000, 80, 1.0, 0.45, 1.25, 0.8, 0.01);
-    tone(v, 'sine', 80, 26, 0.9, 0.45, 1.25);
+    hiss(v, 'lowpass', 8000, 80, 1.0, 0.45, 0, 0.8, 0.01);
+    tone(v, 'sine', 80, 26, 0.9, 0.45);
+    for (const f of [220, 277, 330, 440]) tone(v, 'sine', f * 3, f, 0.65, 0.06, 0, 0.018);
   },
   dockStart: (v) => notes(v, 'sine', [660, 880], 0.11, 0.12, 0.09),
-  dockClamp: (v) => { tone(v, 'sine', 130, 48, 0.2, 0.4); hiss(v, 'lowpass', 1800, 300, 0.07, 0.25); tone(v, 'triangle', 1900, 1750, 0.25, 0.04, 0.02); hiss(v, 'highpass', 5000, 3000, 0.5, 0.05, 0.12); },
+  dockClamp: (v) => {
+    tone(v, 'sine', 130, 48, 0.2, 0.4);
+    hiss(v, 'lowpass', 1800, 300, 0.07, 0.25);
+    hiss(v, 'highpass', 5000, 3000, 0.5, 0.05, 0.12);
+    // The welcome chime starts with the clamp.
+    tone(v, 'sine', 660, 660, 0.22, 0.09);
+    tone(v, 'sine', 880, 880, 0.27, 0.08, 0.08);
+  },
   launch: (v) => { hiss(v, 'bandpass', 180, 1400, 0.8, 0.22, 0, 1, 0.3); tone(v, 'sine', 60, 130, 0.7, 0.2, 0, 0.2); tone(v, 'sine', 110, 50, 0.12, 0.25); },
   reentry: (v) => { hiss(v, 'lowpass', 300, 1400, 2.6, 0.3, 0, 0.7, 1.4); hiss(v, 'bandpass', 900, 2600, 2.6, 0.08, 0.3, 2, 1.6); tone(v, 'sine', 45, 80, 2.4, 0.2, 0, 1.2); },
   boardCut: (v) => {

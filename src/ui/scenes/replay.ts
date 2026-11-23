@@ -6,7 +6,8 @@
  * the port scenes and the room scenes.
  */
 import type { FrameBuffer } from '../../render/framebuffer';
-import { darken, hex } from '../../render/color';
+import { darken, hex, shade } from '../../render/color';
+import { worldBeat } from '../../render/worldBeat';
 import { drawText, textWidth } from '../font';
 import { GOLD, INK, Sp, WHITE, rect, type Rect, type Surf } from './kit';
 import { walkerSprite } from './actors';
@@ -62,6 +63,11 @@ export class Replay {
     this.blit(px, st.fore.color, this.foreSpans);
     for (const a of this.front) a.draw(fb, time);
     for (const bl of st.blinks) {
+      if (worldBeat.enabled) {
+        // Keep beacons visible between kicks so the marker can always be read.
+        rect(fb, bl.x, bl.y, bl.w, bl.h, shade(bl.c, 0.77 + worldBeat.kick * 0.18));
+        continue;
+      }
       const f = (((time * bl.rate + bl.ph) % 1) + 1) % 1;
       if (f < bl.duty) rect(fb, bl.x, bl.y, bl.w, bl.h, bl.c);
     }
