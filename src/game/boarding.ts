@@ -28,10 +28,12 @@ import { Camera, type CamParams, type Ray } from '../render/camera';
 import { Particles, drawBeam, projectPoint } from '../render/particles';
 import { outlinePass } from '../render/post';
 import { hex, mix, PAL } from '../render/color';
+import { worldBeat } from '../render/worldBeat';
 import { drawText, drawTextScaled, fillRect, shadeRect, textWidth } from '../ui/font';
 import { BAYER4, DEG, TAU, clamp, damp, dampAngle, wrapAngle } from '../core/math';
 import { mulberry32 } from '../core/noise';
 import { sfx, type SfxName } from '../audio/sound';
+import { BPM } from '../audio/music';
 import { modelId } from './races';
 import { ARMORS, CELL_PICKUP, GUNS, SUIT_DRAW, battCap, defaultGear, type Gear } from './gear';
 import { voxelFootprint } from './shipModels';
@@ -368,6 +370,7 @@ interface DoorRt {
   open: number;
   locked: boolean;
   cool: number;
+  wait: number;
   leafA: StackInstance;
   leafB: StackInstance;
   lamp: StackInstance;
@@ -690,7 +693,10 @@ export class Boarding {
   private readonly crewRings: StackInstance[] = [];
   private readonly fx = { x: 0, y: 0 };
 
-  constructor(setup: BoardingSetup, opts: { shared?: boolean; mirror?: boolean } = {}) {
+  private readonly doorBeat: (() => number | null | undefined) | undefined;
+
+  constructor(setup: BoardingSetup, opts: { shared?: boolean; mirror?: boolean; doorBeat?: () => number | null | undefined } = {}) {
+    this.doorBeat = opts.doorBeat;
     this.setup = setup;
     this.mode = opts.mirror ? MIRROR : opts.shared ? HOST : SOLO;
     this.race = clamp(Math.round(setup.race) || 0, 0, STYLES.length - 1);
@@ -776,7 +782,7 @@ export class Boarding {
       lamp.yaw = s.axis === 0 ? 0 : Math.PI / 2;
       // Unpowered derelict doors hang stuck somewhere between half and fully open.
       const stuck = this.derelict && !s.locked ? 0.5 + this.rnd() * 0.5 : -1;
-      this.doors.push({ spot: s, x, y, open: Math.max(0, stuck), locked: s.locked, cool: 0, leafA: a, leafB: b, lamp, stuck });
+      this.doors.push({ spot: s, x, y, open: Math.max(0, stuck), locked: s.locked, cool: 0, wait: 0, leafA: a, leafB: b, lamp, stuck });
     }
 
     // Machines.
@@ -963,9 +969,9 @@ export class Boarding {
    * this machine's boarder is aboard (and it is theirs, if it is one boarder's own), and goes to the
    * guests it is for; a mirror plays what it works out itself.
    */
-  private snd(name: SfxName, av?: Avatar): void {
-    if (this.mode === SOLO) { sfx(name); return; }
-    if (this.here && (!av || av === this.me)) sfx(name);
+  private snd(name: SfxName, av?: Avatar, at?: number): void {
+    if (this.mode === SOLO) { sfx(name, { at }); return; }
+    if (this.here && (!av || av === this.me)) sfx(name, { at });
     if (this.mode === HOST && !DERIVED_SFX.has(name)) this.ev(['s', name], av ? av.id : -1);
   }
 
@@ -2023,6 +2029,8 @@ export class Boarding {
   }
 
   private updateDoors(dt: number): void {
+    const eighth = 30 / BPM;
+    const cue = this.doorBeat ? this.doorBeat() : Math.floor(this.t / eighth) !== Math.floor((this.t - dt) / eighth) ? undefined : null;
     for (const dr of this.doors) {
       dr.cool = Math.max(0, dr.cool - dt);
       const wasOpen = dr.open;
@@ -2034,8 +2042,11 @@ export class Boarding {
           if (c.state !== ST_DEAD && Math.abs(c.x - dr.x) < 10 && Math.abs(c.y - dr.y) < 10) want = true;
         }
       }
-      dr.open = dr.stuck >= 0 ? dr.stuck : clamp(dr.open + (want ? dt : -dt) * 4, 0, 1);
-      if (wasOpen <= 0 && dr.open > 0) this.snd('bDoor');
+      // Only a shut door holds for the beat. An opening door keeps moving while someone is near.
+      dr.wait = want && wasOpen <= 0 ? dr.wait + dt : 0;
+      const opening = want && (wasOpen > 0 || cue !== null || dr.wait >= eighth);
+      dr.open = dr.stuck >= 0 ? dr.stuck : clamp(dr.open + (opening ? dt : -dt) * 4, 0, 1);
+      if (wasOpen <= 0 && dr.open > 0) this.snd('bDoor', undefined, cue ?? undefined);
       const s = 1.5 + dr.open * 3.2;
       if (dr.spot.axis === 0) {
         dr.leafA.x = dr.x - s; dr.leafA.y = dr.y;
@@ -3215,15 +3226,15 @@ export class Boarding {
         stacks.draw(av.inst);
       }
     this.drawSpace(fb);
-    this.drawDock(fb, time);
+    this.drawDock(fb);
     outlinePass(fb, cam);
     if (this.derelict) this.lampMask(fb, time);
     this.drawGlows(fb, time);
     if (this.derelict) {
       // Dead ship: the few lights that still burn sit on top of the darkness.
-      for (const l of this.emLamps) if (this.lampOn(l.phase, time) && stacks.visible(l.inst)) stacks.draw(l.inst);
+      for (const l of this.emLamps) if (stacks.visible(l.inst)) stacks.draw(l.inst);
       if (this.item && !this.item.taken) {
-        this.item.inst.z = FLOOR_Z + 0.5 + Math.sin(time * 3) * 0.4;
+        this.item.inst.z = FLOOR_Z + 0.5;
         stacks.draw(this.item.inst);
       }
     }
@@ -3243,7 +3254,6 @@ export class Boarding {
       drawBeam(fb, cam, this.bx[i] - vx * k, this.by[i] - vy * k, GUN_Z, this.bx[i], this.by[i], GUN_Z, arc ? hex(0xeaffff) : pl ? hex(0xfff6d0) : hex(0xffe0d8), arc ? hex(0x4a90ff) : pl ? hex(0xffb040) : hex(0xff3030), true);
     }
 
-    if (this.result.overload && !this.me.dead) this.tint(fb, 0.5 + 0.5 * Math.sin(time * 7));
     this.drawWorldHud(fb, time);
     this.drawHud(fb, time);
     // Last, so no panel hides the way out.
@@ -3267,12 +3277,6 @@ export class Boarding {
     inst.roll = Math.atan2(-st * Math.sin(rel), Math.cos(t));
   }
 
-  /** Whether a flickering emergency lamp is lit this frame. */
-  private lampOn(phase: number, time: number): boolean {
-    const n = Math.floor(time * 12 + phase);
-    return ((Math.imul(n, 2654435761) >>> 0) % 10) > 1 && Math.sin(time * 0.9 + phase) > -0.55;
-  }
-
   /** Queue a light for the darkness mask: world position, inner/outer radius (world units), peak 0..1. */
   private addLight(x: number, y: number, rIn: number, rOut: number, peak: number): void {
     if (!projectPoint(this.cam, x, y, FLOOR_Z, this.pp)) return;
@@ -3294,7 +3298,7 @@ export class Boarding {
     L.length = 0;
     const flick = 0.92 + 0.08 * Math.sin(time * 23) * Math.sin(time * 7.3);
     for (const av of this.avatars) if (!av.dead) this.addLight(av.x, av.y, 2.6 * TILE, 7 * TILE, flick);
-    for (const l of this.emLamps) if (this.lampOn(l.phase, time)) this.addLight(l.inst.x, l.inst.y, 0, 2.4 * TILE, 0.5);
+    for (const l of this.emLamps) this.addLight(l.inst.x, l.inst.y, 0, 2.4 * TILE, 0.39 + (l.phase % 1) * 0.08 + worldBeat.kick * 0.08);
     const f = this.fires;
     for (let i = 0; i < f.length; i += 3) this.addLight(f[i], f[i + 1], 0, 2 * TILE, 0.42 + 0.08 * Math.sin(time * 9 + i));
     const d = this.deck;
@@ -3384,8 +3388,8 @@ export class Boarding {
       else if (m.sys === K_ENGINES) for (const inst of m.insts) glow(inst.x, inst.y, 2.8 * T, acc, 0.8);
       else glow(m.x, m.y, 2.6 * T, acc, 0.75);
     }
-    // The console's screens flicker as they scroll (steady gold once she is taken).
-    const flick = this.bridgeHeld ? 0 : 0.12 * Math.sin(time * 9) + 0.08 * Math.sin(time * 23);
+    // Keep the captured console steady gold and let a live one breathe with the deck lights.
+    const flick = this.bridgeHeld ? 0 : 0.14 * worldBeat.kick;
     if (this.consoleInst.model !== this.consoleModels[2]) glow(this.consoleInst.x, this.consoleInst.y - 2, 2.4 * T, this.bridgeHeld ? 0xffd86a : STYLES[this.race].glow, 0.8 + flick);
     // Lockers and cargo pods not yet opened glow faintly: a green lock light, the pod's stripe.
     for (const l of this.lockers) if (!l.open && this.onScreen(l.x, l.y)) glow(l.x, l.y, 0.8 * T, 0x40ff80, 0.35 + 0.1 * Math.sin(time * 2 + l.x));
@@ -3396,15 +3400,16 @@ export class Boarding {
         const ox = dr.spot.axis === 0 ? 4 : 0, oy = dr.spot.axis === 0 ? 0 : 4;
         glow(dr.x - ox, dr.y - oy, 1.1 * T, lc, 0.45);
         glow(dr.x + ox, dr.y + oy, 1.1 * T, lc, 0.45);
+        if (this.alarmT > 0) glow(dr.x + oy * 2, dr.y + ox * 2, 0.85 * T, 0xff3020, 0.48 + 0.16 * worldBeat.kick);
       }
     else {
-      for (const l of this.emLamps) if (this.lampOn(l.phase, time)) glow(l.inst.x, l.inst.y, 1.8 * T, 0xff4020, 0.7);
-      if (this.item && !this.item.taken) glow(this.item.x, this.item.y, 1.8 * T, 0x8ff8ff, 0.8 + 0.3 * Math.sin(time * 4));
+      for (const l of this.emLamps) glow(l.inst.x, l.inst.y, 1.8 * T, 0xff4020, 0.55 + worldBeat.kick * 0.13);
+      if (this.item && !this.item.taken) glow(this.item.x, this.item.y, 1.8 * T, 0x8ff8ff, 0.8 + 0.16 * worldBeat.kick);
     }
     const f = this.fires;
     for (let i = 0; i < f.length; i += 3) glow(f[i], f[i + 1], 1.5 * T, 0xff7a20, 0.6 + 0.25 * Math.sin(time * 11 + i));
     // Pickups throw a little light of their own: gold for credits, red for a medkit's cross.
-    for (const p of this.pickups) if (!p.taken) glow(p.x, p.y, (p.kind === PK_MEDKIT ? 1.1 : 1) * T, p.kind === PK_MEDKIT ? 0xff4058 : p.kind === PK_CELL ? 0x40d8ff : 0xffc040, 0.6 + 0.2 * Math.sin(time * 4 + p.phase));
+    for (const p of this.pickups) if (!p.taken) glow(p.x, p.y, (p.kind === PK_MEDKIT ? 1.1 : 1) * T, p.kind === PK_MEDKIT ? 0xff4058 : p.kind === PK_CELL ? 0x40d8ff : 0xffc040, 0.6 + 0.16 * worldBeat.kick);
   }
 
   private drawShadow(stacks: StackRenderer, x: number, y: number): void {
@@ -3441,16 +3446,6 @@ export class Boarding {
     }
   }
 
-  /** Pulsing red alarm light over the whole frame. */
-  private tint(fb: FrameBuffer, p: number): void {
-    const c = fb.color, k = 0.12 + 0.2 * p;
-    for (let i = 0; i < c.length; i++) {
-      const v = c[i];
-      const r = v & 255, g = (v >> 8) & 255, b = (v >> 16) & 255;
-      c[i] = (0xff000000 | ((b * (1 - k)) << 16) | ((g * (1 - k)) << 8) | Math.min(255, r + (255 - r) * k * 0.5)) >>> 0;
-    }
-  }
-
   /** The hatch's centre on the deck, in world units. */
   private hatchXY(): [number, number] {
     const d = this.deck;
@@ -3473,7 +3468,7 @@ export class Boarding {
    * hazard-striped collar with beacons, green guide lights running out along it, and the flank of the
    * pilot's own ship at its far end. Only space pixels are painted, so the hull always stays in front.
    */
-  private drawDock(fb: FrameBuffer, time: number): void {
+  private drawDock(fb: FrameBuffer): void {
     const d = this.deck, pp = this.pp, dir = d.hatchDir;
     const [hx, hy] = this.hatchXY();
     const edge = hx + dir * TILE * 0.5;
@@ -3499,7 +3494,9 @@ export class Boarding {
     y0 = Math.max(0, Math.floor(y0)); y1 = Math.min(H - 1, Math.ceil(y1));
     if (x0 > x1 || y0 > y1) return;
     const P = DOCK_COLS;
-    const flow = time * 14, beacon = Math.sin(time * 6) > 0, nav = (time * 1.3) % 1 < 0.25;
+    const flow = worldBeat.enabled ? (worldBeat.eighth % 2) * 3.5 : 0;
+    const beacon = mix(P[9], P[8], (1 - worldBeat.kick) * 0.2);
+    const nav = mix(P[10], P[2], (1 - worldBeat.kick) * 0.18);
     for (let y = y0; y <= y1; y++) {
       let idx = y * W + x0;
       for (let x = x0; x <= x1; x++, idx++) {
@@ -3508,8 +3505,8 @@ export class Boarding {
         const u = (dir * (ex * by - ey * bx)) / det, v = (ax * ey - ay * ex) / det, av = Math.abs(v);
         let c = -1;
         if (u >= 0 && u < 2.4 && av < TUBE_HALF + 2.4) {
-          // The collar: hazard stripes, a beacon on each side blinking in turn.
-          if (av > TUBE_HALF + 0.8 && u > 0.5 && u < 1.9) c = (v > 0) === beacon ? P[9] : P[0];
+          // The collar: hazard stripes and two small beacons on the beat.
+          if (av > TUBE_HALF + 0.8 && u > 0.5 && u < 1.9) c = beacon;
           else c = (Math.floor((u + v) * 0.8) & 1) === 0 ? P[8] : P[0];
         } else if (u >= 0 && u < SHIP && av < TUBE_HALF) {
           // The tube: a ribbed cylinder, lit down its middle, guide lights running out to the ship.
@@ -3528,7 +3525,7 @@ export class Boarding {
           } else if (off <= half) {
             if (half - off < 1.2 || v < AFT + 1) c = P[0];
             else if (av < TUBE_HALF + 1.5 && a < 3) c = P[8];
-            else if (v > FWD + NOSE * 0.55 && off < 2) c = nav ? P[10] : P[0];
+            else if (v > FWD + NOSE * 0.55 && off < 2) c = nav;
             else if (a < 3) c = P[4];
             else if (a > 5 && a < 7) c = P[7];
             else if (a > 9 && a < 11 && v > AFT + 10 && v < FWD && ((v % 8) + 8) % 8 < 3) c = P[6];
@@ -3642,12 +3639,11 @@ export class Boarding {
   /** Machine health bars and crew alert marks, pinned to the world. */
   private drawWorldHud(fb: FrameBuffer, time: number): void {
     const pp = this.pp;
-    // Pickups glint now and then so they catch the eye on a busy deck.
+    // A small highlight makes pickups easy to spot on a busy deck.
     const spark = WHITE, arm = hex(0xffe9a0);
     for (const p of this.pickups) {
-      const ph = (time * 0.75 + p.phase / TAU) % 1.6;
-      if (ph > 0.32 || !projectPoint(this.cam, p.x, p.y, FLOOR_Z + p.h + 3, pp)) continue;
-      const k = 1 - Math.abs(ph - 0.16) / 0.16, x = Math.round(pp.sx + 1), y = Math.round(pp.sy - 1), r = k > 0.55 ? 2 : 1;
+      if (p.taken || !projectPoint(this.cam, p.x, p.y, FLOOR_Z + p.h + 3, pp)) continue;
+      const x = Math.round(pp.sx + 1), y = Math.round(pp.sy - 1), r = worldBeat.kick > 0.55 ? 2 : 1;
       fillRect(fb, x - r, y, 2 * r + 1, 1, p.kind === PK_MEDKIT ? hex(0xffc0c8) : arm);
       fillRect(fb, x, y - r, 1, 2 * r + 1, p.kind === PK_MEDKIT ? hex(0xffc0c8) : arm);
       fillRect(fb, x, y, 1, 1, spark);

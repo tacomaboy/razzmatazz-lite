@@ -16,7 +16,8 @@ import type { FrameBuffer } from '../render/framebuffer';
 import { Camera } from '../render/camera';
 import { StackRenderer, makeInstance } from '../render/stack';
 import { projectPoint } from '../render/particles';
-import { hex, PAL } from '../render/color';
+import { hex, mix, PAL } from '../render/color';
+import { worldBeat } from '../render/worldBeat';
 import { drawText, drawTextScaled, textWidth, fillRect, shadeRect } from './font';
 import type { Input } from '../core/input';
 import { sfx } from '../audio/sound';
@@ -1812,7 +1813,7 @@ export function drawTarget(fb: FrameBuffer, world: World): void {
   const ph = 30 + rows.length * 7 + 8;
   shadeRect(fb, x, y, pw, ph, hex(0x0c0e18));
   // Corner brackets rather than a full frame: the picked ship in cyan, the lock's candidate in her race's colour.
-  const bc = s === world.local.selected ? CYAN : rc;
+  const bc = mix(s === world.local.selected ? CYAN : rc, WHITE, worldBeat.kick * 0.16);
   for (const [cx, cy, dx, dy] of [[x, y, 1, 1], [x + pw - 1, y, -1, 1], [x, y + ph - 1, 1, -1], [x + pw - 1, y + ph - 1, -1, -1]] as const) {
     fillRect(fb, dx > 0 ? cx : cx - 4, cy, 5, 1, bc);
     fillRect(fb, cx, dy > 0 ? cy : cy - 4, 1, 5, bc);

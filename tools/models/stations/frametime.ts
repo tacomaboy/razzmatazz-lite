@@ -38,7 +38,7 @@ for (const type of ['trading', 'military', 'research', 'shipyard', 'refinery', '
     const t0 = performance.now();
     for (let i = 0; i < N; i++) {
       fb.beginFrame();
-      if (withParts) poseParts(parts, st, i / 30, i / 15, stacks);
+      if (withParts) poseParts(parts, st, i / 30, stacks);
       stacks.draw(st);
       if (withParts) for (const p of parts) if (p.shown) stacks.draw(p.inst);
     }

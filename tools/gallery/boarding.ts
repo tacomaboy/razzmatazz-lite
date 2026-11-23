@@ -4,7 +4,7 @@
  * plus three derelicts by helmet lamp.
  */
 import { readdirSync, readFileSync } from 'node:fs';
-import { ScriptInput, saveManifest, savePng, type Shot } from './common';
+import { ScriptInput, beatPair, saveManifest, savePng, type Shot } from './common';
 import { FrameBuffer } from '../../src/render/framebuffer';
 import { Camera } from '../../src/render/camera';
 import { StackRenderer } from '../../src/render/stack';
@@ -53,10 +53,15 @@ function stand(b: Boarding, x: number, y: number): void {
 }
 
 function snap(b: Boarding, name: string, what: string, tags: Shot['tags']): void {
-  fb.beginFrame();
-  b.draw(fb, stacks, time);
+  const render = (): void => {
+    fb.beginFrame();
+    b.draw(fb, stacks, time);
+  };
+  render();
   savePng(DIR, name, fb.color, W, H);
   shots.push({ name, what, tags });
+  if (name === `${RACES[0].key}_bridge`)
+    beatPair(DIR, shots[shots.length - 1], shots, render, (n) => savePng(DIR, n, fb.color, W, H));
 }
 
 for (let race = 0; race < RACES.length; race++) {

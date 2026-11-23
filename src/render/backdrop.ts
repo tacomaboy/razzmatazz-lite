@@ -22,6 +22,7 @@ import { CubeMap } from './cubemap';
 import { Noise3D, mulberry32 } from '../core/noise';
 import { BAYER4, DEG } from '../core/math';
 import { hex, mix } from './color';
+import { worldBeat } from './worldBeat';
 
 /** Steps of sky hue and of sky brightness in the colour table. */
 const HUES = 16, LEVELS = 64;
@@ -159,7 +160,7 @@ export class Backdrop {
     const STEP = 4, nk = Math.ceil(W / STEP) + 1;
     if (this.rowD.length < nk) { this.rowD = new Float32Array(nk); this.rowH = new Float32Array(nk); }
     const rowD = this.rowD, rowH = this.rowH;
-    const dScale = (LEVELS - 1) / 255, hScale = (HUES - 1) / 255;
+    const dScale = (LEVELS - 1) / 255 * (1 + worldBeat.bar * 0.045), hScale = (HUES - 1) / 255;
     for (let py = 0; py < H; py++) {
       const b = -(py + 0.5 - cam.cy) / zoom;
       const a0 = (0.5 - cam.cx) / zoom;
@@ -203,7 +204,7 @@ export class Backdrop {
     const th = BAYER4[((py & 3) << 2) | (px & 3)];
     const hv = this.hue.sample(dx, dy, dz) * ((HUES - 1) / 255) + (th - 0.5) * 0.5;
     const hp = hv < 0 ? 0 : hv > HUES - 1 ? HUES - 1 : hv | 0;
-    let lv = this.dens.sampleSmooth(dx, dy, dz) * ((LEVELS - 1) / 255) + th - 0.5;
+    let lv = this.dens.sampleSmooth(dx, dy, dz) * ((LEVELS - 1) / 255) * (1 + worldBeat.bar * 0.045) + th - 0.5;
     lv = lv < 0 ? 0 : lv > LEVELS - 1 ? LEVELS - 1 : lv | 0;
     return this.lut[hp * LEVELS + lv];
   }
@@ -223,6 +224,7 @@ export class Backdrop {
     const edge = 1 / Math.sqrt(1 + ((W * 0.5) / f) ** 2);
     const edge3 = edge * edge * edge;
     const dimTo = 0xff0a0a14;
+    const downbeat = worldBeat.bar;
     /** 0..1: how much of star `i` shows at cosine `ct` off the view axis. */
     const share = (i: number, ct: number): number => {
       const room = Math.min(1, edge3 / (ct * ct * ct));
@@ -244,12 +246,13 @@ export class Backdrop {
       const a = share(i, zc);
       if (a <= 0) continue;
       const m = mags[i];
-      const c = a < 1 ? mix(cols[i], dimTo, 1 - a) : cols[i];
+      const star = downbeat > 0 && m < 2 ? mix(cols[i], 0xffffffff, downbeat * (m === 0 ? 0.18 : 0.1)) : cols[i];
+      const c = a < 1 ? mix(star, dimTo, 1 - a) : star;
       if (m === 0) {
         // Bright star: a crisp plus with a twinkling halo.
         put(px, py, c);
         const tw = Math.sin(time * 3 + i) > -0.2;
-        const g = mix(c, 0xff0a0a14, 0.5);
+        const g = mix(c, dimTo, 0.5 - downbeat * 0.12);
         if (tw) { put(px - 1, py, g); put(px + 1, py, g); put(px, py - 1, g); put(px, py + 1, g); }
       } else if (m === 1) {
         put(px, py, Math.sin(time * 2.3 + i * 1.7) > 0.85 ? mix(c, 0xff0a0a14, 0.4) : c);

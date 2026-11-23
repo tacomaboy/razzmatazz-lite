@@ -52,6 +52,7 @@ import { SAVE_VERSION, type ArcadeScores, type PilotSave, type SaveData, type Se
 import type { PortActions, PortResult, PortVerb } from './port';
 import { Boarding, type BoardWire, type BoardingSetup, type ShipSystem, type Tally } from './boarding';
 import { sfx, type SfxName, type SfxOpts } from '../audio/sound';
+import { BPM } from '../audio/music';
 import { PATROL_PASS, WRECK_LOGS, WRECK_NAMES, bearingText, compass, jobPos, rollJobs, surfacePatrol } from './quests';
 
 export { Pilot, type Controls } from './pilot';
@@ -590,8 +591,9 @@ const DUST = ramp(0xb0a898, 0x8a8276, 0x625c54, 0x46423e);
 const SALVAGE = ramp(0xffffff, 0x9ff8ff, 0x6ff3ff, 0x2a8aa0);
 const MISSILE_SMOKE = ramp(0xffe8a0, 0xc8c8d0, 0x9a9aa8, 0x6c6c7c);
 /** The music's tempo (src/audio/music.ts): beats a second, and a sixteenth in seconds. */
-const BEAT_HZ = 116 / 60;
+const BEAT_HZ = BPM / 60;
 const SIXTEENTH = 1 / (BEAT_HZ * 4);
+const EIGHTH = SIXTEENTH * 2;
 /**
  * A warship's guns a pilot works (the helm's, or a friend's at a battery) that fire on the music's
  * beat: cannons on every half beat, launchers on every other beat. Each shot carries the damage its old reload
@@ -1136,8 +1138,9 @@ export class World implements StoryHost {
   private sfxAt: number | undefined = undefined;
   /** The audio time of grid line `line` (div lines a beat), if the music is running. */
   private lineTime(line: number, div: number): number | undefined {
-    return line >= 0 && this.beatTime && this.beatClock?.() != null ? this.beatTime(line / div) : undefined;
+    return line >= 0 && this.beatTime && this.hasBeatClock ? this.beatTime(line / div) : undefined;
   }
+  private hasBeatClock = false;
   private beatPrev = 0;
   private beatNow = 0;
   /** The frame (its beat reading) the world last flew its own pilots on: their controls are set once a frame, like anyone's. */
@@ -1153,7 +1156,9 @@ export class World implements StoryHost {
 
   /** Read the clock once a frame. */
   private tickBeat(): void {
-    const b = this.beatClock?.() ?? (this.time * BEAT_HZ);
+    const musicBeat = this.beatClock?.();
+    this.hasBeatClock = musicBeat != null;
+    const b = musicBeat ?? (this.time * BEAT_HZ);
     if (b <= this.beatNow) {
       // The reading can step back a hair (the audio clock moves in blocks while the look-ahead is
       // smoothed): never move the window backwards, or lines would be crossed twice. Only a big jump
@@ -1175,6 +1180,11 @@ export class World implements StoryHost {
     const a = Math.floor(this.beatPrev * div), b = Math.floor(this.beatNow * div);
     return b > a ? b : -1;
   }
+
+  private doorBeat = (): number | null | undefined => {
+    const line = this.onGrid(2);
+    return line < 0 ? null : this.lineTime(line, 2);
+  };
 
   private gridCache: { beat: number; shot: { line: number; at: number | undefined } | null } = { beat: NaN, shot: null };
 
@@ -1659,7 +1669,7 @@ export class World implements StoryHost {
     this.jump.t = 0;
     this.jump.dest = dest;
     // The gate takes everyone: they all hear it spin up.
-    sfx('gateJump');
+    sfx('warpCharge');
     this.say(`JUMP DRIVE CHARGING - ${SECTORS[dest].name}`, C.cyan);
     for (const q of this.pilots) if (q !== pilot && q.berthed && !q.docked) this.tell(q, `${pilot.name} IS TAKING THE PARTY THROUGH THE GATE - YOU GO WITH THEM`, C.orange);
   }
@@ -1730,7 +1740,7 @@ export class World implements StoryHost {
       this.seqFrom(q);
     });
     const n = sd.cities.length;
-    this.say(n ? `${sd.planet} - ${n} CITIES ON THE CHART` : `${sd.planet} - NO SETTLEMENTS`, C.cyan);
+    this.sayOnBeat(n ? `${sd.planet} - ${n} CITIES ON THE CHART` : `${sd.planet} - NO SETTLEMENTS`, C.cyan);
     this.autosaveSoon = 2.5;
   }
 
@@ -1753,7 +1763,7 @@ export class World implements StoryHost {
       p.heading = h; p.vx = p.vy = 0; p.angVel = 0;
       this.seqFrom(q);
     });
-    this.say(`IN ORBIT OVER ${sd.planet}`, C.cyan);
+    this.sayOnBeat(`IN ORBIT OVER ${sd.planet}`, C.cyan);
     this.orbitFrom = null;
     this.autosaveSoon = 2.5;
   }
@@ -1856,10 +1866,9 @@ export class World implements StoryHost {
    * flames, sparks and dust are only made while a pilot is close enough to see them.
    */
   private animateStations(dt: number): void {
-    const beat = this.beatClock?.() ?? null;
     for (const st of this.stations) {
       if (!st.modelId || st.hidden) continue;
-      if (st.parts.length) poseParts(st.parts, st.inst, this.time, beat, this.stacks);
+      if (st.parts.length) poseParts(st.parts, st.inst, this.time, this.stacks);
       const reach = st.inst.model.radius * st.inst.scale + 1600;
       if (this.pilots.some((q) => q.ship.alive && Math.abs(q.ship.x - st.x) < reach && Math.abs(q.ship.y - st.y) < reach))
         emitParts(st.modelId, st.inst, dt, this.particles, this.stacks);
@@ -1876,9 +1885,7 @@ export class World implements StoryHost {
     const spool = j.phase === 1 ? Math.min(1, j.t / 2.2) : 0;
     g.spin = (g.spin + dt * (0.18 + 2.8 * spool * spool)) % TAU;
     r.pitch = g.spin;
-    const b = this.beatClock?.() ?? null;
-    const pulse = b === null ? 0 : Math.exp(-(b - Math.floor(b)) * 5);
-    r.bright = g.inst.bright * (1 + 0.16 * pulse);
+    r.bright = g.inst.bright;
   }
 
   private updateJump(dt: number): void {
@@ -1909,12 +1916,12 @@ export class World implements StoryHost {
       const ox = -gate.ny * Math.cos(a) * r, oy = gate.nx * Math.cos(a) * r, oz = Math.sin(a) * r;
       this.particles.spawn(gate.x + ox, gate.y + oy, oz, -ox * 0.5, -oy * 0.5, -oz * 0.5, 1.1, 3, SALVAGE, 0, 0.8);
     }
-    gate.inst.bright = j.phase === 1 ? 1 + Math.min(1, j.t / 2.2) * (0.5 + 0.25 * Math.sin(j.t * 20)) : 1;
+    gate.inst.bright = j.phase === 1 ? 1 + Math.min(1, j.t / 2.2) * 0.35 : 1;
     // New routes open as the story advances (announced once).
     for (let i = 0; i < SECTORS.length; i++)
       if (!this.routesOpen[i] && this.unlocked(i)) {
         this.routesOpen[i] = true;
-        this.say(`JUMP ROUTE OPEN: ${SECTORS[i].name}`, C.gold);
+        this.sayOnBeat(`JUMP ROUTE OPEN: ${SECTORS[i].name}`, C.gold);
       }
     if (j.phase === 0) return;
     // On a mirror the host says how the jump stands; only its clock runs here, for the picture.
@@ -1945,7 +1952,12 @@ export class World implements StoryHost {
           const ox = -gate.ny * Math.cos(a) * r, oy = gate.nx * Math.cos(a) * r, oz = Math.sin(a) * r;
           this.particles.spawn(gate.x + ox, gate.y + oy, oz, -ox * 1.6, -oy * 1.6, -oz * 1.6, 0.6, 3.6, SALVAGE, 0, 0.5);
         }
-      if (j.t > 2.2) { j.phase = 2; j.t = 0; }
+      const bar = this.onGrid(0.25);
+      if (j.t >= 2.2 && (bar >= 0 || j.t >= 2.2 + 4 / BEAT_HZ)) {
+        j.phase = 2;
+        j.t = 0;
+        sfx('gateJump', { at: this.lineTime(bar, 0.25) });
+      }
     } else if (j.phase === 2) {
       if (j.t > 0.55) {
         this.loadSector(j.dest, true);
@@ -2471,6 +2483,22 @@ export class World implements StoryHost {
   /** A line on everyone's feed: news of the world rather than of one pilot. */
   say(text: string, color: number): void {
     for (const pilot of this.pilots) this.tell(pilot, text, color);
+  }
+
+  private beatNews: { text: string; color: number; time: number }[] = [];
+
+  /** Routine news can wait for the next eighth. Warnings and input feedback use say/tell. */
+  private sayOnBeat(text: string, color: number): void {
+    this.beatNews.push({ text, color, time: this.time });
+  }
+
+  private showBeatNews(): void {
+    while (this.beatNews.length) {
+      const news = this.beatNews[0];
+      if (this.onGrid(2) < 0 && this.time - news.time < EIGHTH) break;
+      this.beatNews.shift();
+      this.say(news.text, news.color);
+    }
   }
 
   /**
@@ -3101,7 +3129,7 @@ export class World implements StoryHost {
   // Docking, trading, shipyard, missions
   // ------------------------------------------------------------------------------------------
 
-  dock(pilot: Pilot, st: Station): void {
+  dock(pilot: Pilot, st: Station, at?: number): void {
     const p = pilot.ship;
     this.clearCrew(p, 'launch', `${pilot.name} IS IN PORT - YOU ARE LAUNCHED`);
     pilot.docked = st;
@@ -3141,7 +3169,7 @@ export class World implements StoryHost {
       st.jobs = rollJobs(this, st, mulberry32(4421 + st.index * 17 + Math.floor(this.time) + this.sectorIndex * 991));
       st.jobClock = this.time;
     }
-    this.hear(pilot, 'dockClamp');
+    this.hear(pilot, 'dockClamp', { at });
     this.tell(pilot, st.planet ? `LANDED ON ${st.def.name}` : `DOCKED AT ${st.def.name}`, C.cyan);
   }
 
@@ -3425,20 +3453,8 @@ export class World implements StoryHost {
     this.pointPose(p, st, d.pt, P);
     p.vx = p.vy = 0;
     p.angVel = 0;
-    const t0 = d.t;
     d.t = this.mirror ? Math.min(d.dur, d.t + dt) : d.t + dt;
     const k = Math.min(1, d.t / d.dur), e = smooth(k), appH = Math.atan2(P.ax, P.ay);
-    if (d.phase === 1 || d.phase === 2) {
-      // Pad lights: four beacons blink around a pad while a ship comes in.
-      const q = this.dockPoints(st)[d.pt];
-      if (!q.cap && Math.floor(d.t * 7) !== Math.floor(t0 * 7)) {
-        const o = (p.half + 5) / st.inst.scale;
-        for (const [ox, oy] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
-          this.stacks.localToWorld(st.inst, q.at[0] + ox * o, q.at[1] + oy * o, q.at[2] + 0.6, this.tmp);
-          this.particles.spawn(this.tmp.x, this.tmp.y, this.tmp.z + 1, 0, 0, 0, 0.16, 2.2, SALVAGE, 0, 0);
-        }
-      }
-    }
     if (d.phase === 1) {
       // To the gate, carrying the speed she came with as the autopilot takes over: nose toward the
       // gate, then round onto the line in.
@@ -3457,13 +3473,8 @@ export class World implements StoryHost {
       p.z = P.z * g;
       p.heading = lerpAngle(appH, P.h, smooth(clamp((k - 0.45) / 0.55, 0, 1)));
     } else if (d.phase === 3) {
-      // Clamps engage: lights blink along the hull.
+      // Hold the ship in place for the clamps.
       p.x = P.x; p.y = P.y; p.z = P.z; p.heading = P.h;
-      if (Math.floor(d.t * 9) !== Math.floor(t0 * 9))
-        for (const s of [-1, 1]) {
-          this.stacks.localToWorld(p.inst, (s * p.rad) / p.scale, 0, 0, this.tmp);
-          this.particles.spawn(this.tmp.x, this.tmp.y, this.tmp.z, 0, 0, 5, 0.3, 2.4, SALVAGE, 0, 2);
-        }
     } else if (d.phase === -1) {
       // Lift off: up off the point first, then gathering way out along the line to the gate.
       const g = k * k;
@@ -3541,10 +3552,12 @@ export class World implements StoryHost {
       return;
     }
     if (!this.flyDock(p, d, dt) || this.mirror) return;
+    const clampLine = this.onGrid(2);
+    if (d.phase === 3 && clampLine < 0 && d.t - d.dur < EIGHTH) return;
     const next = this.nextDockPhase(p, d);
     if (next === 'in') {
       d.phase = 0;
-      this.dock(pilot, st);
+      this.dock(pilot, st, this.lineTime(clampLine, 2));
       pilot.dockedEvent = st;
     } else if (next === 'clear') {
       d.phase = 0;
@@ -3953,12 +3966,12 @@ export class World implements StoryHost {
         q.phase = 3;
         if (this.multiplayer) {
           // One interior for everyone who boards her: the first aboard makes it, the rest come in at the same airlock.
-          const raid = (s.raid ??= new Boarding(this.boardingSetup(s), { shared: true }));
+          const raid = (s.raid ??= new Boarding(this.boardingSetup(s), { shared: true, doorBeat: this.doorBeat }));
           for (const o of this.pilots) if (o.boarding === raid) this.tell(o, `${pilot.name} IS ABOARD WITH YOU`, C.cyan);
           pilot.boarding = raid;
           pilot.stranded = false;
           raid.join(pilot.id, pilot.name, pilot.color, pilot === this.local, pilot.gear);
-        } else pilot.boarding = new Boarding({ ...this.boardingSetup(s), gear: { ...pilot.gear }, sim: !!this.tutorial });
+        } else pilot.boarding = new Boarding({ ...this.boardingSetup(s), gear: { ...pilot.gear }, sim: !!this.tutorial }, { doorBeat: this.doorBeat });
       }
     } else if (q.phase === 3) {
       p.x = tg.x; p.y = tg.y; p.heading = tg.h;
@@ -4263,9 +4276,10 @@ export class World implements StoryHost {
         p.x = lx; p.y = ly; p.z = lz;
         p.heading = d.course;
         size = LAND_SIZE;
-        if (k >= 1 && !this.mirror) {
+        const clampLine = this.onGrid(2);
+        if (k >= 1 && !this.mirror && (clampLine >= 0 || d.t - d.dur >= EIGHTH)) {
           d.phase = 0;
-          this.dock(pilot, st);
+          this.dock(pilot, st, this.lineTime(clampLine, 2));
           pilot.dockedEvent = st;
         }
       } else if (d.phase === -1) {
@@ -4883,7 +4897,7 @@ export class World implements StoryHost {
         const p = pilot.ship;
         if (!p.alive || Math.hypot(p.x - s.x, p.y - s.y) >= (pilot.jammed ? 700 : 1700) + s.half) continue;
         this.wreckFound.add(s.wreckKey);
-        this.say(`${s.massive ? 'MASSIVE DERELICT' : 'DERELICT'} ON SENSORS: ${s.label}`, hex(0xb0a0ff));
+        this.sayOnBeat(`${s.massive ? 'MASSIVE DERELICT' : 'DERELICT'} ON SENSORS: ${s.label}`, hex(0xb0a0ff));
         break;
       }
     }
@@ -5307,6 +5321,7 @@ export class World implements StoryHost {
       if (this.autosaveSoon < 0 && this.host.ship.alive && !this.host.boarding) this.onAutosave?.();
     }
     this.time += dt;
+    this.showBeatNews();
     for (const pilot of this.pilots) {
       for (const m of pilot.messages) m.age += dt;
       while (pilot.messages.length && pilot.messages[0].age > 4) pilot.messages.shift();
@@ -5480,22 +5495,32 @@ export class World implements StoryHost {
   private updateLock(pilot: Pilot, dt: number): void {
     const lc = pilot.lockOn;
     if (lc && (!lc.alive || !pilot.ship.alive || lc.cloaked)) { this.hear(pilot, 'lockLost'); pilot.lockOn = null; pilot.lockT = 0; pilot.lock = null; }
-    else if (lc) {
+    else if (lc && pilot.lock !== lc) {
       const need = lc.length >= CAPITAL_LEN ? 1.2 : lc.cls === C_FIGHTER ? 2.6 : lc.cls <= C_TRANSPORT ? 2.2 : 1.8;
       const before = pilot.lockT;
       pilot.lockT = Math.min(1, pilot.lockT + dt / need);
-      if (pilot.lockT >= 1) {
+      if (pilot.lockT < 1) pilot.lockWait = 0;
+      else if (before < 1) pilot.lockWait = Math.max(0, dt - (1 - before) * need);
+      else pilot.lockWait += dt;
+      const beat = this.onGrid(1);
+      // A lock can finish on either side of its usual charge time, within half a beat.
+      if ((beat >= 0 && pilot.lockT * need >= need - EIGHTH) || pilot.lockWait >= EIGHTH) {
+        pilot.lockT = 1;
+        pilot.lockWait = 0;
         pilot.lock = lc;
         // A lock made by pointing becomes the pilot's target, so it holds wherever the cursor goes next:
         // it lets go when they pick another ship, or clear their pick (selectAt).
         if (!pilot.selected) pilot.selected = lc;
-        if (before < 1) { this.hear(pilot, 'lockOn'); this.tell(pilot, `MISSILE LOCK: ${lc.label}`, C.red); }
+        this.hear(pilot, 'lockOn', { at: this.lineTime(beat, 1) });
+        this.tell(pilot, `MISSILE LOCK: ${lc.label}`, C.red);
       } else {
-        pilot.lockTickT -= dt;
-        if (pilot.lockTickT <= 0) { this.hear(pilot, 'lockTick'); pilot.lockTickT = 0.25; }
+        const line = this.onGrid(4);
+        if (line >= 0 && line !== pilot.lockTickLine) {
+          pilot.lockTickLine = line;
+          this.hear(pilot, 'lockTick', { at: this.lineTime(line, 4) });
+        }
       }
     }
-    if (!lc || pilot.lockT >= 1) pilot.lockTickT = 0;
   }
 
   // ------------------------------------------------------------------------------------------
@@ -5769,7 +5794,7 @@ export class World implements StoryHost {
         this.particles.spawn(
           this.tmp.x, this.tmp.y, this.tmp.z,
           s.vx * 0.4 - fx * sp + (this.rnd() - 0.5) * 8, s.vy * 0.4 - fy * sp + (this.rnd() - 0.5) * 8, (this.rnd() - 0.5) * 4,
-          0.25 + this.rnd() * 0.25 * s.throttle, size + s.throttle * 0.6, rampC, 0, 2,
+          0.25 + this.rnd() * 0.25 * s.throttle, size + s.throttle * 0.6, rampC, 0, 2, true,
         );
       }
     }
@@ -6827,7 +6852,7 @@ export class World implements StoryHost {
   mirrorBoard(w: BoardWire | null): void {
     const me = this.local;
     if (!w) { me.boarding = null; return; }
-    const b = new Boarding(w.setup, { mirror: true });
+    const b = new Boarding(w.setup, { mirror: true, doorBeat: this.doorBeat });
     b.mirrorState(w, me.id);
     me.boarding = b;
   }
@@ -6967,7 +6992,8 @@ export class World implements StoryHost {
     if (this.jump.phase !== w.jump[0]) {
       this.jump.phase = w.jump[0];
       this.jump.t = 0;
-      if (w.jump[0] === 1) sfx('gateJump');
+      if (w.jump[0] === 1) sfx('warpCharge');
+      if (w.jump[0] === 2) sfx('gateJump');
     }
     this.jump.dest = w.jump[1];
     this.mirrorDescent(w.desc);

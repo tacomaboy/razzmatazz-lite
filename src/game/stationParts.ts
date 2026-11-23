@@ -151,15 +151,10 @@ const TAU = Math.PI * 2;
 const tmp = { x: 0, y: 0, z: 0 };
 const cyc = (t: number, m: PartMotion) => (m.period ? t / m.period : 0) + (m.phase ?? 0);
 
-/** Pose a station's parts for the world clock `t` (and the music's beat count, if it is playing). */
-export function poseParts(parts: StationPart[], station: StackInstance, t: number, beat: number | null, stacks: StackRenderer): void {
+/** Pose a station's parts for the world clock. The stack renderer breathes their lights. */
+export function poseParts(parts: StationPart[], station: StackInstance, t: number, stacks: StackRenderer): void {
   for (const p of parts) {
     const m = p.def.motion, inst = p.inst;
-    // Lights: on for part of each blink (or beat).
-    if (m.blink || m.beat) {
-      const ph = beat !== null && m.beat ? beat + (m.phase ?? 0) : t / (m.blink || 0.5) + (m.phase ?? 0);
-      p.shown = ph - Math.floor(ph) < (m.duty ?? 0.5);
-    }
     // Turning: about the vertical (yaw) or the part's own X axis (pitch).
     let turn = 0;
     if (m.spin) turn += m.spin * t + (m.phase ?? 0) * TAU;

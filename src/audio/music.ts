@@ -980,6 +980,15 @@ export class Music {
     return this.ac ? (this.ac.currentTime + ahead - this.t0) / SPB : null;
   }
 
+  /** Translate a frame's scheduling reading to the beat heard at the same instant. */
+  heardBeat(beat: number, ahead: number): number {
+    return beat - (ahead + this.outputDelay()) / SPB;
+  }
+
+  private outputDelay(): number {
+    return (this.ac?.outputLatency || 0) + (this.ac?.baseLatency || 0);
+  }
+
   /** The scheduled hi-hat nearest `time` (within half a sixteenth), or null. */
   hatNear(time: number): number | null {
     if (!this.k) return null;
@@ -1063,8 +1072,7 @@ export class Music {
   /** Where the music is now, as heard (corrected for the output latency). */
   pos(): MusicPos {
     if (!this.ac) return { bar: -1, beat: 0, frac: 0, bars: -1 };
-    const lat = (this.ac.outputLatency || 0) + (this.ac.baseLatency || 0);
-    const beats = (this.ac.currentTime - lat - this.t0) / SPB;
+    const beats = (this.ac.currentTime - this.outputDelay() - this.t0) / SPB;
     const bars = beats / 4;
     const bar = Math.floor(bars), b = beats - bar * 4;
     return { bar, beat: Math.floor(b), frac: b - Math.floor(b), bars };

@@ -10,9 +10,11 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { FrameBuffer } from '../../src/render/framebuffer';
 import { Camera } from '../../src/render/camera';
 import { StackRenderer } from '../../src/render/stack';
+import { setWorldBeat, worldBeat } from '../../src/render/worldBeat';
 import { addVoxelFile } from '../../src/game/shipModels';
 import { buildModels } from '../../src/game/models';
 import { C_DESTROYER, C_FIGHTER } from '../../src/game/races';
+import { Boarding } from '../../src/game/boarding';
 import { World, seatOf, type Controls, type Pilot, type Ship } from '../../src/game/world';
 import { BPM, chordOf, lookAhead } from '../../src/audio/music';
 import { notePlan, sound, type SfxName, type SfxOpts } from '../../src/audio/sound';
@@ -28,7 +30,12 @@ const fb = new FrameBuffer();
 fb.resize(320, 180);
 const models = buildModels();
 const stacks = new StackRenderer(fb, new Camera());
-type Hidden = { raidTimer: number; distressTimer: number; spawnPirates(n: number, x: number, y: number, prey: Ship | null, classes?: number[]): Ship[] };
+type Hidden = {
+  raidTimer: number;
+  distressTimer: number;
+  spawnPirates(n: number, x: number, y: number, prey: Ship | null, classes?: number[]): Ship[];
+  doorBeat(): number | null | undefined;
+};
 const hid = (w: World): Hidden => w as unknown as Hidden;
 
 // ---- the clocks ---------------------------------------------------------------------------------------
@@ -57,7 +64,7 @@ function makeWorld(multiplayer = false): World {
 }
 const IDLE: Controls = { steer: 0, thrust: 0, boost: false, fire: false, missile: false, aimX: 0, aimY: 0, aimValid: false };
 /** Frames as a browser gives them: 60 a second, a few milliseconds either way, and now and then one dropped. */
-function run(w: World, n: number, fly: (p: Pilot) => Partial<Controls> | null, each?: () => void): void {
+function run(w: World, n: number, fly: (p: Pilot) => Partial<Controls> | null, each?: () => void, steps = 1): void {
   for (let i = 0; i < n; i++) {
     const dt = rnd() < 0.04 ? 2 / 60 : 1 / 60 + (rnd() - 0.5) * 0.006;
     frameT += dt;
@@ -65,7 +72,7 @@ function run(w: World, n: number, fly: (p: Pilot) => Partial<Controls> | null, e
     w.beginFrame();
     for (const p of w.pilots) if (!p.auto) w.control(p, { ...IDLE, ...(fly(p) ?? {}) });
     each?.();
-    w.update(dt);
+    for (let j = 0; j < steps; j++) w.update(dt / steps);
   }
 }
 function put(s: Ship, x: number, y: number): void { s.x = x; s.y = y; s.heading = 0; s.vx = s.vy = 0; s.angVel = 0; }
@@ -173,6 +180,93 @@ for (const kind of ['roll', 'flip', 'kick', 'jink'] as const) {
   check(!!m && m.accent >= 0 && m.accent < m.dur && cue?.at !== undefined &&
     Math.abs(cue.at - (T0 + beat * SPB + m.accent)) < 1e-9 &&
     onLine(cue.at, 0.25) && cue.at >= cue.asked, `${kind} light and sound share a sixteenth-note accent`);
+}
+
+console.log('World lights:');
+setWorldBeat(8);
+check(worldBeat.kick === 1 && worldBeat.bar === 1 && worldBeat.offbeat === 0, 'the downbeat lights share the kick');
+setWorldBeat(8.5);
+check(worldBeat.kick === 0 && worldBeat.bar === 0 && worldBeat.offbeat === 1, 'ore glints on the offbeat');
+setWorldBeat(9.125);
+const guestPhase = { ...worldBeat };
+setWorldBeat(29.125);
+check(worldBeat.eighth === guestPhase.eighth && worldBeat.sixteenth === guestPhase.sixteenth &&
+  worldBeat.kick === guestPhase.kick, 'different bar counts share the same chase and pulse');
+setWorldBeat(8, false);
+check(!worldBeat.enabled && worldBeat.kick === 0 && worldBeat.bar === 0 && worldBeat.offbeat === 0, 'the video option leaves the lights steady');
+
+console.log('Doors, docking, gates and locks:');
+const EIGHTH = SPB / 2, FRAME = 2 / 60 + 1e-9;
+{
+  const world = makeWorld();
+  const deck = new Boarding({
+    race: world.host.ship.race, cls: C_DESTROYER, label: 'TEST DECK', seed: 13, down: [], damage: 0,
+  }, { doorBeat: () => hid(world).doorBeat() });
+  const inside = deck as unknown as {
+    doors: { x: number; y: number; open: number; locked: boolean }[];
+    updateDoors(dt: number): void;
+  };
+  const door = inside.doors[0];
+  door.locked = false;
+  deck.avatars[0].x = door.x;
+  deck.avatars[0].y = door.y;
+  run(world, 3, () => null);
+  heard.length = 0;
+  const start = frameT;
+  for (let i = 0; i < 30 && door.open === 0; i++) {
+    const prev = frameT;
+    run(world, 1, () => null, () => inside.updateDoors(frameT - prev));
+  }
+  check(door.open > 0 && frameT - start <= EIGHTH + FRAME, 'an automatic door starts opening within one eighth');
+  judge('the door cue', heard.filter((h) => h.name === 'bDoor'), (t) => onLine(t, 0.5), 1);
+}
+{
+  const world = makeWorld();
+  const p = world.host, station = world.stations[0];
+  put(p.ship, station.x + station.dockRange, station.y);
+  world.beginDock(p, station);
+  heard.length = 0;
+  let ready = NaN;
+  for (let i = 0; i < 800 && !p.docked; i++) {
+    run(world, 1, () => null);
+    if (p.dockSeq.phase === 3 && Number.isNaN(ready)) ready = world.time + p.dockSeq.dur - p.dockSeq.t;
+  }
+  const wait = world.time - ready;
+  check(p.docked === station && wait >= 0 && wait <= EIGHTH + FRAME, 'the docking clamp locks within one eighth of settling');
+  judge('the clamp and welcome cue', heard.filter((h) => h.name === 'dockClamp'), (t) => onLine(t, 0.5), 1);
+}
+{
+  const world = makeWorld(true);
+  const p = world.host;
+  put(p.ship, world.gate.x, world.gate.y);
+  run(world, 2, () => null);
+  heard.length = 0;
+  world.startJump(p, world.gate.links[0]);
+  const start = world.time;
+  for (let i = 0; i < 330 && world.jump.phase === 1; i++) run(world, 1, () => null);
+  const wait = world.time - start - 2.2;
+  check(world.jump.phase === 2 && wait >= 0 && wait <= 4 * SPB + FRAME, 'the gate releases within one bar of charging');
+  judge('the gate release', heard.filter((h) => h.name === 'gateJump'), (t) => onLine(t, 4), 1);
+}
+{
+  const world = makeWorld();
+  const p = world.host;
+  const [x, y] = openSpace(world);
+  give(world, p, C_FIGHTER);
+  put(p.ship, x, y);
+  const [target] = hid(world).spawnPirates(1, x, y + 300, null, [C_FIGHTER]);
+  world.selectAt(p, target.x, target.y);
+  heard.length = 0;
+  const start = world.time;
+  for (let i = 0; i < 240 && !p.lock; i++) {
+    run(world, 1, () => null, () => { put(p.ship, x, y); put(target, x, y + 300); }, 2);
+  }
+  check(p.lock === target && Math.abs(world.time - start - 2.6) <= EIGHTH + FRAME, 'the lock completes within one eighth of its usual charge time');
+  const ticks = heard.filter((h) => h.name === 'lockTick');
+  judge('missile-lock ticks', ticks, (t) => onLine(t, 0.25), 3);
+  check(new Set(ticks.map((h) => h.at)).size === ticks.length, 'two physics steps never double a tick');
+  steady('missile-lock ticks', ticks, 0.25);
+  judge('the completed lock', heard.filter((h) => h.name === 'lockOn'), (t) => onLine(t, 1), 1);
 }
 
 // ---- the audit: the same light-hull burst on the old window (one frame, no slack for the audio clock) --------

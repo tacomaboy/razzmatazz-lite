@@ -23,6 +23,7 @@ import { CubeMap } from './cubemap';
 import { Noise3D, hash3i, mulberry32 } from '../core/noise';
 import { hex, mix, shade } from './color';
 import { backgroundK } from './backdrop';
+import { worldBeat } from './worldBeat';
 import type { PlanetDef } from '../world/sector';
 
 const LAT = 64;
@@ -63,8 +64,8 @@ interface Planet {
   tex: CubeMap;
   /** [level][lat][val] -> color. */
   lut: Uint32Array;
-  /** Same index -> 1 if emissive (ignores light). */
-  glow: Uint8Array;
+  /** Ground texture index -> 1 for a city visible in the darkest light band. */
+  city: Uint8Array;
   angle: number;
   ct: number;
   st: number;
@@ -238,14 +239,13 @@ export class PlanetRenderer {
       }
     }
     const lut = new Uint32Array(LEVELS * LAT * VAL);
-    const glow = new Uint8Array(LEVELS * LAT * VAL);
-    const city = hex(0xffe29a);
+    const city = Uint8Array.from(emis, (e) => e === 2 ? 1 : 0);
+    const cityColor = hex(0xffe29a);
     for (let lv = 0; lv < LEVELS; lv++)
       for (let i = 0; i < LAT * VAL; i++) {
         const e = emis[i];
         let c = e === 1 ? base[i] : shade(base[i], LIGHT[lv]);
-        if (e === 2 && lv === 0) { c = city; glow[lv * LAT * VAL + i] = 1; }
-        if (e === 1) glow[lv * LAT * VAL + i] = 1;
+        if (e === 2 && lv === 0) c = cityColor;
         lut[lv * LAT * VAL + i] = c;
       }
 
@@ -280,7 +280,7 @@ export class PlanetRenderer {
     });
 
     return {
-      def, tex, lut, glow, clouds,
+      def, tex, lut, city, clouds,
       angle: (def.seed % 7) * 0.7,
       ct: Math.cos(def.tilt),
       st: Math.sin(def.tilt),
@@ -347,7 +347,8 @@ export class PlanetRenderer {
     const color = fb.color, depth = fb.depth;
     const lx = this.lx, ly = this.ly, lz = this.lz;
     const ct = p.ct, st = p.st, ca = Math.cos(p.angle), sa = Math.sin(p.angle);
-    const tex = p.tex, lut = p.lut;
+    const tex = p.tex, lut = p.lut, city = p.city;
+    const cityColor = worldBeat.enabled ? shade(hex(0xffe29a), 0.82 + 0.18 * worldBeat.kick) : hex(0xffe29a);
     const clouds = p.clouds, nc = clouds.length;
     const cc0 = nc > 0 ? Math.cos(clouds[0].angle) : 0, cs0 = nc > 0 ? Math.sin(clouds[0].angle) : 0;
     const cc1 = nc > 1 ? Math.cos(clouds[1].angle) : 0, cs1 = nc > 1 ? Math.sin(clouds[1].angle) : 0;
@@ -416,11 +417,12 @@ export class PlanetRenderer {
             const lf = (ndl * 0.62 + 0.42) * LEVELS - 0.5;
             let lv = Math.floor(lf);
             let c: number;
-            if (lv < 0) c = lut[la * VAL + va];
+            const tile = la * VAL + va;
+            if (lv < 0) c = city[tile] ? cityColor : lut[tile];
             else if (lv >= LEVELS - 1) c = lut[((LEVELS - 1) * LAT + la) * VAL + va];
             else {
               const f = lf - lv, k = f < 0.4 ? 0 : f > 0.6 ? 1 : (f - 0.4) * 5;
-              const c0 = lut[(lv * LAT + la) * VAL + va];
+              const c0 = lv === 0 && city[tile] ? cityColor : lut[lv * LAT * VAL + tile];
               c = k <= 0 ? c0 : mix(c0, lut[((lv + 1) * LAT + la) * VAL + va], k);
               if (k > 0.5) lv++;
             }

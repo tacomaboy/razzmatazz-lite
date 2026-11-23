@@ -9,11 +9,12 @@
  * staging folder instead of public/models; an argument picks the types whose name contains it).
  */
 import { existsSync, readFileSync } from 'node:fs';
-import { saveManifest, savePng, type Shot } from './common';
+import { beatPair, saveManifest, savePng, type Shot } from './common';
 import { FrameBuffer } from '../../src/render/framebuffer';
 import { Camera } from '../../src/render/camera';
 import { Backdrop } from '../../src/render/backdrop';
 import { SunFx } from '../../src/render/sun';
+import { drawDockLights } from '../../src/render/dockLights';
 import { Particles } from '../../src/render/particles';
 import { StackRenderer, makeInstance, type StackInstance } from '../../src/render/stack';
 import { addVoxelFile, voxelModel, voxelModelTinted, voxelSize } from '../../src/game/shipModels';
@@ -125,6 +126,7 @@ const shots: Shot[] = [];
 const VIEWS: [number, string][] = [[1, 'iso'], [2, 'third'], [1, 'dock']];
 /** The three moments: world clock (s). */
 const MOMENTS: [number, string][] = [[3, 'a'], [7.5, 'b'], [8.3, 'c']];
+let firstPad = true;
 for (const [ti, type] of TYPES.entries()) {
   const id = `station_${type}`;
   if ((ONLY && !type.includes(ONLY)) || !voxelModel(id)) continue;
@@ -154,8 +156,10 @@ for (const [ti, type] of TYPES.entries()) {
     const ships = ([[C_FREIGHTER, 'freighter'], [C_CRUISER, 'cruiser']] as const)
       .map(([cls, m], i) => new Ship(R_OSSAR, cls, 1, voxelModel(`ossar_${m}`)!, 2 + i));
     const docked: StackInstance[] = [];
+    let pad: DockPose | null = null;
     const place = (near: (dx: number, dy: number) => number): void => {
       docked.length = 0;
+      pad = null;
       for (const ship of ships) {
         let best: DockPose | null = null, bestNear = -Infinity;
         for (const q of pts) {
@@ -166,12 +170,13 @@ for (const [ti, type] of TYPES.entries()) {
           if (n > bestNear) { bestNear = n; best = pose; }
         }
         if (!best) continue;
+        if (ship === ships[0]) pad = best;
         Object.assign(ship.inst, { x: best.x, y: best.y, z: best.z, yaw: best.h });
         docked.push(ship.inst);
       }
     };
     place((dx, dy) => dx * 0.35 + dy);
-    poseParts(parts, st, MOMENTS[0][0], MOMENTS[0][0] * 2, stacks);
+    poseParts(parts, st, MOMENTS[0][0], stacks);
     const near = (dx: number, dy: number) => -(dx * cam.ux + dy * cam.uy);
     if (view === 'dock') {
       // Close in on the freighter on her pad.
@@ -191,20 +196,25 @@ for (const [ti, type] of TYPES.entries()) {
     const particles = new Particles(3000);
     let clock = 0;
     for (const [t, moment] of MOMENTS) {
-      // Run the clock (and the emitters) up to this moment; the beat ticks at 2 a second.
+      // Run the station and its emitters up to this moment.
       for (; clock < t - 1e-6; clock += 1 / 30) {
         emitParts(id, st, 1 / 30, particles, stacks);
         particles.update(1 / 30, () => -1e9);
       }
-      poseParts(parts, st, t, t * 2, stacks);
-      fb.beginFrame();
-      sky.begin(cam);
-      sky.drawSky(fb, cam);
-      sky.drawStars(fb, cam, 1.5);
-      sun.drawBody(fb, cam, 1.5);
-      for (const inst of [st, ...parts.filter((p) => p.shown).map((p) => p.inst), ...docked]) if (stacks.visible(inst)) stacks.draw(inst);
-      particles.draw(fb, cam);
-      sun.drawGlare(fb, cam, 1.5);
+      poseParts(parts, st, t, stacks);
+      let showGuide = false;
+      const render = (): void => {
+        fb.beginFrame();
+        sky.begin(cam);
+        sky.drawSky(fb, cam);
+        sky.drawStars(fb, cam, 1.5);
+        sun.drawBody(fb, cam, 1.5);
+        for (const inst of [st, ...parts.filter((p) => p.shown).map((p) => p.inst), ...docked]) if (stacks.visible(inst)) stacks.draw(inst);
+        particles.draw(fb, cam);
+        if (showGuide && pad) drawDockLights(fb, cam, pad);
+        sun.drawGlare(fb, cam, 1.5);
+      };
+      render();
       const name = `${type}_${view}_${moment}`;
       savePng('stations', name, fb.color, W, H, 2);
       shots.push({
@@ -212,6 +222,11 @@ for (const [ti, type] of TYPES.entries()) {
         what: `A ${NAMES[ti]} space station floating in open space (nothing under it; it must not look like it stands on the ground), as the player approaches it in a pixel-art space game; a small freighter is docked on a landing pad on its deck and a long cruiser lies alongside one of its docking collars.`,
         tags: { type, view, moment, race: type === 'den' ? 'none' : race.key, sector: def.name },
       });
+      if (firstPad && pad && view === 'dock' && moment === 'a') {
+        showGuide = true;
+        beatPair('stations', shots[shots.length - 1], shots, render, (n) => savePng('stations', n, fb.color, W, H, 2));
+        firstPad = false;
+      }
     }
   }
 }

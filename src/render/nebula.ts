@@ -13,6 +13,7 @@ import type { Camera } from './camera';
 import type { FrameBuffer } from './framebuffer';
 import { BAYER4, clamp } from '../core/math';
 import { hex } from './color';
+import { worldBeat } from './worldBeat';
 import { NEBULA_PALETTES, NEB_RES, NEB_W, type Sector } from '../world/sector';
 
 /** Texels per side of a coarse patch (as a shift), and patches per side of the coarse map (one extra all round). */
@@ -53,6 +54,7 @@ export class NebulaGas {
    */
   draw(fb: FrameBuffer, cam: Camera, alpha: number, holeR: number, holeX: number, holeY: number): void {
     if (alpha <= 0.02) return;
+    alpha = Math.min(1, alpha * (1 + worldBeat.bar * 0.045));
     const W = fb.width, H = fb.height;
     const color = fb.color, depth = fb.depth;
     const k = cam.k, zoom = cam.zoom;

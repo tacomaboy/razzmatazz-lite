@@ -476,7 +476,7 @@ console.log('A multiplayer world:');
   mp.startJump(host, mp.gate.links[0]);
   check(mp.jump.phase === 1 && mp.jumping(host) && !mp.jumping(guest), 'the host charges the gate; a guest elsewhere keeps flying meanwhile');
   const dest = mp.gate.links[0];
-  run(mp, 300, (p) => (p === guest ? { thrust: 1 } : null));
+  run(mp, 365, (p) => (p === guest ? { thrust: 1 } : null));
   check(mp.sectorIndex === dest && mp.jump.phase === 0, `the jump lands in sector ${dest}`);
   check(mp.ships.includes(host.ship) && mp.ships.includes(guest.ship), 'and the whole party arrives');
   check(Math.hypot(guest.ship.x - mp.gate.x, guest.ship.y - mp.gate.y) < 1500 && Math.hypot(host.ship.x - guest.ship.x, host.ship.y - guest.ship.y) > 20, 'together at the far gate, not on top of each other');
@@ -738,7 +738,8 @@ console.log('Crewing a friend\'s warship:');
   check(ann.crewOf === cap.ship && cap.gatePrompt && !ann.gatePrompt, 'in the gate\'s ring with a gunner aboard');
   const dest = cw.gate.links[0];
   cw.startJump(cap, dest);
-  run(cw, 300);
+  // The charge can hold through one bar before it releases.
+  run(cw, 365);
   check(cw.sectorIndex === dest && cw.jump.phase === 0 && ann.crewOf === cap.ship && ann.ship.stowed && ann.ship.x === cap.ship.x && ann.ship.y === cap.ship.y && cw.ships.includes(ann.ship), 'the host jumps and the gunner arrives aboard, in the next sector');
   check(!ben.ship.stowed && Math.hypot(ben.ship.x - cap.ship.x, ben.ship.y - cap.ship.y) > 20, 'the others come through in their own ships');
 

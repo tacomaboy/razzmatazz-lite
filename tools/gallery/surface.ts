@@ -7,7 +7,7 @@
  *   npm run gallery:surface   (pictures in gallery/surface/)
  */
 import { readdirSync, readFileSync } from 'node:fs';
-import { saveManifest, savePng, type Shot } from './common';
+import { beatPair, saveManifest, savePng, type Shot } from './common';
 import { FrameBuffer } from '../../src/render/framebuffer';
 import { Camera } from '../../src/render/camera';
 import { StackRenderer, type StackInstance } from '../../src/render/stack';
@@ -49,6 +49,10 @@ function frame(w: World, rig: CameraRig, follow: Ship, settle = 2): void {
   for (let i = 0; i < settle * 60; i++) params = rig.update(1 / 60, follow, H);
   cam.set(params);
   cam.update(W, H);
+  draw(w);
+}
+
+function draw(w: World): void {
   fb.beginFrame();
   const list: StackInstance[] = [];
   for (const st of w.stations) { list.push(st.inst); for (const b of st.scenery) list.push(b); }
@@ -74,6 +78,7 @@ function talk(w: World): void {
 const w = new World(models, stacks);
 talk(w);
 const timing: Record<string, number[]> = {};
+let firstCity = true;
 for (let k = 0; k < SURFACES.length; k++) {
   const sd = SURFACES[k];
   const idx = SURFACE_BASE + k;
@@ -113,6 +118,10 @@ for (let k = 0; k < SURFACES.length; k++) {
       const name = `city_${st.def.name.toLowerCase().replace(/ /g, '_')}_${v}`;
       savePng(SET, name, fb.color, W, H);
       shots.push({ name, what: `the city ${st.def.name} on ${sd.planet} from the air (${VIEW_NAMES[v]}): its landing tower with pads, buildings and lights`, tags: { planet: sd.planet, city: st.def.name } });
+      if (firstCity && v === VIEW_ISO) {
+        beatPair(SET, shots[shots.length - 1], shots, () => draw(w), (n) => savePng(SET, n, fb.color, W, H));
+        firstCity = false;
+      }
     }
   }
   // The chart.
