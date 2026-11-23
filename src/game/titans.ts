@@ -18,6 +18,9 @@ import { mulberry32 } from '../core/noise';
 export const TITAN = {
   /** How much larger than her class she is drawn (and fights: hull, reach and wing follow her size). */
   grow: { [C_DREADNOUGHT]: 1.7, [C_CARRIER]: 2.1 } as Record<number, number>,
+  /** Her drive and helm against a stock hull of her class: a titan is stately (capital hulls were made faster to fly,
+   *  and she kept their pace until this), so she patrols at half her class's speed and turns as slowly. */
+  pace: 0.5,
   /** Her hull and shields against a stock hull of her class. */
   hull: 2.6,
   shield: 2.2,

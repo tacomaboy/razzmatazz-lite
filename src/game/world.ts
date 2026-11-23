@@ -4893,6 +4893,7 @@ export class World implements StoryHost {
   /** A ship made a titan: drawn `k` times her class's size, with a titan's battery (the host on spawning her, a mirror on being told of her). */
   private makeTitan(s: Ship, k: number): void {
     s.titan = true;
+    s.def = { ...s.def, accel: s.def.accel * TITAN.pace, turn: s.def.turn * TITAN.pace, turnResp: s.def.turnResp * TITAN.pace };
     s.grow(k);
     s.arm(titanLayout(s.cls));
   }

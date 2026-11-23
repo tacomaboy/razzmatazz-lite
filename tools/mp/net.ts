@@ -684,7 +684,8 @@ const adaBefore = { credits: 0, cargo: [] as number[] };
   const gold = portDo(g1, 'paint', FIN_GOLD);
   // (Nearest both guests: a ship far from one is only told of every FAR_EVERY ticks, over a lossy line, and the check gives it half a second.)
   const apart = (s: Ship): number => Math.max(Math.hypot(s.x - p.ship.x, s.y - p.ship.y), Math.hypot(s.x - pilotOf(g2).ship.x, s.y - pilotOf(g2).ship.y));
-  const npc = hostWorld.ships.filter((s) => !s.pilot && s.alive && g2.world.mirrorShipOf(s.inst.id)).sort((x, y) => apart(x) - apart(y))[0];
+  // (One both guests see now: a faster ship near only one of them can be out of the other's view by the check.)
+  const npc = hostWorld.ships.filter((s) => !s.pilot && s.alive && !s.visit && g2.world.mirrorShipOf(s.inst.id) && g1.world.mirrorShipOf(s.inst.id)).sort((x, y) => apart(x) - apart(y))[0];
   hostWorld.paintShip(npc, FIN_CHROME);
   const wrong = portDo(g1, 'buyShip', 8, 9);
   run(0.5);
@@ -694,6 +695,9 @@ const adaBefore = { credits: 0, cargo: [] as number[] };
   const seenGold = g2.world.mirrorShipOf(p.ship.inst.id);
   check(seenGold?.finish === FIN_GOLD && seenGold.inst.model.name.endsWith('#fin1'), 'and the other guest sees it gold');
   check(hostWorld.shipWire(p.ship)[15] === FIN_GOLD, 'a guest joining later is told it with the ship');
+  // (A guest far from her hears of her ship record every few ticks over a lossy line: up to 3 s for both to have it.)
+  const chromed = (): boolean => g2.world.mirrorShipOf(npc.inst.id)?.finish === FIN_CHROME && g1.world.mirrorShipOf(npc.inst.id)?.finish === FIN_CHROME;
+  for (let i = 0; i < 6 && !chromed(); i++) run(0.5);
   check(g2.world.mirrorShipOf(npc.inst.id)?.finish === FIN_CHROME && g1.world.mirrorShipOf(npc.inst.id)?.finish === FIN_CHROME, `an NPC the host dresses in CHROME is chrome on both guests (${npc.label})`);
   hostWorld.paintShip(npc, FIN_STOCK);
   const hp = p.hardpoints()[0];
@@ -1224,6 +1228,9 @@ console.log('Crewing a friend\'s warship');
   check(w.sectorIndex === dest && dest !== from && g1.world.sectorIndex === dest && g2.world.sectorIndex === dest, 'the host jumps');
   check(p1.crewOf === dn2 && p1.ship.stowed && m1().crewOf === on(g1, dn2) && m1().ship.stowed && dist(m1().ship, dn2) < 30, 'the gunner arrives aboard her in the next sector, on the host and on their mirror');
   check(!p2.ship.stowed && dist(p2.ship, dn2) > 30 && g2.world.pilots.find((q) => q.name === 'ADA')!.crewOf === on(g2, dn2), 'the other guest comes through in their own ship, and still sees who is aboard');
+  // (Out of the gate's transit first: the jump now waits for the bar line, so on some seeds the ring's far side is
+  // still a second off; nobody launches in transit.)
+  for (let i = 0; i < 6 && (w as any).jump.phase >= 2; i++) run(0.5);
   g1.world.leaveCrew(m1());
   run(0.6);
   check(p1.crewOf === null && m1().crewOf === null, 'and launches there');
