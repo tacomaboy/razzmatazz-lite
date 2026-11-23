@@ -8,6 +8,13 @@ scripts, so they look clean, bold and readable at low resolution, and are colour
 
 ## Look
 
+**Superseded by `REDESIGN.md` (review 3, 2026-11-22: "They all have a very similar shape. Each race
+should have a really different style.").** The SLEEK section below gave every race one envelope (a
+pointed dart, beam .50/.40/.33, height .25), which is why all 90 hulls read alike. The fleet is now
+nine design languages, one per race, built by `v2/<race>.py` on `kit.py` and held by `check.mjs` to
+its race's own rules and the budgets in REDESIGN.md. Colours, contracts (exhausts, mounts, one body)
+and the pipeline below still hold; the shape rules in this section do not. Kept for the record:
+
 - **SLEEK AND STREAMLINED (the user's review of the first pass, 2026-11-21: "They look blunt and
   simple. They should look sleek and streamlined. Though I do like the colors now.")** Keep the
   liveries and palettes as they are; reshape the hulls. In the first pass the shuttle, transport and

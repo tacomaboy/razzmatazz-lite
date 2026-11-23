@@ -1,0 +1,12 @@
+{
+  "helios": ["fighter", "shuttle", "transport", "freighter", "frigate", "destroyer", "cruiser", "battlecruiser", "carrier", "dreadnought"],
+  "nadir": ["fighter", "shuttle", "transport", "freighter", "frigate", "destroyer", "cruiser", "battlecruiser", "carrier", "dreadnought"],
+  "vex": ["fighter", "shuttle", "transport", "freighter", "frigate", "destroyer", "cruiser", "battlecruiser", "carrier", "dreadnought"],
+  "ossar": ["fighter", "shuttle", "transport", "freighter", "frigate", "destroyer", "cruiser", "battlecruiser", "carrier", "dreadnought"],
+  "thyren": ["fighter", "shuttle", "transport", "freighter", "frigate", "destroyer", "cruiser", "battlecruiser", "carrier", "dreadnought"],
+  "kaelos": ["fighter", "shuttle", "transport", "freighter", "frigate", "destroyer", "cruiser", "battlecruiser", "carrier", "dreadnought"],
+  "morvak": ["fighter", "shuttle", "transport", "freighter", "frigate", "destroyer", "cruiser", "battlecruiser", "carrier", "dreadnought"],
+  "dreyne": ["fighter", "shuttle", "transport", "freighter", "frigate", "destroyer", "cruiser", "battlecruiser", "carrier", "dreadnought"],
+  "ixara": ["fighter", "shuttle", "transport", "freighter", "frigate", "destroyer", "cruiser", "battlecruiser", "carrier", "dreadnought"],
+  "published": ["helios", "vex", "morvak", "dreyne", "ixara", "ossar", "nadir", "thyren", "kaelos"]
+}
