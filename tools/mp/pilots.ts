@@ -19,9 +19,9 @@ import { drawManeuverEcho, drawManeuverFx, maneuverFx } from '../../src/render/m
 import { StackRenderer } from '../../src/render/stack';
 import { addVoxelFile } from '../../src/game/shipModels';
 import { buildModels } from '../../src/game/models';
-import { C_DESTROYER, C_FIGHTER, C_SHUTTLE, R_HELIOS } from '../../src/game/races';
+import { C_CRUISER, C_DESTROYER, C_FIGHTER, C_SHUTTLE, R_HELIOS, R_VEX } from '../../src/game/races';
 import { ST_DEN, ST_MILITARY, ST_SENSOR } from '../../src/game/economy';
-import { B_PD, B_PORT, B_STARBOARD, B_HELM, ROLE_MERCHANT, ROLE_PATROL, ROLE_PIRATE, World, crewSeats, gunBatteries, gunnerOf, mountBattery, seatOf, type Controls, type Pilot, type Ship } from '../../src/game/world';
+import { B_PD, B_PORT, B_STARBOARD, B_HELM, ROLE_MERCHANT, ROLE_PATROL, ROLE_PIRATE, World, berthGlide, dockPose, crewSeats, gunBatteries, gunnerOf, mountBattery, seatOf, type Controls, type DockPose, type Pilot, type Ship } from '../../src/game/world';
 import { journalEntries } from '../../src/game/quests';
 import { Boarding, FOOT_REST, type Avatar, type FootCommand, type FootControls } from '../../src/game/boarding';
 import { spots, standBy } from './boardbot';
@@ -1407,10 +1407,10 @@ console.log('Docking points:');
   run(w, 120, () => null, claims);
   check(a.docked === st && Math.hypot(a.ship.x - ax0, a.ship.y - ay0) > 0.5, 'the station turns with them on it');
   // A capital ship gets a berth.
-  const d = w.addPilot({ name: 'DEE', cls: C_DESTROYER });
+  const d = w.addPilot({ name: 'DEE', race: R_VEX, cls: C_CRUISER });
   put(d.ship, st.x, st.y - r - 200, 0);
   w.beginDock(d, st);
-  check(d.dockSeq.phase === 1 && pts[d.dockSeq.pt]?.cap === true, `a destroyer gets a berth (${w.pointName(st, d.dockSeq.pt)})`);
+  check(d.dockSeq.phase === 1 && pts[d.dockSeq.pt]?.cap === true, `a wide cruiser gets a berth (${w.pointName(st, d.dockSeq.pt)})`);
   // The holder gets in within seconds of the visitors reaching port: the one longest there leaves at once.
   let inPort = -1, gotIn = -1;
   for (let i = 0; i < 1500 && gotIn < 0; i++) {
@@ -1425,7 +1425,26 @@ console.log('Docking points:');
   check(visitors.every((s) => s.alive && !s.visit && s.z === 0), 'the merchants stay a while, lift off and fly on');
   check(visitors.every((s) => s.dest !== st), 'each bound for another port');
   for (let i = 0; i < 1500 && !(c.docked && d.docked); i++) run(w, 1, () => null, claims);
-  check(c.docked === st && d.docked === st, 'the held pilot and the destroyer dock too');
+  check(c.docked === st && d.docked === st, 'the held pilot and the wide cruiser dock too');
+  const berthPt = d.dockSeq.pt;
+  const pose = {} as DockPose, sample = { x: 0, y: 0, z: 0, h: 0 };
+  dockPose(stacks, st.inst, pts[berthPt], d.ship, pose, st.parts);
+  check(d.ship.beam > d.ship.length * 0.6 && Math.hypot(d.ship.x - pose.x, d.ship.y - pose.y) < 0.1 && Math.abs(d.ship.z - pose.z) < 0.1,
+    'the wide cruiser rests at her hull-specific berth pose');
+  w.undock(d);
+  let glideFrames = 0, matched = true;
+  for (let i = 0; i < 600 && d.dockSeq.phase !== 0; i++) {
+    run(w, 1, () => null, claims);
+    const seq = d.dockSeq;
+    if (seq.phase !== -1) continue;
+    glideFrames++;
+    dockPose(stacks, st.inst, pts[berthPt], d.ship, pose, st.parts);
+    berthGlide(pose, seq.t / seq.dur, true, sample);
+    matched &&= Math.hypot(d.ship.x - sample.x, d.ship.y - sample.y, d.ship.z - sample.z) < 0.1;
+  }
+  check(glideFrames > 30 && matched && d.dockSeq.phase === 0 && d.ship.z === 0,
+    'the cruiser follows the outward glide to the gate and returns to flight');
+
   check(shared === 0, 'and no point ever had two ships on it');
   // Patrols put in at military outposts, raiders at the den, now and then (the host's clock, its own dice).
   const role = (t: number) => (t === ST_DEN ? ROLE_PIRATE : t === ST_MILITARY || t === ST_SENSOR ? ROLE_PATROL : -1);

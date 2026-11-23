@@ -14,6 +14,9 @@
 //   shapes   top-down and side silhouettes: no two types overlap more than 72% (IoU).
 import { existsSync, readFileSync } from 'node:fs';
 
+import { berthAxes, berthClearance, berthGlide, dockColumns, dockPartBounds } from '../../../src/game/berth.ts';
+import { CLASSES, RACES } from '../../../src/game/races.ts';
+
 const args = process.argv.slice(2);
 const DIR = args.includes('--models') ? args[args.indexOf('--models') + 1] : 'public/models';
 const TYPES = ['trading', 'military', 'research', 'shipyard', 'refinery', 'sensor', 'mining', 'den'];
@@ -39,6 +42,11 @@ function loadModel(id) {
   let p = 0;
   for (let i = 0; i < runs.length; i += 2) { grid.fill(runs[i + 1], p, p + runs[i]); p += runs[i]; }
   return { ...m, grid, at: (x, y, z) => (x < 0 || y < 0 || z < 0 || x >= m.sx || y >= m.sy || z >= m.sz ? 0 : grid[(z * m.sy + y) * m.sx + x]) };
+}
+
+function visitVoxels(m, add) {
+  for (let z = 0; z < m.sz; z++) for (let y = 0; y < m.sy; y++) for (let x = 0; x < m.sx; x++)
+    if (m.at(x, y, z)) add(x + 0.5 - m.sx / 2, y + 0.5 - m.sy / 2, z + 0.5 - m.sz / 2);
 }
 
 /** Height map in model texels about the pivot, as world.ts topMap (top colour kept too). */
@@ -98,19 +106,15 @@ function silhouettes(m, N = 40) {
 const iou = (a, b) => { let i = 0, u = 0; for (let k = 0; k < a.length; k++) { i += a[k] & b[k]; u += a[k] | b[k]; } return i / Math.max(1, u); };
 
 /**
- * Docking points (the sidecar's `points`, see world.ts dockPoints): every one must be reachable and
- * clear for the biggest hull it takes. A pad (light hulls no wider than PAD_BEAM) sits on the deck, level,
- * with nothing standing up around it; a berth (capital hulls, a cruiser here, and the wider light ones) has the hull alongside
- * the collar, clear of the station. Each one's glide in from its gate (back along the approach, up at
- * the flight plane) must pass over or beside everything, and no two points' hulls may overlap.
- * Yaws are clockwise from above, as world.ts turns models: the direction (cos yaw, -sin yaw).
+ * Pads sit level on the deck. Berths must clear the station from the inbound gate
+ * to the collar and back out to the departure gate.
+ * Yaws are clockwise from above: direction (cos yaw, -sin yaw).
  */
 const PAD_LEN = 90, CAP_LEN = 250;
 /** The hull tried at each point, as fractions of its length: [half beam, half height]. Every race's
  *  own published hulls that a point takes (see hullsFor), one race at a time, so a wider fleet is caught here
  *  (ships/REDESIGN.md, phase 4). Only with --fleet: the default is the one box (beam .4 on a pad, .32
  *  at a berth, height .14) the stations were laid out for. */
-const RACES = ['helios', 'nadir', 'vex', 'ossar', 'thyren', 'kaelos', 'morvak', 'dreyne', 'ixara'];
 let RACE = '';
 const hullBox = (cls, hb0) => {
   const f = `public/models/${RACE}_${cls}.json`;
@@ -122,29 +126,73 @@ const SLEEK = !args.includes('--fleet');
 /** world.ts PAD_BEAM: a light hull wider than this (a crescent, a sickle, a fork) takes a berth, as a
  *  capital hull does. */
 const PAD_BEAM = 36;
-/** The light hulls a pad or berth may take, at their own lengths (races.ts CLASSES). */
-const LIGHT = { transport: 32, freighter: 56, frigate: 90 };
-/** The hulls tried at a point: [length, half beam, half height (fractions of the length), what]. With
- *  --fleet, the race's own: at a berth its cruiser and every light hull of its too wide for a pad (as
- *  world.ts Ship.takesBerth decides), on a pad every one that fits it. */
+/** The actual fleet uses the same class lengths and pad eligibility as Ship. */
 const hullsFor = (type, cap) => {
   const len = cap ? CAP_LEN_OF[type] ?? CAP_LEN : PAD_LEN_OF[type] ?? PAD_LEN;
   if (SLEEK) return [[len, cap ? 0.16 : 0.2, 0.07, cap ? 'cruiser' : 'hull']];
-  const big = type === 'den' ? (cap ? 'destroyer' : 'transport') : cap ? 'cruiser' : null;
-  const out = big ? [[len, ...hullBox(big, cap ? 0.16 : 0.2), big]] : [];
-  // (The den's one pad is sized for a transport and tried with one, as before.)
-  if (cap || type !== 'den') for (const [cls, l] of Object.entries(LIGHT)) {
-    const [kb, kh] = hullBox(cls, 0.2);
-    if ((kb * 2 * l > PAD_BEAM) === cap) out.push([l, kb, kh, cls]);
-  }
-  // The largest first: it sets how far apart the pads must be.
-  return out.sort((a, b) => (cap ? 0 : b[0] - a[0]));
+  return CLASSES.flatMap(({ key, length }) => {
+    const [kb, kh] = hullBox(key, 0.2);
+    if (cap !== (length >= 120 || kb * 2 * length > PAD_BEAM)) return [];
+    return [[length, kb, kh, key]];
+  }).sort((a, b) => b[0] - a[0]);
 };
-/** The den is a small rock: its pad is tried with a transport-sized hull (a frigate overhangs it). */
+
+/** The den was laid out for a transport and destroyer. Keep those sizes for the default check. */
 const PAD_LEN_OF = { den: 40 };
 /** And its berth with a destroyer's (a cruiser is twice the den across). */
 const CAP_LEN_OF = { den: 150 };
-function checkPoints(type, m, T, spec, scale, zTop, partVox, deckZ, onDeck) {
+function checkBerth(type, p, bounds, scale, flight, hl, hb, hh, what) {
+  const axes = berthAxes(p.at, p.yaw);
+  const [fx, fy, ox, oy] = axes;
+  const [px, py, z] = p.at;
+  const { rest, lane, run } = berthClearance(bounds, p.at, axes, hl, hb, hh, flight, scale);
+  const bx = px + ox * lane, by = py + oy * lane;
+  const pose = {
+    x: px + ox * rest, y: py + oy * rest, z: z - flight, h: p.yaw, bx, by,
+    gx: bx - fx * run, gy: by - fy * run, ex: bx + fx * run, ey: by + fy * run,
+  };
+  // Test the hull's full swept volume against the station and every moving part's envelope.
+  const spans = bounds.map(([x0, y0, z0, x1, y1, z1]) => {
+    const points = [[x0, y0], [x0, y1], [x1, y0], [x1, y1]];
+    const f = points.map(([x, y]) => fx * (x - px) + fy * (y - py));
+    const o = points.map(([x, y]) => ox * (x - px) + oy * (y - py));
+    return [Math.min(...f) - hl, Math.min(...o) - hb, z0 - hh, Math.max(...f) + hl, Math.max(...o) + hb, z1 + hh];
+  });
+  const local = (q) => [fx * (q.x - px) + fy * (q.y - py), ox * (q.x - px) + oy * (q.y - py), q.z + flight];
+  const hit = (a, b) => spans.some((span) => {
+    let lo = 0, hi = 1;
+    for (let i = 0; i < 3; i++) {
+      const d = b[i] - a[i];
+      if (Math.abs(d) < 1e-9) {
+        if (a[i] < span[i] || a[i] > span[i + 3]) return false;
+      } else {
+        const t0 = (span[i] - a[i]) / d, t1 = (span[i + 3] - a[i]) / d;
+        lo = Math.max(lo, Math.min(t0, t1)); hi = Math.min(hi, Math.max(t0, t1));
+        if (lo > hi) return false;
+      }
+    }
+    return true;
+  });
+  const knee = local({ x: bx, y: by, z: pose.z });
+  const restAt = local(pose);
+  if (hit(restAt, restAt)) fail(type, `berth ${p.name}: a ${what} alongside hits the station`);
+  for (const leaving of [false, true]) {
+    const gate = {};
+    berthGlide(pose, leaving ? 1 : 0, leaving, gate);
+    let clash = hit(local(gate), knee) || hit(knee, restAt);
+    for (let i = 0; i <= 12 && !clash; i++) {
+      const sample = {};
+      berthGlide(pose, i / 12, leaving, sample);
+      const at = local(sample);
+      clash = hit(at, at);
+    }
+    if (clash)
+      fail(type, `${p.name}: the ${what}'s glide ${leaving ? 'out' : 'in'} hits the station`);
+  }
+  return pose;
+}
+
+function checkPoints(type, m, T, spec, scale, zTop, partVox, deckZ, onDeck, bounds) {
   const pts = spec.points ?? [];
   if (!pts.some((p) => !p.cap)) fail(type, 'no pad');
   if (pts.filter((p) => p.cap).length < 1) fail(type, 'no capital berth');
@@ -172,13 +220,7 @@ function checkPoints(type, m, T, spec, scale, zTop, partVox, deckZ, onDeck) {
     const ax = Math.cos(p.app), ay = -Math.sin(p.app);
     let cx = px, cy = py, cz = pz + hh + 0.5;
     if (p.cap) {
-      // The hull lies alongside the collar, on the side away from the station.
-      const fx = Math.cos(p.yaw), fy = -Math.sin(p.yaw);
-      let ox = -fy, oy = fx;
-      if (ox * px + oy * py < 0) { ox = -ox; oy = -oy; }
-      cx = px + ox * (hb + 1); cy = py + oy * (hb + 1); cz = pz;
-      const hit = boxHits(cx, cy, cz, p.yaw, hl, hb, hh);
-      if (hit) fail(type, `berth ${p.name}: a ${what} alongside hits ${hit} texels (${hitAt})`);
+      ({ x: cx, y: cy } = checkBerth(type, p, bounds, scale, flight, len * 0.5, hb, hh, what));
       // The collar is on the station: something solid within a few texels of it (else she floats free).
       let near = Infinity;
       for (let z = -5; z <= 5; z++) for (let y = -5; y <= 5; y++) for (let x = -5; x <= 5; x++)
@@ -201,8 +243,8 @@ function checkPoints(type, m, T, spec, scale, zTop, partVox, deckZ, onDeck) {
       if (boxHits(cx, cy, cz + 0.5, p.yaw, hl, hb, hh - 0.5)) fail(type, `pad ${p.name}: a ${hullLen}-long ${what} on it hits the station`);
     }
     // The glide in: from the gate (back along the approach, up at the flight plane) to the point.
-    const run = len * 0.5 + 60 / scale + (p.cap ? len * 0.5 : 0);
-    for (let s = 0.08; s <= 1; s += 0.04) {
+    const run = len * 0.5 + 60 / scale;
+    for (let s = 0.08; !p.cap && s <= 1; s += 0.04) {
       // (Straight down the line from the gate, as world.ts flyDock flies it.)
       const gx = cx - ax * run * s, gy = cy - ay * run * s, gz = cz + (flight - cz) * s;
       if (boxHits(gx, gy, gz, p.app, hl * 0.8, hb * 0.8, hh * 0.6)) { fail(type, `${p.name}: the ${what}'s glide in hits the station ${Math.round(run * s)} texels out (at ${hitAt})`); break; }
@@ -217,7 +259,7 @@ function checkPoints(type, m, T, spec, scale, zTop, partVox, deckZ, onDeck) {
     if (Math.hypot(a.p.at[0] - b.p.at[0], a.p.at[1] - b.p.at[1]) < need) fail(type, `${a.p.name} and ${b.p.name} too close`);
   }
   const pads = pts.filter((p) => !p.cap).map((p) => `${p.name}`);
-  if (!RACE || RACE === RACES[0]) console.log(`          points: ${pads.length} pads: ${pads.join(', ')}; ${pts.filter((p) => p.cap).length} berths`);
+  if (!RACE || RACE === RACES[0].key) console.log(`          points: ${pads.length} pads: ${pads.join(', ')}; ${pts.filter((p) => p.cap).length} berths`);
 }
 
 let failed = 0;
@@ -240,10 +282,12 @@ for (const type of TYPES) {
   const pf = `${DIR}/station_${type}.parts.json`;
   const spec = existsSync(pf) ? JSON.parse(readFileSync(pf, 'utf8')) : { parts: [], fx: [] };
   // Where the parts sit at rest (texel keys), so docking points keep clear of them too.
+  const bounds = dockColumns((add) => visitVoxels(m, add));
   const partVox = new Set();
   for (const p of spec.parts) {
     if (!existsSync(`${DIR}/${p.model}.json`)) { fail(type, `part ${p.model} missing`); continue; }
     const q = loadModel(p.model);
+    bounds.push(dockPartBounds(p.at, p.pivot, p.yaw, p.motion, (add) => visitVoxels(q, add)));
     // world.ts / stack.ts rotation: yaw (clockwise from above) after a tilt about the part's X.
     const ch = Math.cos(p.yaw), sh = Math.sin(p.yaw), ca = Math.cos(p.motion.tilt ?? 0), sa = Math.sin(p.motion.tilt ?? 0);
     for (let z = 0; z < q.sz; z++) for (let y = 0; y < q.sy; y++) for (let x = 0; x < q.sx; x++) {
@@ -335,7 +379,7 @@ for (const type of TYPES) {
   for (let b = 0; b < 16; b++) { const a = (b / 16) * Math.PI * 2; berths.push(findBerth(T, Math.cos(a), Math.sin(a))); }
   if (Math.min(...berths) <= 4) fail(type, 'a berth bearing misses the hull');
   console.log(`          deck ${deckN} texels at ${deckZ}, pads at ${[...pads].join('/')} (top ${zTop.toFixed(1)}); berths ${Math.min(...berths).toFixed(0)}..${Math.max(...berths).toFixed(0)} texels out`);
-  for (RACE of SLEEK ? [''] : RACES) checkPoints(type, m, T, spec, scale, zTop, partVox, deckZ, onDeck);
+  for (RACE of SLEEK ? [''] : RACES.map((r) => r.key)) checkPoints(type, m, T, spec, scale, zTop, partVox, deckZ, onDeck, bounds);
   sil[type] = silhouettes(m);
 }
 let worst = [0, ''];

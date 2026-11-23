@@ -725,7 +725,7 @@ async function boot(): Promise<void> {
   const instances: StackInstance[] = [];
   const maneuvers = new Map<StackInstance, [Ship, NonNullable<ReturnType<typeof maneuverFx>>]>();
   const tethers: number[] = [];
-  const guidePose: DockPose = { x: 0, y: 0, z: 0, h: 0, cx: 0, cy: 0, cz: 0, ax: 0, ay: 0, gx: 0, gy: 0, ex: 0, ey: 0, eh: 0 };
+  const guidePose: DockPose = { x: 0, y: 0, z: 0, h: 0, cx: 0, cy: 0, cz: 0, ax: 0, ay: 0, gx: 0, gy: 0, ex: 0, ey: 0, eh: 0, bx: 0, by: 0, fly: 0 };
   const blipColor = {
     merchant: hex(0xc8ccd8), patrol: hex(0x5aa0ff), pirate: hex(0xff4a4a), loot: hex(0x6ff3ff), rock: hex(0x4c4a52), objective: hex(0xf2d36b),
     gate: hex(0xe0a8ff), gateDim: hex(0x8a5ab0), wreck: hex(0x8a7ac8), job: hex(0x6ff3ff),
@@ -1499,8 +1499,8 @@ async function boot(): Promise<void> {
     if (dock.st && (dock.phase === 1 || dock.phase === 2)) {
       const point = world.dockPoints(dock.st)[dock.pt];
       if (point) {
-        dockPose(stacks, dock.st.inst, point, pl, guidePose);
-        drawDockLights(fb, cam, guidePose, Math.max(14, pl.rad * 0.8));
+        dockPose(stacks, dock.st.inst, point, pl, guidePose, dock.st.parts);
+        drawDockLights(fb, cam, guidePose, Math.max(14, pl.rad * 0.8), point.cap);
       }
     }
     for (const b of world.bolts) {
