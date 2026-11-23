@@ -280,7 +280,7 @@ console.log('Landing at the hive (single player):');
   const b = me.boarding as any;
   check(!!b && b.hive && me.hiveSeq.phase === 2, 'down at the mouth: in on foot');
   check(Math.abs(p.z - w.surface!.groundZ(p.x, p.y)) < 1 && Math.hypot(p.x - site.x, p.y - site.y) < 100, 'the ship parked on the ground by the mouth');
-  check(b.setup.hive.item === 'RELIC' && b.setup.party === 1, 'the hive has its relic');
+  check(b.setup.hive.item === "CORWIN'S RECORDER" && b.setup.party === 1, "the hive has its relic: Corwin's recorder");
   // Through it by fiat: the relic cut free, bounties and resin, then out by the mouth.
   b.me.tally.loot = 140;
   b.me.tally.cargo.push([G_RESIN, 3]);

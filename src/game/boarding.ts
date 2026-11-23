@@ -337,7 +337,7 @@ const ACID_CORE = hex(0xe8ff8a), ACID_GLOW = hex(0x6fd83a);
 /** What each room kind is called on its name card (index: room kind). */
 const ROOM_NAME = ['ENGINE ROOM', 'SHIELD GENERATOR', 'FIRE CONTROL', 'REACTOR', 'BRIDGE', 'AIRLOCK', 'CREW QUARTERS', 'CARGO HOLD', 'MESS HALL', 'ARMOURY', 'CORRIDOR', 'THE MOUTH', 'TUNNELS', 'EGG CHAMBER', 'LARDER', 'THE HEART'];
 /** The hive's chambers' lines (index: room kind - K_MOUTH). */
-const HIVE_HINT = ['DAYLIGHT - YOUR WAY OUT', '', 'SHOOT THE CLUTCHES BEFORE THEY HATCH', 'CUT THE COCOONS OPEN', 'THE RELIC IS SEALED IN THE RESIN HERE'];
+const HIVE_HINT = ['DAYLIGHT - YOUR WAY OUT', '', 'SHOOT THE CLUTCHES BEFORE THEY HATCH', 'CUT THE COCOONS OPEN', ''];
 /** The hive's chambers' name-card colours. */
 const HIVE_ACCENT = [0xffe8b0, 0xb0b8d0, 0xb8ff4a, 0xe0a060, 0xff6ab0];
 /** And the line under it: what the room's machine is for, while it still runs. */
@@ -1978,7 +1978,7 @@ export class Boarding {
   private hivePrompt(): string {
     const me = this.me, it = this.item;
     if (it && !it.taken && this.cut >= 0 && Math.hypot(it.x - me.x, it.y - me.y) < CUT_REACH + 6)
-      return Math.hypot(it.x - me.x, it.y - me.y) < CUT_REACH ? `CUTTING IT FREE ${Math.floor(this.cut * 100)}%` : 'STAND BY THE RELIC TO CUT IT FREE';
+      return Math.hypot(it.x - me.x, it.y - me.y) < CUT_REACH ? `CUTTING IT FREE ${Math.floor(this.cut * 100)}%` : `STAND BY ${this.itemName()} TO CUT IT FREE`;
     for (const dr of this.doors) {
       if (!dr.locked || Math.hypot(dr.x - me.x, dr.y - me.y) > USE + 6) continue;
       if (dr.seal < 0) return 'RESIN MEMBRANE - SHOOT THROUGH IT';
@@ -4277,9 +4277,9 @@ export class Boarding {
   /** The room the pilot has just walked into, by name, with what its machine does while it runs. */
   /** A hive chamber's line on its name card, as things stand. */
   private hiveHint(kind: number): string {
-    if (kind === K_HEART) return this.item?.taken ? 'THE RELIC IS YOURS - BACK TO THE MOUTH' : this.cut >= 0 ? 'HOLD THE HEART UNTIL IT IS CUT FREE' : HIVE_HINT[4];
+    if (kind === K_HEART) return !this.item ? 'A HOLLOW IN THE RESIN WHERE IT WAS' : this.item.taken ? `${this.itemName()} IS YOURS - BACK TO THE MOUTH` : this.cut >= 0 ? 'HOLD THE HEART UNTIL IT IS CUT FREE' : `${this.itemName()} IS SEALED IN THE RESIN HERE`;
     if (kind === K_NEST && this.roomAt >= 0 && this.clutches.every((c) => c.room !== this.roomAt || c.burst)) return 'NEST CLEARED';
-    if (kind === K_MOUTH && this.item?.taken) return 'LEAVE HERE WITH THE RELIC';
+    if (kind === K_MOUTH && this.item?.taken) return `LEAVE HERE WITH ${this.itemName()}`;
     if (kind === K_LARDER) return HIVE_HINT[3];
     return HIVE_HINT[kind - K_MOUTH] ?? '';
   }

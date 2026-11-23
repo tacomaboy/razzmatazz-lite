@@ -554,3 +554,31 @@ player wakes in orbit); the relic pays its carrier 1200 CR and the story hook (o
 relic is called RELIC until phase 4 names it; bugs on foot are code-painted (hiveArt.ts), not Blender models; a
 sealed membrane withers by itself when its nest is cleared (it is not then shot through); burrowers wake one by
 one from the heart's walls rather than pouring in from the nests.
+
+## Progress (phase 4: the story)
+
+Built (23 November), all in this worktree; every listed test prints OK (test:net with NET_SEEDS=6 too), tsc and the build pass.
+- src/game/story.ts: the detour between cache_found / cache_lost and offer: hive_call (Locke: Corwin's first ping
+  came from the ground on LUMEN SHARD; I'LL GO DOWN / WHAT'S DOWN THERE? / NOT NOW, which sets hive:skipped),
+  hive_wings (the Kaelos drone's last frame; go down or not now), hive_descent (pirates, spawn 'brood', amount 1,
+  sector 2, failOnDeath), hive_cave (trigger 'hive', target LUMEN SHARD, sector 2, failOnDeath: shot down over the
+  hive fails it, dying on foot does not), hive_found (Locke plays the recorder and reads the order under Halvarn's
+  seal; sets hive:proof), hive_mara (Mara, one beat), hive_lost (sets hive:fail). Trigger 'hive', Beat.sector,
+  Beat.proof (an ending's epilogue adds it with hive:proof), onEvent('uncovered') (flags recorder and hive:proof;
+  the 'hive' beat, or hive_descent if Razz slipped past the broodmother, resolves once the channel is closed; a
+  find off the detour goes in the journal and hive_call then only offers to play it). Chapter 5: Halvarn's offer
+  line and YOU KILLED HIM answer, a new offer_terms reply (I HAVE YOUR KILL ORDER), a hunted line, a line in each
+  ending and a proof sentence on each epilogue.
+- World: relicOf (LUMEN SHARD's relic is CORWIN'S RECORDER; prompts, HUD and room cards use the item's name),
+  relicTaken (session set or the story's recorder flag, so a save keeps the hive empty), endHive sends 'uncovered',
+  the 'brood' spawn adopts a broodmother already up, any broodmother kill counts for the beat (bugs.ts killed),
+  storyDismiss leaves bugs in place, distanceTo and objectivePos follow Beat.sector (gate, planet, then the beat's
+  bugs or THE HIVE on the surface; nothing on another surface).
+- Tests: routes.ts walks the detour way by way (skipped, done, failed in the air, failed in the hive, found early,
+  found past the broodmother) and the proof echoes; tools/story/world.ts runs a real World through hive_descent
+  and hive_cave (death a retry, the recorder resolves it, saves keep it); test:hive names the recorder.
+
+Departures: two extra talk beats (hive_wings, so WHAT'S DOWN THERE? can still decline; hive_mara, Mara's own
+beat because a beat has one contact); hive_descent spawns the broodmother (amount 1, tag 'brood') rather than a
+swarm; "failed in the hive" is being shot down over the hive during hive_cave (death on foot is the user's retry);
+sessions run without the story (as before), so there is no host/guest story traffic and PROTOCOL is unchanged.
