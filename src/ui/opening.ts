@@ -31,6 +31,8 @@ import { border, region, text, wrap } from './menus';
 import { CONTACT_LOOKS, Portrait, PH, PW } from './portraits';
 import { CONTACTS } from '../game/story';
 import { CLASSES, C_FRIGATE, RACES, modelId, starterCredits, topSpeed } from '../game/races';
+import { RACE_LORE } from '../game/raceLore';
+import { SPECIALS, specialOf } from '../game/specials';
 import { DIFFICULTY_BLURBS, DIFFICULTY_NAMES, D_NORMAL } from '../game/difficulty';
 import { voxelModel } from '../game/shipModels';
 import { INK, bayer, disc, glow, line, poly, put, rect, type Surf } from './scenes/kit';
@@ -105,7 +107,7 @@ type Phase = 'look' | 'sleep' | 'ring' | 'grumble' | 'wake' | 'answer' | 'connec
 const DUR: Partial<Record<Phase, number>> = { sleep: 5.5, ring: 2.6, wake: 1.7, connect: 1.0, hangup: 0.8, leave: 6.4, fade: 0.8 };
 
 /** What main.ts passes in each frame (the game's Input, or the gallery's scripted one). */
-export interface OpeningInput { pressed(code: string): boolean }
+export interface OpeningInput { pressed(code: string): boolean; wheel?: number }
 
 // ---- palette ------------------------------------------------------------------------------------
 const C = {
@@ -151,6 +153,8 @@ export class Opening {
    */
   step: 'race' | 'hull' | 'diff' = 'race';
   raceSel = 0;
+  racePage = 0;
+  private racePages = 4;
   clsSel = 1;
   difficulty: number;
   get ship(): Starter { return starterOf(this.raceSel, this.clsSel); }
@@ -311,6 +315,14 @@ export class Opening {
   pickRace(i: number): void {
     if (i < 0 || i >= RACES.length || i === this.raceSel) return;
     this.raceSel = i;
+    this.racePage = 0;
+    sfx('uiMove');
+  }
+
+  private pageRace(dir: number): void {
+    const next = Math.max(0, Math.min(this.racePages - 1, this.racePage + dir));
+    if (next === this.racePage) return;
+    this.racePage = next;
     sfx('uiMove');
   }
 
@@ -368,12 +380,20 @@ export class Opening {
       return;
     }
     if (this.phase === 'ship') {
-      // Up and down (or left and right) through the page's list, 1-9 straight to one; Enter on, Esc back.
+      // On the race step left and right read the dossier; up and down still pick a race.
+      const left = input.pressed('KeyA') || input.pressed('ArrowLeft');
+      const right = input.pressed('KeyD') || input.pressed('ArrowRight');
+      const dossier = this.step === 'race';
+      if (dossier) {
+        const wheel = input.wheel ?? 0;
+        if (left || wheel < 0 || clicked === 'op:lore:prev') this.pageRace(-1);
+        else if (right || wheel > 0 || clicked === 'op:lore:next') this.pageRace(1);
+      }
       const n = this.step === 'race' ? RACES.length : this.step === 'hull' ? CLASSES.length : DIFFICULTY_NAMES.length;
       const cur = this.step === 'race' ? this.raceSel : this.step === 'hull' ? this.clsSel : this.difficulty;
       const pick = (i: number): void => { if (this.step === 'race') this.pickRace(i); else if (this.step === 'hull') this.pickClass(i); else this.pickDifficulty(i); };
-      if (input.pressed('KeyA') || input.pressed('ArrowLeft') || input.pressed('KeyW') || input.pressed('ArrowUp')) pick((cur + n - 1) % n);
-      if (input.pressed('KeyD') || input.pressed('ArrowRight') || input.pressed('KeyS') || input.pressed('ArrowDown')) pick((cur + 1) % n);
+      if ((!dossier && left) || input.pressed('KeyW') || input.pressed('ArrowUp')) pick((cur + n - 1) % n);
+      if ((!dossier && right) || input.pressed('KeyS') || input.pressed('ArrowDown')) pick((cur + 1) % n);
       for (let i = 0; i < Math.min(9, n); i++) if (input.pressed(`Digit${i + 1}`)) pick(i);
       if (this.step === 'hull' && input.pressed('Digit0')) pick(9);
       if (clicked && clicked.startsWith('op:pick:')) {
@@ -1011,6 +1031,61 @@ export class Opening {
 
   // ---- the ship ------------------------------------------------------------------------------------
 
+  private drawRace(fb: FrameBuffer, stacks: StackRenderer | null, x: number, y: number, w: number, h: number): void {
+    const race = RACES[this.raceSel], lore = RACE_LORE[this.raceSel], sp = specialOf(this.raceSel);
+    const duration = sp.key === 'pulse' ? `INSTANT / ${SPECIALS.pulse.down} S WITHOUT SHIELDS`
+      : sp.key === 'driver' ? `${SPECIALS.driver.charge} S CHARGE`
+      : sp.key === 'aegis' ? `INSTANT / ${SPECIALS.aegis.bleed} S OVERCHARGE`
+      : sp.key === 'lunge' ? `INSTANT / ${SPECIALS.lunge.buff} S DAMAGE BOOST`
+      : `${sp.dur} S`;
+    const effect = sp.key === 'harpoon' ? 'SLOW A TETHERED TARGET AND REEL IN THE LIGHTER SHIP.'
+      : sp.key === 'driver' ? `FIRE A RAIL SLUG ALONG THE NOSE. ${100 * SPECIALS.driver.pen}% OF ITS DAMAGE BYPASSES SHIELDS.`
+      : sp.line;
+    const sections = [
+      { title: 'BACKGROUND', lines: [race.tagline, '', lore.background, '', lore.play] },
+      { title: 'SHIPS', lines: [lore.ships, '', 'HULL, SHIELDS AND HANDLING DEPEND ON SHIP CLASS.'] },
+      { title: 'SPECIAL', lines: [sp.name, effect, '', duration, `RECHARGE: ${sp.cd} S`,
+        sp.key === 'driver' ? 'HOLD Z IN FLIGHT' : 'PRESS Z IN FLIGHT', '', 'TIP: ' + lore.tip] },
+      { title: 'FACTIONS', lines: race.factions.map((f, i) => `${f.name} - ${lore.factions[i]}`) },
+    ];
+    const beside = w >= 220;
+    const bw = beside ? Math.floor(w * 0.32) : w - 8;
+    const bh = beside ? Math.min(h - 25, bw) : Math.min(48, Math.floor(h * 0.27));
+    const bx = x + 4, by = y + 15;
+    const tx = beside ? bx + bw + 6 : bx;
+    const ty = beside ? by : by + bh + 5;
+    const tw = x + w - 4 - tx;
+    fillRect(fb, bx, by, bw, bh, H_(0x080a14));
+    border(fb, bx, by, bw, bh, H_(0x2a3050));
+    if (stacks) this.turntable(fb, stacks, modelId(this.raceSel, 1), bx + 4, by + 4, bw - 8, bh - 8, true, 1.08);
+    text(fb, race.name, bx, y + 5, H_(race.color));
+
+    const navY = y + h - 20;
+    const rows = Math.max(1, Math.floor((navY - ty - 12) / 8));
+    const pages = sections.flatMap(({ title, lines }) => {
+      const wrapped = lines.flatMap((s) => s ? wrap(s.toUpperCase(), tw) : ['']);
+      const parts = [];
+      for (let i = 0; i < wrapped.length; i += rows) parts.push({ title, lines: wrapped.slice(i, i + rows) });
+      return parts;
+    });
+    this.racePages = pages.length;
+    this.racePage = Math.min(this.racePage, this.racePages - 1);
+    const page = pages[this.racePage];
+    text(fb, page.title, tx, ty, GOLD);
+    page.lines.forEach((s, i) => text(fb, s, tx, ty + 11 + i * 8, H_(0xc8d0e8)));
+
+    const button = (at: number, label: string, id: string, enabled: boolean): void => {
+      const hot = enabled && region(at, navY, 36, 16, id);
+      fillRect(fb, at, navY, 36, 16, hot ? H_(0x222842) : H_(0x121628));
+      border(fb, at, navY, 36, 16, enabled ? H_(0x6a7aa8) : H_(0x2a3050));
+      text(fb, label, at + ((36 - textWidth(label)) >> 1), navY + 5, enabled ? WHITE : DIM);
+    };
+    button(bx, '< PREV', 'op:lore:prev', this.racePage > 0);
+    button(x + w - 40, 'MORE >', 'op:lore:next', this.racePage + 1 < this.racePages);
+    const count = `${this.racePage + 1}/${this.racePages}`;
+    text(fb, count, x + ((w - textWidth(count)) >> 1), navY + 5, DIM);
+  }
+
   private drawShips(fb: FrameBuffer, stacks: StackRenderer | null): void {
     const W = this.W, H = this.H, t = this.t, step = this.step;
     // A dark deck, a grid, stars through the canopy.
@@ -1051,7 +1126,9 @@ export class Opening {
     const line = (s: string, col: number, maxY = py + ph - 6): void => {
       for (const l of wrap(s, pw - 10)) { if (y > maxY) return; text(fb, l, px + 5, y, col); y += 7; }
     };
-    if (step === 'diff') {
+    if (step === 'race') {
+      this.drawRace(fb, stacks, px, py, pw, ph);
+    } else if (step === 'diff') {
       const blurbs = DIFFICULTY_BLURBS;
       text(fb, DIFFICULTY_NAMES[cur], px + 5, y, GOLD); y += 10;
       line(blurbs[cur], H_(0xc8d0e8));
@@ -1060,20 +1137,15 @@ export class Opening {
       y += 4;
       line('NORMAL IS THE GAME AS MEANT: A LONE FIGHTER WILL NOT TAKE A FRIGATE UNTIL SHE IS WELL UPGRADED.', DIM);
     } else {
-      // The hull on a turntable: the race's shuttle on the race page, the picked class on the ship page.
-      const cls = step === 'race' ? 1 : this.clsSel;
+      // The picked hull on a turntable.
+      const cls = this.clsSel;
       const bh = Math.max(40, Math.min(110, Math.floor(ph * 0.46)));
       const bx = px + 4, by = y, bw = pw - 8;
       fillRect(fb, bx, by, bw, bh, H_(0x080a14));
       border(fb, bx, by, bw, bh, H_(0x2a3050));
       if (stacks) this.turntable(fb, stacks, modelId(this.raceSel, cls), bx, by, bw, bh, true);
       y = by + bh + 4;
-      if (step === 'race') {
-        text(fb, race.name, px + 5, y, H_(race.color)); y += 9;
-        line(race.tagline.toUpperCase(), H_(0xc8d0e8));
-        y += 3;
-        line(race.factions.map((f) => f.name.toUpperCase()).join(' - '), DIM);
-      } else {
+      {
         const st = this.ship;
         text(fb, `${race.name} ${c.name}`, px + 5, y, H_(race.color));
         text(fb, st.role, px + pw - 5 - textWidth(st.role), y, GOLD);
@@ -1104,7 +1176,7 @@ export class Opening {
       }
     }
     // Back, and on (or launch).
-    const hint = step === 'race' ? 'W/S CHOOSE   ENTER NEXT' : step === 'hull' ? 'W/S CHOOSE   ENTER NEXT   ESC BACK' : 'W/S CHOOSE   ENTER LAUNCH   ESC BACK';
+    const hint = step === 'race' ? 'W/S CHOOSE   A/D READ   ENTER NEXT' : step === 'hull' ? 'W/S CHOOSE   ENTER NEXT   ESC BACK' : 'W/S CHOOSE   ENTER LAUNCH   ESC BACK';
     text(fb, hint, lx, H - 15, DIM);
     const lb = step === 'diff' ? `LAUNCH IN THE ${c.name}` : 'NEXT >';
     const lbw = textWidth(lb) + 10, lbx = W - 8 - lbw, ly = H - 18;
@@ -1196,11 +1268,11 @@ export class Opening {
   }
 
   /** A hull turning slowly in its box (as the shipyard shows them). */
-  private turntable(fb: FrameBuffer, stacks: StackRenderer, id: string, bx: number, by: number, bw: number, bh: number, sel: boolean): void {
+  private turntable(fb: FrameBuffer, stacks: StackRenderer, id: string, bx: number, by: number, bw: number, bh: number, sel: boolean, fit = 1.25): void {
     const model = voxelModel(id);
     if (!model) return;
     const cam = this.cam;
-    cam.set({ tx: 0, ty: 0, tz: 0, yaw: sel ? this.spin : 0.9, pitch: 0.55, fov: 0, zoom: (Math.min(bw, bh) * 1.25) / Math.max(20, model.radius * 2) });
+    cam.set({ tx: 0, ty: 0, tz: 0, yaw: sel ? this.spin : 0.9, pitch: 0.55, fov: 0, zoom: (Math.min(bw, bh) * fit) / Math.max(20, model.radius * 2) });
     cam.update(fb.width, fb.height);
     cam.cx = bx + bw / 2;
     cam.cy = by + bh / 2;
