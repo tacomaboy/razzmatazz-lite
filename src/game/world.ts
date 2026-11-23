@@ -410,6 +410,8 @@ const LAND_SIZE = 0.3;
 const HIVE_LAND_R = 260, HIVE_PARK_R = 70;
 /** What bringing a hive's relic out pays (credits; with the clutches' resin and the bounties). */
 const RELIC_PAY = 1200;
+/** What is sealed in the hive's heart: on LUMEN SHARD, Corwin's flight recorder (with the Combine's kill order by it). */
+const relicOf = (planet: string): string => (planet === 'LUMEN SHARD' ? "CORWIN'S RECORDER" : 'RELIC');
 /** Feed line when the pilot's fire collapses a warship's shields. */
 const T_SHIELDS = (label: string): string => `${label}: SHIELDS DOWN - CLOSE IN TO BOARD`;
 
@@ -996,9 +998,12 @@ export class World implements StoryHost {
    * the pilot's own in `boarding`.
    */
   hiveRaid: Boarding | null = null;
-  /** The hive worlds whose relic has been cut free and brought out (by planet name): their hives have none left. */
+  /**
+   * The hive worlds whose relic has been cut free and brought out (by planet name): their hives have none left.
+   * (Not saved: LUMEN SHARD's is gone for good once the story holds Corwin's recorder, see hasRelic.)
+   */
   readonly hiveRelics = new Set<string>();
-  /** Phase 4's hook: a pilot has come out of a hive with its relic (the story's 'uncovered'). */
+  /** A pilot has come out of a hive with its relic (the story hears of it as 'uncovered' first). */
   onHiveRelic: ((pilot: Pilot, planet: string) => void) | null = null;
   span = SECTOR;
   /**
@@ -4108,13 +4113,18 @@ export class World implements StoryHost {
     this.tell(pilot, 'LANDING AT THE HIVE', C.orange);
   }
 
+  /** Whether a hive world's relic is out of it: brought out this session, or (Corwin's recorder) held by the story. */
+  relicTaken(planet: string): boolean {
+    return this.hiveRelics.has(planet) || (planet === 'LUMEN SHARD' && this.story.flags.has('recorder'));
+  }
+
   /** The hive interior's setup: the cave from the planet's seed, the brood mustered to difficulty, threat and party. */
   private hiveSetup(): BoardingSetup {
     const sd = this.surface!.def, party = this.multiplayer ? clamp(this.pilots.length, 1, 4) : 1;
     const sc = bugsScale(this.difficulty, this.sector.def.threat, party);
     return {
       race: 0, cls: 6, label: `THE HIVE UNDER ${sd.planet}`, seed: (Math.imul(sd.seed, 7919) + 4242) >>> 0, down: [], damage: 0, party,
-      hive: { kind: sd.kind, item: this.hiveRelics.has(sd.planet) ? undefined : 'RELIC', brood: true, count: Math.round(sc.count * 100) / 100, hp: Math.round(sc.hp * 100) / 100 },
+      hive: { kind: sd.kind, item: this.relicTaken(sd.planet) ? undefined : relicOf(sd.planet), brood: true, count: Math.round(sc.count * 100) / 100, hp: Math.round(sc.hp * 100) / 100 },
     };
   }
 
@@ -4222,11 +4232,12 @@ export class World implements StoryHost {
       if (n > 0) this.tell(pilot, `BROUGHT OUT ${n} ${GOODS[good]}`, C.gold);
     }
     if (left > 0) this.tell(pilot, `HOLD FULL - ${left} UNITS LEFT BEHIND`, C.orange);
-    if (r.item && planet && !this.hiveRelics.has(planet)) {
+    if (r.item && planet && !this.relicTaken(planet)) {
       this.hiveRelics.add(planet);
       pilot.credits += RELIC_PAY;
-      this.tell(pilot, `THE RELIC IS ABOARD - ${RELIC_PAY} CR FROM THE SURVEY OFFICE`, C.gold);
-      // (The story follows the host, whoever carried it out: docs/planet-plan.md 5.1.)
+      this.tell(pilot, `${relicOf(planet)} IS ABOARD - ${RELIC_PAY} CR FROM THE SURVEY OFFICE`, C.gold);
+      // (The story follows the host, whoever carried it out: docs/planet-plan.md 5.1. In a session it is off.)
+      if (planet === 'LUMEN SHARD') this.story.onEvent('uncovered');
       this.onHiveRelic?.(this.host, planet);
     }
     q.phase = -1;
@@ -5586,7 +5597,12 @@ export class World implements StoryHost {
       if (kind === 'swarm') {
         const [x, y] = at(1300);
         for (const s of this.bugs.spawnSwarm(Math.round(10 * Math.min(1.4, this.bugs.scale.count)), x, y, false, p).members) s.tag = 'swarm';
-      } else if (!this.bugs.broodUp) this.bugs.spawnBrood(hive.x, hive.y).tag = 'brood';
+      } else {
+        // (She may be up already, risen over the hive as Razz flew near: then she is the one.)
+        const up = this.ships.find((s) => s.alive && s.fauna?.kind === K_BROOD);
+        if (up) up.tag = 'brood';
+        else this.bugs.spawnBrood(hive.x, hive.y).tag = 'brood';
+      }
     } else if (kind === 'vip') {
       // Mara Vann's ship holds off Kestrel Haven until her escort joins her, then runs for Shipyard Delta.
       const from = this.stations.find((q) => q.def.name === 'KESTREL HAVEN'), to = this.stations.find((q) => q.def.name === 'SHIPYARD DELTA');
@@ -5616,6 +5632,11 @@ export class World implements StoryHost {
       const st = this.stations.find((s) => s.def.name === name);
       return st ? Math.max(0, Math.hypot(st.x - p.x, st.y - p.y) - st.dockRange) : Infinity;
     }
+    // (From a beat played elsewhere, the planet is in its own sector: from any other, it is out of reach.)
+    const b = this.story.current;
+    if (b?.sector !== undefined && b.target === name && parentSector(this.sectorIndex) !== b.sector) return Infinity;
+    // On the planet's own surface, Razz is as near as can be.
+    if (surfaceDefOf(this.sectorIndex)?.planet === name) return -1;
     const pl = this.sector.planets.find((q) => q.name === name);
     return pl ? Math.hypot(pl.x - p.x, pl.y - p.y) - (pl.r + 380) : Infinity;
   }
@@ -5636,6 +5657,8 @@ export class World implements StoryHost {
   storyDismiss(tag: string): void {
     for (const s of this.ships) {
       if (!s.alive || s.pilot || s.tag !== tag) continue;
+      // (A bug does not jump out: it just stops being the story's.)
+      if (s.fauna) { s.tag = ''; continue; }
       s.alive = false;
       for (const pilot of this.pilots) if (pilot.lock === s) pilot.lock = null;
       for (let k = 0; k < 30; k++) {
@@ -5661,6 +5684,24 @@ export class World implements StoryHost {
     if (this.tutorial) return this.tutorial.target();
     const b = this.story.current;
     if (!b) return null;
+    if (b.sector !== undefined && b.target) {
+      const here = this.sectorIndex, sd = surfaceDefOf(here);
+      if (sd) {
+        // On the planet: the beat's bugs, else the hive's mouth. On another surface: up and out first.
+        if (sd.planet !== b.target) return null;
+        if (b.spawn) {
+          const s = this.ships.find((q) => q.alive && q.tag === spawnTag(b.spawn!)) ?? this.ships.find((q) => q.alive && q.fauna?.kind === K_BROOD);
+          if (s) return { x: s.x, y: s.y, label: s.label };
+        }
+        return sd.hive ? { x: sd.hive.x, y: sd.hive.y, label: 'THE HIVE' } : null;
+      }
+      if (here === b.sector) {
+        const pl = this.sector.planets.find((q) => q.name === b.target);
+        return pl ? { x: pl.x, y: pl.y, label: pl.name } : null;
+      }
+      // Elsewhere: by the gates (every route runs through ORIGIN REACH).
+      return { x: this.gate.x, y: this.gate.y, label: `GATE TO ${sectorName(here === 0 ? b.sector : 0)}` };
+    }
     if (b.trigger === 'station') {
       const st = this.stations.find((s) => s.def.name === b.target);
       if (st) return { x: st.x, y: st.y, label: st.def.name };

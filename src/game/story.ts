@@ -21,9 +21,10 @@
  * remember) and some change the route.
  */
 
-export type Trigger = 'talk' | 'station' | 'pirates' | 'planet' | 'boss' | 'escort';
+/** ('hive': go down into a planet's hive on foot and carry out what is sealed in its heart; the world reports 'uncovered'.) */
+export type Trigger = 'talk' | 'station' | 'pirates' | 'planet' | 'boss' | 'escort' | 'hive';
 /** Who a beat sends in once its contact has finished talking. */
-/** ('swarm' and 'brood': bugs over a hive world, bugs.ts; phase 4's beats on LUMEN SHARD call them.) */
+/** ('swarm' and 'brood': bugs over a hive world, bugs.ts; they come only once Razz is down on its surface.) */
 export type Spawn = 'tail' | 'enforcers' | 'boss' | 'hauler' | 'vip' | 'swarm' | 'brood';
 /** A condition on the story's flags: 'flag', '!flag', terms joined with '&', alternatives with '|'. */
 export type Cond = string;
@@ -76,8 +77,10 @@ export interface Beat {
   contact: string;
   objective: string;
   trigger: Trigger;
-  /** Station or planet name for 'station' / 'planet' triggers (for 'escort', where the escorted ship waits). */
+  /** Station or planet name for 'station' / 'planet' / 'hive' triggers (for 'escort', where the escorted ship waits). */
   target?: string;
+  /** The sector the beat is played in, when it is not ORIGIN REACH (the waypoint leads there by the gates). */
+  sector?: number;
   /** Kills needed for 'pirates' (of the ships the beat sends in). */
   amount?: number;
   spawn?: Spawn;
@@ -106,6 +109,8 @@ export interface Beat {
   ending?: string;
   /** For an ending: the journal's summary of how things stand. */
   epilogue?: string;
+  /** For an ending: what the summary adds when Corwin's recorder came out of the hive ('hive:proof'). */
+  proof?: string;
 }
 
 export const BOSS_NAME = 'ASHGRAVE';
@@ -286,7 +291,7 @@ export const BEATS: Beat[] = [
       { text: 'WHAT DID CORWIN WANT WITH IT?', reply: ['To give it away, I think. His last ping to my array was a public archive request.'] },
       { text: "WHAT'S IT WORTH?", reply: ['To science, everything. To the Combine, a monopoly on jump drives for a century.'] },
     ],
-    next: 'offer',
+    next: 'hive_call',
   },
   {
     id: 'cache_lost', chapter: 4, chapterTitle: CH4, title: 'THE HAULER', contact: 'locke', stage: 7,
@@ -300,8 +305,118 @@ export const BEATS: Beat[] = [
       { text: 'HOW BIG IS THIS HAULER?', reply: ['A Combine freighter. Armoured, armed and in a hurry. Aim for the engines. Or all of it.'] },
       { text: "I'LL GET IT BACK.", reply: ['Without the core the vault is a dead stone. Without the shard, the core is a paperweight. Keep both.'] },
     ],
-    next: 'offer', fail: 'offer',
+    next: 'hive_call', fail: 'hive_call',
     log: 'TOOK THE CACHE CORE BACK FROM THE COMBINE HAULER.', logFail: 'THE COMBINE GOT THE CACHE CORE AWAY.',
+  },
+
+  // ---- Chapter 4, the detour: the hive under LUMEN SHARD (optional; docs/planet-plan.md 4.3) ------
+  {
+    id: 'hive_call', chapter: 4, chapterTitle: CH4, title: 'THE FIRST PING', contact: 'locke', stage: 7,
+    objective: "Hear Dr. Locke out about Corwin's first ping.", trigger: 'talk',
+    lines: [
+      "Razz, before the Combine makes its next move. Corwin pinged my array twice, not once.",
+      "The first came three days before Graxis, from LUMEN SHARD in the Azure Spur. From the ground.",
+      "Nobody lives on the Shard. Something nests there now, and Corwin left something of his under it.",
+      { if: 'recorder', say: "...You've already been down there? And you came back out with his recorder. Play it for me." },
+    ],
+    choices: [
+      { if: 'recorder', text: "I ALREADY WENT DOWN. LISTEN.", reply: ["Patching it through to my array now."], go: 'hive_found' },
+      { if: '!recorder', text: "I'LL GO DOWN.", reply: ["Thank you. LUMEN SHARD, in the Azure Spur. Ride the cloud down, and mind the sky."], go: 'hive_descent', log: "WENT DOWN TO LUMEN SHARD AFTER CORWIN'S FIRST PING." },
+      { if: '!recorder', text: "WHAT'S DOWN THERE?", reply: ['Let me show you what the Kaelos survey saw.'], go: 'hive_wings' },
+      { if: '!recorder', text: 'NOT NOW.', reply: ['Then it waits. It has waited this long already.'], set: ['hive:skipped'], go: 'offer', log: "LEFT CORWIN'S FIRST PING FOR ANOTHER DAY." },
+    ],
+    next: 'offer',
+  },
+  {
+    id: 'hive_wings', chapter: 4, chapterTitle: CH4, title: 'SOMETHING WITH WINGS', contact: 'locke', stage: 7,
+    objective: 'Decide whether to go down to LUMEN SHARD.', trigger: 'talk',
+    lines: [
+      'A Kaelos survey drone went down to the Shard last month. This is its last frame.',
+      "Wings. Something with wings, under the cloud, the size of your ship. It took the drone in one pass.",
+      "There's a cave under the violet flats, and a pre-collapse waystone in it. The hive has grown around both.",
+      "Corwin landed there anyway. He was like that.",
+    ],
+    choices: [
+      { text: "I'LL GO DOWN.", reply: ["Of course you will. You're his kin. LUMEN SHARD, Azure Spur. Ride the cloud down."], go: 'hive_descent', log: "WENT DOWN TO LUMEN SHARD AFTER CORWIN'S FIRST PING." },
+      { text: 'NOT NOW.', reply: ["I don't blame you. The Shard isn't going anywhere. Neither, I think, is what's under it."], set: ['hive:skipped'], go: 'offer', log: "LEFT CORWIN'S FIRST PING FOR ANOTHER DAY." },
+    ],
+    next: 'offer',
+  },
+  {
+    id: 'hive_descent', chapter: 4, chapterTitle: CH4, title: 'CLEAR THE SKY', contact: 'locke', stage: 7, sector: 2,
+    objective: 'Fly down to LUMEN SHARD and bring down the broodmother over the hive.', trigger: 'pirates', amount: 1, spawn: 'brood',
+    target: 'LUMEN SHARD', failOnDeath: true, failText: 'SHOT DOWN OVER LUMEN SHARD',
+    lines: [
+      "Corwin's ping came from a cave mouth on the Shard's violet flats. The sky over it belongs to the bugs.",
+      "Something big nests above the cave. Until it's down, nobody lands there. Not you, not anyone.",
+    ],
+    choices: [
+      { text: 'HOW DO I GET DOWN?', reply: ["Fly into the Shard's atmosphere and ride the cloud down. The cave mouth will be on your scope."] },
+      { text: 'ANY ADVICE?', reply: ['Keep moving. Kaelos telemetry says the small ones bite through shields.'] },
+    ],
+    next: [{ if: 'recorder', to: 'hive_found' }, { to: 'hive_cave' }], fail: 'hive_lost',
+    log: 'CLEARED THE SKY OVER THE HIVE ON LUMEN SHARD.', logFail: 'SHOT DOWN IN THE SKY OVER LUMEN SHARD.',
+  },
+  {
+    id: 'hive_cave', chapter: 4, chapterTitle: CH4, title: 'WHAT CORWIN LEFT', contact: 'locke', stage: 7, sector: 2,
+    objective: 'Land at the hive on LUMEN SHARD, go in on foot and find what Corwin left.', trigger: 'hive', target: 'LUMEN SHARD',
+    failOnDeath: true, failText: 'SHOT DOWN OVER THE HIVE',
+    lines: [
+      "The sky's quiet. Set down at the cave mouth and go in on foot. Take a lamp. Take two.",
+      "His ping came from deep inside. Whatever he left, the hive has grown over it.",
+    ],
+    choices: [
+      { text: 'WHAT AM I LOOKING FOR?', reply: ["His flight recorder, if he was the man I think. Corwin never went anywhere without a record."] },
+      { text: "WHAT IF I DON'T COME OUT?", reply: ["Then you come to in orbit with a headache, and you go back in. Corwin's things are patient."] },
+    ],
+    next: 'hive_found', fail: 'hive_lost',
+    log: "CUT CORWIN'S RECORDER OUT OF THE HIVE ON LUMEN SHARD.", logFail: 'SHOT DOWN OVER THE HIVE BEFORE FINDING WHAT CORWIN LEFT.',
+  },
+  {
+    id: 'hive_found', chapter: 4, chapterTitle: CH4, title: "CORWIN'S RECORDER", contact: 'locke', stage: 7,
+    objective: "Hear what Corwin's recorder says.", trigger: 'talk',
+    lines: [
+      "It's his flight recorder. The resin kept it dry. Give me a moment with the audio... there.",
+      "'Vann, logging. There's a waystone under the hive, pre-collapse. Its markings point at Graxis.'",
+      "'Combine survey's been on my tail since Thalassa. If this gets found, somebody finish it for me.'",
+      "And there's an order in the survey leader's kit. Brightline Combine, under one Halvarn's seal: 'Vann. No witnesses.'",
+      "That is proof, Razz. The Combine killed Corwin, and a man called Halvarn signed for it.",
+    ],
+    choices: [
+      { text: 'WHO IS HALVARN?', reply: ["Brightline's fixer. The one who signs what nobody else will. I expect you'll hear from him."], set: ['hive:proof'] },
+      { text: 'SEND IT TO EVERY NEWS FEED.', reply: ["Not yet. Proof is worth most while they don't know you have it. I'll keep copies."], set: ['hive:proof'] },
+      { text: 'PLAY HIS VOICE AGAIN.', reply: ["'...somebody finish it for me.' He sounds tired. And very sure. That was always Corwin."], set: ['hive:proof'] },
+    ],
+    next: 'hive_mara',
+    log: "CORWIN'S RECORDER: THE COMBINE ORDERED HIS DEATH, UNDER HALVARN'S SEAL.",
+  },
+  {
+    id: 'hive_mara', chapter: 4, chapterTitle: CH4, title: 'HIS VOICE', contact: 'mara', stage: 7,
+    objective: 'Hear Mara out.', trigger: 'talk',
+    lines: [
+      "Razz, it's Mara. Locke patched me in. That was his voice. I'd stopped expecting to hear it.",
+      { if: 'cold', say: "You never heard him like that, did you? Tired, and stubborn, and right. That was Corwin." },
+      "Keep that recorder close. Whoever signed that order will know by now that you have it.",
+    ],
+    choices: [
+      { text: "I'LL KEEP IT SAFE.", reply: ['I know you will. Corwin trusted you with the shard. I can trust you with his voice.'] },
+      { text: 'HALVARN IS GOING TO PAY.', reply: ["Make it cost him, Razz. Just don't let it cost you what it cost Corwin."] },
+    ],
+    next: 'offer',
+  },
+  {
+    id: 'hive_lost', chapter: 4, chapterTitle: CH4, title: 'THE HIVE KEEPS IT', contact: 'locke', stage: 7,
+    objective: "Hear Dr. Locke out.", trigger: 'talk',
+    lines: [
+      { if: 'hive_descent:fail', say: "Razz? Your beacon's up. The Shard's sky took you down before you ever reached the cave." },
+      { if: 'hive_cave:fail', say: "Razz? Your beacon's up. They brought you down right over the cave mouth." },
+      "The hive keeps what Corwin left, for now. And something tells me the Combine won't wait for us to try again.",
+    ],
+    choices: [
+      { text: 'I WAS CLOSE.', reply: ['Close counts for nothing with bugs. Or with the Combine. Patch your ship.'], set: ['hive:fail'] },
+      { text: "IT'S STILL DOWN THERE.", reply: ["And it will keep. Corwin's things are patient. The Combine's people aren't."], set: ['hive:fail'] },
+    ],
+    next: 'offer',
   },
 
   // ---- Chapter 5 --------------------------------------------------------------------------
@@ -314,11 +429,12 @@ export const BEATS: Beat[] = [
       { if: 'suspicious', say: 'Your attorney warned me you were the suspicious sort. Ambrose does fret.' },
       { if: 'cache_lost:fail', say: "My people hold Corwin's cache core. All it lacks is the key you carry." },
       { if: '!cache_lost:fail', say: "I'll buy the shard, and your silence, for a very generous number." },
+      { if: 'hive:proof', say: "And you've been digging in places that bite. A recorder, I'm told. Corwin did love his logs." },
       'Corwin refused me too. Do consider how that went for him.',
     ],
     choices: [
       { text: 'NAME A NUMBER.', reply: ['Twenty thousand credits on delivery. Five thousand now, as a courtesy.'], go: 'offer_terms' },
-      { text: 'YOU KILLED HIM.', reply: ['I offered him a fortune. He chose a docking clamp instead. Choices have weight, Razz.'], go: 'hunted', log: 'REFUSED HALVARN.' },
+      { text: 'YOU KILLED HIM.', reply: [{ if: '!hive:proof', say: 'I offered him a fortune. He chose a docking clamp instead. Choices have weight, Razz.' }, { if: 'hive:proof', say: "Signed and sealed, yes. You've heard the order. Then you know I don't leave witnesses." }], go: 'hunted', log: 'REFUSED HALVARN.' },
       { text: 'GO TO HELL, HALVARN.', reply: ["Then I'll meet you there. I've arranged transport for both of us."], go: 'hunted', log: 'TOLD HALVARN WHERE TO GO.' },
     ],
     next: 'hunted',
@@ -333,6 +449,7 @@ export const BEATS: Beat[] = [
     choices: [
       { text: 'DEAL.', reply: ['A sensible courier. How refreshing. The Hex Exchange, Razz. Alone.'], credits: 5000, set: ['sold_out'], go: 'mara_cuts', log: "TOOK HALVARN'S MONEY." },
       { text: 'NO DEAL.', reply: ['Pity. I did so want this to be civilised.'], go: 'hunted', log: "TURNED DOWN HALVARN'S MONEY." },
+      { if: 'hive:proof', text: 'I HAVE YOUR KILL ORDER. ON RECORD.', reply: ['...Blackmail. How very Vann of you.', "Keep your recorder, then. Let's see how far a confession carries from a wreck."], set: ['hive:threat'], go: 'hunted', log: "THREW HALVARN'S KILL ORDER BACK AT HIM." },
     ],
     next: 'hunted',
   },
@@ -343,6 +460,7 @@ export const BEATS: Beat[] = [
     lines: [
       "A pity. I've dispatched enforcers. This was always how it ended.",
       "They'll take the shard from whatever is left of your ship.",
+      { if: 'hive:proof', say: "And Corwin's recorder with it. I'd hate for anyone else to hear him." },
     ],
     choices: [
       { text: 'SEND MORE.', reply: ['Oh, I intend to.'] },
@@ -450,6 +568,7 @@ export const BEATS: Beat[] = [
     id: 'end_legacy', chapter: 5, chapterTitle: CH5, title: "CORWIN'S LEGACY", contact: 'mara', stage: 11,
     objective: 'Hear Mara out.', trigger: 'talk', ending: "CORWIN'S LEGACY",
     epilogue: "HALVARN IS DEAD AND THE ASHGRAVE IS SCRAP. CORWIN'S CACHE WILL BE OPENED IN THE OPEN, THE WAY HE WANTED.",
+    proof: "CORWIN'S RECORDER AND HALVARN'S KILL ORDER WENT PUBLIC. THE COMBINE CALLS IT A FORGERY. NOBODY BELIEVES THEM.",
     lines: [
       "You did it. Halvarn's gone, and the cache is safe.",
       { if: 'hunted:fail', say: "Locke's drones found the shard in the Ashgrave's wreck. Of course it survived. It's the only thing that would." },
@@ -457,6 +576,7 @@ export const BEATS: Beat[] = [
       { if: 'reyes_bribed', say: 'Commander Reyes is under inquiry, by the way. Five hundred credits nobody can explain.' },
       { if: 'deacon_trust&!tail:fail', say: "Deacon sent a bottle. No note. From him, that's practically a hug." },
       { if: 'tail:fail', say: "Deacon surfaced long enough to send one line: 'Told you the kid was good.'" },
+      { if: 'hive:proof', say: "Locke sent Corwin's recorder and the kill order to every feed in the Reach. Brightline can't bury it." },
       "Corwin's discovery is yours now, Razz. What you do with it is your call.",
     ],
     choices: [
@@ -469,6 +589,7 @@ export const BEATS: Beat[] = [
     id: 'end_captain', chapter: 5, chapterTitle: CH5, title: 'THE NEW CAPTAIN', contact: 'reyes', stage: 11,
     objective: 'Hear Commander Reyes out.', trigger: 'talk', ending: 'CAPTAIN OF THE ASHGRAVE',
     epilogue: 'THE ASHGRAVE STRUCK HER COLOURS TO RAZZ. A COMBINE DREADNOUGHT, WAITING FOR A CAPTAIN.',
+    proof: "HALVARN'S KILL ORDER IS NAVY EVIDENCE NOW. HE WILL ANSWER FOR CORWIN IN COURT.",
     lines: [
       { if: 'tail:fail', say: "We haven't met. Commander Reyes, Outpost Korrex. My scopes say the Ashgrave just struck her colours." },
       { if: '!tail:fail', say: 'Commander Reyes. My scopes say the Ashgrave just struck her colours. To you.' },
@@ -476,6 +597,7 @@ export const BEATS: Beat[] = [
       { if: 'reyes_bribed', say: "I'd ask how you managed it, but I've learned what your favours cost." },
       { if: 'sold_out', say: "Word is you sold Halvarn the key, then took his ship. I can't decide if that's justice or piracy." },
       { if: '!sold_out', say: "Halvarn's in my brig. The Combine is already pretending it never knew him." },
+      { if: 'hive:proof', say: "And Dr. Locke sent me a recorder, with an order under his seal. He'll stand trial for Corwin." },
       'Pull alongside her and take the helm, if you want her. Salvage law says she is yours.',
     ],
     choices: [
@@ -487,10 +609,12 @@ export const BEATS: Beat[] = [
     id: 'end_ashes', chapter: 5, chapterTitle: CH5, title: 'A FORTUNE IN ASHES', contact: 'locke', stage: 11,
     objective: 'Hear Dr. Locke out.', trigger: 'talk', ending: 'A FORTUNE IN ASHES',
     epilogue: 'RAZZ SOLD THE SHARD, WAS BETRAYED, AND BURNED THE ASHGRAVE ANYWAY. THE CACHE GOES PUBLIC. MARA IS NOT ANSWERING.',
+    proof: "CORWIN'S RECORDER IS ON THE PUBLIC ARCHIVE. HIS VOICE OUTLIVED THE MAN WHO HAD HIM KILLED.",
     lines: [
       { if: 'redeemed', say: "Razz? The Ashgrave is gone. I told Mara, as I promised. She hasn't answered. Give her time." },
       { if: '!redeemed', say: "The Ashgrave is gone, and Halvarn with it. You did it for the salvage, and I find I don't care why." },
       'My drones found the shard in the wreckage. The cache will be opened in public, the way Corwin wanted.',
+      { if: 'hive:proof', say: "And his recorder goes on the public archive tonight. His voice outlived the man who had him killed." },
       "Keep the five thousand, Razz. It's the cheapest anyone has ever bought a conscience.",
     ],
     choices: [
@@ -502,11 +626,13 @@ export const BEATS: Beat[] = [
     id: 'end_escape', chapter: 5, chapterTitle: CH5, title: 'THE LONG GAME', contact: 'locke', stage: 11,
     objective: 'Hear Dr. Locke out.', trigger: 'talk', ending: 'THE LONG GAME',
     epilogue: 'HALVARN GOT AWAY WITH THE SHARD, AND THE COMBINE WILL OPEN THE CACHE. FOR NOW.',
+    proof: 'BUT HIS KILL ORDER IS PUBLIC, AND THE WHOLE REACH KNOWS WHAT THE CACHE COST CORWIN VANN.',
     lines: [
       'Razz? Thank the stars. Your beacon came up on my array an hour ago.',
       'The Ashgrave jumped out with the shard. Halvarn will open the cache, and the Combine will own what is in it.',
       { if: '!sold_out', say: 'Mara is already planning. She says Corwin played a long game, and so can we.' },
       { if: 'sold_out', say: "Mara won't say your name. But she asked if you were alive. That's something." },
+      { if: 'hive:proof', say: "But the kill order is on every feed. Halvarn is rich now, and hunted, and he knows it." },
       "This isn't over. It just isn't ours, for now.",
     ],
     choices: [
@@ -518,10 +644,12 @@ export const BEATS: Beat[] = [
     id: 'end_pawn', chapter: 5, chapterTitle: CH5, title: "THE COMBINE'S PAWN", contact: 'halvarn', stage: 11,
     objective: 'Hear Halvarn out.', trigger: 'talk', ending: "THE COMBINE'S PAWN",
     epilogue: 'RAZZ SOLD CORWIN\'S SHARD TO THE MAN WHO KILLED HIM AND WAS LEFT FOR DEAD. THE COMBINE OWNS THE CACHE.',
+    proof: "CORWIN'S RECORDER, THE ONLY PROOF, WENT INTO HALVARN'S FURNACE.",
     lines: [
       'Still breathing? My enforcers are getting sloppy. Keep the five thousand, Razz. Call it severance.',
       'The cache is mine. The shard is mine. And you are nobody again, which is all you were for.',
       { if: 'suspicious', say: 'Ambrose was right about you. Suspicious. Just never suspicious enough.' },
+      { if: 'hive:proof', say: "Oh, and my people pulled Corwin's recorder from your wreck. I listened to it once. Then I burned it." },
     ],
     choices: [
       { text: "THIS ISN'T OVER.", reply: ['It is for you. Do enjoy the rest of your life.'] },
@@ -676,7 +804,9 @@ export class Story {
   }
 
   get epilogue(): string {
-    return BEAT[this.ending]?.epilogue ?? '';
+    const b = BEAT[this.ending];
+    if (!b?.epilogue) return '';
+    return b.proof && this.flags.has('hive:proof') ? `${b.epilogue} ${b.proof}` : b.epilogue;
   }
 
   /** For the save slot list: "CH 2 OLD DEBTS", or the ending. */
@@ -810,11 +940,24 @@ export class Story {
 
   /**
    * Something happened that a mission may hang on: the ship Razz escorts made port, was lost, or was
-   * left behind in another sector; or Razz was shot down.
+   * left behind in another sector; or Razz was shot down; or Corwin's recorder was carried out of the
+   * hive on LUMEN SHARD ('uncovered'). Once out, it is aboard for good: the 'hive' beat resolves (now, or
+   * on reaching it), and chapter 5 knows what it says. Dying in the hive is no event at all: a retry.
    */
-  onEvent(e: 'arrived' | 'lost' | 'abandoned' | 'died'): void {
+  onEvent(e: 'arrived' | 'lost' | 'abandoned' | 'died' | 'uncovered'): void {
     const b = this.current;
     if (!b) return;
+    if (e === 'uncovered') {
+      if (this.flags.has('recorder')) return;
+      // The order with it is proof however it was found. (On the detour, update() settles its beat; off it,
+      // before Locke asked or after it was skipped or lost, the journal records the find.)
+      this.flags.add('recorder');
+      this.flags.add('hive:proof');
+      if (!['hive_call', 'hive_wings', 'hive_descent', 'hive_cave'].includes(b.id)) {
+        this.log.push("CUT CORWIN'S RECORDER OUT OF THE HIVE ON LUMEN SHARD.");
+      }
+      return;
+    }
     if (b.trigger === 'escort') {
       if (e === 'arrived') this.resolve('ok');
       else if (e === 'lost') this.fail(b.failText ?? 'THE SHIP WAS LOST');
@@ -841,6 +984,8 @@ export class Story {
     if (this.line < 0 && b.trigger === 'station' && this.host.distanceTo(b.target!, 'station') < 160) this.resolve('ok');
     else if (this.line < 0 && b.trigger === 'planet' && this.host.distanceTo(b.target!, 'planet') < 0) this.resolve('ok');
     else if (b.trigger === 'pirates' && this.kills >= (b.amount ?? 1)) this.resolve('ok');
+    // The recorder is aboard: the hive's beat is done (and the sky's, if Razz slipped down past the broodmother).
+    else if (this.line < 0 && this.flags.has('recorder') && (b.trigger === 'hive' || b.id === 'hive_descent')) this.resolve('ok');
   }
 
   /** Settle the current beat as if its mission had gone this way (the route tests and the debug console). */

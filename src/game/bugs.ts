@@ -944,8 +944,10 @@ export class Bugs {
     this.burst(s);
     this.corrosion.delete(s);
     this.tally[f.kind]++;
-    // (A story's bugs count toward its beat, as its raiders do.)
-    if (s.tag) w.story.onKill(s.tag, 'destroyed');
+    // (A story's bugs count toward its beat, as its raiders do. Any broodmother brought down is the story's: one
+    // risen again after a climb to orbit and back carries no tag.)
+    const tag = s.tag || (f.kind === K_BROOD ? 'brood' : '');
+    if (tag) w.story.onKill(tag, 'destroyed');
     if (!pilot) return;
     pilot.kills++;
     // Split among the party in the fight (as boarding prize money is): every pilot alive within 3,000.

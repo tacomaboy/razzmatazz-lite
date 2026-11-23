@@ -1,7 +1,9 @@
 /**
  * The story inside a real (headless) World: the starter hull, the opening's flags, choices with
  * consequences, a mission that fails on its clock, ships sent in and dismissed, an escort that
- * makes port, the flagship captured, and saves (new and old) loading back onto the graph.
+ * makes port, the flagship captured, and saves (new and old) loading back onto the graph; and the hive
+ * detour on LUMEN SHARD (the broodmother only once Razz is down, a death in the hive a retry, Corwin's
+ * recorder settling the beat and echoing into chapter 5).
  *
  *   npm run test:story
  */
@@ -13,6 +15,7 @@ import { addVoxelFile } from '../../src/game/shipModels';
 import { buildModels } from '../../src/game/models';
 import { World, type Pilot, type Ship } from '../../src/game/world';
 import type { SaveData } from '../../src/game/save';
+import { surfaceIndexOf, SURFACES } from '../../src/world/surface';
 
 class NodeImageData { data: Uint8ClampedArray; constructor(public width: number, public height: number) { this.data = new Uint8ClampedArray(width * height * 4); } }
 (globalThis as unknown as { ImageData: unknown }).ImageData = NodeImageData;
@@ -111,7 +114,9 @@ const hauler = tagged(w, 'hauler')[0];
 check(!!hauler, 'the Combine hauler is sent in');
 (w as unknown as Hidden).kill(hauler, w.local.ship);
 tick(w);
-check(w.story.id === 'offer' && w.story.flags.has('cache_lost:ok'), 'the hauler destroyed: the core is back; Halvarn calls');
+check(w.story.id === 'hive_call' && w.story.flags.has('cache_lost:ok'), 'the hauler destroyed: the core is back; Locke has one more thing');
+talk(w, 'NOT NOW');
+check(w.story.id === 'offer' && w.story.flags.has('hive:skipped'), 'the hive can wait: NOT NOW, and Halvarn calls');
 check(w.story.text.length > 0, 'Halvarn speaks');
 for (let i = 0; i < 20 && w.story.talking && !w.story.choosing; i++) w.story.advance();
 check(w.story.choices.length === 3, 'three answers for Halvarn');
@@ -183,6 +188,80 @@ tick(w);
 check(w.story.id === 'end_legacy', "the Ashgrave destroyed: Corwin's legacy");
 talk(w);
 check(w.story.complete && w.story.endingTitle === "CORWIN'S LEGACY", 'the story is over');
+
+// ---- the hive detour on LUMEN SHARD ---------------------------------------------------------------
+console.log('The hive detour on LUMEN SHARD:');
+{
+  const LUMEN = surfaceIndexOf(2, 'LUMEN SHARD');
+  const site = SURFACES.find((d) => d.planet === 'LUMEN SHARD')!.hive!;
+  const hw = new World(models, stacks);
+  hw.npcSpecials = false;
+  const quiet = (): void => {
+    const h = hw as any;
+    h.raidTimer = h.distressTimer = h.trafficTimer = 1e9;
+    hw.bugs.ambient = false;
+    for (const q of hw.ships) if (!q.pilot && q.tag !== 'brood') q.alive = false;
+    hw.bolts.length = 0;
+    hw.bugs.swarms.length = 0;
+  };
+  const me = hw.host, p = me.ship;
+  hw.story.resume({ id: 'hive_call', flags: ['warm', 'ship_shuttle'], timer: -1, log: [], complete: false, ending: '' });
+  talk(hw, "I'LL GO DOWN");
+  check(hw.story.id === 'hive_descent', "I'LL GO DOWN: clear the sky over the hive");
+  talk(hw);
+  tick(hw, 0.5);
+  check(tagged(hw, 'brood').length === 0, 'no broodmother in Origin Reach');
+  check(hw.objectivePos()?.label === 'GATE TO AZURE SPUR', `from Origin Reach the waypoint is the gate (${hw.objectivePos()?.label})`);
+  hw.loadSector(2, false);
+  tick(hw, 0.5);
+  check(tagged(hw, 'brood').length === 0, 'none in orbit either');
+  check(hw.objectivePos()?.label === 'LUMEN SHARD' && hw.distanceTo('LUMEN SHARD', 'planet') < Infinity, 'in the Azure Spur it points at LUMEN SHARD');
+  hw.loadSector(LUMEN, false);
+  quiet();
+  tick(hw, 0.3);
+  const brood = tagged(hw, 'brood')[0];
+  check(!!brood, 'down on the surface: the broodmother rises over the hive');
+  check(hw.objectivePos()?.label === brood?.label, 'and the waypoint is on her');
+  (hw as unknown as Hidden).kill(brood, p);
+  tick(hw, 0.2);
+  check(hw.story.id === 'hive_cave' && hw.story.flags.has('hive_descent:ok'), 'she is down: into the cave');
+  talk(hw);
+  check(hw.objectivePos()?.label === 'THE HIVE', 'the waypoint is the cave mouth');
+  const land = (): any => {
+    quiet();
+    for (let i = 0; i < 30 && !me.hivePrompt; i++) { p.x = site.x + 120; p.y = site.y; p.vx = p.vy = 0; hw.update(1 / 60); }
+    hw.beginHive(me);
+    for (let i = 0; i < 300 && !me.boarding; i++) hw.update(1 / 60);
+    return me.boarding;
+  };
+  const b1 = land();
+  check(!!b1 && b1.setup.hive.item === "CORWIN'S RECORDER", "in the hive: Corwin's recorder is in its heart");
+  b1.result.died = true;
+  b1.done = true;
+  hw.endBoarding(me);
+  for (let i = 0; i < 300; i++) hw.update(1 / 60);
+  check(hw.story.id === 'hive_cave' && !hw.story.flags.has('hive_cave:fail'), 'dragged out of the hive: a retry, the beat still open');
+  check(hw.sectorIndex === 2 && p.alive, 'Razz wakes in orbit over the Shard');
+  hw.loadSector(LUMEN, false);
+  const b2 = land();
+  check(!!b2 && !!b2.item, 'back down: the recorder is still there');
+  b2.item.taken = true;
+  b2.result.item = true;
+  b2.done = true;
+  hw.endBoarding(me);
+  tick(hw, 0.2);
+  check(hw.story.id === 'hive_found' && hw.story.flags.has('hive_cave:ok') && hw.story.flags.has('recorder'), 'out with the recorder: Locke plays it');
+  check(hw.story.log.some((l) => l.includes('RECORDER')), 'the journal records it');
+  talk(hw, 'WHO IS');
+  check(hw.story.id === 'hive_mara' && hw.story.flags.has('hive:proof'), 'the kill order is proof; Mara hears his voice');
+  talk(hw);
+  check(hw.story.id === 'offer', 'then Halvarn calls');
+  check(hw.story.choosing && hw.story.choices.some((c) => c.text === 'YOU KILLED HIM.'), "his offer, with Razz holding the proof");
+  // A save made now loads with the recorder out of the hive for good.
+  const hr = new World(models, stacks);
+  hr.loadState(JSON.parse(JSON.stringify(hw.saveState())) as SaveData);
+  check(hr.relicTaken('LUMEN SHARD') && hr.story.flags.has('hive:proof'), 'a save keeps the proof, and the hive stays empty');
+}
 
 if (failures) { console.error(`${failures} check(s) failed.`); process.exit(1); }
 console.log('OK: the story runs in the world.');

@@ -7,6 +7,8 @@
  *   - every route ends in an ending, with no dead ends and no loops;
  *   - every conversation offers at least one reply Razz can afford, and never more than three;
  *   - lines fit the comms box;
+ *   - the hive detour on LUMEN SHARD goes each of its ways (skipped, done, failed in the air, failed in the
+ *     hive, the recorder found before Locke asked) and chapter 5 and the endings remember the proof;
  * then prints the graph, the endings and how many routes reach each.
  *
  *   npm run test:story
@@ -29,7 +31,7 @@ for (const b of BEATS) {
   if (!canFail && b.fail !== undefined) fail(`${b.id}: has a failure route but nothing that can fail it`);
   if (b.trigger !== 'talk' && (b.choices ?? []).some((c) => c.go)) fail(`${b.id}: only talk beats may route by reply`);
   if (b.ending && (b.next !== undefined || b.fail !== undefined)) fail(`${b.id}: an ending with somewhere to go`);
-  if ((b.trigger === 'station' || b.trigger === 'planet') && !b.target) fail(`${b.id}: no target`);
+  if ((b.trigger === 'station' || b.trigger === 'planet' || b.trigger === 'hive') && !b.target) fail(`${b.id}: no target`);
   if ((b.trigger === 'pirates' || b.trigger === 'boss' || b.trigger === 'escort') && !b.spawn) fail(`${b.id}: nothing spawned to fight or escort`);
   const all = [...b.lines, ...(b.choices ?? []).flatMap((c) => c.reply)].map((l) => (typeof l === 'string' ? l : l.say));
   for (const l of all) if (l.length > 116) fail(`${b.id}: line too long for the comms box (${l.length}): ${l}`);
@@ -168,6 +170,68 @@ for (let i = 0; i < LEGACY.length; i++) {
   const st = new Story(host);
   st.resume(null, 11, true);
   if (!st.complete || st.ending !== 'end_legacy') fail('a completed legacy save did not resume as complete');
+}
+
+// ---- the hive detour, way by way ---------------------------------------------------------------
+{
+  /** Hear the contact out, answer with the reply starting `pick`, hear the answer, settle the mission. */
+  const play = (st: Story, pick: string | null, o: Outcome | null = null): void => {
+    if (talkOut(st) && pick !== null) {
+      const i = st.choices.findIndex((c) => c.text.startsWith(pick));
+      if (i < 0) fail(`${st.id}: no reply '${pick}' (offered: ${st.choices.map((c) => c.text).join(' / ')})`);
+      st.choose(Math.max(0, i));
+    }
+    for (let i = 0; i < 200 && st.line >= 0; i++) st.advance();
+    if (o) st.settle(o);
+  };
+  const way = (name: string, steps: [string | null, Outcome | null][], ids: string[], end: string, flags: string[]): Story => {
+    const st = at({ id: 'hive_call', flags: [] });
+    const seen = [st.id];
+    for (const [pick, o] of steps) { play(st, pick, o); seen.push(st.id); }
+    if (seen.join('>') !== ids.join('>')) fail(`hive, ${name}: went ${seen.join(' > ')}, not ${ids.join(' > ')}`);
+    if (st.id !== end) fail(`hive, ${name}: ended at ${st.id}, not ${end}`);
+    for (const f of flags) if (f.startsWith('!') ? st.flags.has(f.slice(1)) : !st.flags.has(f)) fail(`hive, ${name}: flag ${f}`);
+    return st;
+  };
+  way('skipped', [['NOT NOW', null]], ['hive_call', 'offer'], 'offer', ['hive:skipped', '!hive:proof']);
+  way('skipped after asking', [["WHAT'S DOWN", null], ['NOT NOW', null]], ['hive_call', 'hive_wings', 'offer'], 'offer', ['hive:skipped']);
+  const done = way('done', [["I'LL GO DOWN", null], [null, 'ok'], [null, 'ok'], ['WHO IS', null], ["I'LL KEEP", null]],
+    ['hive_call', 'hive_descent', 'hive_cave', 'hive_found', 'hive_mara', 'offer'], 'offer', ['hive:proof', 'hive_cave:ok']);
+  way('failed in the air', [["I'LL GO DOWN", null], [null, 'fail'], ['I WAS CLOSE', null]],
+    ['hive_call', 'hive_descent', 'hive_lost', 'offer'], 'offer', ['hive_descent:fail', 'hive:fail', '!hive:proof']);
+  way('failed in the hive', [["I'LL GO DOWN", null], [null, 'ok'], [null, 'fail'], ["IT'S STILL", null]],
+    ['hive_call', 'hive_descent', 'hive_cave', 'hive_lost', 'offer'], 'offer', ['hive_cave:fail', 'hive:fail', '!hive:proof']);
+  // Halvarn knows, and a new answer to his terms; the endings say the order went public.
+  talkOut(done);
+  if (!done.text && !done.choosing) fail('hive: Halvarn says nothing');
+  const st = at({ id: 'offer_terms', flags: ['hive:proof'] });
+  talkOut(st);
+  if (!st.choices.some((c) => c.text.includes('KILL ORDER'))) fail("hive: no kill-order answer to Halvarn's terms");
+  const lines = (id: string, flags: string[]): string[] => { const q = at({ id, flags }); const out: string[] = []; for (let i = 0; i < 50 && q.line >= 0 && !q.choosing; i++) { out.push(q.text); q.advance(); q.chars = 999; } return out; };
+  if (!lines('offer', ['hive:proof']).some((l) => /recorder/i.test(l))) fail('hive: Halvarn does not mention the recorder');
+  if (lines('offer', []).some((l) => /recorder/i.test(l))) fail('hive: Halvarn mentions a recorder nobody found');
+  for (const e of BEATS.filter((b) => b.ending)) {
+    if (!e.proof) fail(`${e.id}: no epilogue for the proof`);
+    const q = new Story(host);
+    q.resume({ id: e.id, flags: ['hive:proof'], timer: -1, log: [], complete: true, ending: e.id });
+    if (!q.epilogue.endsWith(e.proof ?? '#')) fail(`${e.id}: the epilogue leaves out the proof`);
+  }
+  // Found before Locke asked (on free flight): the call goes straight to the playback.
+  const early = at({ id: 'graxis_run', flags: [] });
+  early.onEvent('uncovered');
+  if (!early.flags.has('hive:proof') || !early.log.length) fail('hive: an early find is not recorded');
+  const q = at({ id: 'hive_call', flags: ['recorder', 'hive:proof'] });
+  talkOut(q);
+  if (q.choices.length !== 1) fail('hive: with the recorder aboard, Locke should only ask to hear it');
+  play(q, 'I ALREADY');
+  if (q.id !== 'hive_found') fail(`hive: an early find went to ${q.id}`);
+  // In the hive before the sky was cleared: the recorder settles both.
+  const slip = at({ id: 'hive_descent', flags: [] });
+  play(slip, 'ANY');
+  slip.onEvent('uncovered');
+  slip.update(0.1);
+  if (slip.id !== 'hive_found') fail(`hive: the recorder found past the broodmother went to ${slip.id}`);
+  console.log('Hive detour: skipped, done, failed in the air, failed in the hive, found early, found past the broodmother.');
 }
 
 // ---- the report -----------------------------------------------------------------------------
