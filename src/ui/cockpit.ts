@@ -23,6 +23,11 @@ import { dashFar, dashGeom, dashLip, dashMid, dashNear } from './cockpit/dash';
 import { deckFar, deckGeom, deckMid, deckNear } from './cockpit/deck';
 import { haze, nose, pillarFaces } from './cockpit/persp';
 import { wallFlair } from './cockpit/races';
+import { buildFrame3d, drawFrame3d, placed, shell, type Frame3d } from './cockpit/frame3d';
+
+/** A lamp or glow that sits on the window frame: in real 3D it rides the frame (where it was painted, and how far off that is). */
+interface Rider { it: { x: number; y: number; layer: number }; x: number; y: number; g: number }
+type Built3 = Built & { frame: Frame3d | null; riders: Rider[] };
 import { drawLive } from './cockpit/live';
 import { BAYER4 } from '../core/math';
 
@@ -41,7 +46,7 @@ const STYLES: Style[] = [
 /** Faint glass tint at the window edge per race. */
 const TINT = [0xffd890, 0xbcd8ff, 0xff9060, 0xb8a888, 0x70f0b0, 0x80d0ff, 0xa89060, 0xf0a0c0, 0x90fff0];
 
-const cache = new Map<string, Built>();
+const cache = new Map<string, Built3>();
 
 /** Pixels of a layer with a replicated margin (so it can shift) and its opaque runs. */
 function depthLayer(arr: Uint32Array, W: number, H: number): DepthLayer {
@@ -64,9 +69,13 @@ function depthLayer(arr: Uint32Array, W: number, H: number): DepthLayer {
   return { px, runs: Int32Array.from(runs) };
 }
 
-/** The painted interior for a race and hull class at this screen size, in three depth layers. */
-function build(race: number, cls: number, W: number, H: number): Built {
-  const key = `${race}:${cls}:${W}x${H}`;
+/**
+ * The painted interior for a race and hull class at this screen size, in three depth layers. `real`: for
+ * the seat in real 3D, where the window frame is lifted out of the far layer to be drawn in depth
+ * (cockpit/frame3d.ts); and with `bow` false the painted bow is left out, the real one being under the glass.
+ */
+function build(race: number, cls: number, W: number, H: number, real = false, bow = true): Built3 {
+  const key = `${race}:${cls}:${W}x${H}${real ? (bow ? ':3d' : ':3dh') : ''}`;
   const hit = cache.get(key);
   if (hit) return hit;
   const st = STYLES[race] ?? STYLES[0];
@@ -82,7 +91,11 @@ function build(race: number, cls: number, W: number, H: number): Built {
   const glass = new Uint8Array(W * H);
   for (let i = 0; i < glass.length; i++) glass[i] = L.px[i] ? 0 : 1;
   ctx.dist = chamfer(glass, W, H);
-  nose(ctx, bridge ? 0.25 : cls === 0 ? 0.2 : 0.17, bridge ? 0.1 : 0.065, bridge ? 0 : Math.round(dashLip(cls, W, H)(W / 2) - H * 0.052));
+  const preBow = L.px.slice();
+  if (!real || bow) nose(ctx, bridge ? 0.25 : cls === 0 ? 0.2 : 0.17, bridge ? 0.1 : 0.065, bridge ? 0 : Math.round(dashLip(cls, W, H)(W / 2) - H * 0.052));
+  // (Which pixels are the bow: in real 3D they stand out beyond the frame.)
+  const bowMask = new Uint8Array(W * H);
+  for (let i = 0; i < bowMask.length; i++) if (L.px[i] !== preBow[i]) bowMask[i] = 1;
   scatterDetail(ctx, plates);
   motifs(L, st, cls, W, H, ctx.R, ctx.TRIM, ctx.win);
   wallFlair(ctx);
@@ -141,11 +154,30 @@ function build(race: number, cls: number, W: number, H: number): Built {
     }
   for (let i = 0; i < flat.length; i++) flat[i] = arrs[owner[i]][i];
 
+  // In real 3D the frame between the roof and the foot of the glass leaves the picture.
+  let frame: Frame3d | null = null;
+  const riders: Rider[] = [];
+  if (real) {
+    const lip = dg ? (x: number) => dg.lip(x) - 2 : () => ctx.win.sill;
+    frame = buildFrame3d(far, W, H, ctx.win.roof, lip, bridge, ctx.INK, bow ? bowMask : null);
+    const was = far.slice();
+    const gone = (x: number, y: number): boolean => x >= 0 && x < W && y > ctx.win.roof && y < lip(x) && was[y * W + x] !== 0 && !mid[y * W + x] && !near[y * W + x];
+    for (let y = Math.max(0, Math.ceil(ctx.win.roof + 0.001)); y < H; y++)
+      for (let x = 0; x < W; x++) {
+        if (y >= lip(x)) continue;
+        const i = y * W + x;
+        far[i] = 0;
+        flat[i] = near[i] || mid[i];
+      }
+    // (A lamp or glow that sits on the frame goes where the frame goes.)
+    for (const it of [...lamps, ...glows]) if (gone(Math.round(it.x), Math.round(it.y))) riders.push({ it, x: it.x, y: it.y, g: shell(it.x, it.y, W, ctx.win.roof, lip(Math.round(it.x)), bridge) });
+  }
+
   // Glass: edge tint, glare streak, hairlines (old races), frost (Nadir).
   glassTints(ctx, hex(TINT[race] ?? TINT[0]), st.motif === 'patch' ? 1 : st.motif === 'rivet' ? 0.7 : 0, st.motif === 'slit');
 
-  const built: Built = {
-    px: flat, layers: arrs.map((a) => depthLayer(a, W, H)), widgets: ctx.widgets, lamps, glows, tints: ctx.tints,
+  const built = {
+    px: flat, layers: arrs.map((a) => depthLayer(a, W, H)), widgets: ctx.widgets, lamps, glows, tints: ctx.tints, frame, riders,
   };
   cache.set(key, built);
   return built;
@@ -373,6 +405,31 @@ export interface CockpitView {
   thrust?: number;
   /** Bank angle in radians. The whole interior sways a pixel or two with it. */
   roll?: number;
+  /**
+   * The seat in real 3D (game/seat.ts, docs/views-3d.md): the head off its rest along the view's right, up
+   * and forward, as fractions of the distance to the window frame; the view's field of view; and how far
+   * round to the right the sun stands (-1..1), which lights one side of every strut. With it the struts
+   * are drawn in depth. `bow`: keep the painted bow, out beyond the frame (a hull too small for its real
+   * one to be worth drawing: SeatView.ownHull); otherwise it is left out, the real one being under the glass.
+   */
+  head?: { x: number; y: number; z: number; fov: number; sun: number; bow: boolean };
+}
+
+/**
+ * A gunner's sight, over the view from their turret: a thin ring on the view's axis with four ticks (it
+ * opens a little as the guns kick), and a dot where the aim is. Blended, so the target shows through.
+ */
+export function drawTurretSight(fb: FrameBuffer, color: number, u: number, v: number, recoil: number): void {
+  const W = fb.width, H = fb.height, out = fb.color;
+  const cx = W >> 1, cy = H >> 1, r = Math.round(H * (0.055 + 0.012 * recoil));
+  const put = (x: number, y: number, a: number): void => {
+    x = Math.round(x); y = Math.round(y);
+    if (x >= 0 && y >= 0 && x < W && y < H) out[y * W + x] = mix(out[y * W + x], color, a);
+  };
+  for (let k = 0; k < 96; k++) { const a = (k / 96) * 6.2832; if (k % 12 > 1) put(cx + Math.cos(a) * r, cy + Math.sin(a) * r, 0.55); }
+  for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) for (let t = r + 2; t < r + 7; t++) put(cx + dx * t, cy + dy * t, 0.7);
+  const ax = cx + u * W * 0.5, ay = cy + v * H * 0.5;
+  put(ax, ay, 0.9); put(ax - 1, ay, 0.5); put(ax + 1, ay, 0.5); put(ax, ay - 1, 0.5); put(ax, ay + 1, 0.5);
 }
 
 const OFF_X = new Int32Array(3), OFF_Y = new Int32Array(3);
@@ -386,7 +443,8 @@ const OFF_X = new Int32Array(3), OFF_Y = new Int32Array(3);
 export function drawCockpit(fb: FrameBuffer, v: CockpitView, alpha: number): void {
   if (alpha <= 0) return;
   const W = fb.width, H = fb.height, out = fb.color;
-  const b = build(v.race, v.cls, W, H);
+  const b = build(v.race, v.cls, W, H, !!v.head, v.head ? v.head.bow : true);
+  if (b.frame && v.head) drawFrame3d(fb, b.frame, v.head.x, v.head.y, v.head.z, v.head.fov, v.head.sun, alpha);
   if (alpha < 1) {
     const px = b.px;
     for (let y = 0; y < H; y++) {
@@ -410,5 +468,12 @@ export function drawCockpit(fb: FrameBuffer, v: CockpitView, alpha: number): voi
       for (let x = d0, src = runs[r] * FW + (d0 - ox + MARGIN), dst = y * W + d0; x < d1; x++) out[dst++] = px[src++];
     }
   }
+  // The lamps and glows on the frame, to where the frame is seen from the head (the live pass adds its layer's offset back).
+  if (v.head) for (const r of b.riders) {
+    placed(r.x, r.y, r.g, W, H, v.head.x, v.head.y, v.head.z, v.head.fov, PLACE);
+    r.it.x = PLACE.x - OFF_X[r.it.layer];
+    r.it.y = PLACE.y - OFF_Y[r.it.layer];
+  }
   drawLive(fb, v, b, STYLES[v.race] ?? STYLES[0], OFF_X, OFF_Y);
 }
+const PLACE = { x: 0, y: 0 };
