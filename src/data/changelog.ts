@@ -29,7 +29,17 @@ export interface ChangelogEntry {
 export const CHANGELOG: ChangelogEntry[] = [
   {
     date: '2026-11-23',
+    name: 'Corwin\'s recorder',
+    added: [
+      'A story detour after Graxis: Locke traces Corwin\'s last ping to the ground on LUMEN SHARD. Go down, or not.',
+      'Bring down the broodmother, then find Corwin\'s recorder in the heart of the hive.',
+      'What it holds changes what Halvarn can say to you, and every ending.',
+    ],
+  },
+  {
+    date: '2026-11-23',
     name: 'Warp',
+    build: 'Dt54tLrO',
     changed: [
       'Gate jumps and the warp drive go to first person: streaks past the canopy, then the tunnel and the white-out.',
       'The warp keeps the beat: streaks pulse, rings launch and the last flash lands on it.',
