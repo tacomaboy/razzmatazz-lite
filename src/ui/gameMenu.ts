@@ -25,6 +25,7 @@
  * corner that the keys and a pad still reach, after FEEDBACK.
  */
 import { DIFFICULTY_BLURBS, DIFFICULTY_NAMES } from '../game/difficulty';
+import { SCENARIOS, type Scenario } from '../game/scenarios';
 import type { Input } from '../core/input';
 import type { MusicPos } from '../audio/music';
 import { sfx } from '../audio/sound';
@@ -38,6 +39,7 @@ import { CHANGELOG, showDate } from '../data/changelog';
 
 export type MenuAction =
   | { type: 'continue' } | { type: 'new' } | { type: 'load'; slot: SlotId } | { type: 'save'; slot: SlotId }
+  | { type: 'combat-test'; key: string; difficulty: number }
   | { type: 'resume' } | { type: 'quit' }
   // Crewing a friend's warship: launch back out in one's own ship.
   | { type: 'crew-launch' }
@@ -115,11 +117,21 @@ export interface MenuOptions {
   razzToneStep(d: number): void;
 }
 
-type Page = 'main' | 'load' | 'save' | 'options' | 'game' | 'sound' | 'display' | 'input' | 'razz' | 'saves' | 'credits' | 'quit' | 'new' | 'mp' | 'host' | 'hostload' | 'hostnew' | 'join' | 'lobby' | 'changelog';
+type Page = 'main' | 'load' | 'save' | 'options' | 'game' | 'sound' | 'display' | 'input' | 'razz' | 'saves' | 'credits' | 'quit' | 'new' | 'mp' | 'host' | 'hostload' | 'hostnew' | 'join' | 'lobby' | 'changelog' | 'combat';
 /** The pages under OPTIONS (back from them goes to OPTIONS), and their titles. */
-const OPTION_PAGES: Partial<Record<Page, string>> = { game: 'DIFFICULTY', sound: 'SOUND', display: 'DISPLAY', input: 'CONTROLS', razz: 'RAZZ', saves: 'SAVES', credits: 'CREDITS' };
+const OPTION_PAGES: Partial<Record<Page, string>> = { game: 'DIFFICULTY', sound: 'SOUND', display: 'DISPLAY', input: 'CONTROLS', razz: 'RAZZ', saves: 'SAVES', credits: 'CREDITS', combat: 'COMBAT TESTS' };
 /** The pages whose rows are settings changed with A/D (or a tap on either side). */
-const SETTING_PAGES: Page[] = ['game', 'sound', 'display', 'input', 'razz'];
+const SETTING_PAGES: Page[] = ['game', 'sound', 'display', 'input', 'razz', 'combat'];
+const TESTS_PER_PAGE = 5;
+const TEST_PAGES = Math.ceil(SCENARIOS.length / TESTS_PER_PAGE);
+
+function combatLine(sc: Scenario): string {
+  const allies = sc.a.length - 1;
+  const wing = allies ? `WITH ${allies} ${allies === 1 ? 'ALLY' : 'ALLIES'}` : 'SOLO';
+  const loadout = sc.a[0].up ? 'UPGRADED LOADOUT' : 'STOCK LOADOUT';
+  const enemy = sc.ashgrave ? 'STORY BOSS' : sc.titan !== undefined ? 'TITAN WITH ESCORTS' : `${sc.b.length} HOSTILE${sc.b.length === 1 ? '' : 'S'}`;
+  return `${wing} / ${loadout} / ${enemy}`;
+}
 
 /** A saved session in one line: when, where the party was, who was in it. */
 function sessionLine(d: SessionSave): string {
@@ -151,6 +163,8 @@ const CREDITS: [string, string][] = [
 export class GameMenu {
   page: Page = 'main';
   private sel = 0;
+  private testPage = 0;
+  private testDifficulty = 0;
   private flash = '';
   private flashT = 0;
   /** Each row's click target; a setting's row also has where its value sits (left of it turns it down, right up). */
@@ -182,6 +196,8 @@ export class GameMenu {
   shareNote = '';
   /** In a new game's flight sim: the pause menu offers LEAVE THE SIMULATOR. */
   sim = false;
+  /** A throwaway fight has no save actions. */
+  combatTest = false;
   /** Opened on foot aboard a ship (single player): no saving there, the save would not hold the deck. */
   aboard = false;
 
@@ -218,7 +234,8 @@ export class GameMenu {
         ];
         const sim: Item[] = this.sim ? [{ id: 'leave-sim', label: 'LEAVE THE SIMULATOR', detail: 'SKIP THE FLIGHT SCHOOL AND START THE GAME' }] : [];
         if (this.mode === 'pause') return [
-          { id: 'resume', label: 'RESUME' }, ...sim, { id: 'save', label: 'SAVE GAME', off: this.aboard, detail: this.aboard ? 'NOT ABOARD ANOTHER SHIP' : undefined }, { id: 'load', label: 'LOAD GAME' },
+          { id: 'resume', label: 'RESUME' }, ...sim,
+          ...(!this.combatTest ? [{ id: 'save', label: 'SAVE GAME', off: this.aboard, detail: this.aboard ? 'NOT ABOARD ANOTHER SHIP' : undefined }, { id: 'load', label: 'LOAD GAME' }] : []),
           { id: 'options', label: 'OPTIONS' }, { id: 'changelog', label: 'CHANGELOG' }, { id: 'quit', label: 'QUIT TO TITLE' },
         ];
         const last = latestSave(), hosted = wasHosting();
@@ -309,15 +326,25 @@ export class GameMenu {
       // Options in a few short pages, so no page is a crowd: SOUND, DISPLAY, CONTROLS, SAVES.
       case 'options': return [
         { id: 'opt:game', label: 'DIFFICULTY', value: DIFFICULTY_NAMES[this.opts.difficulty(this.mode === 'pause')] },
+        ...(this.mode === 'title' && !this.session && !this.lobby.role && !this.lobby.busy ? [{ id: 'opt:combat', label: 'COMBAT TESTS' }] : []),
         { id: 'opt:sound', label: 'SOUND' },
         { id: 'opt:display', label: 'DISPLAY' },
         { id: 'opt:input', label: 'CONTROLS' },
         ...(this.mode === 'pause' ? [{ id: 'opt:razz', label: 'RAZZ' }] : []),
-        { id: 'opt:saves', label: 'SAVES' },
+        ...(!this.combatTest ? [{ id: 'opt:saves', label: 'SAVES' }] : []),
         { id: 'feedback', label: 'FEEDBACK' },
         { id: 'credits', label: 'CREDITS' },
         { id: 'back', label: 'BACK' },
       ];
+      case 'combat': {
+        const first = this.testPage * TESTS_PER_PAGE;
+        return [
+          { id: 'test-difficulty', label: 'DIFFICULTY', value: DIFFICULTY_NAMES[this.testDifficulty] },
+          ...SCENARIOS.slice(first, first + TESTS_PER_PAGE).map((sc) => ({ id: `test:${sc.key}`, label: sc.name, detail: combatLine(sc) })),
+          { id: 'test-next', label: 'NEXT PAGE', detail: `${this.testPage + 1} / ${TEST_PAGES}` },
+          { id: 'back', label: 'BACK' },
+        ];
+      }
       case 'game': return [
         { id: 'difficulty', label: 'DIFFICULTY', value: DIFFICULTY_NAMES[this.opts.difficulty(this.mode === 'pause')], off: this.opts.difficultyLocked(this.mode === 'pause'),
           detail: this.opts.difficultyLocked(this.mode === 'pause') ? 'THE HOST SETS IT FOR THE SESSION' : DIFFICULTY_BLURBS[this.opts.difficulty(this.mode === 'pause')] },
@@ -510,7 +537,8 @@ export class GameMenu {
       let d = left ? -1 : right ? 1 : 0;
       if (clickedItem >= 0) { const r = this.rects[clickedItem]; d = mx < (r.split ?? r.x + r.w / 2) ? -1 : 1; }
       if (d) {
-        if (it.id === 'sfx') this.opts.sfxStep(d * 0.1);
+        if (it.id === 'test-difficulty') this.testDifficulty = (this.testDifficulty + d + DIFFICULTY_NAMES.length) % DIFFICULTY_NAMES.length;
+        else if (it.id === 'sfx') this.opts.sfxStep(d * 0.1);
         else if (it.id === 'music') this.opts.musicStep(d * 0.1);
         else if (it.id === 'difficulty') { if (!it.off) this.opts.difficultyStep(d, this.mode === 'pause'); }
         else if (it.id === 'musical') this.opts.musicalToggle();
@@ -529,6 +557,7 @@ export class GameMenu {
     }
     if (!choose || !it || it.off) return null;
     sfx('uiSelect');
+    if (it.id.startsWith('test:')) return { type: 'combat-test', key: it.id.slice(5), difficulty: this.testDifficulty };
     if (it.id === 'back') {
       if (this.page === 'hostload' || this.page === 'hostnew') { this.go('host'); return null; }
       if (OPTION_PAGES[this.page]) { this.go('options'); return null; }
@@ -543,6 +572,15 @@ export class GameMenu {
       case 'load': this.go('load'); return null;
       case 'save': this.go('save'); return null;
       case 'options': this.go('options'); return null;
+      case 'opt:combat':
+        this.testPage = 0;
+        this.testDifficulty = this.opts.difficulty(false);
+        this.go('combat');
+        return null;
+      case 'test-next':
+        this.testPage = (this.testPage + 1) % TEST_PAGES;
+        this.sel = this.items().findIndex((q) => q.id === 'test-next');
+        return null;
       case 'opt:game': this.go('game'); return null;
       case 'opt:sound': this.go('sound'); return null;
       case 'opt:display': this.go('display'); return null;
@@ -603,6 +641,11 @@ export class GameMenu {
       this.chrome(ctx, this.page === 'options' ? 'OPTIONS' : OPTION_PAGES[this.page] ? OPTION_PAGES[this.page]! : this.page === 'save' ? (this.session ? 'SAVE THE SESSION' : 'SAVE GAME') : this.page === 'load' ? 'LOAD GAME' : this.session ? (this.page === 'quit' ? (this.session === 'host' ? 'CLOSE THE SESSION?' : 'LEAVE THE SESSION?') : 'IN SESSION') : 'PAUSED', cx, H * 0.2, H * 0.075);
       // The session's code under the heading, to read out to a friend.
       if (this.session && this.sessionCode && this.page === 'main') this.chrome(ctx, `CODE  ${this.sessionCode.split('').join(' ')}`, cx, H * 0.285, H * 0.045);
+    } else if (this.page === 'combat') {
+      ctx.fillStyle = 'rgba(8,4,20,0.92)';
+      ctx.fillRect(0, 0, W, H);
+      this.chrome(ctx, 'COMBAT TESTS', cx, H * 0.12, Math.min(H * 0.065, W * 0.1));
+      top = 0.23;
     } else if (this.page === 'lobby') {
       // The code the host reads out, large, under the logo and over the list of pilots (which moves down for it).
       this.chrome(ctx, this.lobby.role === 'host' ? 'SESSION CODE' : 'JOINED SESSION', cx, H * (top - 0.03), H * 0.03);
@@ -651,7 +694,7 @@ export class GameMenu {
     items.forEach((it, i) => {
       const y = ys[i];
       // On the title, items slide in from the right, one per beat.
-      const since = this.mode === 'title' ? (pos.bars - this.shownAt) * 4 - i * 0.5 : 9;
+      const since = this.mode === 'title' && this.page !== 'combat' ? (pos.bars - this.shownAt) * 4 - i * 0.5 : 9;
       const p = Math.max(0, Math.min(1, since));
       if (p <= 0) { this.rects.push({ x: 0, y: 0, w: 0, h: 0 }); return; }
       if (it.corner) {
@@ -681,7 +724,9 @@ export class GameMenu {
       ctx.textBaseline = 'middle';
       // Text fields read LABEL  value; options LABEL  < value >.
       const text = it.value === undefined ? it.label : it.id === 'code' || it.id === 'name' ? `${it.label}   ${it.value}` : `${it.label}   <  ${it.value}  >`;
-      const tw = ctx.measureText(text).width;
+      const maxWidth = this.page === 'combat' ? W * 0.88 : undefined;
+      const measured = ctx.measureText(text).width;
+      const tw = Math.min(measured, maxWidth ?? measured);
       const bw = Math.max(tw + sz * 2.2, W * 0.28), bh = sz * 1.45;
       // By touch the whole row is the target: wide, and as tall as the gap to the next.
       if (this.touch) { const tw2 = Math.max(bw, W * 0.6), th = Math.max(bh, rowStep(it) * 0.96); this.rects.push({ x: x - tw2 / 2, y: y - th / 2 + (it.detail ? sz * 0.3 : 0), w: tw2, h: th }); }
@@ -689,7 +734,7 @@ export class GameMenu {
       // A setting's row turns its value down or up by which side of the value is clicked: the middle of the
       // whole row sat beside the < (the label takes the left), so a click on < turned it up.
       if (it.value !== undefined && it.id !== 'code' && it.id !== 'name')
-        this.rects[this.rects.length - 1].split = x - tw / 2 + ctx.measureText(`${it.label}   <  `).width + ctx.measureText(String(it.value)).width / 2;
+        this.rects[this.rects.length - 1].split = x - tw / 2 + (tw / measured) * (ctx.measureText(`${it.label}   <  `).width + ctx.measureText(String(it.value)).width / 2);
       if (on) {
         // The neon bar: a slanted plate, brighter on the kick.
         ctx.save();
@@ -710,17 +755,17 @@ export class GameMenu {
       ctx.lineJoin = 'round';
       ctx.lineWidth = sz * 0.14;
       ctx.strokeStyle = '#0a0418';
-      ctx.strokeText(text, x, y);
+      ctx.strokeText(text, x, y, maxWidth);
       if (on) {
         const g = ctx.createLinearGradient(0, y - sz * 0.5, 0, y + sz * 0.5);
         g.addColorStop(0, '#ffffff'); g.addColorStop(0.45, '#9ad4ff'); g.addColorStop(0.5, '#2a1a5a'); g.addColorStop(0.58, '#ff6ab8'); g.addColorStop(1, '#ffe6a8');
         ctx.fillStyle = g;
       } else ctx.fillStyle = it.off ? 'rgba(150,140,170,0.45)' : '#d8c8ff';
-      ctx.fillText(text, x, y);
+      ctx.fillText(text, x, y, maxWidth);
       if (it.detail) {
         ctx.font = `bold ${(sz * 0.5).toFixed(0)}px Consolas, "Cascadia Mono", ui-monospace, monospace`;
         ctx.fillStyle = on ? '#bff4ff' : 'rgba(190,220,255,0.6)';
-        ctx.fillText(it.detail, x, y + sz * 1.05);
+        ctx.fillText(it.detail, x, y + sz * 1.05, maxWidth);
       }
     });
     ctx.globalAlpha = 1;
@@ -731,11 +776,12 @@ export class GameMenu {
     ctx.font = `bold ${(H * 0.022).toFixed(0)}px Consolas, ui-monospace, monospace`;
     ctx.textAlign = 'center';
     ctx.fillStyle = 'rgba(200,190,240,0.55)';
-    const hint = this.touch ? (SETTING_PAGES.includes(this.page) ? 'TAP A SIDE OF A SETTING TO CHANGE IT' : this.page === 'join' || this.page === 'host' ? 'TAP A FIELD TO TYPE   TAP THE SHIP TO CHANGE IT' : 'TAP TO CHOOSE')
+    const hint = this.touch ? (this.page === 'combat' ? 'TAP A FIGHT TO START   TAP < OR > FOR DIFFICULTY' : SETTING_PAGES.includes(this.page) ? 'TAP A SIDE OF A SETTING TO CHANGE IT' : this.page === 'join' || this.page === 'host' ? 'TAP A FIELD TO TYPE   TAP THE SHIP TO CHANGE IT' : 'TAP TO CHOOSE')
+      : this.page === 'combat' ? 'W/S CHOOSE   A/D CHANGE   ENTER SELECT   ESC BACK'
       : SETTING_PAGES.includes(this.page) ? 'W/S CHOOSE   A/D CHANGE   ESC BACK'
       : this.page === 'join' || this.page === 'host' ? 'TYPE IN A FIELD   ARROWS / TAB / ENTER MOVE   A/D PICK A SHIP   CTRL+V PASTES A CODE   ESC BACK'
       : this.page === 'main' && this.mode === 'title' ? 'W/S CHOOSE   ENTER SELECT' : 'W/S CHOOSE   ENTER SELECT   ESC BACK';
-    ctx.fillText(hint, cx, H * 0.965);
+    ctx.fillText(hint, cx, H * 0.965, this.page === 'combat' ? W * 0.96 : undefined);
     // Whose game it is, in the title screen's corner.
     if (this.mode === 'title' && this.page === 'main') {
       ctx.font = `bold ${(H * 0.018).toFixed(0)}px Consolas, ui-monospace, monospace`;

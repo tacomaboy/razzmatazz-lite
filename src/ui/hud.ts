@@ -243,7 +243,7 @@ export function drawHud(fb: FrameBuffer, s: HudState): void {
   for (let i = s.messages.length - 1; i >= 0; i--) {
     const msg = s.messages[i];
     if (msg.age > 3.5) continue;
-    const lines = s.feedInGap ? wrap(msg.text, feedWidth) : [msg.text];
+    const lines = s.feedInGap || textWidth(msg.text) > feedWidth ? wrap(msg.text, feedWidth) : [msg.text];
     if (s.feedInGap && my - (lines.length - 1) * 7 < H - 52) break;
     for (let k = lines.length - 1; k >= 0; k--) {
       if (msg.age <= 2.5 || blink) textShadow(fb, lines[k], feedLeft + Math.floor((feedWidth - textWidth(lines[k])) / 2), my, msg.color);
