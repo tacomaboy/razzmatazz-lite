@@ -29,7 +29,16 @@ export interface ChangelogEntry {
 export const CHANGELOG: ChangelogEntry[] = [
   {
     date: '2026-11-23',
+    name: 'Race pages',
+    added: [
+      'New-game race pages: each race\'s background, how they build ships, their factions and who should fly them.',
+      'Each race\x27s ship special explained: what it does, how long it lasts, its recharge, the key and a tip.',
+    ],
+  },
+  {
+    date: '2026-11-23',
     name: 'Starters',
+    build: 'CknDhZfR',
     changed: [
       'A new pilot starts in a fighter, a shuttle or a transport of any race; warships are bought later.',
       'In a session, a new pilot picks a race and one of those three hulls.',
