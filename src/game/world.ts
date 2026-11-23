@@ -45,10 +45,10 @@ import { Tutorial, type Lesson } from './tutorial';
 import { MANEUVER_COST, MANEUVER_DUR, MANEUVER_NAME, type ManeuverKind } from './maneuvers';
 import { SPECIALS, Specials, makeDrone, specialOf, type SpecialDef } from './specials';
 import { ARMORY_MAX, FIXED, MAX_TIER, SIZE_NAMES, TIER_DMG, arcOf, fits, gunName, gunPrice, mountSize, paintPrice, resale, stockAt, type Fit } from './outfit';
-import { BOOST_PULSE, TIER_NAMES, UPGRADE_NAMES, cleanUpgrades, upgradePrice, upgradeStats, type Upgrades } from './outfit';
+import { BOOST_PULSE, TIER_NAMES, UPGRADE_NAMES, cleanUpgrades, shieldRegenOf, upgradePrice, upgradeStats, type Upgrades } from './outfit';
 import { cleanGear, isDefault, rechargeGear, sellsArms, shopGear, type Gear } from './gear';
 import { PILOT_COLORS, Pilot, SCAN_TIME, noseArcFor, type Controls, type Maneuver } from './pilot';
-import { SAVE_VERSION, type ArcadeScores, type PilotSave, type SaveData, type SessionPilot, type SessionSave } from './save';
+import { SAVE_VERSION, loadedHull, type ArcadeScores, type PilotSave, type SaveData, type SessionPilot, type SessionSave } from './save';
 import type { PortActions, PortResult, PortVerb } from './port';
 import { Boarding, type BoardWire, type BoardingSetup, type ShipSystem, type Tally } from './boarding';
 import { sfx, type SfxName, type SfxOpts } from '../audio/sound';
@@ -187,6 +187,8 @@ export class Ship {
   visitStay = 0;
   aiTimer = 0;
   orbit = 1;
+  /** A nose-gunned hull breaking off after a pass: she runs out until well clear, then turns in again. */
+  extending = false;
   fleeing = 0;
   aiSteer = 0;
   aiThrust = 0;
@@ -216,6 +218,8 @@ export class Ship {
   hauntY = NaN;
   /** Story tag: 'tail' | 'enforcer' | 'boss' | 'hauler' | 'vip' (a ship Razz escorts) | ''. */
   tag = '';
+  /** A combat-test ship (scenarios.ts): she fights to the end, never stalking or breaking off from a pilot she cannot beat. */
+  committed = false;
   /** The escort contract this freighter flies under (null = none). */
   escortOf: Mission | null = null;
   /** Systems knocked out by a boarding party. */
@@ -358,7 +362,7 @@ export class Ship {
 
   get shieldRegen(): number {
     // Elites and mission ships can have their own shield capacity.
-    return this.upgrades[0] ? this.fittedShieldRegen : Math.min(this.shieldMax * 0.12, 30);
+    return this.upgrades[0] ? this.fittedShieldRegen : shieldRegenOf(this.shieldMax);
   }
 
   get speed(): number {
@@ -613,6 +617,16 @@ const EIGHTH = SIXTEENTH * 2;
 const launchBearing = (rel: number): number => (Math.abs(rel) < Math.PI / 4 ? 0 : rel > 0 ? Math.PI / 2 : -Math.PI / 2);
 /** How long a launch order (F) waits for the beat its missiles may leave on: past every other beat at 116 BPM. */
 const MISSILE_ASK = 1.25;
+/**
+ * A light hull's nose guns as the AI flies them (third balance pass): her reload is the class's times LIGHT_CD
+ * (a pirate fighter fires about three times a second), her shell the class's gun times LIGHT_DMG, and her missile
+ * comes every LIGHT_MIS seconds, from LIGHT_MIS_MIN out. The same against any target. Warships keep 2.6 / 0.8 / 4.5.
+ */
+const LIGHT_CD = 1.6, LIGHT_DMG = 1.1, LIGHT_MIS = 3.0, LIGHT_MIS_MIN = 60;
+/** A pilot's light-hull rack: each missile does this share of a missile's 45 (balance on the redesigned fleet). */
+const PILOT_RACK = 0.65;
+/** A nose-gunned hull breaking off: she turns this far off her foe (radians) and runs out to EXTEND x her standoff. */
+const BREAK = 1.6, EXTEND = 3;
 const BEAT_GUNS: Partial<Record<number, number>> = { [W_LASER]: 0.5, [W_CANNON]: 0.5, [W_MISSILE]: 2 };
 /** A light hull's nose cannon fires on every beat (its shells lighter to match: the same damage a second). */
 const FIXED_PACE: Partial<Record<number, number>> = { [W_LASER]: 2, [W_CANNON]: 4 };
@@ -624,9 +638,9 @@ const FIXED_PACE: Partial<Record<number, number>> = { [W_LASER]: 2, [W_CANNON]: 
 function fixedPace(weapon: number): number {
   return FIXED_PACE[weapon] ?? 2 ** clamp(Math.round(Math.log2(FIXED[weapon].cd / SIXTEENTH)), 0, 3);
 }
-/** A light hull's missile rack, held: a missile every this many beats (its reload, to the nearest whole beat). */
+/** A light hull's missile rack, held: a missile every this many beats (its reload, to the nearest whole beat: 4 for one rack). */
 function rackBeats(missiles: number): number {
-  return Math.max(1, Math.round((1.1 / missiles) * BEAT_HZ));
+  return Math.max(1, Math.round((2.1 / missiles) * BEAT_HZ));
 }
 /**
  * A warship's laser turret fires a beam, not bolts: each pulse reaches at once to the first thing in its
@@ -871,6 +885,8 @@ export class World implements StoryHost {
   readonly specials: Specials;
   /** Whether NPC ships use their specials (tests of other things turn them off). */
   npcSpecials = true;
+  /** A combat test's throwaway world (scenarios.ts): no traffic, patrols, distress calls or raids, and it is never saved. */
+  combatTest = false;
   /**
    * What the menus do for the local pilot at a port and in the journal (port.ts): carried out here
    * at once. A guest's session puts its own in, which asks the host.
@@ -1237,7 +1253,7 @@ export class World implements StoryHost {
       ...(pilot.razzTone !== undefined ? { razzTone: pilot.razzTone } : {}),
       race: p.race,
       cls: p.cls,
-      hull: Math.max(1, Math.round(p.hull)),
+      hull: Math.max(1, Math.round(p.hull)), hullMax: p.hullMax,
       credits: pilot.credits,
       kills: pilot.kills,
       standing: [...pilot.standing],
@@ -1302,7 +1318,7 @@ export class World implements StoryHost {
     pilot.lastDock = d.lastDockSector === this.sectorIndex && d.lastDock >= 0 ? this.stations[d.lastDock] ?? null : null;
     this.respawnPilot(pilot, false);
     const p = pilot.ship;
-    p.hull = Math.min(p.hullMax, d.hull);
+    p.hull = loadedHull(d.hull, d.hullMax, p.cls, p.hullMax);
     if (d.fits) this.loadFits(pilot, d.fits);
     pilot.armory = (d.armory ?? []).filter((f) => f && f.weapon >= 0 && f.weapon <= 5 && f.tier >= 1 && f.tier <= MAX_TIER).slice(0, ARMORY_MAX).map((f) => ({ ...f }));
     pilot.fuel = Math.min(pilot.fuelMax, d.fuel);
@@ -2245,7 +2261,8 @@ export class World implements StoryHost {
         }
         tgt = m.target;
         if (tgt) {
-          const lead = Math.hypot(tgt.x - mx, tgt.y - my) / spec.speed;
+          // (A laser is a beam: it lands the instant it fires, so it is laid on her, not ahead of her.)
+          const lead = m.weapon === W_LASER ? 0 : Math.hypot(tgt.x - mx, tgt.y - my) / spec.speed;
           tx = tgt.x + tgt.vx * lead;
           ty = tgt.y + tgt.vy * lead;
           aiming = true;
@@ -2553,7 +2570,7 @@ export class World implements StoryHost {
     s.label = `${FINISH_NAMES[finish]} ${s.label}`;
   }
 
-  private placeShip(s: Ship, x: number, y: number, heading: number): Ship {
+  placeShip(s: Ship, x: number, y: number, heading: number): Ship {
     s.x = clamp(x, 150, this.span - 150);
     s.y = clamp(y, 150, this.span - 150);
     s.heading = heading;
@@ -2906,6 +2923,9 @@ export class World implements StoryHost {
     if (p.mounts.length) return;
     pilot.gunHeld = fire;
     if (fire && p.fixed.length && !p.mounts.length) {
+      // The nose guns converge where the pilot aims (or on the lock, or 250 out): see converge().
+      const tgt = pilot.lockOn ?? pilot.selected;
+      const conv = clamp(aimValid ? Math.hypot(aimX - p.x, aimY - p.y) : tgt ? Math.hypot(tgt.x - p.x, tgt.y - p.y) : 250, 40, 900);
       // Each nose hardpoint fires its own gun on its own line of the beat grid, at that line's exact time
       // (lasers on every eighth, cannons on every beat): the same steady pace in every bar of every song.
       p.fixed.forEach((f, i) => {
@@ -2922,7 +2942,7 @@ export class World implements StoryHost {
         if (Math.abs(goff) > ga) { const a = p.heading + Math.sign(goff) * ga; gx = Math.sin(a); gy = Math.cos(a); }
         this.sfxAt = this.lineTime(line, 4);
         // (Each shot carries the damage of its gun's reload over the time to its next: the same damage per second.)
-        this.fireFixed(p, i, f, gx, gy, spec.dmg * TIER_DMG[f.tier] * (k * SIXTEENTH) / spec.cd);
+        this.fireFixed(p, i, f, gx, gy, spec.dmg * TIER_DMG[f.tier] * (k * SIXTEENTH) / spec.cd, conv);
         this.sfxAt = undefined;
       });
     }
@@ -2941,7 +2961,7 @@ export class World implements StoryHost {
         // (Half a beat short of the next launch, so a held rack takes every rackBeats-th beat line and no other.)
         p.cd2 = (rackBeats(mis) - 0.5) / BEAT_HZ;
         pilot.missileAsk = 0;
-        this.fireMissile(p, pilot.lock);
+        this.fireMissile(p, pilot.lock, undefined, null, PILOT_RACK);
       } else {
         p.cd2 = 1;
         this.tell(pilot, 'NO MISSILE LAUNCHER ON THIS HULL', C.orange);
@@ -3195,7 +3215,7 @@ export class World implements StoryHost {
   /** Credits to repair the hull fully at the current base (military outposts charge less). */
   repairCost(pilot: Pilot): number {
     const p = pilot.ship;
-    const per = pilot.docked?.def.type === ST_MILITARY ? 1 : 1.5;
+    const per = p.def.repair * (pilot.docked?.def.type === ST_MILITARY ? 1 : 1.5);
     return Math.ceil(Math.max(0, p.hullMax - p.hull) * per);
   }
 
@@ -5269,8 +5289,8 @@ export class World implements StoryHost {
       const s = this.placeShip(this.makeShip(R_HELIOS, C_DREADNOUGHT, ROLE_BOSS), x, y, 0);
       s.tag = 'boss';
       s.label = 'ASHGRAVE (HALVARN)';
-      s.hullMax = s.hull = 3200;
-      s.shieldMax = s.shield = 1300;
+      s.hullMax = s.hull = Math.round(s.def.hull * 0.76);
+      s.shieldMax = s.shield = Math.round(s.def.shield * 0.72);
       s.target = p;
       this.say('WARNING: CAPITAL SHIP INBOUND - ASHGRAVE', C.red);
     }
@@ -5979,7 +5999,7 @@ export class World implements StoryHost {
 
   private traffic(dt: number): void {
     // The flight sim's range stays empty: no merchants, patrols, distress calls or raids.
-    if (this.tutorial) return;
+    if (this.tutorial || this.combatTest) return;
     let merchants = 0, pirates = 0;
     for (const s of this.ships) {
       if (s.role === ROLE_MERCHANT && !s.escortOf) merchants++;
@@ -6081,7 +6101,7 @@ export class World implements StoryHost {
 
   /** A raider (not a boss or a story ship) judges this pilot too strong to charge. */
   private tooStrong(s: Ship, o: Ship, gang: number): boolean {
-    return s.role === ROLE_PIRATE && !s.tag && !!o.pilot && this.pilotPower(o.pilot) > 2 * gang;
+    return s.role === ROLE_PIRATE && !s.tag && !s.committed && !!o.pilot && this.pilotPower(o.pilot) > 2 * gang;
   }
 
   /** A lawful ship's anger runs down; it ends when the pilot has been gone a while, or is out of the sector's reach. */
@@ -6289,13 +6309,27 @@ export class World implements StoryHost {
       desired = s.role === ROLE_MERCHANT ? away + wrapAngle(toT - away) * 0.4 : away;
       s.boosting = s.boost > 0.2;
     } else if (mode === 'fight') {
+      if (dist >= standoff * EXTEND) s.extending = false;
       if (s.hull < s.hullMax * 0.2 && s.role === ROLE_PIRATE && !s.tag && s.fleeing <= 0) s.fleeing = 3;
       if (s.fleeing > 0) {
         desired = toT + Math.PI;
-      } else if (dist < standoff) {
-        desired = toT + s.orbit * (big ? 1.35 : 1.05);
+      } else if (s.mounts.length) {
+        // A warship holds her batteries' range off her foe's hull: inside it she opens out, at it she
+        // circles broadside on, beyond it she closes. (Steering only part way off her foe inside the
+        // range still closed it, and two warships ended hull to hull where few turrets could bear.)
+        const off = dist - (s.target?.rad ?? 0);
+        if (off < standoff * 0.75) desired = toT + s.orbit * 1.95;
+        else if (off < standoff * 1.4) desired = toT + s.orbit * 1.4;
+        else if (off < standoff * 2) desired = toT + s.orbit * 0.35;
+      } else if (dist < standoff || s.extending) {
+        // Too close: a nose-gunned hull breaks away at full burn and runs out until well clear, then comes
+        // round for another pass. (Breaking off only to her standoff, she turned back in at once and the two
+        // circled each other nose to tail at point-blank range, neither ever bearing.)
+        s.extending = true;
+        desired = toT + s.orbit * BREAK;
       } else if (dist < standoff * 2) {
-        desired = toT + s.orbit * 0.35;
+        // Sliding past inside her own 0.3 rad firing arc.
+        desired = toT + s.orbit * 0.18;
       }
       s.boosting = false;
     } else {
@@ -6312,7 +6346,7 @@ export class World implements StoryHost {
       if (Math.abs(side) < r.r + s.rad + 12) avoid += side > 0 ? -1.2 : 1.2;
     });
     s.aiSteer = clamp(wrapAngle(desired - s.heading) * 2.2 + avoid, -1, 1);
-    s.aiThrust = mode === 'go' ? (dist > 200 ? 1 : 0.5) : dist > standoff || mode === 'flee' ? 1 : 0.55;
+    s.aiThrust = mode === 'go' ? (dist > 200 ? 1 : 0.5) : dist > standoff || mode === 'flee' || (mode === 'fight' && !s.mounts.length) ? 1 : 0.55;
     // Her race's special, if this is the moment for it.
     if (this.npcSpecials) this.specials.npc(s, mode, dt);
 
@@ -6330,14 +6364,14 @@ export class World implements StoryHost {
     const nshot = this.gridShot();
     this.sfxAt = nshot?.at;
     if (s.cd1 <= 0 && (turreted || aimErr < 0.3) && nshot) {
-      s.cd1 = s.def.gunCd * (s.role === ROLE_BOSS ? 1.6 : 2.6) * (0.8 + this.rnd() * 0.4);
+      s.cd1 = s.def.gunCd * (s.role === ROLE_BOSS ? 1.6 : s.def.guns < 3 ? LIGHT_CD : 2.6) * (0.8 + this.rnd() * 0.4);
       const lead = tdist / 420;
       const ax = t.x + t.vx * lead - s.x, ay = t.y + t.vy * lead - s.y;
       const ang = Math.atan2(ax, ay) + (this.rnd() - 0.5) * 0.07;
-      this.fireGun(s, Math.sin(ang), Math.cos(ang), 420, s.def.gunDmg * (s.role === ROLE_BOSS ? 1.2 : 0.8), colors, 0);
+      this.fireGun(s, Math.sin(ang), Math.cos(ang), 420, s.def.gunDmg * (s.role === ROLE_BOSS ? 1.2 : s.def.guns < 3 ? LIGHT_DMG : 0.8), colors, 0, Math.hypot(ax, ay));
     }
-    if (s.def.missiles > 0 && s.cd2 <= 0 && tdist > 160 && nshot && this.rnd() < 0.5) {
-      s.cd2 = (s.role === ROLE_BOSS ? 2.2 : 4.5) / s.def.missiles;
+    if (s.def.missiles > 0 && s.cd2 <= 0 && tdist > (s.def.guns < 3 ? LIGHT_MIS_MIN : 160) && nshot && this.rnd() < 0.5) {
+      s.cd2 = (s.role === ROLE_BOSS ? 2.2 : s.def.guns < 3 ? LIGHT_MIS : 4.5) / s.def.missiles;
       this.fireMissile(s, t);
     }
     this.sfxAt = undefined;
@@ -6352,13 +6386,23 @@ export class World implements StoryHost {
     return s.buffed ? SPECIALS.lunge.mul : 1;
   }
 
-  private fireGun(s: Ship, ax: number, ay: number, speed: number, dmg: number, col: number[], jitter: number): void {
+  /**
+   * The bearing from the muzzle at this.tmp that meets the aim line (ax, ay from the ship's centre) `conv` units out.
+   * Nose guns sit out on the hull's width, a quarter of it either side: fired parallel to the aim line they pass
+   * either side of a hull narrower than the shooter's (the redesigned fleet's wide hulls, 2026-11). 0: parallel.
+   */
+  private converge(s: Ship, ax: number, ay: number, conv: number): number {
+    if (conv <= 0) return Math.atan2(ax, ay);
+    return Math.atan2(s.x + ax * conv - this.tmp.x, s.y + ay * conv - this.tmp.y);
+  }
+
+  private fireGun(s: Ship, ax: number, ay: number, speed: number, dmg: number, col: number[], jitter: number, conv = 0): void {
     const g = s.guns;
     const n = g.length / 3;
     const gi = (s.gunSide = (s.gunSide + 1) % n);
     sfx('laser', { x: s.x, y: s.y, size: s.length, at: this.sfxAt });
     this.stacks.localToWorld(s.inst, g[gi * 3], g[gi * 3 + 1], g[gi * 3 + 2], this.tmp);
-    const a = Math.atan2(ax, ay) + (this.rnd() - 0.5) * jitter;
+    const a = this.converge(s, ax, ay, conv) + (this.rnd() - 0.5) * jitter;
     const vx = Math.sin(a) * speed + s.vx * 0.5, vy = Math.cos(a) * speed + s.vy * 0.5;
     this.bolts.push({
       x: this.tmp.x, y: this.tmp.y, z: this.tmp.z, vx, vy, vz: -this.tmp.z * 2,
@@ -6369,11 +6413,11 @@ export class World implements StoryHost {
   }
 
   /** One shot from a light hull's nose hardpoint `i`, with the gun fitted there. */
-  private fireFixed(s: Ship, i: number, f: Fit, ax: number, ay: number, dmg: number): void {
+  private fireFixed(s: Ship, i: number, f: Fit, ax: number, ay: number, dmg: number, conv = 0): void {
     const spec = WEAPONS[f.weapon], fx = FIXED[f.weapon], g = s.guns, n = Math.max(1, g.length / 3), gi = i % n;
     sfx(f.weapon === W_LASER ? 'laser' : 'cannon', { x: s.x, y: s.y, size: f.weapon === W_LASER ? s.length : s.length * 6, at: this.sfxAt });
     this.stacks.localToWorld(s.inst, g[gi * 3], g[gi * 3 + 1], g[gi * 3 + 2], this.tmp);
-    const a = Math.atan2(ax, ay) + (this.rnd() - 0.5) * (0.02 + spec.spread);
+    const a = this.converge(s, ax, ay, conv) + (this.rnd() - 0.5) * (0.02 + spec.spread);
     const vx = Math.sin(a) * fx.speed + s.vx * 0.5, vy = Math.cos(a) * fx.speed + s.vy * 0.5;
     const core = spec.core === null ? LASER_PLAYER[0] : hex(spec.core), glow = spec.glow === null ? LASER_PLAYER[1] : hex(spec.glow);
     this.bolts.push({
@@ -6524,7 +6568,7 @@ export class World implements StoryHost {
     // Shooting lawful ships has consequences.
     if (by) this.grief(s, by, dmg);
     // A raider meeting something far stronger than her gang breaks off, and keeps away from it for a while.
-    if (by && s.role === ROLE_PIRATE && !s.tag && !s.captured && s.fleeing <= 0 && !by.ship.cloaked && this.pilotPower(by) > 3 * this.gangPower(s)) {
+    if (by && s.role === ROLE_PIRATE && !s.tag && !s.committed && !s.captured && s.fleeing <= 0 && !by.ship.cloaked && this.pilotPower(by) > 3 * this.gangPower(s)) {
       s.fleeing = 12;
       s.fleeT = 12;
       s.fleeFrom = by.ship;
@@ -6627,7 +6671,7 @@ export class World implements StoryHost {
     if (s.job) this.jobShipLost(s, byPlayer);
     if (!pilot) return;
     if (hostileShip) {
-      const bounty = (s.role === ROLE_BOSS ? 4000 : 30 + s.cls * 25 + (s.length >= CAPITAL_LEN ? Math.round(s.def.hull * 0.15) : 0)) * (s.finish ? ELITE_BOUNTY : 1) + (s.titan ? TITAN.bounty : 0);
+      const bounty = (s.role === ROLE_BOSS ? 4000 : 30 + s.cls * 25 + (s.length >= CAPITAL_LEN ? Math.round(s.def.hull * s.def.repair * 0.15) : 0)) * (s.finish ? ELITE_BOUNTY : 1) + (s.titan ? TITAN.bounty : 0);
       pilot.kills++;
       this.waveKills++;
       pilot.credits += bounty;

@@ -74,6 +74,15 @@ export function upgradePrice(cls: number, nextLevel: number): number {
 export const BOOST_PULSE = 0.12;
 
 /**
+ * A shield's recharge (points a second, once it has gone a while without a hit): a share of its
+ * capacity, capped, so a capital's great shield takes a good while to come back.
+ */
+export const SHIELD_REGEN = 0.12, SHIELD_REGEN_CAP = 60;
+export function shieldRegenOf(max: number): number {
+  return Math.min(max * SHIELD_REGEN, SHIELD_REGEN_CAP);
+}
+
+/**
  * Keep the yard's figures and the ship under thrust on the same stock-hull baseline. Each Mk is worth
  * feeling: at MK III, capacity and recharge rise by 60% for shields and boost, speed and
  * acceleration by 30%, and turn rate and response by 40%.
@@ -82,7 +91,7 @@ export function upgradeStats(cls: number, [shields, engines, thrusters, boost]: 
   const d = CLASSES[cls], drive = 1 + engines * 0.10, steering = 1 + thrusters * (0.4 / MAX_TIER);
   return {
     shield: Math.round(d.shield * (1 + shields * 0.20)),
-    shieldRegen: Math.min(d.shield * 0.12, 30) * (1 + shields * 0.20),
+    shieldRegen: shieldRegenOf(d.shield) * (1 + shields * 0.20),
     accel: d.accel * drive, speed: topSpeed(d) * drive,
     turn: d.turn * steering, turnResp: d.turnResp * steering,
     boostMax: 1 + boost * 0.20, boostPulse: BOOST_PULSE * (1 + boost * 0.20),
@@ -117,8 +126,8 @@ export interface Fit { weapon: number; tier: number }
  * Damage per shot and seconds between shots for one hardpoint; the bolt is the gun's own.
  */
 export const FIXED = [
-  { dmg: 6, cd: 0.34, speed: 600 },   // laser: quick and light
-  { dmg: 15, cd: 0.78, speed: 520 },  // cannon: slow, heavy shells
+  { dmg: 3, cd: 0.34, speed: 600 },   // laser: quick and light (third balance pass: was 6)
+  { dmg: 7.5, cd: 0.78, speed: 520 },  // cannon: slow, heavy shells (was 15)
   { dmg: 3, cd: 0.8, speed: 520 },    // flak (does not fit a light hardpoint)
   { dmg: 40, cd: 2.4, speed: 400 },   // plasma (does not fit)
   { dmg: 120, cd: 6, speed: 1800 },   // rail (does not fit)

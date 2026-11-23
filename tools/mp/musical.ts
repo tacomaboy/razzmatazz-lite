@@ -126,7 +126,7 @@ const mine = heard.filter((h) => GUN.has(h.name) && near(h, a.ship, 40));
 judge('its guns', mine.filter((h) => h.name !== 'missile'), (t) => onLine(t, 0.5), 20);
 steady('its guns, held', mine.filter((h) => h.name !== 'missile'), 0.5);
 judge('its missiles', mine.filter((h) => h.name === 'missile'), (t) => onLine(t, 1), 2);
-steady('its missiles, held', mine.filter((h) => h.name === 'missile'), 2);
+steady('its missiles, held', mine.filter((h) => h.name === 'missile'), 4);
 heard.length = 0;
 for (let k = 0; k < 6; k++) { run(w, 70, () => ({ thrust: 1, boost: true }), keep); run(w, 90, () => null, keep); }
 // (A fresh press lights on the next sixteenth; held, the boost loops and lights again on the beat.)

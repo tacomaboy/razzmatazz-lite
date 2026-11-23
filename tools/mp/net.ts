@@ -412,7 +412,9 @@ console.log('A fight');
   run(1);
   const [prey] = hid(hostWorld).spawnPirates(1, ox + 400, oy + 220, null, [0]);
   place(prey, ox + 400, oy + 230, Math.PI);
-  prey.hull = 12; prey.shield = 0;
+  // (12 before the third balance pass halved a nose gun's shot. No shield to come back: a race special that
+  // restores it, on whichever race the dice give her, outlasts a few light shots.)
+  prey.hull = 6; prey.shield = 0; prey.shieldMax = 0;
   // Her special held back too: the test is whose kill it is, and an aegis lit on a lucky roll of the
   // world's dice (a shield back mid-fight) would make it a test of the dice instead.
   prey.spCd = 1e6;
@@ -436,6 +438,9 @@ console.log('A fight');
   check(g1.world.mirrorShipOf(prey.inst.id) === null, 'the raider is gone from the mirror');
   check(g1.world.local.kills === p.kills && g1.world.local.credits === p.credits, `the guest's HUD has the kill and the credits (${g1.world.local.kills} kill, ${g1.world.local.credits} cr)`);
   check(g2.world.local.kills === 0, 'the other guest\'s does not');
+  // (What the raider dropped is cleared: with lighter guns she died where the guest then flew over her gun crate,
+  // and the salvaged gun broke the port's armory count below.)
+  hostWorld.pickups.length = 0;
 }
 {
   // A pickup: taken by the guest who flies over it.
@@ -840,6 +845,8 @@ quiet();
   const SI = hostWorld.stations.findIndex((s) => s.lawful && !s.planet && !s.hidden && hostWorld.dockPoints(s).filter((q) => !q.cap).length >= 2);
   const st = hostWorld.stations[SI], pts = hostWorld.dockPoints(st);
   const pads = pts.map((q, i) => (q.cap ? -1 : i)).filter((i) => i >= 0);
+  // (The port to themselves: a merchant of the world's own may be on a pad already, the traffic before this.)
+  for (const s of hostWorld.ships) if (s.visit && s.visit.st === st) s.alive = false;
   const visitors: Ship[] = [];
   // (The rule keeps a pad free for every pilot: to fill them all but one, the pilots count for nothing a moment.)
   const standing = hostWorld.pilots.map((q) => q.standing[st.def.race]);

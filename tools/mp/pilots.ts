@@ -27,12 +27,12 @@ import { Boarding, FOOT_REST, type Avatar, type FootCommand, type FootControls }
 import { spots, standBy } from './boardbot';
 import { generateDeck } from '../../src/game/boardingDeck';
 import type { BoardingSetup } from '../../src/game/boarding';
-import type { SaveData } from '../../src/game/save';
+import { LEGACY_HULL, type SaveData } from '../../src/game/save';
 import { ELITE_ODDS } from '../../src/game/world';
 import { TIER_DMG, paintPrice, upgradePrice } from '../../src/game/outfit';
 import { cleanPilot } from '../../src/game/keep';
 import { WEAPONS, W_CANNON } from '../../src/game/weapons';
-import { C_FREIGHTER, C_FRIGATE } from '../../src/game/races';
+import { CLASSES, C_FREIGHTER, C_FRIGATE } from '../../src/game/races';
 import { FIN_CHROME, FIN_GOLD, FIN_STOCK } from '../../src/render/metal';
 import { SECTORS } from '../../src/world/sector';
 
@@ -309,6 +309,9 @@ check(a.maneuver === null && b.maneuver === null, 'both finish');
 }
 const [mark] = hid(w).spawnPirates(1, a.ship.x, a.ship.y + 300, null, [0]);
 put(mark, a.ship.x, a.ship.y + 300);
+// (Her race special held back: these checks are of the pilot's lock and launcher. The race is the world's dice,
+// and a Helios raider, hit by a destroyer far stronger than her, runs and cloaks, which rightly ends the lock.)
+mark.spCd = 1e9;
 w.selectAt(a, mark.x, mark.y);
 check(a.selected === mark && b.selected === null, 'a target pilot 1 selects is their selection only');
 // No launcher, no lock: a hull without missiles only marks what it selects.
@@ -423,13 +426,21 @@ console.log('Two minutes of everything, with a wingman:');
     }
     if (ww.ships.some((q) => q.pilot && !ww.pilots.includes(q.pilot))) bad ||= 'a ship is flown by a pilot who is not in the world';
   };
+  // (The chaser keeps her foe until it is dead or well away. Turning on whatever was nearest each frame, she
+  // spread her fire over fighters and frigates alike and, with the redesigned fleet's tougher fighters, killed none.)
+  const prey = new Map<Ship, Ship>();
   const chase: Fly = (p) => {
     const s = p.ship;
-    let foe: Ship | null = null, fd = 1e9;
-    for (const o of ww.ships) {
-      if (!o.alive || !ww.hostile(s, o)) continue;
-      const d = Math.hypot(o.x - s.x, o.y - s.y);
-      if (d < fd) { fd = d; foe = o; }
+    let foe: Ship | null = prey.get(s) ?? null, fd = foe ? Math.hypot(foe.x - s.x, foe.y - s.y) : 1e9;
+    if (!foe || !foe.alive || !ww.hostile(s, foe) || fd > 900) {
+      foe = null; fd = 1e9;
+      for (const o of ww.ships) {
+        if (!o.alive || !ww.hostile(s, o)) continue;
+        // (A raider fighter first: a frigate's hull outlasts any one pass of a light hull's guns.)
+        const d = Math.hypot(o.x - s.x, o.y - s.y) + (o.cls >= C_FRIGATE ? 2000 : 0);
+        if (d < fd) { fd = d; foe = o; }
+      }
+      if (foe) { prey.set(s, foe); fd = Math.hypot(foe.x - s.x, foe.y - s.y); }
     }
     if (!foe) return { thrust: 1, steer: 0.1 };
     let err = Math.atan2(foe.x - s.x, foe.y - s.y) - s.heading;
@@ -1149,9 +1160,9 @@ console.log('Single-player saves:');
   s1.adjustStanding(p, 2, -7.5, '');
   p.ship.hull -= 11;
   const d1 = JSON.parse(JSON.stringify(s1.saveState())) as SaveData;
-  const legacyKeys = ['armory', 'at', 'beat', 'cargo', 'cargoCost', 'chapter', 'cls', 'complete', 'credits', 'dockedAt', 'fits', 'fuel', 'heading', 'hull', 'kills', 'lastDock', 'lastDockSector',
+  const legacyKeys = ['armory', 'at', 'beat', 'cargo', 'cargoCost', 'chapter', 'cls', 'complete', 'credits', 'dockedAt', 'fits', 'fuel', 'heading', 'hull', 'hullMax', 'kills', 'lastDock', 'lastDockSector',
     'missions', 'race', 'routes', 'sector', 'standing', 'story', 'v', 'wreckFound', 'wreckLoot', 'x', 'y'];
-  check(same(Object.keys(d1).sort(), legacyKeys), 'a save has exactly the fields it always had (no pilot list, no name)');
+  check(same(Object.keys(d1).sort(), legacyKeys), 'a save has exactly the fields it always had, and what its hull is out of (no pilot list, no name)');
   check(d1.credits === p.credits && d1.cargo[0] === 2 && d1.dockedAt === 0 && d1.missions.length === p.missions.length && d1.missions.length >= 1 && d1.armory?.length === 1 && d1.fits?.[0]?.weapon === 1, 'holding the host\'s purse, hold, contracts, armory and fittings');
   const s2 = new World(models, stacks);
   s2.loadState(JSON.parse(JSON.stringify(d1)) as SaveData);
@@ -1176,7 +1187,9 @@ console.log('Single-player saves:');
   check(h.missions.length === old.missions.length && same(h.armory, old.armory) && same(h.fitsState().slice(0, oldN), old.fits) && h.fitsState().length >= oldN, 'with its side jobs, armory and fittings');
   const d3 = JSON.parse(JSON.stringify(s3.saveState())) as SaveData;
   // What the old game itself wrote on saving this again: the last dock is forgotten, being in another sector.
-  check(same({ ...d3, at: 0, x: 0, y: 0, fits: d3.fits?.slice(0, oldN) }, { ...old, at: 0, lastDock: -1, x: 0, y: 0 }), 'and saves again as the old game saved it (but for where the ship now is, and her new guns)');
+  // (Hulls were made tougher in the balance pass: an old save's hull keeps its share of the whole, and now says what it is out of.)
+  check(same({ ...d3, at: 0, x: 0, y: 0, fits: d3.fits?.slice(0, oldN), hull: 0, hullMax: 0 }, { ...old, at: 0, lastDock: -1, x: 0, y: 0, hull: 0, hullMax: 0 }), 'and saves again as the old game saved it (but for where the ship now is, her new guns, and her tougher hull)');
+  check(d3.hullMax === CLASSES[old.cls].hull && Math.abs(d3.hull / d3.hullMax - old.hull / LEGACY_HULL[old.cls]) < 0.01, `its hull is as whole as it was (${old.hull} of ${LEGACY_HULL[old.cls]}, now ${d3.hull} of ${d3.hullMax})`);
 
   // A save in flight from where a station or planet stands now (they were moved apart once) comes back clear of it.
   const sec0 = SECTORS[0];
