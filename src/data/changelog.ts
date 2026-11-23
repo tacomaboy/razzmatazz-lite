@@ -29,7 +29,21 @@ export interface ChangelogEntry {
 export const CHANGELOG: ChangelogEntry[] = [
   {
     date: '2026-11-23',
+    name: 'Polish',
+    changed: [
+      'First person: the dash and consoles have depth, and every hull sees its own nose ahead, fighters included.',
+      'The turret sight shows its reload and the beat it fires on.',
+      'Wide hulls glide in outside a station\'s arms and slide alongside the berth.',
+    ],
+    fixed: [
+      'A cloaked ship now looks cloaked to her own crew.',
+      'Big hulls no longer pass through a station on the way into a berth.',
+    ],
+  },
+  {
+    date: '2026-11-23',
     name: 'Difficulty',
+    build: 'BcQvxRlv',
     added: [
       'Difficulty: EASY, NORMAL, HARD or ACE, in OPTIONS and when you start a new game. In a session the host\'s rules.',
       'A new game picks a race, then any of its hulls from fighter to dreadnought (less money for a bigger hull).',
