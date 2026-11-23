@@ -29,7 +29,17 @@ export interface ChangelogEntry {
 export const CHANGELOG: ChangelogEntry[] = [
   {
     date: '2026-11-23',
+    name: 'Cockpits',
+    changed: [
+      'Every race flies from its own cockpit and bridge: Helios arches, Kaelos crystal, Ixara honeycomb, and more.',
+      'Cockpits grow with the hull, from a fighter\'s canopy to a hauler\'s cab; bridges from a frigate\'s to a dreadnought\'s.',
+      'From every seat you look down on your own bow, and on a warship her forward turrets turn and fire in view.',
+    ],
+  },
+  {
+    date: '2026-11-23',
     name: 'Turrets',
+    build: 'CI7IavVv',
     fixed: [
       'A warship\'s turrets stay on her hull while she docks, lands or dives to a planet; they used to float off.',
     ],
