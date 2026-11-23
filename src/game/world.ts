@@ -547,6 +547,8 @@ export interface WarpState {
   hot?: boolean;
   /** When (world clock) a hit last set the charge back. */
   knock?: number;
+  /** The bar index the run-up is aiming for. */
+  exitBar?: number;
 }
 
 export interface Rock {
@@ -1260,6 +1262,9 @@ export class World implements StoryHost {
   private hasBeatClock = false;
   private beatPrev = 0;
   private beatNow = 0;
+  private beatOffset = 0;
+  /** Transport sample for the drive and its renderer, even with music off. */
+  get driveBeat(): number { return this.beatNow; }
   /** The frame (its beat reading) the world last flew its own pilots on: their controls are set once a frame, like anyone's. */
   private autoBeat = NaN;
 
@@ -1275,7 +1280,9 @@ export class World implements StoryHost {
   private tickBeat(): void {
     const musicBeat = this.beatClock?.();
     this.hasBeatClock = musicBeat != null;
-    const b = musicBeat ?? (this.time * BEAT_HZ);
+    // Carry the transport's position into the silent clock when music stops.
+    if (musicBeat != null) this.beatOffset = Math.max(this.beatNow, musicBeat) - this.time * BEAT_HZ;
+    const b = musicBeat ?? (this.time * BEAT_HZ + this.beatOffset);
     if (b <= this.beatNow) {
       // The reading can step back a hair (the audio clock moves in blocks while the look-ahead is
       // smoothed): never move the window backwards, or lines would be crossed twice. Only a big jump
@@ -2229,14 +2236,26 @@ export class World implements StoryHost {
         w.knock = this.time;
         w.t = Math.max(0, w.t - WARP_KNOCK);
       }
-      if (w.t >= w.dur) { w.phase = 3; w.t = 0; w.dur = 1.1; this.hear(pilot, 'warpJump'); }
+      // Pick the last bar no more than one beat after the old exit time. Use up
+      // the run-up first before cutting into the charge, so hits still set it back.
+      const ideal = this.beatNow + (w.dur - w.t + 1.1) * BEAT_HZ;
+      const bar = Math.ceil(Math.max(ideal - 3, this.beatNow + 0.4 * BEAT_HZ) / 4);
+      const run = (bar * 4 - this.beatNow) / BEAT_HZ;
+      if (run <= 1.1 && (w.t >= w.dur || run <= 0.5)) {
+        w.phase = 3;
+        w.t = 0;
+        w.dur = run;
+        w.exitBar = bar;
+        this.hear(pilot, 'warpJump');
+      }
     } else if (w.phase === 3) {
       // JUMP: the ship runs up along its heading, faster and faster, then the flash covers the move.
-      const run = (w.t / w.dur) ** 2 * 1400;
+      const run = Math.min(1, w.t / w.dur) ** 2 * 1400;
       p.vx = Math.sin(want) * (60 + run);
       p.vy = Math.cos(want) * (60 + run);
       p.throttle = 1.5;
-      if (w.t >= w.dur) {
+      const bar = this.onGrid(0.25);
+      if ((bar >= 0 && bar >= (w.exitBar ?? bar)) || w.t >= w.dur + 1 / BEAT_HZ) {
         pilot.fuel = Math.max(0, pilot.fuel - this.warpFuel(pilot, t));
         pilot.warpCool = 18 + p.cls * 3;
         const dx = t.x - p.x, dy = t.y - p.y, d = Math.hypot(dx, dy) || 1;
@@ -2258,7 +2277,7 @@ export class World implements StoryHost {
             o.vy = p.vy;
           }
         pilot.lock = null;
-        this.hear(pilot, 'warpArrive');
+        this.hear(pilot, 'warpArrive', { at: this.lineTime(bar, 0.25) });
         w.phase = 4;
         w.t = 0;
         w.dur = 0.9;
@@ -8006,6 +8025,8 @@ export class World implements StoryHost {
     this.updateJump(dt);
     me.warpCool = Math.max(0, me.warpCool - dt);
     if (me.warp.phase > 0) me.warp.t += dt;
+    const crewWarp = me.crewOf?.pilot?.warp;
+    if (crewWarp?.phase) crewWarp.t += dt;
     this.updateLock(me, dt);
     if (me.selected && (!me.selected.alive || this.veiled(me.selected) === 2)) me.selected = null;
     this.spinGate(dt);

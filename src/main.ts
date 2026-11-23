@@ -394,7 +394,10 @@ async function boot(): Promise<void> {
     pauseMenu.combatTest = w.combatTest;
     commandConfirm = null;
     // Guns and the boost refill keep time with the music (as heard).
-    world.beatClock = () => transportBeat;
+    world.beatClock = () => {
+      const hostBeat = guestS?.hostBeatAt(performance.now());
+      return transportBeat ?? (hostBeat !== undefined && Number.isFinite(hostBeat) ? hostBeat : null);
+    };
     world.beatTime = (b: number) => music.timeOfBeat(b);
     // (A session autosaves into a slot of its own, on its host: never over the single player's.)
     world.onAutosave = () => {
@@ -1311,7 +1314,7 @@ async function boot(): Promise<void> {
         if (call) world.startManeuver(me, call.kind, call.dir);
         world.control(me, ctl);
       }
-      // Build the destination's sky and planets while the screen is white (one-off per sector).
+      // Build the destination's sky and planets before the gate hands off to the new sector.
       if (jump.phase === 2 && jump.t > 0.48) sectorGfx(jump.dest);
       // (And a surface's ground while the party dives into its air.)
       if (world.descent.phase === 2 && world.descent.t > 1.2) sectorGfx(world.descent.dest);
@@ -1339,7 +1342,10 @@ async function boot(): Promise<void> {
     // ---- camera --------------------------------------------------------------------------
     // The first-person seat: placed on the ship as she is now (for a gunner, panned toward the aim), before
     // the rig takes it as that view's preset. Only while that view has any say; a pilot down on a planet has none.
-    if (rig.weight[VIEW_FIRST] > 0 && p.alive && !me.landed) {
+    const drive = (p.pilot ?? me).warp;
+    const driveSeat = p.alive && (me.crewOf !== null || !me.berthed);
+    rig.followDrive(driveSeat && (jump.phase > 0 || drive.phase > 0));
+    if ((rig.mode === VIEW_FIRST || rig.weight[VIEW_FIRST] > 0) && p.alive && !me.landed) {
       const on = aimOn && aimValid;
       seat.update(dtRaw, p, me, { x: aimX, y: aimY, valid: on, u: on ? (aimSx / fb.width) * 2 - 1 : 0, v: on ? (aimSy / fb.height) * 2 - 1 : 0 }, stacks, world.bolts);
       rig.seat = seat.eye;
@@ -1656,19 +1662,39 @@ async function boot(): Promise<void> {
     }
     const t = performance.now() / 1000;
     // Gate jumps and the in-sector warp drive share one effect.
-    if (jump.phase > 0) drawWarp(fb, jump.phase, jump.t / [0, 2.2, 0.55, 1.1][jump.phase], hx, hy, t, 0, -1, true, true);
-    else if (warp.phase >= 2) {
+    const gateDrive = jump.phase > 0;
+    const phase = gateDrive ? jump.phase : drive.phase - 1;
+    if (phase > 0 && driveSeat) {
+      const elapsed = gateDrive ? jump.t : drive.t;
+      const duration = gateDrive ? [0, 2.2, 0.55, 1.1][phase] : drive.dur;
+      const beat = transportBeat === null ? world.driveBeat : music.heardBeat(world.driveBeat, ahead);
+      const fraction = beat - Math.floor(beat);
+      const sinceBar = beat - Math.floor(beat / 4) * 4;
+      const pulse = (age: number) => Math.max(0, 1 - age * 2.5) ** 2;
+      // The gate opens on a bar. Warp crosses its bar at the destination instead.
+      const blackout = (gateDrive ? phase === 2 : phase === 3)
+        ? pulse(Math.max(0, sinceBar - 0.25)) : 0;
+      const last = phase === 3 && (duration - elapsed) * BPM / 60 + fraction <= 1 ? pulse(fraction) : 0;
+      const first = rig.weight[VIEW_FIRST];
       // Her course on screen: from above the stars stream along it, from behind they open out of the point ahead.
       const hd = pl.heading, fwdX = Math.sin(hd), fwdY = Math.cos(hd);
-      const fromAbove = thirdWeight + fpw < 0.5;
+      const fromAbove = thirdWeight + first < 0.5;
       let ux = 0, uy = -1, vx = hx, vy = hy;
       if (projectPoint(cam, pl.x + fwdX * 300, pl.y + fwdY * 300, pl.z, proj)) {
         const l = Math.hypot(proj.sx - hx, proj.sy - hy) || 1;
         ux = (proj.sx - hx) / l;
         uy = (proj.sy - hy) / l;
       }
-      if (!fromAbove && projectPoint(cam, pl.x + fwdX * 30000, pl.y + fwdY * 30000, pl.z, proj)) { vx = proj.sx; vy = proj.sy; }
-      drawWarp(fb, warp.phase - 1, warp.t / Math.max(0.01, warp.dur), vx, vy, t, ux, uy, !fromAbove);
+      if (!fromAbove && projectPoint(cam, pl.x + fwdX * 30000, pl.y + fwdY * 30000, pl.z, proj)) {
+        vx = Math.max(0, Math.min(fb.width, proj.sx));
+        vy = Math.max(0, Math.min(fb.height, proj.sy));
+      }
+      // From a turret the ship's course can be outside the window. Stream along the
+      // seat's sightline there, and ease the vanishing point into the canopy on entry.
+      vx += (cam.cx - vx) * first;
+      vy += (cam.cy - vy) * first;
+      const foreground = seated ? new Set([pl.inst.id, ...pl.mounts.flatMap((m) => m.inst ? [m.inst.id] : [])]) : undefined;
+      drawWarp(fb, phase, elapsed / Math.max(0.01, duration), vx, vy, t, ux, uy, !fromAbove, gateDrive, { beat, first, blackout, last, foreground });
     }
 
     // Landing and lift-off: the view is lost in the planet's air (or its dust).

@@ -36,6 +36,14 @@ const FLASH = hex(0xf4f8ff);
 const VOID = hex(0x060818);
 const GATE_GLOW = hex(0x547ba6);
 
+interface WarpBeat {
+  beat: number;
+  first?: number;
+  blackout?: number;
+  last?: number;
+  foreground?: ReadonlySet<number>;
+}
+
 function smooth(a: number, b: number, x: number): number {
   const t = Math.max(0, Math.min(1, (x - a) / (b - a)));
   return t * t * (3 - 2 * t);
@@ -46,9 +54,10 @@ function smooth(a: number, b: number, x: number): number {
  * flying at). With `radial` false the streaks run parallel instead, along the unit screen direction (`ux`, `uy`) of her course.
  * Gate jumps use a dark transit with a soft edge glow.
  */
-export function drawWarp(fb: FrameBuffer, phase: number, k: number, cx: number, cy: number, time: number, ux = 0, uy = -1, radial = true, gate = false): void {
+export function drawWarp(fb: FrameBuffer, phase: number, k: number, cx: number, cy: number, time: number, ux = 0, uy = -1, radial = true, gate = false, sync?: WarpBeat): void {
   if (phase === 0) return;
   const W = fb.width, H = fb.height, px = fb.color;
+  const foreground = sync?.foreground;
   const maxR = Math.hypot(Math.max(cx, W - cx), Math.max(cy, H - cy));
   let count = 0, len = 0, speed = 1, white = 0, edge = 0, dark = 0;
   k = Math.max(0, Math.min(1, k));
@@ -69,7 +78,37 @@ export function drawWarp(fb: FrameBuffer, phase: number, k: number, cx: number, 
     speed = 1.6 * (1 - k) + 0.2;
     white = 1 - smooth(0, 0.65, k);
   }
-  if (gate) {
+  if (sync) {
+    const first = sync.first ?? 0;
+    const fraction = sync.beat - Math.floor(sync.beat);
+    const kick = Math.max(0, 1 - fraction * 2.5) ** 2;
+    len *= 1 + kick * (phase === 1 ? 0.85 : 0.35);
+    edge = phase === 1 ? Math.min(1, edge * 0.35 + kick * k * 0.75) : 0;
+    white = Math.max(sync.blackout ?? 0, (sync.last ?? 0) * 0.34);
+    dark = phase === 2 ? 0.76 * smooth(0, 0.14, k) : 0;
+    if (gate && phase === 3) dark = 0.68 * (1 - smooth(0, 0.5, k));
+    if (phase === 2) {
+      edge = kick * 0.77;
+      // Each beat launches a ring. The older rings expand past the window.
+      const ringColor = mix(GATE_GLOW, HEAD, 0.3 + kick * 0.5);
+      for (let ring = 0; ring < 3; ring++) {
+        const depth = (ring + fraction) / 2.45;
+        if (depth > 1) continue;
+        const radius = maxR * (0.07 + depth * depth);
+        const steps = Math.min(1024, Math.ceil(radius * 3));
+        for (let i = 0; i < steps; i++) {
+          if ((i & 7) >= 5) continue;
+          const a = i * (2 * Math.PI / steps);
+          const x = Math.round(cx + Math.cos(a) * radius);
+          const y = Math.round(cy + Math.sin(a) * radius * (0.7 + first * 0.3));
+          if (x >= 0 && y >= 0 && x < W && y < H) {
+            const at = y * W + x;
+            if (!foreground?.has(fb.ids[at])) px[at] = ringColor;
+          }
+        }
+      }
+    }
+  } else if (gate) {
     edge = phase === 1 ? edge * 0.55 : white * 0.5;
     dark = phase === 2 ? 0.75 * smooth(0, 0.3, k) : phase === 3 ? 0.75 * white : 0;
     white = 0;
@@ -84,7 +123,8 @@ export function drawWarp(fb: FrameBuffer, phase: number, k: number, cx: number, 
   if (!radial) {
     const span = Math.hypot(W, H);
     for (let i = 0; i < count; i++) {
-      const f = (OFF[i] + time * SPD[i] * speed * 0.8) % 1;
+      const travel = OFF[i] + (sync ? sync.beat * SPD[i] * 0.43 : time * SPD[i] * speed * 0.8);
+      const f = travel - Math.floor(travel);
       const lane = (ANG[i] / (Math.PI * 2) - 0.5) * span;
       const along = (0.5 - f) * span;
       const sx = W / 2 - uy * lane + ux * along, sy = H / 2 + ux * lane + uy * along;
@@ -92,15 +132,17 @@ export function drawWarp(fb: FrameBuffer, phase: number, k: number, cx: number, 
       for (let s = 0; s <= steps; s++) {
         const x = Math.round(sx + ux * s), y = Math.round(sy + uy * s);
         if (x < 0 || y < 0 || x >= W || y >= H) continue;
-        px[y * W + x] = s <= 1 ? HEAD : TAIL[HUE[i]];
+        const at = y * W + x;
+        if (!foreground?.has(fb.ids[at])) px[at] = s <= 1 ? HEAD : TAIL[HUE[i]];
       }
     }
     count = 0;
   }
   // Seen from behind (and through a gate): star streaks racing outward from the vanishing point.
   for (let i = 0; i < count; i++) {
-    const f = (OFF[i] + time * SPD[i] * speed) % 1;
-    const r0 = f * f * maxR;
+    const travel = OFF[i] + (sync ? sync.beat * SPD[i] * 0.54 : time * SPD[i] * speed);
+    const f = travel - Math.floor(travel);
+    const r0 = (f * f + (sync?.first ?? 0) * 0.055) * maxR;
     const r1 = r0 + len * (0.25 + f * 1.2);
     const ca = Math.cos(ANG[i]), sa = Math.sin(ANG[i]);
     const steps = Math.ceil(r1 - r0);
@@ -108,7 +150,8 @@ export function drawWarp(fb: FrameBuffer, phase: number, k: number, cx: number, 
       const r = r0 + s;
       const x = Math.round(cx + ca * r), y = Math.round(cy + sa * r);
       if (x < 0 || y < 0 || x >= W || y >= H) break;
-      px[y * W + x] = s >= steps - 1 ? HEAD : TAIL[HUE[i]];
+      const at = y * W + x;
+      if (!foreground?.has(fb.ids[at])) px[at] = s >= steps - 1 ? HEAD : TAIL[HUE[i]];
     }
   }
 
@@ -124,7 +167,13 @@ export function drawWarp(fb: FrameBuffer, phase: number, k: number, cx: number, 
           const dx = x - cx;
           a = Math.max(a, edge * (dx * dx + dy * dy) * inv * 1.6 - 0.25);
         }
-        if (th < a) px[y * W + x] = gate ? mix(px[y * W + x], GATE_GLOW, 0.3) : FLASH;
+        const at = y * W + x;
+        // The burst lights the hull from outside the window, leaving its shape visible.
+        if (foreground?.has(fb.ids[at])) {
+          if (white > 0) px[at] = mix(px[at], FLASH, white * 0.38);
+        } else if (th < a) {
+          px[at] = (gate && !sync) || (sync && th >= white) ? mix(px[at], GATE_GLOW, 0.3) : FLASH;
+        }
       }
     }
   }

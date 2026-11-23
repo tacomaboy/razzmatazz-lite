@@ -56,6 +56,8 @@ export function seatOffset(length: number): { fwd: number; up: number } {
 
 export class CameraRig {
   mode = VIEW_ISO;
+  private driveView: number | null = null;
+  private driving = false;
   /** Blend weights and their velocities, one per view. */
   readonly weight = [0, 1, 0, 0];
   private wvel = [0, 0, 0, 0];
@@ -120,6 +122,20 @@ export class CameraRig {
 
   setMode(m: number): void {
     this.mode = m;
+    this.driveView = null;
+  }
+
+  /** The drive borrows the seat preset while the other presets keep their zoom and orbit. */
+  followDrive(active: boolean): void {
+    if (active === this.driving) return;
+    this.driving = active;
+    if (active) {
+      this.driveView = this.mode;
+      this.mode = VIEW_FIRST;
+    } else if (this.driveView !== null) {
+      this.mode = this.driveView;
+      this.driveView = null;
+    }
   }
 
   cycle(): void {

@@ -1194,11 +1194,14 @@ console.log('Crewing a friend\'s warship');
   hp.fuel = hp.fuelMax;
   w.startWarp(hp, { label: 'A POINT', x: cx + 3200, y: cy, stop: 200, kind: 'objective' });
   let sawWarp = false;
-  each = () => { if (g2.world.host.warp.phase !== 0) sawWarp = true; };
+  each = () => {
+    const drive = g2.world.local.crewOf?.pilot?.warp;
+    if (drive && drive.phase === 2 && drive.t > 0 && drive.dur > 0) sawWarp = true;
+  };
   for (let i = 0; i < 40 && hp.warp.phase !== 0; i++) run(1);
   run(0.5);
   each = null;
-  check(sawWarp && g2.world.host.warp.phase === 0, 'a guest sees their teammate enter warp and return to flight');
+  check(sawWarp && g2.world.host.warp.phase === 0, 'a guest gunner sees their ship charge with a live timer and return to flight');
   check(hp.warp.phase === 0 && Math.hypot(dn.x - cx - 3200, dn.y - cy) < 900 && p1.crewOf === dn && p2.crewOf === dn, 'the owner warps: the crew ride along');
   check(dist(m1().ship, dn) < 30 && dist(m2().ship, dn) < 30 && m1().crewOf === on(g1, dn) && dist(on(g1, dn), dn) < 30, `and their mirrors arrive with her (${dist(m1().ship, dn).toFixed(1)} out)`);
 

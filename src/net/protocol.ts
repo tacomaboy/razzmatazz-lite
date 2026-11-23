@@ -53,7 +53,8 @@ import type { BoltWire, DockWire, MissionsWire, OwnWire, PickupWire, PilotWire, 
 // bolt can be an acid glob (k 7); XENO RESIN is a seventh good in markets and holds.
 // 23: the hive (planets phase 3): the pilot wire carries the hive landing's phase, a guest asks 'hive' to land at its mouth,
 // and a boarding's wire, snapshots and events carry a hive's membranes, clutches, eggs, acid and the relic's cut.
-export const PROTOCOL = 23;
+// 24: drive timing for crew seats and a fallback host beat epoch when music is off.
+export const PROTOCOL = 24;
 export const MAX_PILOTS = 4;
 /** Snapshots a second. */
 export const SNAP_HZ = 20;
@@ -119,7 +120,8 @@ export const SF_FAUNA = 65536;
 /**
  * The guest's own ship in a snapshot: [ack, held ms, x*100, y*100, vx*10, vy*10, heading*10000,
  * angVel*1000, boost*1000, flags, hull, shield, warp phase, warp t*100, warp dur*100, the special's
- * recharge*10, time in use*10 and charge*100 (-1: not charging), the fighter wing's launch bay recharge*10]. `ack` is
+ * recharge*10, time in use*10 and charge*100 (-1: not charging), the fighter wing's launch bay recharge*10,
+ * optional crew ship warp phase, warp t*100 and warp dur*100]. `ack` is
  * the last frame of controls the host had applied and `held` how long it had flown on them, so the
  * guest can fly the rest again from here.
  */
