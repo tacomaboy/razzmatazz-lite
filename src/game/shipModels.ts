@@ -54,6 +54,16 @@ function decode(f: VoxelFile): StackCanvas {
   return canvas;
 }
 
+/**
+ * The voxel grid a ship's model was built from, whatever its tint or finish, and its pivot in cells
+ * (the first-person seat rebuilds the hull round the eye from it: render/detail.ts). Null for a
+ * model that did not come from a file.
+ */
+export function voxelSource(model: StackModel): { canvas: StackCanvas; pivot: [number, number, number] } | null {
+  const f = files.get(model.name.split('#')[0]);
+  return f ? { canvas: decode(f), pivot: [f.sx / 2, f.sy / 2, f.sz / 2] } : null;
+}
+
 /** The sprite stack for a voxelized model, built on first use (null if not loaded). */
 export function voxelModel(id: string): StackModel | null {
   const cached = models.get(id);

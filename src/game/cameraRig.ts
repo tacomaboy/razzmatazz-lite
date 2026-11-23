@@ -83,6 +83,11 @@ export class CameraRig {
   private viewH = 270;
   /** The closest third-person zoom that keeps the eye behind the hull (depends on the hull). */
   private thirdCap = ZOOM_MAX;
+  /**
+   * The first-person seat, when the game has worked one out (game/seat.ts: the helm's station on the real
+   * hull, or a gunner's turret): the eye, where it looks and its field of view. Null: the rule of thumb below.
+   */
+  seat: { x: number; y: number; z: number; yaw: number; pitch: number; fov: number } | null = null;
 
   private presets = [makeParams(), makeParams(), makeParams(), makeParams()];
   /** Continuously unwrapped yaw of each preset (no 2*PI jumps). */
@@ -168,7 +173,17 @@ export class CameraRig {
     // Bigger hulls pull the camera back: framing scales with hull length.
     const size = Math.max(20, s.length);
     const fit = Math.pow(46 / size, 0.62);
-    if (mode === VIEW_FIRST) {
+    if (mode === VIEW_FIRST && this.seat) {
+      // The eye sits E units behind the target plane (as below): look from the seat the game found.
+      const q = this.seat, E = 60;
+      p.tx = q.x + Math.cos(q.pitch) * Math.sin(q.yaw) * E;
+      p.ty = q.y + Math.cos(q.pitch) * Math.cos(q.yaw) * E;
+      p.tz = q.z - Math.sin(q.pitch) * E;
+      p.yaw = q.yaw;
+      p.pitch = q.pitch;
+      p.fov = q.fov;
+      p.zoom = this.viewH / (2 * E * Math.tan(q.fov / 2));
+    } else if (mode === VIEW_FIRST) {
       // Bolted to the hull at the pilot's seat, looking down the nose.
       const capital = s.length >= BRIDGE_LEN;
       const yaw = s.heading;

@@ -50,7 +50,8 @@ import { FOOT_REST } from './game/boarding';
 import { WEAPONS, W_FLAK, W_MISSILE } from './game/weapons';
 import { TIER_NAMES, arcOf, type Fit } from './game/outfit';
 import { CameraRig, VIEW_FIRST, VIEW_NAMES, VIEW_THIRD } from './game/cameraRig';
-import { drawCockpit, type CockpitView } from './ui/cockpit';
+import { drawCockpit, drawTurretSight, type CockpitView } from './ui/cockpit';
+import { SeatView } from './game/seat';
 import { CLASSES, RACES, topSpeed } from './game/races';
 import { loadVoxelModels } from './game/shipModels';
 import { loadStationParts } from './game/stationParts';
@@ -225,6 +226,8 @@ async function boot(): Promise<void> {
   // Sparse drifting dust (a fifth of the original 420 motes) for a sense of speed.
   const dust = new SpaceDust(77, 84);
   const rig = new CameraRig(world.local.ship);
+  // The first-person seat (docs/views-3d.md): the helm's station on the real hull, or a gunner's turret.
+  const seat = new SeatView();
   const input = new Input(canvas);
   // Touch and game controllers (docs/mobile-plan.md): the touch flight controls, a pad's reader, the settings.
   const touch = new TouchPad();
@@ -728,6 +731,8 @@ async function boot(): Promise<void> {
       turn: Math.max(-1, Math.min(1, pl.angVel / Math.max(0.01, pl.def.turn))),
       thrust: Math.min(1, pl.throttle),
       roll: pl.inst.roll,
+      // From the seat: where the head is, so the window frame is drawn in depth, and which side the sun lights it from.
+      head: rig.seat ? { x: seat.hx / seat.reach, y: seat.hy / seat.reach, z: seat.hz / seat.reach, fov: seat.eye.fov, sun: stacks.lx * cam.rx + stacks.ly * cam.ry, bow: !SeatView.ownHull(pl) } : undefined,
     };
   }
   let cockpitMap: CockpitView['map'] = null;
@@ -1084,8 +1089,10 @@ async function boot(): Promise<void> {
     const castAim = (sx: number, sy: number): { x: number; y: number; ok: boolean } => {
       cam.rayAt(sx, sy, ray);
       if (fpw > 0.5) {
+        // (From a gunner's turret the direction is out from the turret: the guns then lie along the cursor.)
+        const o = rig.seat && seat.mount?.inst ? seat.mount.inst : p;
         const l = Math.hypot(ray.dx, ray.dy);
-        return l > 1e-6 ? { x: p.x + (ray.dx / l) * 900, y: p.y + (ray.dy / l) * 900, ok: true } : { x: 0, y: 0, ok: false };
+        return l > 1e-6 ? { x: o.x + (ray.dx / l) * 900, y: o.y + (ray.dy / l) * 900, ok: true } : { x: 0, y: 0, ok: false };
       }
       if (Math.abs(ray.dz) > 1e-6) {
         const t = (p.z - ray.oz) / ray.dz;
@@ -1097,7 +1104,8 @@ async function boot(): Promise<void> {
       return { x: 0, y: 0, ok: false };
     };
     // The ship on screen, and which way her nose points there (touch and pads steer by it).
-    const shipAt = p.alive && projectPoint(cam, p.x, p.y, p.z, proj) ? { x: proj.sx, y: proj.sy } : { x: fb.width / 2, y: fb.height / 2 };
+    // (From the seat she is all round the eye: a pad aims out from the middle of the view.)
+    const shipAt = p.alive && fpw <= 0.5 && projectPoint(cam, p.x, p.y, p.z, proj) ? { x: proj.sx, y: proj.sy } : { x: fb.width / 2, y: fb.height / 2 };
     const screenAngle = (h: number): number | null =>
       projectPoint(cam, p.x + Math.sin(h) * 200, p.y + Math.cos(h) * 200, p.z, proj) ? Math.atan2(proj.sy - shipAt.y, proj.sx - shipAt.x) : null;
     /** A direction on screen against the nose, as a turn in the world's sense (+: to starboard). From the cockpit, up is ahead. */
@@ -1220,6 +1228,13 @@ async function boot(): Promise<void> {
     titleLeft = Math.max(0, titleLeft - dtRaw);
 
     // ---- camera --------------------------------------------------------------------------
+    // The first-person seat: placed on the ship as she is now (for a gunner, panned toward the aim), before
+    // the rig takes it as that view's preset. Only while that view has any say; a pilot down on a planet has none.
+    if (rig.weight[VIEW_FIRST] > 0 && p.alive && !me.landed) {
+      const on = aimOn && aimValid;
+      seat.update(dtRaw, p, me, { x: aimX, y: aimY, valid: on, u: on ? (aimSx / fb.width) * 2 - 1 : 0, v: on ? (aimSy / fb.height) * 2 - 1 : 0 }, stacks, world.bolts);
+      rig.seat = seat.eye;
+    } else rig.seat = null;
     const params = rig.update(dtRaw, p, fb.height);
     cam.set(params);
     cam.update(fb.width, fb.height);
@@ -1363,6 +1378,9 @@ async function boot(): Promise<void> {
       if (zc - inst.model.radius * inst.scale > maxDepth) continue;
       if (stacks.visible(inst)) stacks.draw(inst);
     }
+    // From the seat: the ship the eye is aboard, drawn from inside (and a gunner's own turret round them).
+    const seated = eyeInHull && rig.seat !== null && pl0.alive && !me.landed;
+    if (seated) seat.drawOwn(stacks, pl0);
 
     const pl = p;
     let hx = fb.width / 2, hy = fb.height / 2, shipPx = 40;
@@ -1388,6 +1406,8 @@ async function boot(): Promise<void> {
       const thick = isBeam(b) ? b.thick || b.life > BEAM_LIFE * 0.45 : b.thick;
       drawBeam(fb, cam, b.x, b.y, b.z, b.x - b.vx * l, b.y - b.vy * l, b.z - b.vz * l, b.core, b.glow, thick);
     }
+    // A gunner's own shots, out of the barrels in front of them.
+    if (seated) seat.drawShots(fb, cam, pl0);
 
     // Docking tethers between a berthed capital ship and the station.
     world.dockTethers(me, tethers);
@@ -1695,8 +1715,13 @@ async function boot(): Promise<void> {
     if (!me.docked) drawShipBars(fb, cam, world);
     // The interior goes over the view (and the bars of ships behind its frame), under the HUD.
     if (fpw > 0.55 && pl.alive && !me.docked) {
-      cockpitMap = { img: gfx.minimap, size: MINI, px: p.x * mm, py: MINI - p.y * mm, blips };
-      drawCockpit(fb, cockpitView(t), Math.min(1, (fpw - 0.55) / 0.35));
+      if (rig.seat && seat.kind === 'turret') {
+        // A gunner has no dash: the turret itself is round them. Only the sight goes over the view.
+        drawTurretSight(fb, hex(RACES[pl.race].color), aimOn ? (aimSx / fb.width) * 2 - 1 : 0, aimOn ? (aimSy / fb.height) * 2 - 1 : 0, seat.recoil);
+      } else {
+        cockpitMap = { img: gfx.minimap, size: MINI, px: p.x * mm, py: MINI - p.y * mm, blips };
+        drawCockpit(fb, cockpitView(t), Math.min(1, (fpw - 0.55) / 0.35));
+      }
     }
     // Shields down: the borders glow red, throbbing every other beat.
     const shieldsDown = pl.alive && !me.docked && !me.boarding && pl.shieldMax > 0 && pl.shield <= pl.shieldMax * 0.01;

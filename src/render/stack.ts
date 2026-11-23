@@ -13,7 +13,7 @@
  * Only surface texels are kept (interior ones can never be seen), each with a
  * normal estimated from its neighbourhood for per-texel lighting.
  */
-import type { Camera } from './camera';
+import { NEAR_DIST, type Camera } from './camera';
 import type { FrameBuffer } from './framebuffer';
 import { buildShadeTable, hex, mix, SHADE_LEVELS } from './color';
 import { BAYER4 } from '../core/math';
@@ -303,6 +303,17 @@ export class StackRenderer {
   ghostPhase = 0;
   /** The world clock (s): metal hulls' glints sweep by it, so everyone sees them alike with nothing sent. */
   time = 0;
+  /**
+   * The near field, for the first-person seat (docs/views-3d.md): how close to the eye a texel may be and
+   * still be drawn (world units), how big half a splat may grow (pixels), and whether the eye is inside the
+   * model's bounds (then each texel is culled by its own normal: the whole model's facing means nothing).
+   * Every other draw leaves these alone, so every other view is drawn exactly as it always was.
+   */
+  near = NEAR_DIST;
+  splatMax = 24;
+  inside = false;
+  /** With `inside`: a box of the model (texels from its pivot: x0, y0, z0, x1, y1, z1) left undrawn, because something finer is drawn there. */
+  skip: number[] | null = null;
 
   // Rotation matrix columns of the current instance (world space).
   private m00 = 1; private m10 = 0; private m20 = 0;
@@ -410,6 +421,10 @@ export class StackRenderer {
     const emx = (this.m00 * ex + this.m10 * ey + this.m20 * ez) / el;
     const emy = (this.m01 * ex + this.m11 * ey + this.m21 * ez) / el;
     const emz = (this.m02 * ex + this.m12 * ey + this.m22 * ez) / el;
+    // From inside: the eye in model texels, to cull each texel by its own normal.
+    const inside = this.inside && cam.k > 0;
+    const eyx = (emx * el) / s, eyy = (emy * el) / s, eyz = (emz * el) / s;
+    const skip = inside ? this.skip : null;
     const bias = -0.15 - (model.radius * s * cam.k) * 0.5; // perspective: faces near the silhouette
     let vis = 0;
     if (emx > bias) vis |= F_PX;
@@ -423,7 +438,7 @@ export class StackRenderer {
     const zoom = cam.zoom;
     const halfW = 0.5 * zoom * (Math.abs(ax) + Math.abs(bx) + Math.abs(cxv));
     const halfH = 0.5 * zoom * (Math.abs(ay) + Math.abs(by) + Math.abs(cyv));
-    const k = cam.k, nearW = cam.nearW, ccx = cam.cx, ccy = cam.cy;
+    const k = cam.k, nearW = k * this.near, ccx = cam.cx, ccy = cam.cy, cap = this.splatMax;
 
     const color = fb.color, depth = fb.depth, ids = fb.ids;
     const { vx, vy, vz, nx, ny, nz, ao, col, faces, shades, count } = model;
@@ -450,13 +465,17 @@ export class StackRenderer {
     // Level of detail: when several texels share a pixel (a distant capital in the
     // third-person view), splat every 2nd-4th one; the 1-pixel minimum splat fills in.
     const ppt = zoom * s / Math.max(1 + k * oz, nearW);
-    const stride = ppt >= 0.8 ? 1 : ppt >= 0.45 ? 2 : ppt >= 0.24 ? 3 : 4;
+    const stride = inside || ppt >= 0.8 ? 1 : ppt >= 0.45 ? 2 : ppt >= 0.24 ? 3 : 4;
     // Skipped texels leave gaps along the scan order: widen the kept splats to close them.
     const grow = stride > 1 ? 0.5 + 0.5 * stride : 1;
 
     for (let i = 0; i < count; i += stride) {
-      if ((faces[i] & vis) === 0) continue;
       const mx = vx[i], my = vy[i], mz = vz[i];
+      if (inside) {
+        // (Half a texel of slack: the normals are estimates.)
+        if (nx[i] * (eyx - mx) + ny[i] * (eyy - my) + nz[i] * (eyz - mz) < -0.5) continue;
+        if (skip !== null && mx > skip[0] && mx < skip[3] && my > skip[1] && my < skip[4] && mz > skip[2] && mz < skip[5]) continue;
+      } else if ((faces[i] & vis) === 0) continue;
       const zc = oz + mx * az + my * bz + mz * czv;
       const w = 1 + k * zc;
       if (w < nearW) continue;
@@ -466,8 +485,8 @@ export class StackRenderer {
       const sx = ccx + zoom * xc * iw;
       const sy = ccy - zoom * yc * iw;
       let hw = halfW * iw * grow, hh = halfH * iw * grow;
-      if (hw > 24) hw = 24;
-      if (hh > 24) hh = 24;
+      if (hw > cap) hw = cap;
+      if (hh > cap) hh = cap;
       let x0 = Math.floor(sx - hw + 0.5), x1 = Math.floor(sx + hw + 0.5);
       let y0 = Math.floor(sy - hh + 0.5), y1 = Math.floor(sy + hh + 0.5);
       if (x1 <= x0) x1 = x0 + 1;

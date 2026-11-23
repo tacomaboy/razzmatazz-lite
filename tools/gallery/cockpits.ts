@@ -9,6 +9,7 @@ import { drawCockpit, type CockpitView } from '../../src/ui/cockpit';
 import { hex } from '../../src/render/color';
 import { RACES, CLASSES } from '../../src/game/races';
 import { mulberry32 } from '../../src/core/noise';
+import { seatShots } from './seats';
 
 const W = 480, H = 270;
 const fb = new FrameBuffer();
@@ -56,5 +57,6 @@ for (let race = 0; race < RACES.length; race++) {
     });
   }
 }
+seatShots(shots);
 saveManifest('cockpits', shots);
 console.log(`${shots.length} pictures in gallery/cockpits`);
