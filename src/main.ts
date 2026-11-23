@@ -13,7 +13,7 @@
  * resources are built the first time the sector is visited (during the jump's
  * white-out) and kept.
  */
-import { DIFFICULTIES, cleanDifficulty } from './game/difficulty';
+import { DIFFICULTIES, D_NORMAL, cleanDifficulty } from './game/difficulty';
 import { FrameBuffer } from './render/framebuffer';
 import { Camera, type Ray } from './render/camera';
 import { StackRenderer, stackStats, type StackInstance } from './render/stack';
@@ -88,7 +88,7 @@ import { setRazzLook, razzLook, setRazzTone, razzTone, RAZZ_TONES, RAZZ_TONE_DEF
 import { PortWalk, WALK_AGAIN, WALK_FIRST, WALK_STARTER, type WalkDirection } from './ui/walkScene';
 import type { SceneContext } from './ui/baseScene';
 import type { DockPose, Ship, Station } from './game/world';
-import { SCENARIOS, scenarioByKey, startCombatTest } from './game/scenarios';
+import { SCENARIOS, scenarioByKey, startCombatTest, type Scenario } from './game/scenarios';
 
 
 const canvas = document.getElementById('screen') as HTMLCanvasElement;
@@ -283,6 +283,7 @@ async function boot(): Promise<void> {
     difficultyStep: (d: number, inGame: boolean) => {
       const n = DIFFICULTIES.length, v = ((inGame ? world.difficulty : cleanDifficulty(prefs.difficulty)) + d + n) % n;
       if (inGame && !world.mirror) world.difficulty = v;
+      if (inGame && world.combatTest) return;
       prefs.difficulty = v;
       savePrefs(prefs);
     },
@@ -384,6 +385,7 @@ async function boot(): Promise<void> {
   /** Every new or loaded world autosaves when the pilot docks or arrives in a sector. */
   const adopt = (w: typeof world): void => {
     world = w;
+    pauseMenu.combatTest = w.combatTest;
     commandConfirm = null;
     // Guns and the boost refill keep time with the music (as heard).
     world.beatClock = () => transportBeat;
@@ -452,7 +454,7 @@ async function boot(): Promise<void> {
   };
   /** Back to the title (from the pause menu, or because a session ended: `why` then shows under the menu). */
   const toTitle = (why = ''): void => {
-    dropSession();
+    if (!world.combatTest) dropSession();
     fresh(null);
     opening = null;
     pausedMenu = false;
@@ -650,9 +652,24 @@ async function boot(): Promise<void> {
       void navigator.storage.persisted().then((p) => (p ? true : navigator.storage.persist())).catch(() => false);
     }
   } catch { /* private window */ }
+  /** Both entry points stage the same fight in a world of its own. */
+  const launchCombatTest = (sc: Scenario, difficulty: number): void => {
+    const w = new World(models, stacks);
+    w.difficulty = difficulty;
+    startCombatTest(w, sc);
+    opening = null;
+    replay = null;
+    adopt(w);
+  };
   /** What a menu chose. Returns true when the game should start (from the title). */
   const act = (a: MenuAction | null): boolean => {
     if (!a) return false;
+    if (a.type === 'combat-test') {
+      const sc = scenarioByKey(a.key);
+      if (!sc || hostS || guestS || titleMenu.lobby.role || titleMenu.lobby.busy) return false;
+      launchCombatTest(sc, a.difficulty);
+      return true;
+    }
     if (a.type === 'host') { hostGame(a.name, a.hull, a.load); return false; }
     if (a.type === 'join') { joinGame(a.code, a.name, a.hull); return false; }
     if (a.type === 'share') { shareInvite(); return false; }
@@ -693,9 +710,7 @@ async function boot(): Promise<void> {
     const sc = scenarioByKey(testKey);
     if (!sc) console.warn(`No combat test "${testKey}". The tests: ${SCENARIOS.map((t) => t.key).join(', ')}`);
     else {
-      const w = new World(models, stacks);
-      startCombatTest(w, sc);
-      adopt(w);
+      launchCombatTest(sc, D_NORMAL);
       launchNow = true;
     }
   }
@@ -1843,7 +1858,7 @@ async function boot(): Promise<void> {
     drawTarget(fb, world);
     beginUi(ptr);
     if (!me.docked) {
-      drawObjective(fb, world, cam, t);
+      if (!world.combatTest) drawObjective(fb, world, cam, t);
       if (world.multiplayer && flightPanels) drawTeammates(fb, world, cam);
       drawComms(fb, world, t, dtRaw);
       if (sim) drawSimHud(fb, sim, t, !pausedMenu, touchLive ? 12 : 0);

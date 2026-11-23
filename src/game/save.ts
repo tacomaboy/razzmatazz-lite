@@ -85,9 +85,9 @@ export function writeSave(slot: SlotId, d: SaveData): boolean {
   try { localStorage.setItem(key(slot), JSON.stringify(d)); return true; } catch { return false; }
 }
 
-/** The simulator can never write a pilot slot, including autosave. */
+/** Throwaway worlds can never write a pilot slot, including autosave. */
 export function saveWorld(slot: SlotId, world: import('./world').World): boolean {
-  return !world.tutorial && !world.multiplayer && writeSave(slot, world.saveState());
+  return !world.tutorial && !world.combatTest && !world.multiplayer && writeSave(slot, world.saveState());
 }
 
 export function readSave(slot: SlotId): SaveData | null {

@@ -174,6 +174,8 @@ export function startCombatTest(w: World, sc: Scenario): Staged {
   for (const s of w.ships) if (!s.pilot) s.alive = false;
   const [cx, cy] = openSpace(w);
   const st = stageScenario(w, sc, cx, cy, [w.host], true);
-  w.say(`COMBAT TEST: ${sc.name}`, hex(0xf2d36b));
+  // The opening story is advanced to put the pilot in flight. Its messages belong to the campaign.
+  w.host.messages.length = 0;
+  w.say(`COMBAT TEST - ${sc.name}`, hex(0xf2d36b));
   return st;
 }

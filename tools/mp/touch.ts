@@ -15,6 +15,12 @@ import { PAD_HOLD, PAD_RUN, PadReader, deckPad, type PadFrame, type PadLike } fr
 import { Boarding, FOOT_REST } from '../../src/game/boarding';
 import { TILE } from '../../src/game/boardingDeck';
 import { addVoxelFile } from '../../src/game/shipModels';
+import { buildModels } from '../../src/game/models';
+import { World } from '../../src/game/world';
+import { D_ACE, D_HARD } from '../../src/game/difficulty';
+import { saveWorld } from '../../src/game/save';
+import { SCENARIOS, scenarioByKey, startCombatTest } from '../../src/game/scenarios';
+import { GameMenu, type MenuOptions } from '../../src/ui/gameMenu';
 import { FrameBuffer } from '../../src/render/framebuffer';
 import { Camera } from '../../src/render/camera';
 import { StackRenderer } from '../../src/render/stack';
@@ -631,6 +637,112 @@ console.log('on foot aboard: by pad');
     check(opened && d2.hack === null && door2.locked && !input.pressed('Escape'), 'B backs out of the panel (and is not Esc: no pause menu)');
     input.endFrame();
   }
+}
+
+console.log('combat tests from the title');
+{
+  const store = new Map<string, string>();
+  Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: {
+    getItem: (key: string) => store.get(key) ?? null,
+    setItem: (key: string, value: string) => { store.set(key, value); },
+    removeItem: (key: string) => { store.delete(key); },
+  } });
+  const models = buildModels();
+  const campaign = new World(models, dstacks);
+  check(saveWorld('auto', campaign) && saveWorld('1', campaign), 'this browser already has an autosave and a manual save');
+  const saved = JSON.stringify([...store]);
+
+  const rows: { label: string; x: number; y: number }[] = [];
+  const noop = (): void => {};
+  const ctx = {
+    canvas: { width: 800, height: 400 },
+    font: '',
+    fillText(label: string, x: number, y: number) { rows.push({ label, x, y }); },
+    measureText(label: string) { return { width: label.length * (Number(this.font.match(/(\d+)px/)?.[1]) || 16) * 0.55 }; },
+    createLinearGradient: () => ({ addColorStop: noop }),
+    fillRect: noop, strokeText: noop, save: noop, restore: noop, translate: noop, transform: noop,
+  };
+  const drawMenu = (m: GameMenu): void => {
+    for (const bar of [0, 2]) {
+      rows.length = 0;
+      m.draw(ctx as unknown as CanvasRenderingContext2D, { bars: bar, bar, beat: 0, frac: 0 }, 0, m.mode === 'title' ? 0.6 : 0.4);
+    }
+  };
+  input.touch = null;
+  input.endFrame();
+  const clickRow = (m: GameMenu, label: string, touch = false) => {
+    drawMenu(m);
+    const row = rows.filter((r) => r.label === label).at(-1);
+    if (!row) { check(false, `${label} has a visible row`); return null; }
+    const { x, y } = row;
+    if (touch) finger('down', 800, x * 0.5, y * 0.5, 100000);
+    else canvas.emit('mousedown', { button: 0, clientX: x, clientY: y });
+    const action = m.handle(input, input.mouseX, input.mouseY, input.mousePressed(0));
+    if (touch) finger('up', 800, x * 0.5, y * 0.5, 100030);
+    else win.emit('mouseup', { button: 0 });
+    input.endFrame();
+    return action;
+  };
+  const opts = { difficulty: () => D_HARD } as MenuOptions;
+  const title = new GameMenu('title', opts);
+  title.touch = true;
+  clickRow(title, 'OPTIONS');
+  clickRow(title, 'COMBAT TESTS', true);
+  drawMenu(title);
+  check(title.page === 'combat' && rows.some((r) => r.label.startsWith('DIFFICULTY') && r.label.includes('HARD')), 'the test list starts at the game difficulty');
+  const key = { code: 'ArrowRight', key: 'ArrowRight', preventDefault: noop };
+  win.emit('keydown', key);
+  title.handle(input, -1, -1, false);
+  win.emit('keyup', key);
+  input.endFrame();
+  drawMenu(title);
+  check(rows.some((r) => r.label.startsWith('DIFFICULTY') && r.label.includes('ACE')), 'the test difficulty changes with the keyboard');
+
+  const names = new Set(SCENARIOS.map((s) => s.name));
+  const shown: string[] = [];
+  for (let page = 0; page < Math.ceil(SCENARIOS.length / 5); page++) {
+    drawMenu(title);
+    for (const [i, row] of rows.entries()) {
+      if (!names.has(row.label)) continue;
+      shown.push(row.label);
+      const detail = rows[i + 1];
+      check(!!detail && detail.x === row.x && detail.y > row.y && !names.has(detail.label) && detail.label.length > 0, `${row.label} has a description underneath`);
+    }
+    if (shown.length < SCENARIOS.length) clickRow(title, 'NEXT PAGE', true);
+  }
+  check(shown.join('|') === SCENARIOS.map((s) => s.name).join('|'), 'the catalog displays every scenario once in order');
+  const last = SCENARIOS[SCENARIOS.length - 1];
+  const action = clickRow(title, last.name, true);
+  check(action?.type === 'combat-test' && action.key === last.key && action.difficulty === D_ACE, 'a tap launches the selected scenario with the chosen difficulty');
+  if (action?.type === 'combat-test') {
+    const world = new World(models, dstacks);
+    world.difficulty = action.difficulty;
+    const scenario = scenarioByKey(action.key);
+    check(!!scenario, 'the chosen key resolves through the URL scenario catalog');
+    if (scenario) startCombatTest(world, scenario);
+    const auto = saveWorld('auto', world), manual = saveWorld('1', world);
+    check(world.combatTest && !auto && !manual, 'the combat test rejects both autosaves and manual saves');
+  }
+
+  const pause = new GameMenu('pause', opts);
+  pause.combatTest = true;
+  drawMenu(pause);
+  check(!rows.some((r) => r.label === 'SAVE GAME'), 'the combat test pause menu hides saving');
+  clickRow(pause, 'QUIT TO TITLE');
+  check(clickRow(pause, 'QUIT TO TITLE')?.type === 'quit', 'the combat test can quit from the pause menu');
+  check(JSON.stringify([...store]) === saved, 'starting and leaving a combat test keeps existing saves byte for byte');
+
+  const menuPad = new PadReader();
+  menuPad.poll([mk([0, 0, 0, 0], [1])], 101, false, input);
+  title.handle(input, -1, -1, false);
+  input.endFrame();
+  check(title.page === 'options', 'gamepad B backs out of combat tests');
+
+  title.reset();
+  title.lobby.role = 'host';
+  clickRow(title, 'OPTIONS');
+  drawMenu(title);
+  check(title.page === 'options' && !rows.some((r) => r.label === 'COMBAT TESTS'), 'combat tests are hidden during a session');
 }
 
 console.log(failures === 0 ? 'OK: touch, pads and phone screens give the controls they should.' : `${failures} FAILED`);
