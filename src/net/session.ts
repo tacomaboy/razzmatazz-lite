@@ -42,7 +42,7 @@ import type { Host, Link } from './transport';
 import { ClockSync, answerPing, type Ping, type Pong } from './clock';
 import {
   BEAT_MS, FAR_EVERY, HOLD_MS, INTERP_MS, MANEUVERS, MAX_PILOTS, NEAR, OF_ALIVE, OF_AUTO, OF_BOOST, OF_MANEUVER, PROTOCOL,
-  SF_ALIVE, SF_ANGRY, SF_ATT, SF_BOOST, SF_CAPTURED, SF_CHARGE, SF_DOCK_Z, SF_FINISH, SF_HP, SF_HUNTING, SF_MANEUVER, SF_SPECIAL, SF_THROTTLE, SHOT_RANGE, SNAP_HZ,
+  SF_ALIVE, SF_ANGRY, SF_ATT, SF_BOOST, SF_CAPTURED, SF_CHARGE, SF_DOCK_Z, SF_FINISH, SF_HP, SF_FAUNA, SF_HUNTING, SF_MANEUVER, SF_SPECIAL, SF_THROTTLE, SHOT_RANGE, SNAP_HZ,
   packControls, unpackControls, type ControlMsg, type Event, type FiredRec, type OwnRec, type SectorMsg, type ShipRec, type SnapshotMsg,
 } from './protocol';
 import { LABEL_MAX, PREDICTED_SFX, type BoltWire, type MirrorInput, type Pilot, type Ship, type World, type WorldTap } from '../game/world';
@@ -50,6 +50,7 @@ import { FOOT_REST, type Boarding, type BoardEvent, type BoardWire, type FootCon
 import { PORT_VERBS, type PortResult, type PortVerb } from '../game/port';
 import type { Controls } from '../game/pilot';
 import type { ManeuverKind } from '../game/maneuvers';
+import { bugWord } from '../game/bugs';
 import { sfx, type SfxName } from '../audio/sound';
 import { wrapAngle } from '../core/math';
 import { FIN_CHROME } from '../render/metal';
@@ -792,6 +793,9 @@ export class HostSession implements WorldTap {
         rec.push((MANEUVERS.indexOf(man.kind) + 1) * (man.dir < 0 ? -1 : 1),
           Math.round(man.t * 1000), Math.round(man.dur * 1000), Math.round(man.accent * 1000));
       }
+      // A bug's state (only when it has something to show: most of a swarm sends nothing extra).
+      const word = s.fauna ? bugWord(s.fauna) : 0;
+      if (word) { f |= SF_FAUNA; rec.push(word); }
       rec[4] = f;
       ships.push(rec);
     }
@@ -1113,6 +1117,7 @@ export class GuestSession {
           man = { kind, t, dur, accent, dir: kind === 'kick' ? 0 : Math.sign(code) };
         }
       }
+      if (s.fauna) s.fauna.word = fl & SF_FAUNA ? r[i++] : 0;
       const live = (fl & SF_ALIVE) !== 0;
       let list = this.samples.get(s);
       if (!list) { list = []; this.samples.set(s, list); }

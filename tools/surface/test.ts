@@ -292,7 +292,9 @@ console.log('LUMEN SHARD:');
   check(w6.sectorIndex === li && w6.stations.length === 0 && w6.rocks.length > 10, `down on LUMEN SHARD: no cities, ${w6.rocks.length} crystal shards`);
   check(w6.host.ship.alive && said(w6.host, 'NO SETTLEMENTS'), 'and nobody lives here');
   run(w6, 10);
-  check(w6.ships.filter((s) => !s.pilot).length === 0, 'no traffic where there are no cities');
+  // (Only its bugs: bugs.ts, test:bugs.)
+  check(w6.ships.filter((s) => !s.pilot && !s.fauna).length === 0, 'no traffic where there are no cities');
+  check(w6.ships.some((s) => s.alive && s.fauna), 'but the bugs come to meet the party');
 }
 
 if (failures) { console.error(`\n${failures} FAILED`); process.exit(1); }

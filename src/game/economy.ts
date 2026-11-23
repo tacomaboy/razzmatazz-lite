@@ -7,21 +7,24 @@
  */
 import { mulberry32 } from '../core/noise';
 
-export const GOODS = ['FUEL', 'MINERALS', 'WEAPONS', 'MEDICINE', 'CONTRABAND', 'TECH PARTS'];
+export const GOODS = ['FUEL', 'MINERALS', 'WEAPONS', 'MEDICINE', 'CONTRABAND', 'TECH PARTS', 'XENO RESIN'];
 export const G_FUEL = 0, G_MINERALS = 1, G_WEAPONS = 2, G_MEDICINE = 3, G_CONTRABAND = 4, G_TECH = 5;
+/** Resin from the bugs of LUMEN SHARD (bugs.ts): only ever dropped by them, never sold by a market; the labs pay best for it. */
+export const G_RESIN = 6;
 
 export const ST_TRADING = 0, ST_MILITARY = 1, ST_RESEARCH = 2, ST_SHIPYARD = 3, ST_REFINERY = 4, ST_SENSOR = 5, ST_MINING = 6, ST_DEN = 7;
 export const STATION_TYPE_NAMES = ['TRADING POST', 'MILITARY OUTPOST', 'RESEARCH STATION', 'SHIPYARD', 'REFINERY', 'SENSOR ARRAY', 'MINING PLATFORM', 'PIRATE DEN'];
 
-// Base credits/unit [stationType][good] from the original game (Fuel, Minerals, Weapons, Medicine, Contraband, Tech).
+// Base credits/unit [stationType][good] from the original game (Fuel, Minerals, Weapons, Medicine, Contraband, Tech),
+// then this game's own XENO RESIN.
 const BASE: number[][] = [
-  [4, 10, 20, 14, 35, 16], // trading post
-  [8, 12, 12, 18, 2, 14], // military outpost
-  [6, 18, 22, 8, 30, 10], // research station
-  [5, 8, 18, 12, 28, 8], // shipyard
-  [2, 6, 16, 15, 26, 12], // refinery
-  [9, 20, 24, 22, 24, 7], // sensor array
-  [7, 3, 21, 20, 30, 15], // mining platform
+  [4, 10, 20, 14, 35, 16, 15], // trading post
+  [8, 12, 12, 18, 2, 14, 10], // military outpost
+  [6, 18, 22, 8, 30, 10, 26], // research station
+  [5, 8, 18, 12, 28, 8, 12], // shipyard
+  [2, 6, 16, 15, 26, 12, 14], // refinery
+  [9, 20, 24, 22, 24, 7, 18], // sensor array
+  [7, 3, 21, 20, 30, 15, 9], // mining platform
 ];
 /** Credit scale for this game's economy (ship prices run 1.2k-56k). */
 export const PRICE_SCALE = 6;
@@ -38,7 +41,8 @@ export class Market {
     for (let i = 0; i < GOODS.length; i++) {
       this.price.push(Math.max(2, Math.round(row[i] * PRICE_SCALE * (0.85 + rnd() * 0.3))));
       const cheap = row[i] <= 6;
-      const s = i === G_CONTRABAND && type === ST_MILITARY ? 0 : Math.round((cheap ? 90 : 30) + rnd() * 60);
+      // (Nobody makes resin: a market only buys it.)
+      const s = (i === G_CONTRABAND && type === ST_MILITARY) || i === G_RESIN ? 0 : Math.round((cheap ? 90 : 30) + rnd() * 60);
       this.stock.push(s);
       this.target.push(s);
     }

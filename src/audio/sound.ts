@@ -23,6 +23,8 @@ import { music, type Chord } from './music';
 export type SfxName =
   // flight and combat (pass the source's x, y so it is panned and fades with distance)
   | 'laser' | 'cannon' | 'missile' | 'shieldHit' | 'hullHit' | 'explode' | 'rockHit' | 'rockBreak' | 'pickup' | 'mine'
+  // the bugs (bugs.ts): a telegraph's screech, an acid glob spat and landing, a body bursting
+  | 'screech' | 'spit' | 'splat' | 'squish'
   // the pilot's own ship (not positional)
   | 'lockTick' | 'lockOn' | 'lockLost' | 'boost' | 'shieldDown' | 'shieldUp' | 'hullAlarm'
   | 'warpCharge' | 'warpJump' | 'warpArrive' | 'warpFail' | 'gateJump'
@@ -144,6 +146,21 @@ const RECIPES: Record<SfxName, (v: Voice) => void> = {
   },
   pickup: (v) => notes(v, 'sine', [880, 1320], 0.06, 0.12, 0.12),
   mine: (v) => { hiss(v, 'bandpass', 2600, 1800, 0.05, 0.1, 0, 4); tone(v, 'triangle', 660, 520, 0.05, 0.05); },
+  // A rising, rasping shriek (the bigger the bug, the lower and longer): the warning before a dive or a charge.
+  screech: (v) => {
+    const s = clamp(v.size / 60, 0.5, 4), dur = 0.35 + 0.2 * s;
+    tone(v, 'sawtooth', 900 / s, 2600 / s, dur, 0.12, 0, 0.03);
+    tone(v, 'square', 1340 / s, 3100 / s, dur * 0.9, 0.05, 0.02, 0.03);
+    hiss(v, 'bandpass', 2400 / s, 5200 / s, dur, 0.1, 0, 3, 0.04);
+  },
+  spit: (v) => { hiss(v, 'bandpass', 700, 1500, 0.16, 0.22, 0, 2.5); tone(v, 'sine', 260, 120, 0.12, 0.1); },
+  splat: (v) => { hiss(v, 'lowpass', 1200, 200, 0.22, 0.24); tone(v, 'sine', 180, 60, 0.15, 0.12); hiss(v, 'bandpass', 3200, 900, 0.18, 0.08, 0.03, 4); },
+  squish: (v) => {
+    const s = clamp(v.size / 40, 0.4, 4);
+    hiss(v, 'lowpass', 1600 / s, 120, 0.25 + 0.15 * s, 0.32);
+    tone(v, 'sine', 210 / Math.sqrt(s), 50, 0.22 + 0.1 * s, 0.22);
+    for (let i = 0; i < 3; i++) hiss(v, 'bandpass', 900 + Math.random() * 1800, 400, 0.05, 0.08, 0.03 + Math.random() * 0.2, 3);
+  },
 
   // ---- the pilot's own ship ----
   lockTick: (v) => tone(v, 'square', 1250, 1250, 0.03, 0.05),
@@ -236,11 +253,13 @@ const RECIPES: Record<SfxName, (v: Voice) => void> = {
 
 /** The shortest gap allowed between two plays of the same effect, in seconds (default 0.04). */
 const GAP: Partial<Record<SfxName, number>> = {
+  screech: 0.25, spit: 0.08, splat: 0.06, squish: 0.05,
   laser: 0.05, cannon: 0.07, shieldHit: 0.06, hullHit: 0.06, explode: 0.08, rockHit: 0.08, mine: 0.1, uiMove: 0.03,
   comm: 0.3, lockTick: 0.12, boost: 1.2, shieldDown: 1, shieldUp: 1, warpFail: 0.5, hullAlarm: 1.2, bCountdown: 0.5, bGun: 0.05, bGunEnemy: 0.06, credits: 0.2, pickup: 0.08, bHurt: 0.12,
 };
 /** Where each effect sits in the mix (the samples are all levelled to the same loudness). */
 const MIX: Partial<Record<SfxName, number>> = {
+  screech: 0.5, spit: 0.4, splat: 0.4, squish: 0.6,
   laser: 0.42, cannon: 0.6, missile: 0.6, shieldHit: 0.55, hullHit: 0.65, explode: 1, rockHit: 0.45, rockBreak: 0.7, pickup: 0.55, mine: 0.45,
   lockTick: 0.28, lockOn: 0.4, lockLost: 0.35, boost: 0.45, shieldDown: 0.6, shieldUp: 0.5, hullAlarm: 0.42,
   warpCharge: 0.6, warpJump: 0.8, warpArrive: 0.75, warpFail: 0.55, gateJump: 0.8, dockStart: 0.4, dockClamp: 0.7, launch: 0.6, reentry: 0.65,
@@ -254,7 +273,7 @@ const WET: Partial<Record<SfxName, number>> = {
   bGun: 0.22, bGunEnemy: 0.3, bKill: 0.2, bDoor: 0.25, bAlarm: 0.3, bBreak: 0.35, missile: 0.12, hullHit: 0.12,
 };
 /** Effects that wander a little in pitch on every play, so repeats are not identical. */
-const VARY = new Set<SfxName>(['laser', 'cannon', 'missile', 'shieldHit', 'hullHit', 'explode', 'rockHit', 'rockBreak', 'mine', 'bGun', 'bGunEnemy', 'bHurt', 'bKill', 'pickup']);
+const VARY = new Set<SfxName>(['laser', 'cannon', 'missile', 'shieldHit', 'hullHit', 'explode', 'rockHit', 'rockBreak', 'mine', 'bGun', 'bGunEnemy', 'bHurt', 'bKill', 'pickup', 'spit', 'splat', 'squish']);
 /** Effects pitched by the size of what makes them: bigger hulls and rocks sound deeper. */
 const SIZED = new Set<SfxName>(['laser', 'cannon', 'explode', 'rockHit', 'rockBreak', 'shieldHit', 'hullHit']);
 /** Past this distance (world units) a positional effect is not played at all. */

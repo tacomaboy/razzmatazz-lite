@@ -79,6 +79,19 @@ for (const type of ['trading', 'military', 'research', 'shipyard', 'refinery', '
 // and an emitter ring the game turns inside it. It stands upright (its ring spans glTF X and Y; ships
 // pass along glTF Z). Both are voxelized at one texel per Blender unit (`texel`), so they line up.
 const GATE_OUT = join(here, 'models/out');
+// The bugs of LUMEN SHARD (src/game/bugs.ts), built in Blender by tools/models/bugs/build.py: one model per wing
+// pose, at their lengths in texels. Each bug's poses are voxelized in one frame (`bounds`: the union of
+// their bounds, from build.py), so the body holds still while its wings beat. The broodmother's gland sac too.
+const BUG_OUT = join(here, 'models/out/bugs');
+export const BUG_LENGTH = { skitter: 16, spitter: 30, lancer: 40, brood: 140, sac: 8 };
+for (const [kind, length] of Object.entries(BUG_LENGTH)) {
+  const bf = join(BUG_OUT, `bug_${kind}.bounds.json`);
+  const bounds = existsSync(bf) ? JSON.parse(readFileSync(bf, 'utf8')) : null;
+  for (const pose of kind === 'sac' ? [''] : kind === 'lancer' ? ['up', 'mid', 'down', 'fold'] : ['up', 'mid', 'down']) {
+    const id = pose ? `bug_${kind}_${pose}` : `bug_${kind}`;
+    JOBS.push({ id, src: join(BUG_OUT, id + '.glb'), noseMinusX: true, length, kind: 'bug', bounds });
+  }
+}
 JOBS.push({ id: 'jump_gate', src: join(GATE_OUT, 'jump_gate_frame.glb'), texel: 1, kind: 'gate' });
 JOBS.push({ id: 'jump_gate_ring', src: join(GATE_OUT, 'jump_gate_ring.glb'), texel: 1, kind: 'gate' });
 
@@ -245,6 +258,8 @@ function voxelize(job) {
     else { idx = new Float64Array(n); for (let i = 0; i < n; i++) idx[i] = i; }
     tris.push({ pos, uv, idx, mat: g.materials?.[p.material] ?? {} });
   }
+  // (A frame shared with other models: a bug's wing poses.)
+  if (job.bounds) { [minX, minY, minZ] = job.bounds.min; [maxX, maxY, maxZ] = job.bounds.max; }
 
   // Orientation: glTF is +Y up. The fore-aft axis is the longer horizontal one; for ships
   // the nose is the end with the smaller cross-section (engines make sterns fat), refined below.
@@ -648,7 +663,7 @@ for (const job of JOBS) {
     FRAMES.set(job.id, { centre: r.centre, alongX: r.alongX });
     console.log(`${job.id}: ${r.sx}x${r.sy}x${r.sz}, ${r.model.palette.length} colors, ${r.model.engines.length} engines, ${(r.model.rle.length / 1024).toFixed(0)} KB, ${((Date.now() - t0) / 1000).toFixed(1)} s`);
     if (PREVIEW) {
-      const group = job.kind === 'ship' ? job.id.split('_')[0] : 'stations';
+      const group = job.kind === 'ship' ? job.id.split('_')[0] : job.kind === 'bug' ? 'bugs' : 'stations';
       if (!sheets.has(group)) sheets.set(group, []);
       sheets.get(group).push(...previewTiles(r));
     }

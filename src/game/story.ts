@@ -23,7 +23,8 @@
 
 export type Trigger = 'talk' | 'station' | 'pirates' | 'planet' | 'boss' | 'escort';
 /** Who a beat sends in once its contact has finished talking. */
-export type Spawn = 'tail' | 'enforcers' | 'boss' | 'hauler' | 'vip';
+/** ('swarm' and 'brood': bugs over a hive world, bugs.ts; phase 4's beats on LUMEN SHARD call them.) */
+export type Spawn = 'tail' | 'enforcers' | 'boss' | 'hauler' | 'vip' | 'swarm' | 'brood';
 /** A condition on the story's flags: 'flag', '!flag', terms joined with '&', alternatives with '|'. */
 export type Cond = string;
 /** A line on the channel, said only when its condition holds. */
