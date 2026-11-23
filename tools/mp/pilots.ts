@@ -422,13 +422,21 @@ console.log('Two minutes of everything, with a wingman:');
     }
     if (ww.ships.some((q) => q.pilot && !ww.pilots.includes(q.pilot))) bad ||= 'a ship is flown by a pilot who is not in the world';
   };
+  // (The chaser keeps her foe until it is dead or well away. Turning on whatever was nearest each frame, she
+  // spread her fire over fighters and frigates alike and, with the redesigned fleet's tougher fighters, killed none.)
+  const prey = new Map<Ship, Ship>();
   const chase: Fly = (p) => {
     const s = p.ship;
-    let foe: Ship | null = null, fd = 1e9;
-    for (const o of ww.ships) {
-      if (!o.alive || !ww.hostile(s, o)) continue;
-      const d = Math.hypot(o.x - s.x, o.y - s.y);
-      if (d < fd) { fd = d; foe = o; }
+    let foe: Ship | null = prey.get(s) ?? null, fd = foe ? Math.hypot(foe.x - s.x, foe.y - s.y) : 1e9;
+    if (!foe || !foe.alive || !ww.hostile(s, foe) || fd > 900) {
+      foe = null; fd = 1e9;
+      for (const o of ww.ships) {
+        if (!o.alive || !ww.hostile(s, o)) continue;
+        // (A raider fighter first: a frigate's hull outlasts any one pass of a light hull's guns.)
+        const d = Math.hypot(o.x - s.x, o.y - s.y) + (o.cls >= C_FRIGATE ? 2000 : 0);
+        if (d < fd) { fd = d; foe = o; }
+      }
+      if (foe) { prey.set(s, foe); fd = Math.hypot(foe.x - s.x, foe.y - s.y); }
     }
     if (!foe) return { thrust: 1, steer: 0.1 };
     let err = Math.atan2(foe.x - s.x, foe.y - s.y) - s.heading;

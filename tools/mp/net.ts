@@ -412,7 +412,9 @@ console.log('A fight');
   run(1);
   const [prey] = hid(hostWorld).spawnPirates(1, ox + 400, oy + 220, null, [0]);
   place(prey, ox + 400, oy + 230, Math.PI);
-  prey.hull = 6; prey.shield = 0;  // (12 before the third balance pass halved a nose gun's shot)
+  // (12 before the third balance pass halved a nose gun's shot. No shield to come back: a race special that
+  // restores it, on whichever race the dice give her, outlasts a few light shots.)
+  prey.hull = 6; prey.shield = 0; prey.shieldMax = 0;
   const kills = p.kills, credits = p.credits;
   let own = 0, seen = 0;
   g1.fly = () => ({ fire: true, aimX: prey.x, aimY: prey.y, aimValid: true, steer: 0 });
@@ -838,6 +840,8 @@ quiet();
   const SI = hostWorld.stations.findIndex((s) => s.lawful && !s.planet && !s.hidden && hostWorld.dockPoints(s).filter((q) => !q.cap).length >= 2);
   const st = hostWorld.stations[SI], pts = hostWorld.dockPoints(st);
   const pads = pts.map((q, i) => (q.cap ? -1 : i)).filter((i) => i >= 0);
+  // (The port to themselves: a merchant of the world's own may be on a pad already, the traffic before this.)
+  for (const s of hostWorld.ships) if (s.visit && s.visit.st === st) s.alive = false;
   const visitors: Ship[] = [];
   // (The rule keeps a pad free for every pilot: to fill them all but one, the pilots count for nothing a moment.)
   const standing = hostWorld.pilots.map((q) => q.standing[st.def.race]);

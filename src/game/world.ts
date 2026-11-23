@@ -613,7 +613,9 @@ const MISSILE_ASK = 1.25;
  * (a pirate fighter fires about three times a second), her shell the class's gun times LIGHT_DMG, and her missile
  * comes every LIGHT_MIS seconds, from LIGHT_MIS_MIN out. The same against any target. Warships keep 2.6 / 0.8 / 4.5.
  */
-const LIGHT_CD = 1.6, LIGHT_DMG = 1.1, LIGHT_MIS = 2.75, LIGHT_MIS_MIN = 60;
+const LIGHT_CD = 1.6, LIGHT_DMG = 1.1, LIGHT_MIS = 3.0, LIGHT_MIS_MIN = 60;
+/** A pilot's light-hull rack: each missile does this share of a missile's 45 (balance on the redesigned fleet). */
+const PILOT_RACK = 0.65;
 /** A nose-gunned hull breaking off: she turns this far off her foe (radians) and runs out to EXTEND x her standoff. */
 const BREAK = 1.6, EXTEND = 3;
 const BEAT_GUNS: Partial<Record<number, number>> = { [W_LASER]: 0.5, [W_CANNON]: 0.5, [W_MISSILE]: 2 };
@@ -2880,6 +2882,9 @@ export class World implements StoryHost {
     if (p.mounts.length) return;
     pilot.gunHeld = fire;
     if (fire && p.fixed.length && !p.mounts.length) {
+      // The nose guns converge where the pilot aims (or on the lock, or 250 out): see converge().
+      const tgt = pilot.lockOn ?? pilot.selected;
+      const conv = clamp(aimValid ? Math.hypot(aimX - p.x, aimY - p.y) : tgt ? Math.hypot(tgt.x - p.x, tgt.y - p.y) : 250, 40, 900);
       // Each nose hardpoint fires its own gun on its own line of the beat grid, at that line's exact time
       // (lasers on every eighth, cannons on every beat): the same steady pace in every bar of every song.
       p.fixed.forEach((f, i) => {
@@ -2896,7 +2901,7 @@ export class World implements StoryHost {
         if (Math.abs(goff) > ga) { const a = p.heading + Math.sign(goff) * ga; gx = Math.sin(a); gy = Math.cos(a); }
         this.sfxAt = this.lineTime(line, 4);
         // (Each shot carries the damage of its gun's reload over the time to its next: the same damage per second.)
-        this.fireFixed(p, i, f, gx, gy, spec.dmg * TIER_DMG[f.tier] * (k * SIXTEENTH) / spec.cd);
+        this.fireFixed(p, i, f, gx, gy, spec.dmg * TIER_DMG[f.tier] * (k * SIXTEENTH) / spec.cd, conv);
         this.sfxAt = undefined;
       });
     }
@@ -2915,7 +2920,7 @@ export class World implements StoryHost {
         // (Half a beat short of the next launch, so a held rack takes every rackBeats-th beat line and no other.)
         p.cd2 = (rackBeats(mis) - 0.5) / BEAT_HZ;
         pilot.missileAsk = 0;
-        this.fireMissile(p, pilot.lock);
+        this.fireMissile(p, pilot.lock, undefined, null, PILOT_RACK);
       } else {
         p.cd2 = 1;
         this.tell(pilot, 'NO MISSILE LAUNCHER ON THIS HULL', C.orange);
@@ -6293,7 +6298,7 @@ export class World implements StoryHost {
       const lead = tdist / 420;
       const ax = t.x + t.vx * lead - s.x, ay = t.y + t.vy * lead - s.y;
       const ang = Math.atan2(ax, ay) + (this.rnd() - 0.5) * 0.07;
-      this.fireGun(s, Math.sin(ang), Math.cos(ang), 420, s.def.gunDmg * (s.role === ROLE_BOSS ? 1.2 : s.def.guns < 3 ? LIGHT_DMG : 0.8), colors, 0);
+      this.fireGun(s, Math.sin(ang), Math.cos(ang), 420, s.def.gunDmg * (s.role === ROLE_BOSS ? 1.2 : s.def.guns < 3 ? LIGHT_DMG : 0.8), colors, 0, Math.hypot(ax, ay));
     }
     if (s.def.missiles > 0 && s.cd2 <= 0 && tdist > (s.def.guns < 3 ? LIGHT_MIS_MIN : 160) && nshot && this.rnd() < 0.5) {
       s.cd2 = (s.role === ROLE_BOSS ? 2.2 : s.def.guns < 3 ? LIGHT_MIS : 4.5) / s.def.missiles;
@@ -6311,13 +6316,23 @@ export class World implements StoryHost {
     return s.buffed ? SPECIALS.lunge.mul : 1;
   }
 
-  private fireGun(s: Ship, ax: number, ay: number, speed: number, dmg: number, col: number[], jitter: number): void {
+  /**
+   * The bearing from the muzzle at this.tmp that meets the aim line (ax, ay from the ship's centre) `conv` units out.
+   * Nose guns sit out on the hull's width, a quarter of it either side: fired parallel to the aim line they pass
+   * either side of a hull narrower than the shooter's (the redesigned fleet's wide hulls, 2026-11). 0: parallel.
+   */
+  private converge(s: Ship, ax: number, ay: number, conv: number): number {
+    if (conv <= 0) return Math.atan2(ax, ay);
+    return Math.atan2(s.x + ax * conv - this.tmp.x, s.y + ay * conv - this.tmp.y);
+  }
+
+  private fireGun(s: Ship, ax: number, ay: number, speed: number, dmg: number, col: number[], jitter: number, conv = 0): void {
     const g = s.guns;
     const n = g.length / 3;
     const gi = (s.gunSide = (s.gunSide + 1) % n);
     sfx('laser', { x: s.x, y: s.y, size: s.length, at: this.sfxAt });
     this.stacks.localToWorld(s.inst, g[gi * 3], g[gi * 3 + 1], g[gi * 3 + 2], this.tmp);
-    const a = Math.atan2(ax, ay) + (this.rnd() - 0.5) * jitter;
+    const a = this.converge(s, ax, ay, conv) + (this.rnd() - 0.5) * jitter;
     const vx = Math.sin(a) * speed + s.vx * 0.5, vy = Math.cos(a) * speed + s.vy * 0.5;
     this.bolts.push({
       x: this.tmp.x, y: this.tmp.y, z: this.tmp.z, vx, vy, vz: -this.tmp.z * 2,
@@ -6328,11 +6343,11 @@ export class World implements StoryHost {
   }
 
   /** One shot from a light hull's nose hardpoint `i`, with the gun fitted there. */
-  private fireFixed(s: Ship, i: number, f: Fit, ax: number, ay: number, dmg: number): void {
+  private fireFixed(s: Ship, i: number, f: Fit, ax: number, ay: number, dmg: number, conv = 0): void {
     const spec = WEAPONS[f.weapon], fx = FIXED[f.weapon], g = s.guns, n = Math.max(1, g.length / 3), gi = i % n;
     sfx(f.weapon === W_LASER ? 'laser' : 'cannon', { x: s.x, y: s.y, size: f.weapon === W_LASER ? s.length : s.length * 6, at: this.sfxAt });
     this.stacks.localToWorld(s.inst, g[gi * 3], g[gi * 3 + 1], g[gi * 3 + 2], this.tmp);
-    const a = Math.atan2(ax, ay) + (this.rnd() - 0.5) * (0.02 + spec.spread);
+    const a = this.converge(s, ax, ay, conv) + (this.rnd() - 0.5) * (0.02 + spec.spread);
     const vx = Math.sin(a) * fx.speed + s.vx * 0.5, vy = Math.cos(a) * fx.speed + s.vy * 0.5;
     const core = spec.core === null ? LASER_PLAYER[0] : hex(spec.core), glow = spec.glow === null ? LASER_PLAYER[1] : hex(spec.glow);
     this.bolts.push({

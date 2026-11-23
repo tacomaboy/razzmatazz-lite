@@ -15,33 +15,33 @@ Side A is listed first in each name (lawful, or the pilots); side B are raiders.
 | test | length | A / B / draw | winner left | accuracy A / B | to shields | shields down | dps A / B |
 |---|---|---|---|---|---|---|---|
 | **PLAYER FIGHTER V PIRATE FIGHTER** (before) | 1s (1s-2s) | 100% / 0% / 0% | 1.0 at 100% hull, 98% shield | 60% / 3% | 36% | 0s | 49 / 0 |
-| **PLAYER FIGHTER V PIRATE FIGHTER** (after) | 11s (10s-21s) | 83% / 17% / 0% | 1.0 at 90% hull, 82% shield | 71% / 61% | 51% | 6s | 19 / 10 |
+| **PLAYER FIGHTER V PIRATE FIGHTER** (after) | 16s (15s-23s) | 100% / 0% / 0% | 1.0 at 96% hull, 86% shield | 73% / 57% | 53% | 10s | 20 / 7 |
 | **FIGHTER V SHUTTLE** (before) | 297s (297s-297s) | 8% / 0% / 92% | 1.0 at 100% hull, 100% shield | 89% / 87% | 94% | 150s | 1 / 1 |
-| **FIGHTER V SHUTTLE** (after) | 37s (26s-42s) | 100% / 0% / 0% | 1.0 at 100% hull, 98% shield | 76% / 64% | 57% | 22s | 14 / 1 |
+| **FIGHTER V SHUTTLE** (after) | 20s (19s-22s) | 100% / 0% / 0% | 1.0 at 100% hull, 95% shield | 77% / 71% | 53% | 14s | 13 / 1 |
 | **FIGHTER V FIGHTER** (before) | 12s (6s-34s) | 100% / 0% / 0% | 1.0 at 38% hull, 42% shield | 80% / 68% | 51% | 11s | 5 / 4 |
-| **FIGHTER V FIGHTER** (after) | 24s (19s-26s) | 58% / 33% / 8% | 1.0 at 27% hull, 5% shield | 77% / 67% | 53% | 16s | 15 / 15 |
+| **FIGHTER V FIGHTER** (after) | 33s (30s-35s) | 58% / 42% / 0% | 1.0 at 22% hull, 4% shield | 79% / 81% | 57% | 22s | 14 / 14 |
 | **PLAYER SHUTTLE V PIRATE FIGHTER** (before) | 2s (2s-3s) | 100% / 0% / 0% | 1.0 at 73% hull, 16% shield | 74% / 57% | 45% | 1s | 27 / 16 |
-| **PLAYER SHUTTLE V PIRATE FIGHTER** (after) | 36s (31s-40s) | 92% / 8% / 0% | 1.0 at 88% hull, 94% shield | 66% / 44% | 60% | 16s | 9 / 6 |
+| **PLAYER SHUTTLE V PIRATE FIGHTER** (after) | 43s (31s-45s) | 92% / 8% / 0% | 1.0 at 67% hull, 89% shield | 69% / 45% | 52% | 21s | 9 / 5 |
 | **2 FIGHTERS V FRIGATE** (before) | 34s (29s-39s) | 0% / 100% / 0% | 1.0 at 99% hull, 89% shield | 99% / 83% | 73% | 23s | 4 / 6 |
-| **2 FIGHTERS V FRIGATE** (after) | 67s (51s-74s) | 58% / 42% / 0% | 1.3 at 51% hull, 71% shield | 98% / 93% | 52% | 31s | 23 / 8 |
+| **2 FIGHTERS V FRIGATE** (after) | 86s (66s-216s) | 67% / 25% / 8% | 1.3 at 49% hull, 88% shield | 99% / 94% | 65% | 35s | 17 / 5 |
 | **3 FIGHTERS V FRIGATE** (before) | 45s (38s-47s) | 0% / 100% / 0% | 1.0 at 88% hull, 60% shield | 99% / 91% | 70% | 25s | 6 / 7 |
-| **3 FIGHTERS V FRIGATE** (after) | 33s (31s-35s) | 100% / 0% / 0% | 3.0 at 78% hull, 64% shield | 97% / 92% | 44% | 20s | 42 / 12 |
+| **3 FIGHTERS V FRIGATE** (after) | 35s (34s-37s) | 100% / 0% / 0% | 3.0 at 80% hull, 64% shield | 97% / 93% | 45% | 22s | 40 / 13 |
 | **PLAYER FIGHTER V 2 PIRATES** (before) | 2s (2s-2s) | 0% / 100% / 0% | 1.0 at 98% hull, 64% shield | 53% / 64% | 39% | 0s | 40 / 35 |
-| **PLAYER FIGHTER V 2 PIRATES** (after) | 21s (12s-24s) | 50% / 50% / 0% | 1.3 at 65% hull, 61% shield | 69% / 60% | 46% | 8s | 22 / 16 |
+| **PLAYER FIGHTER V 2 PIRATES** (after) | 32s (16s-37s) | 50% / 50% / 0% | 1.3 at 65% hull, 82% shield | 75% / 62% | 49% | 11s | 17 / 15 |
 | **3 PLAYER FIGHTERS V FRIGATE** (before) | 4s (4s-4s) | 100% / 0% / 0% | 3.0 at 91% hull, 66% shield | 78% / 57% | 37% | 1s | 104 / 9 |
-| **3 PLAYER FIGHTERS V FRIGATE** (after) | 18s (14s-19s) | 100% / 0% / 0% | 3.0 at 95% hull, 69% shield | 99% / 89% | 40% | 11s | 82 / 10 |
+| **3 PLAYER FIGHTERS V FRIGATE** (after) | 21s (19s-22s) | 100% / 0% / 0% | 3.0 at 96% hull, 72% shield | 99% / 94% | 42% | 12s | 66 / 11 |
 | **FRIGATE V DESTROYER** (before) | 60s (49s-62s) | 17% / 83% / 0% | 1.0 at 32% hull, 11% shield | 99% / 95% | 50% | 46s | 12 / 12 |
-| **FRIGATE V DESTROYER** (after) | 93s (88s-94s) | 0% / 100% / 0% | 1.0 at 96% hull, 22% shield | 99% / 97% | 66% | 68s | 11 / 20 |
+| **FRIGATE V DESTROYER** (after) | 92s (85s-99s) | 0% / 100% / 0% | 1.0 at 96% hull, 26% shield | 99% / 99% | 66% | 67s | 11 / 20 |
 | **2 FRIGATES V DESTROYER** (before) | 35s (33s-35s) | 100% / 0% / 0% | 2.0 at 72% hull, 56% shield | 99% / 92% | 47% | 23s | 25 / 16 |
-| **2 FRIGATES V DESTROYER** (after) | 149s (137s-183s) | 67% / 33% / 0% | 1.4 at 25% hull, 67% shield | 98% / 98% | 48% | 93s | 20 / 24 |
+| **2 FRIGATES V DESTROYER** (after) | 152s (145s-183s) | 83% / 17% / 0% | 1.4 at 20% hull, 83% shield | 98% / 99% | 48% | 98s | 20 / 24 |
 | **3 FRIGATES V CRUISER** (before) | 48s (46s-55s) | 100% / 0% / 0% | 2.1 at 33% hull, 27% shield | 100% / 99% | 41% | 32s | 32 / 28 |
-| **3 FRIGATES V CRUISER** (after) | 158s (148s-162s) | 100% / 0% / 0% | 2.3 at 34% hull, 100% shield | 100% / 98% | 49% | 105s | 31 / 35 |
+| **3 FRIGATES V CRUISER** (after) | 153s (145s-165s) | 100% / 0% / 0% | 2.5 at 34% hull, 100% shield | 100% / 99% | 49% | 103s | 31 / 35 |
 | **CRUISER V BATTLECRUISER** (before) | 82s (69s-86s) | 8% / 92% / 0% | 1.0 at 33% hull, 4% shield | 100% / 99% | 43% | 50s | 30 / 25 |
-| **CRUISER V BATTLECRUISER** (after) | 202s (184s-211s) | 0% / 100% / 0% | 1.0 at 51% hull, 0% shield | 99% / 99% | 47% | 127s | 30 / 30 |
+| **CRUISER V BATTLECRUISER** (after) | 205s (164s-256s) | 8% / 92% / 0% | 1.0 at 49% hull, 8% shield | 99% / 100% | 48% | 124s | 29 / 30 |
 | **PLAYER CRUISER V PIRATE GANG** (before) | 50s (43s-55s) | 100% / 0% / 0% | 1.0 at 42% hull, 1% shield | 92% / 99% | 41% | 4s | 24 / 24 |
-| **PLAYER CRUISER V PIRATE GANG** (after) | 128s (119s-143s) | 100% / 0% / 0% | 1.0 at 38% hull, 34% shield | 71% / 98% | 41% | 11s | 28 / 27 |
+| **PLAYER CRUISER V PIRATE GANG** (after) | 144s (129s-166s) | 100% / 0% / 0% | 1.0 at 22% hull, 35% shield | 71% / 99% | 39% | 13s | 28 / 28 |
 | **PLAYER DREADNOUGHT V TITAN** (before) | 130s (119s-250s) | 0% / 100% / 0% | 2.4 at 98% hull, 81% shield | 67% / 87% | 49% | 3s | 26 / 43 |
-| **PLAYER DREADNOUGHT V TITAN** (after) | 228s (176s-481s) | 0% / 100% / 0% | 2.7 at 83% hull, 79% shield | 75% / 95% | 46% | 7s | 44 / 70 |
+| **PLAYER DREADNOUGHT V TITAN** (after) | 257s (167s-508s) | 0% / 100% / 0% | 2.3 at 83% hull, 68% shield | 80% / 95% | 49% | 8s | 47 / 61 |
 
 ## What changed in the balance pass, and why
 
@@ -71,10 +71,14 @@ Side A is listed first in each name (lawful, or the pilots); side B are raiders.
 - **Kept as they were**: every gun's damage per shot and rate, missiles, the specials, NPC fire rates, the tutorial's
   drone and holo frigate (they have their own numbers).
 
+A pilot's nose guns deal about three times an NPC fighter's damage a second (two lasers on the beat against one
+NPC bolt every 0.44 s), so a pilot still kills a lone fighter in seconds. That is the player's edge, kept on
+purpose. If duels against pilots should run longer still, the levers are light-hull hull and NPC fighter fire rate.
+
 ## Third pass: longer duels, a slight player edge
 
-(The table above is after this pass.) A lone pirate fighter now lasts about 11 s against a pilot, not 2 s, and
-wins about one duel in six. Light-hull missiles do most of the damage on both sides: an NPC fighter seldom has her
+(On the old fleet, before the redesign.) A lone pirate fighter lasted about 11 s against a pilot, not 2 s, and
+won about one duel in six. Light-hull missiles do most of the damage on both sides: an NPC fighter seldom has her
 nose on a pilot long enough to land many bolts.
 
 - **The sim** (tools/balance/sim.ts): fighter-duel went to side A every seed. Two causes, neither a numbers
@@ -102,6 +106,36 @@ nose on a pilot long enough to land many bolts.
   nose on the pirate, who keeps circling and lands few bolts. The pirate's gun numbers barely move that. The levers
   left are the shuttle's own turn or hull, or a pirate that slows to turn inside her foe. coop-frigate is 18 s,
   just short of 20. player-duel is 83% (10 seeds of 12), one seed over 80%.
+
+## Fourth pass: the redesigned fleet
+
+(The table above is after this pass.) The new ship models are up to twice as wide, so hit circles grew, and the
+nose guns, placed a quarter of a hull's width either side, sat further out.
+
+- **No kills after the merge** (`test:mp`, `test:net`). Two causes, neither in the numbers:
+  - Nose guns fired parallel to the aim line from their muzzles (src/game/world.ts `fireGun`, `fireFixed`).
+    An ixara fighter's muzzles sit 4.5 units out, wider than a dreyne fighter's hit radius (4), so both bolts could
+    pass either side of her. They now converge where the pilot aims (`converge`: the cursor, else the lock or
+    selected ship, else 250 out). An NPC's guns converge on her target. Every race's pilot now kills every race's
+    pirate fighter with nose guns alone in 12-30 s.
+  - `test:net`'s prey had a 6-hull, 0-shield setup, but her shields could come back. The maneuver flares draw a
+    different count of random numbers now, so the dice made her a race whose special refills her shield. Her
+    shield maximum is now 0 as well (a test fix). In the docking test a world merchant was already on a pad, so it
+    is sent off first. In `test:mp` the chase bot now keeps her foe and goes for fighters first. Turning on the
+    nearest hostile each frame, she spread her fire over frigates and fighters. Before the merge she also got only
+    one kill.
+- **Light hulls** (races.ts): the pilot's dps rose by a third on the wide hulls (16-19 to 23-25). The fighter goes
+  to 225 / 125 (was 180 / 100; `repair` 0.2, so a full repair costs what it did). The shuttle goes to 140 / 70 (was
+  240 / 120; `repair` 0.43).
+- **A pilot's light rack** (world.ts `PILOT_RACK`): each missile does 0.65 of its 45. Most of a pilot's damage was
+  her missiles, so cutting the nose guns barely moved a duel. The rack's pace on the beat is unchanged.
+- **NPC light hulls** (world.ts `LIGHT_MIS`): a missile every 3.0 s (was 2.75). Two pirates' missiles decide
+  player-2pirates.
+- **Not met**: player-duel is 100% to the pilot (16 s). A pirate fighter has a pilot in her 0.3 rad arc on fewer than
+  1 frame in 10. She breaks off inside her standoff and a chasing pilot sits on her tail, so a pilot takes ~7 dps
+  from her (her missile), whatever her gun, arc or missile range. A wider NPC arc, a heavier shell and missiles
+  from point blank were all tried and changed nothing. The lever left is in `think`: a pirate that turns to bear
+  instead of extending. shuttle-pirate is 83-92% to the shuttle (24 / 12 seeds), down from 100% on the new fleet.
 
 Play any test in the game: add `?scenario=<key>` to the URL (for example `?scenario=fighter-duel`). It is a
 throwaway world, never saved; the pilot flies side A's first ship.
