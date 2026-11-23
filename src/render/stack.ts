@@ -425,6 +425,15 @@ export class StackRenderer {
     }
   }
 
+  /** The model's right, nose and up axes in world space (unit length), as she is drawn: out = [right, nose, up], xyz each. */
+  axes(inst: StackInstance, out: number[]): number[] {
+    this.setRotation(inst);
+    out[0] = this.m00; out[1] = this.m10; out[2] = this.m20;
+    out[3] = this.m01; out[4] = this.m11; out[5] = this.m21;
+    out[6] = this.m02; out[7] = this.m12; out[8] = this.m22;
+    return out;
+  }
+
   /** Model-space point -> world (for muzzles, engine sockets, debris). */
   localToWorld(inst: StackInstance, lx: number, ly: number, lz: number, out: { x: number; y: number; z: number }): void {
     this.setRotation(inst);
@@ -448,7 +457,7 @@ export class StackRenderer {
     // close to the camera spreads from where its near side lands to where its far side does, and the near
     // side's scale alone threw a hull hanging off the screen's edge right off the screen.
     const wn = Math.max(w, c.nearW + 1e-3), wb = Math.max(wf, c.nearW + 1e-3);
-    const xc = dx * c.rx + dy * c.ry;
+    const xc = dx * c.rx + dy * c.ry + dz * c.rz;
     const yc = dx * c.ux + dy * c.uy + dz * c.uz;
     const x0 = Math.min((xc - r) / wn, (xc - r) / wb), x1 = Math.max((xc + r) / wn, (xc + r) / wb);
     const y0 = Math.min((yc - r) / wn, (yc - r) / wb), y1 = Math.max((yc + r) / wn, (yc + r) / wb);
@@ -463,18 +472,18 @@ export class StackRenderer {
     const s = inst.scale;
 
     // Model axes (scaled) in camera space.
-    const ax = (this.m00 * cam.rx + this.m10 * cam.ry) * s;
+    const ax = (this.m00 * cam.rx + this.m10 * cam.ry + this.m20 * cam.rz) * s;
     const ay = (this.m00 * cam.ux + this.m10 * cam.uy + this.m20 * cam.uz) * s;
     const az = (this.m00 * cam.fx + this.m10 * cam.fy + this.m20 * cam.fz) * s;
-    const bx = (this.m01 * cam.rx + this.m11 * cam.ry) * s;
+    const bx = (this.m01 * cam.rx + this.m11 * cam.ry + this.m21 * cam.rz) * s;
     const by = (this.m01 * cam.ux + this.m11 * cam.uy + this.m21 * cam.uz) * s;
     const bz = (this.m01 * cam.fx + this.m11 * cam.fy + this.m21 * cam.fz) * s;
-    const cxv = (this.m02 * cam.rx + this.m12 * cam.ry) * s;
+    const cxv = (this.m02 * cam.rx + this.m12 * cam.ry + this.m22 * cam.rz) * s;
     const cyv = (this.m02 * cam.ux + this.m12 * cam.uy + this.m22 * cam.uz) * s;
     const czv = (this.m02 * cam.fx + this.m12 * cam.fy + this.m22 * cam.fz) * s;
     const bob = model.rhythm === 'pickup' ? 0.8 * worldBeat.kick : 0;
     const dx = inst.x - cam.tx, dy = inst.y - cam.ty, dz = inst.z - cam.tz + bob;
-    const ox = dx * cam.rx + dy * cam.ry;
+    const ox = dx * cam.rx + dy * cam.ry + dz * cam.rz;
     const oy = dx * cam.ux + dy * cam.uy + dz * cam.uz;
     const oz = dx * cam.fx + dy * cam.fy + dz * cam.fz;
 

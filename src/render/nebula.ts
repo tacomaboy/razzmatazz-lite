@@ -17,7 +17,7 @@ import { worldBeat } from './worldBeat';
 import { NEBULA_PALETTES, NEB_RES, NEB_W, type Sector } from '../world/sector';
 
 /** Texels per side of a coarse patch (as a shift), and patches per side of the coarse map (one extra all round). */
-const SHIFT = 4, BLOCK = 1 << SHIFT, CW = (NEB_W >> SHIFT) + 2;
+const SHIFT = 4, BLOCK = 1 << SHIFT, CW = (NEB_W >> SHIFT) + 2, INV_BLOCK = 1 / BLOCK, INV_RES = 1 / NEB_RES;
 
 export class NebulaGas {
   slices = 7;
@@ -74,6 +74,7 @@ export class NebulaGas {
       const planeZ = (s - mid) * this.spacing;
       const thr = this.thr0 + Math.abs(s - mid) * this.thrStep;
       const core = s === Math.round(mid);
+      if (cam.rz !== 0) { this.rolled(fb, cam, alpha, planeZ, thr, core, holeR > 0, hole2, fade2, scx, scy); continue; }
       for (let py = 0; py < H; py++) {
         const b = -(py + 0.5 - cam.cy) / zoom;
         const oz = cam.tz + b * cam.uz;
@@ -147,6 +148,84 @@ export class NebulaGas {
           color[idx] = ramp[ci];
           depth[idx] = t;
         }
+      }
+    }
+  }
+
+  /**
+   * One layer through a rolled view (the first-person eye on a banking hull). A row no longer runs along the
+   * layer at one depth, so each pixel finds its own: the same lookup, dither and fades as draw(), exactly, with
+   * each row cut to the pixels whose depth lies in the layer's visible span (along a row the depth is a ratio
+   * of two linear functions, so those pixels form one run, found from the span's two ends).
+   */
+  private rolled(fb: FrameBuffer, cam: Camera, alpha: number, planeZ: number, thr: number, core: boolean,
+    hole: boolean, hole2: number, fade2: number, scx: number, scy: number): void {
+    const W = fb.width, H = fb.height, color = fb.color, depth = fb.depth;
+    const k = cam.k, zoom = cam.zoom, dens = this.sector.nebDensity, pals = this.sector.nebPal;
+    const ramps = this.ramps, coarse = this.coarse;
+    const ref = k > 0 ? Math.max(1, 0.0139 / k) : 1;
+    // The depths a pixel can show this layer at: past the near plane, and inside the distance fades.
+    const tLo = k > 0 ? Math.max((cam.nearW - 1) / k + 1e-6, 50 * ref - 1 / k) : -Infinity;
+    const tHi = k > 0 ? 1600 * ref - 1 / k : Infinity;
+    const rz = cam.rz, Dk = k * rz, invZ = 1 / zoom, ccx = cam.cx, rx = cam.rx, ry = cam.ry, invK = k > 0 ? 1 / k : 0;
+    const w0 = 700 * ref, w1 = 140 * ref, d0 = 900 * ref, d1 = 50 * ref, most = alpha * 0.85;
+    for (let py = 0; py < H; py++) {
+      const b = -(py + 0.5 - cam.cy) * invZ;
+      // Along the row, with a the pixel's offset from the centre in target-plane units:
+      // t(a) = (N0 - a rz) / (D0 + a Dk).
+      const N0 = planeZ - cam.tz - b * cam.uz, D0 = cam.fz + k * b * cam.uz;
+      let x0 = 0, x1 = W - 1;
+      if (k > 0 && Dk !== 0) {
+        const aLo = (N0 - tLo * D0) / (rz + tLo * Dk), aHi = (N0 - tHi * D0) / (rz + tHi * Dk), pole = -D0 / Dk;
+        const lo = Math.min(aLo, aHi), hi = Math.max(aLo, aHi);
+        if (lo === lo && hi === hi && !(pole > lo && pole < hi)) {
+          x0 = Math.max(0, Math.floor(cam.cx + lo * zoom - 1.5));
+          x1 = Math.min(W - 1, Math.ceil(cam.cx + hi * zoom + 0.5));
+        }
+      }
+      const brow = (py & 3) << 2;
+      const dyc = py + 0.5 - scy;
+      const ox = cam.tx + b * cam.ux, oy = cam.ty + b * cam.uy, dx0 = cam.fx + k * b * cam.ux, dy0 = cam.fy + k * b * cam.uy;
+      for (let px = x0, idx = py * W + x0; px <= x1; px++, idx++) {
+        const th = BAYER4[brow | (px & 3)];
+        // No pixel shows above this coverage (as draw()'s row test).
+        if (most <= th) continue;
+        const a = (px + 0.5 - ccx) * invZ;
+        const dz = D0 + a * Dk;
+        if (dz > -1e-7 && dz < 1e-7) continue;
+        const t = (N0 - a * rz) / dz;
+        if (t < tLo || t > tHi || depth[idx] <= t) continue;
+        const wx = (ox + a * rx + t * (dx0 + k * a * rx)) * INV_RES;
+        const wy = (oy + a * ry + t * (dy0 + k * a * ry)) * INV_RES;
+        // (Patches with nothing in them first: most of the sky.)
+        const cu = (wx * INV_BLOCK + 1) | 0, cv = (wy * INV_BLOCK + 1) | 0;
+        if (wx < -BLOCK || wy < -BLOCK || cu >= CW || cv >= CW || coarse[cv * CW + cu] <= thr) continue;
+        let pa = alpha;
+        if (k > 0) {
+          const dist = t + invK;
+          let f = 1 - (dist - d0) / w0, g = (dist - d1) / w1;
+          f = f < 0 ? 0 : f > 1 ? 1 : f; g = g < 0 ? 0 : g > 1 ? 1 : g;
+          pa *= f * g;
+          if (pa <= 0.02 || pa * 0.85 <= th) continue;
+        }
+        const u = Math.floor(wx + th - 0.5), v = Math.floor(wy + BAYER4[((px & 3) << 2) | (py & 3)] - 0.5);
+        if (u < 0 || v < 0 || u >= NEB_W || v >= NEB_W) continue;
+        const ti = v * NEB_W + u;
+        const d = dens[ti];
+        if (d <= thr) continue;
+        let q = pa * (d < thr + 30 ? 0.5 : 0.85);
+        if (hole) {
+          const dxc = px + 0.5 - scx;
+          const r2 = dxc * dxc + dyc * dyc;
+          if (r2 < hole2) continue;
+          if (r2 < fade2) q *= (r2 - hole2) / (fade2 - hole2);
+        }
+        if (q <= th) continue;
+        const ramp = ramps[pals[ti]];
+        let ci = ((d - thr) * 6) / (256 - thr) + (core ? 0.6 : 0);
+        ci = ci > 5 ? 5 : ci | 0;
+        color[idx] = ramp[ci];
+        depth[idx] = t;
       }
     }
   }

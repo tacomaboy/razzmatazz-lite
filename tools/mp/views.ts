@@ -22,6 +22,10 @@ import { buildModels } from '../../src/game/models';
 import { CameraRig, VIEW_FIRST, VIEW_ISO, VIEW_THIRD, VIEW_TOP } from '../../src/game/cameraRig';
 import { C_FREIGHTER, CLASSES, RACES } from '../../src/game/races';
 import { SeatView, type SeatAim } from '../../src/game/seat';
+import { projectPoint } from '../../src/render/particles';
+import { NebulaGas } from '../../src/render/nebula';
+import { NEB_RES, NEB_W, Sector } from '../../src/world/sector';
+import { sectorDef } from '../../src/world/surface';
 import { drawCockpit, drawTurretSight, turretSightStatus, type CockpitView } from '../../src/ui/cockpit';
 import { deckPlan } from '../../src/ui/cockpit/design';
 import { RAZZ } from '../../src/ui/scenes/razz';
@@ -358,6 +362,137 @@ for (const drive of ['jump', 'warp', 'override'] as const) {
   check(rig.zoomTarget === zoom && rig.free && rig.rotSteps === 1, `${drive}: the player's zoom and orbit survive`);
   for (let i = 0; i < 180; i++) rig.update(step, s, H);
   check(rig.progress > 0.99, `${drive}: the camera eases back out of the seat`);
+}
+
+// ---- fixed to the hull: the bow, turrets and frame hold still through banks, rolls, flips and kicks ---------------
+
+{
+  /** Her attitude, and her turrets seated on it (World.poseTurrets). */
+  const pose = (s: Ship, roll: number, pitch: number): void => {
+    Object.assign(s.inst, { roll, pitch });
+    for (const m of s.mounts) {
+      if (!m.inst) continue;
+      stacks.localToWorld(s.inst, m.lx, m.ly, m.lz, m.inst);
+      Object.assign(m.inst, { yaw: s.inst.yaw, roll, pitch, localYaw: m.yaw });
+    }
+  };
+  const P = { sx: 0, sy: 0, zc: 0, scale: 0 }, q = { x: 0, y: 0, z: 0 }, ray = { ox: 0, oy: 0, oz: 0, dx: 0, dy: 0, dz: 0 };
+  /** Where a point fixed to the hull (model texels from her pivot) lands on screen. */
+  const at = (s: Ship, lx: number, ly: number, lz: number): [number, number] => {
+    stacks.localToWorld(s.inst, lx, ly, lz, q);
+    return projectPoint(cam, q.x, q.y, q.z, P) ? [P.sx, P.sy] : [NaN, NaN];
+  };
+  /** Where a point fixed in space lands. */
+  const sky = (x: number, y: number, z: number): [number, number] => (projectPoint(cam, x, y, z, P) ? [P.sx, P.sy] : [NaN, NaN]);
+  const poses: [string, number, number][] = [
+    ['banked 0.85', 0.85, 0], ['banked the other way', -0.85, 0], ['a quarter through a barrel roll', Math.PI / 2, 0],
+    ['half through a barrel roll', Math.PI, 0], ['three quarters through a barrel roll', Math.PI * 1.5, 0],
+    ['half through a flip', 0.9, -1.15], ['kicked', 0, -0.5], ['nose up under thrust', 0.2, 0.05],
+  ];
+  for (const [race, cls, seatOf] of [[0, 0, 'helm'], [3, C_FREIGHTER, 'helm'], [0, 9, 'helm'], [5, 9, 'helm'], [0, 6, 'gunner']] as const) {
+    const s = ship(race, cls), name = `${RACES[race].key} ${CLASSES[cls].key} ${seatOf}`;
+    let me = helm;
+    if (seatOf === 'gunner') { s.crew = [{ crewOf: s, battery: B_PORT } as unknown as Pilot]; me = s.crew[0]; }
+    const seat = new SeatView();
+    pose(s, 0, 0);
+    seat.update(1 / 60, s, me, noAim, stacks, []);
+    // Points of her own: at the helm the bow and two points of the foredeck, and three turrets' pivots; at a
+    // turret, points of the hull along its arc's middle.
+    const T = s.texLen, g = seat.mount;
+    const along = (d: number, side: number, up: number): [number, number, number] =>
+      [g!.lx + Math.sin(g!.hp.arc) * d + Math.cos(g!.hp.arc) * side, g!.ly + Math.cos(g!.hp.arc) * d - Math.sin(g!.hp.arc) * side, g!.lz + up];
+    const shoot = (): [number, number][] => g
+      ? [at(s, ...along(T * 0.1, 0, 0)), at(s, ...along(T * 0.2, T * 0.1, -T * 0.02)), at(s, ...along(T * 0.15, -T * 0.15, 0))]
+      : [at(s, 0, T * 0.48, 0), at(s, T * 0.08, T * 0.46, 0), at(s, -T * 0.06, T * 0.44, T * 0.03),
+        ...s.mounts.filter((m) => m.inst).slice(0, 3).map((m) => at(s, m.lx, m.ly, m.lz))];
+    look(seat, s);
+    // A point well off the view's axis, fixed in space; and the view's right and up at rest.
+    const FX = cam.eyeX + cam.fx * 1e4 + cam.rx * 3000 + cam.ux * 2000, FY = cam.eyeY + cam.fy * 1e4 + cam.ry * 3000 + cam.uy * 2000;
+    const FZ = cam.eyeZ + cam.fz * 1e4 + cam.uz * 2000;
+    const rest = shoot(), far0 = sky(FX, FY, FZ), r0 = [cam.rx, cam.ry, cam.rz], u0 = [cam.ux, cam.uy, cam.uz];
+    check(rest.filter((p) => Number.isFinite(p[0])).length >= 2, `${name}: some of her own hull is in view`);
+    for (const [what, roll, pitch] of poses) {
+      pose(s, roll, pitch);
+      seat.update(1 / 60, s, me, noAim, stacks, []);
+      look(seat, s);
+      const now = shoot();
+      let worst = 0;
+      for (let i = 0; i < rest.length; i++) if (Number.isFinite(rest[i][0])) worst = Math.max(worst, Math.hypot(now[i][0] - rest[i][0], now[i][1] - rest[i][1]));
+      check(worst < 1, `${name} ${what}: her bow, deck and turrets stay on their pixels (moved ${worst.toFixed(2)} px)`);
+      if (Math.abs(roll) > 0.5) {
+        // Space turns round her: a point far ahead lands somewhere else, and the view has rolled.
+        const far = sky(FX, FY, FZ);
+        check(!(Math.hypot(far[0] - far0[0], far[1] - far0[1]) < 20), `${name} ${what}: the sky turns round the ship`);
+        check(Math.hypot(cam.rx - r0[0], cam.ry - r0[1], cam.rz - r0[2]) + Math.hypot(cam.ux - u0[0], cam.uy - u0[1], cam.uz - u0[2]) > 0.3, `${name} ${what}: the view turns with her`);
+      }
+      // Aiming through the rolled view: the ray through where a point lands passes through the point.
+      const X = cam.eyeX + cam.fx * 1e4 + cam.lux * 1500 + cam.lrx * 900, Y = cam.eyeY + cam.fy * 1e4 + cam.luy * 1500 + cam.lry * 900, Z = cam.eyeZ + cam.fz * 1e4;
+      const [sx, sy] = sky(X, Y, Z);
+      cam.rayAt(sx, sy, ray);
+      const t = ((X - ray.ox) * ray.dx + (Y - ray.oy) * ray.dy + (Z - ray.oz) * ray.dz) / (ray.dx ** 2 + ray.dy ** 2 + ray.dz ** 2);
+      const miss = Math.hypot(ray.ox + ray.dx * t - X, ray.oy + ray.dy * t - Y, ray.oz + ray.dz * t - Z);
+      check(miss < 1e-2, `${name} ${what}: the aim ray through a point's pixel finds the point (${miss.toFixed(3)} off)`);
+    }
+    pose(s, 0, 0);
+  }
+
+  // Into the seat mid-roll: the camera's roll eases in with the glide and never jumps; the other views never roll.
+  {
+    const s = ship(0, 0), seat = new SeatView(), rig = new CameraRig(s);
+    rig.setMode(VIEW_THIRD);
+    for (let i = 0; i < 200; i++) rig.update(1 / 30, s, H);
+    rig.setMode(VIEW_FIRST);
+    let last = 0, jump = 0;
+    for (let i = 0; i < 240; i++) {
+      // A barrel roll through the glide: 0 to a whole turn in two seconds, then back to 0 at once (as World does).
+      const r = i < 120 ? (i / 120) * Math.PI * 2 : 0;
+      pose(s, r, 0);
+      seat.update(1 / 60, s, helm, noAim, stacks, []);
+      rig.seat = seat.eye;
+      const now = rig.update(1 / 60, s, H).roll ?? 0;
+      // (Once fully in the seat a whole turn more or less is the same picture.)
+      const d = rig.weight[VIEW_FIRST] >= 1 ? Math.abs(Math.atan2(Math.sin(now - last), Math.cos(now - last))) : Math.abs(now - last);
+      jump = Math.max(jump, d);
+      last = now;
+    }
+    check(jump < 0.2, `gliding into the seat mid-roll: the view's roll never jumps (${jump.toFixed(2)} rad in a frame)`);
+    pose(s, 0, 0);
+    rig.seat = null;
+    for (const [mode, label] of [[VIEW_TOP, 'top-down'], [VIEW_ISO, 'isometric'], [VIEW_THIRD, 'third-person']] as const) {
+      rig.setMode(mode);
+      for (let i = 0; i < 400; i++) rig.update(1 / 30, s, H);
+      check(rig.out.roll === 0, `${label}: the view does not roll`);
+    }
+  }
+
+  // The nebula through a rolled view: its per-pixel path gives what its row path gives, and the gas turns.
+  {
+    const sector = new Sector(sectorDef(0)), gas = new NebulaGas(sector);
+    // Look at the thickest gas from 300 units off, a little above its middle layer.
+    let best = 0;
+    sector.nebDensity.forEach((d, i) => { if (d > sector.nebDensity[best]) best = i; });
+    const gx = (best % NEB_W) * NEB_RES, gy = Math.floor(best / NEB_W) * NEB_RES, E = 60;
+    const draw = (roll: number): Uint32Array => {
+      // (The eye E units behind the target, as the seat's preset puts it.)
+      const pitch = 0.1, fov = (80 * Math.PI) / 180;
+      Object.assign(cam, { tx: gx, ty: gy - 300 + Math.cos(pitch) * E, tz: 8 - Math.sin(pitch) * E, yaw: 0, pitch, roll, fov, zoom: H / (2 * E * Math.tan(fov / 2)) });
+      cam.update(W, H);
+      fb.beginFrame();
+      gas.draw(fb, cam, 0.7, 0, 0, 0);
+      return fb.color.slice();
+    };
+    const level = draw(0), hair = draw(1e-13), rolled = draw(0.6);
+    let diff = 0, lit = 0, moved = 0;
+    for (let i = 0; i < level.length; i++) {
+      if (level[i] !== hair[i]) diff++;
+      if (level[i] !== level[0]) lit++;
+      if (rolled[i] !== level[i]) moved++;
+    }
+    check(lit > W * H * 0.02, `the nebula test scene shows gas (${lit} px)`);
+    check(diff <= lit * 0.002, `the nebula's rolled path matches its row path (${diff} of ${lit} px differ)`);
+    check(moved > lit * 0.2, `the nebula turns with a rolled view (${moved} px)`);
+    cam.roll = 0;
+  }
 }
 
 if (failed) { console.log(`${failed} checks failed`); process.exit(1); }

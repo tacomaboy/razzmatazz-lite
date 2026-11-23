@@ -381,7 +381,7 @@ export interface CockpitView {
   turn?: number;
   /** Current thrust, -1..1. Nudges the throttle and settles the near layers back under hard thrust. */
   thrust?: number;
-  /** Bank angle in radians. The whole interior sways a pixel or two with it. */
+  /** Bank angle in radians. The painted interior sways a pixel or two with it; from the 3D seat (`head`) it does not: the view itself banks with the hull, and the frame is fixed to her. */
   roll?: number;
   /**
    * The seat in real 3D (game/seat.ts, docs/views-3d.md): the head off its rest along the view's right, up
@@ -460,7 +460,7 @@ export function drawCockpit(fb: FrameBuffer, v: CockpitView, alpha: number): voi
     }
     return; // instruments come on once the frame is solid
   }
-  const turn = Math.max(-1, Math.min(1, v.turn ?? 0)), thrust = Math.max(-1, Math.min(1, v.thrust ?? 0)), roll = Math.max(-0.4, Math.min(0.4, v.roll ?? 0));
+  const turn = Math.max(-1, Math.min(1, v.turn ?? 0)), thrust = Math.max(-1, Math.min(1, v.thrust ?? 0)), roll = v.head ? 0 : Math.max(-0.4, Math.min(0.4, v.roll ?? 0));
   const breath = Math.sin(v.time * 0.6) > 0.4 ? 1 : 0;
   OFF_X[0] = Math.round(-turn * 1.5 + roll * 1.5); OFF_Y[0] = 0;
   OFF_X[1] = Math.round(turn * 0.7 + roll * 3); OFF_Y[1] = Math.round(thrust * 0.5);

@@ -154,7 +154,7 @@ export class Backdrop {
     const color = fb.color, depth = fb.depth;
     const kb = this.kbg, zoom = cam.zoom;
     const dens = this.dens, hue = this.hue, lut = this.lut;
-    const sx = (kb * cam.rx) / zoom, sy = (kb * cam.ry) / zoom;
+    const sx = (kb * cam.rx) / zoom, sy = (kb * cam.ry) / zoom, sz = (kb * cam.rz) / zoom;
     // The clouds change slowly across the screen: read them every STEP pixels along a row and
     // interpolate between (a quarter of the lookups, and no visible difference).
     const STEP = 4, nk = Math.ceil(W / STEP) + 1;
@@ -166,7 +166,7 @@ export class Backdrop {
       const a0 = (0.5 - cam.cx) / zoom;
       const dx0 = cam.fx + kb * (a0 * cam.rx + b * cam.ux);
       const dy0 = cam.fy + kb * (a0 * cam.ry + b * cam.uy);
-      const dz = cam.fz + kb * b * cam.uz;
+      const dz0 = cam.fz + kb * b * cam.uz + kb * a0 * cam.rz;
       const brow = (py & 3) << 2;
       const row = py * W;
       // Skip the lookups for rows the scene covers completely.
@@ -177,9 +177,9 @@ export class Backdrop {
       if (!open) continue;
       for (let k = 0; k < nk; k++) {
         const t = Math.min(k * STEP, W - 1);
-        const ddx = dx0 + t * sx, ddy = dy0 + t * sy;
-        rowD[k] = dens.sampleSmooth(ddx, ddy, dz) * dScale;
-        rowH[k] = hue.sample(ddx, ddy, dz) * hScale;
+        const ddx = dx0 + t * sx, ddy = dy0 + t * sy, ddz = dz0 + t * sz;
+        rowD[k] = dens.sampleSmooth(ddx, ddy, ddz) * dScale;
+        rowH[k] = hue.sample(ddx, ddy, ddz) * hScale;
       }
       let idx = row;
       for (let px = 0; px < W; px++, idx++) {
@@ -240,7 +240,7 @@ export class Backdrop {
       const x = dirs[i * 3], y = dirs[i * 3 + 1], z = dirs[i * 3 + 2];
       const zc = x * cam.fx + y * cam.fy + z * cam.fz;
       if (zc <= 0.05) continue;
-      const px = Math.floor(cam.cx + (f * (x * cam.rx + y * cam.ry)) / zc);
+      const px = Math.floor(cam.cx + (f * (x * cam.rx + y * cam.ry + z * cam.rz)) / zc);
       const py = Math.floor(cam.cy - (f * (x * cam.ux + y * cam.uy + z * cam.uz)) / zc);
       if (px < -2 || py < -2 || px > W + 1 || py > H + 1) continue;
       const a = share(i, zc);
@@ -273,7 +273,7 @@ export class Backdrop {
       const d2 = x * x + y * y + z * z;
       // Only the ball inside the cube, so the cloud is equally thick in every direction.
       if (d2 > 0.25 || d2 < STAR_NEAR * STAR_NEAR) continue;
-      const px = Math.floor(cam.cx + (f * (x * cam.rx + y * cam.ry)) / zc);
+      const px = Math.floor(cam.cx + (f * (x * cam.rx + y * cam.ry + z * cam.rz)) / zc);
       const py = Math.floor(cam.cy - (f * (x * cam.ux + y * cam.uy + z * cam.uz)) / zc);
       if (px < -2 || py < -2 || px > W + 1 || py > H + 1) continue;
       const d = Math.sqrt(d2);
@@ -327,7 +327,7 @@ export class SpaceDust {
       const w = 1 + cam.k * zc;
       if (w < cam.nearW * 4) continue;
       const iw = 1 / w;
-      const px = Math.floor(cam.cx + cam.zoom * (dx * cam.rx + dy * cam.ry) * iw);
+      const px = Math.floor(cam.cx + cam.zoom * (dx * cam.rx + dy * cam.ry + dz * cam.rz) * iw);
       const py = Math.floor(cam.cy - cam.zoom * (dx * cam.ux + dy * cam.uy + dz * cam.uz) * iw);
       if (px < 0 || py < 0 || px >= W || py >= H) continue;
       const idx = py * W + px;

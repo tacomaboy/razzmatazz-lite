@@ -33,7 +33,8 @@ const HELM_DIP_LIGHT = 7, HELM_DIP = 9, CARRIER_DIP = 24;
 const TURRET_DIP = 13;
 
 /** Where the first-person camera is and looks: the camera rig takes it as the view's preset. */
-export interface SeatEye { x: number; y: number; z: number; yaw: number; pitch: number; fov: number }
+/** The eye: where it is, and its view as the camera takes it (yaw, pitch and roll: the hull's attitude and the seat's tip). */
+export interface SeatEye { x: number; y: number; z: number; yaw: number; pitch: number; roll: number; fov: number }
 
 /** What moves the seat this frame, besides the ship: the aim, and where the cursor is on screen. */
 export interface SeatAim {
@@ -156,7 +157,9 @@ const DETAIL_TEXEL = 0.28, DETAIL_MAX = 4, DETAIL_CELLS = 4e6;
 
 export class SeatView {
   kind: 'helm' | 'turret' = 'helm';
-  readonly eye: SeatEye = { x: 0, y: 0, z: 0, yaw: 0, pitch: 0, fov: 80 * DEG };
+  readonly eye: SeatEye = { x: 0, y: 0, z: 0, yaw: 0, pitch: 0, roll: 0, fov: 80 * DEG };
+  /** The view's right, up and forward in world space this frame (the hull's axes turned to the seat's bearing and tip). */
+  readonly basis = [1, 0, 0, 0, 0, 1, 0, 1, 0];
   /** The turret the gunner sits in (null at the helm). */
   mount: Mount | null = null;
   /** The head off its rest, along the view's right, up and forward (world units). Translation is what gives parallax. */
@@ -179,6 +182,8 @@ export class SeatView {
   private hull: StackInstance | null = null;
   private parts: { t: SeatTurret; tub: StackInstance; house: StackInstance; barrels: StackInstance | null } | null = null;
   private tmp = { x: 0, y: 0, z: 0 };
+  /** The hull's right, nose and up (StackRenderer.axes). */
+  private ax: number[] = [1, 0, 0, 0, 1, 0, 0, 0, 1];
 
   /** The gunner's own turret aboard `ship`: the first of their battery that turns (a launcher only if that is all there is). */
   static mountOf(ship: Ship, me: Pilot): Mount | null {
@@ -201,9 +206,12 @@ export class SeatView {
     this.kind = m ? 'turret' : 'helm';
     const eye = this.eye;
     let bx: number, by: number, bz: number, turn: number;
+    // The eye is fixed to the hull: its view is the hull's own axes, turned to the seat's bearing (`bear`, from the
+    // nose, clockwise) and tipped down by `tip` about the hull's right. Banks, rolls, flips and kicks all carry it.
+    const H = stacks.axes(ship.inst, this.ax);
+    let bear: number, tip: number;
     if (m && m.inst) {
       const ts = m.inst.scale, half = m.hp.half;
-      bz = m.inst.z + EYE_UP * ts;
       // Pan toward the aim, faster the farther off it is, and not at all while it is near the middle:
       // a cursor held still is then a steady shot, and the barrels can be seen swinging onto it.
       let rate = 0;
@@ -214,10 +222,13 @@ export class SeatView {
       const was = this.pan;
       this.pan = clamp(this.pan + rate * dt, -half, half);
       turn = dt > 0 ? clamp((this.pan - was) / dt / 2.4, -1, 1) : 0;
-      eye.yaw = ship.heading + m.hp.arc + this.pan;
-      // (Behind the turret's axis, along the view: as the view pans the eye swings round the gun house.)
-      bx = m.inst.x - Math.sin(eye.yaw) * EYE_BACK * ts; by = m.inst.y - Math.cos(eye.yaw) * EYE_BACK * ts;
-      eye.pitch = 12 * DEG;
+      bear = m.hp.arc + this.pan;
+      // (Behind the turret's axis, along the view, and up off the deck: as the view pans the eye swings round the gun house.)
+      const sb = Math.sin(bear) * EYE_BACK * ts, cb = Math.cos(bear) * EYE_BACK * ts, up = EYE_UP * ts;
+      bx = m.inst.x - sb * H[0] - cb * H[3] + up * H[6];
+      by = m.inst.y - sb * H[1] - cb * H[4] + up * H[7];
+      bz = m.inst.z - sb * H[2] - cb * H[5] + up * H[8];
+      tip = 12 * DEG;
       eye.fov = 80 * DEG;
       this.reach = 3 * ts;
       this.ex = m.lx; this.ey = m.ly; this.glass = null;
@@ -246,13 +257,13 @@ export class SeatView {
       const seat = helmSeat(ship), capital = ship.length >= BRIDGE_LEN;
       stacks.localToWorld(ship.inst, 0, seat.y, seat.z, this.tmp);
       bx = this.tmp.x; by = this.tmp.y; bz = this.tmp.z;
-      eye.yaw = ship.heading;
+      bear = 0;
       eye.fov = (capital ? 72 : 80) * DEG;
       // The view is tipped down until the horizon stands where the interior was painted to have it (the
       // point its struts and seams run to, a third of the way down: cockpit/design.ts horizon): the fight
       // is in the middle of the window, and the ship's own bow fills the glass under it.
-      // (In a dive the view tips down with the nose, as it always has.)
-      eye.pitch = Math.atan((0.5 - horizon(ship.cls)) * 2 * Math.tan(eye.fov / 2)) + clamp(-ship.inst.pitch, -0.3, 1.2) * 0.8;
+      // (The hull's own pitch, bank and roll are in its axes: the view moves with her, all of it.)
+      tip = Math.atan((0.5 - horizon(ship.cls)) * 2 * Math.tan(eye.fov / 2));
       this.reach = helmReach(ship);
       this.ex = 0; this.ey = seat.y; this.glass = seat.glass;
       this.shots.length = 0;
@@ -264,11 +275,41 @@ export class SeatView {
     this.hx = damp(this.hx, (turn * 0.08 + clamp(aim.u, -1, 1) * 0.05) * r, 6, dt);
     this.hy = damp(this.hy, (-Math.abs(turn) * 0.02 - clamp(aim.v, -1, 1) * 0.03) * r, 6, dt);
     this.hz = damp(this.hz, (m ? 0 : -thrust * 0.05) * r, 6, dt);
-    const cy = Math.cos(eye.yaw), sy = Math.sin(eye.yaw), cp = Math.cos(eye.pitch), sp = Math.sin(eye.pitch);
+    const B = this.orient(ship.heading + bear, bear, tip);
     const hz = this.hz - this.recoil * 0.04 * r;
-    eye.x = bx + cy * this.hx + sp * sy * this.hy + cp * sy * hz;
-    eye.y = by - sy * this.hx + sp * cy * this.hy + cp * cy * hz;
-    eye.z = bz + cp * this.hy - sp * hz;
+    eye.x = bx + B[0] * this.hx + B[3] * this.hy + B[6] * hz;
+    eye.y = by + B[1] * this.hx + B[4] * this.hy + B[7] * hz;
+    eye.z = bz + B[2] * this.hx + B[5] * this.hy + B[8] * hz;
+  }
+
+  /**
+   * The view's basis from the hull's axes (this.ax), turned `bear` clockwise from the nose about her up and tipped
+   * `tip` down about the view's right; then the camera's yaw, pitch and roll that give exactly that basis
+   * (render/camera.ts: r = c r0 - s u0, u = s r0 + c u0). The yaw is kept next to `ref` (the bearing on a level
+   * hull), so a level hull gives the yaw, pitch and roll of old and the rig's blends never take the long way round.
+   */
+  private orient(ref: number, bear: number, tip: number): number[] {
+    const H = this.ax, B = this.basis, eye = this.eye;
+    const sa = Math.sin(bear), ca = Math.cos(bear), st = Math.sin(tip), ct = Math.cos(tip);
+    for (let i = 0; i < 3; i++) {
+      const d = sa * H[i] + ca * H[3 + i], u = H[6 + i];
+      B[i] = ca * H[i] - sa * H[3 + i];
+      B[3 + i] = st * d + ct * u;
+      B[6 + i] = ct * d - st * u;
+    }
+    const fx = B[6], fy = B[7], fz = B[8];
+    let pitch = Math.asin(clamp(-fz, -1, 1));
+    let yaw = Math.hypot(fx, fy) > 1e-9 ? Math.atan2(fx, fy) : ref;
+    if (Math.abs(wrapAngle(yaw - ref)) > Math.PI / 2) { yaw += Math.PI; pitch = Math.PI - pitch; }
+    yaw = ref + wrapAngle(yaw - ref);
+    const cy = Math.cos(yaw), sy = Math.sin(yaw), cp = Math.cos(pitch), sp = Math.sin(pitch);
+    // r . r0 = cos(roll), r . u0 = -sin(roll).
+    const rr = B[0] * cy - B[1] * sy, ru = B[0] * sp * sy + B[1] * sp * cy + B[2] * cp;
+    const roll = Math.atan2(-ru, rr);
+    eye.yaw = yaw;
+    eye.pitch = pitch;
+    eye.roll = Math.abs(roll) < 1e-12 ? 0 : roll;
+    return B;
   }
 
   /** The hull round the eye, finer: built the first time this seat is taken, kept for the last few seats. */
@@ -337,13 +378,18 @@ export class SeatView {
           const id = ship.inst.id;
           this.parts = { t, tub: makeInstance(t.tub, id), house: makeInstance(t.house, id), barrels: t.barrels ? makeInstance(t.barrels, id) : null };
         }
-        const p = this.parts, a = ship.heading + m.yaw, back = this.recoil * 0.9 * ts;
+        const p = this.parts, back = this.recoil * 0.9 * ts;
+        // The barrels' axis on the (banked) hull: her nose turned by the mount's traverse about her up.
+        const H = stacks.axes(ship.inst, this.ax), sy = Math.sin(m.yaw), cy = Math.cos(m.yaw);
         stacks.near = 0.25 * ts;
         for (const inst of [p.tub, p.house, p.barrels]) {
           if (!inst) continue;
           Object.assign(inst, m.inst, { model: inst.model, scale: ts / FINE, flash: 0, ghost: 0 });
-          if (inst === p.tub) inst.yaw = ship.heading + m.hp.arc;
-          if (inst === p.barrels) { inst.x -= Math.sin(a) * back; inst.y -= Math.cos(a) * back; }
+          // The tub is bolted to the deck facing the arc's middle; the house and barrels turn with the mount.
+          if (inst === p.tub) inst.localYaw = m.hp.arc;
+          if (inst === p.barrels) {
+            inst.x -= (sy * H[0] + cy * H[3]) * back; inst.y -= (sy * H[1] + cy * H[4]) * back; inst.z -= (sy * H[2] + cy * H[5]) * back;
+          }
           draw(inst);
         }
       }
@@ -360,17 +406,23 @@ export class SeatView {
    * The gunner's shots leaving the barrels: for a moment after each, a streak from the seat's muzzle out to
    * the shot itself (a laser's pulse: to where it ends, for as long as it shows). Drawn with the world's shots.
    */
-  drawShots(fb: FrameBuffer, cam: Camera, ship: Ship): void {
+  drawShots(fb: FrameBuffer, cam: Camera, ship: Ship, stacks: StackRenderer): void {
     const m = this.mount;
     if (!m || !m.inst || !this.shots.length) return;
-    const ts = m.inst.scale, a = ship.heading + m.yaw, sa = Math.sin(a), ca = Math.cos(a);
+    const ts = m.inst.scale, sa = Math.sin(m.yaw), ca = Math.cos(m.yaw);
+    // The mount's right, nose and up on the (banked) hull.
+    const H = stacks.axes(ship.inst, this.ax);
+    const Rx = ca * H[0] - sa * H[3], Ry = ca * H[1] - sa * H[4], Rz = ca * H[2] - sa * H[5];
+    const Nx = sa * H[0] + ca * H[3], Ny = sa * H[1] + ca * H[4], Nz = sa * H[2] + ca * H[5];
     const mz = muzzles(WEAPONS[m.weapon].turret);
     for (const q of this.shots) {
       const [u, v, w] = mz[q.k % mz.length], b = q.b, back = this.recoil * 0.9;
-      const x = m.inst.x + (ca * u + sa * (v - back)) * ts, y = m.inst.y + (-sa * u + ca * (v - back)) * ts, z = m.inst.z + w * ts;
+      const x = m.inst.x + (Rx * u + Nx * (v - back) + H[6] * w) * ts;
+      const y = m.inst.y + (Ry * u + Ny * (v - back) + H[7] * w) * ts;
+      const z = m.inst.z + (Rz * u + Nz * (v - back) + H[8] * w) * ts;
       drawBeam(fb, cam, x, y, z, b.x, b.y, b.z, b.core, b.glow, b.thick || isBeam(b));
       // The flash at the muzzle, for the first instant.
-      if (q.age < 0.05) drawBeam(fb, cam, x, y, z, x + sa * ts * 0.8, y + ca * ts * 0.8, z, 0xffffffff, b.glow, true);
+      if (q.age < 0.05) drawBeam(fb, cam, x, y, z, x + Nx * ts * 0.8, y + Ny * ts * 0.8, z + Nz * ts * 0.8, 0xffffffff, b.glow, true);
     }
   }
 }

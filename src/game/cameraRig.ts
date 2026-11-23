@@ -89,12 +89,15 @@ export class CameraRig {
    * The first-person seat, when the game has worked one out (game/seat.ts: the helm's station on the real
    * hull, or a gunner's turret): the eye, where it looks and its field of view. Null: the rule of thumb below.
    */
-  seat: { x: number; y: number; z: number; yaw: number; pitch: number; fov: number } | null = null;
+  seat: { x: number; y: number; z: number; yaw: number; pitch: number; roll: number; fov: number } | null = null;
 
   private presets = [makeParams(), makeParams(), makeParams(), makeParams()];
   /** Continuously unwrapped yaw of each preset (no 2*PI jumps). */
   private yawU = [0, 0, 0, 0];
   private yawPrev = [NaN, NaN, NaN, NaN];
+  /** The seat's roll, unwrapped while a blend is under way (a barrel roll mid-glide turns on, never jumps a turn). */
+  private rollU = 0;
+  private rollPrev = 0;
   readonly out = makeParams();
 
   constructor(start: Followed) {
@@ -183,6 +186,7 @@ export class CameraRig {
   }
 
   private preset(mode: number, s: Followed, p: CamParams): void {
+    p.roll = 0;
     const rot = this.rot + this.freeYaw;
     /** A view's pitch with the free camera's tilt, kept between low over the hull and straight down. */
     const tilt = (pitch: number, low: number): number => clamp(pitch + this.freeTilt, low, 90 * DEG);
@@ -197,6 +201,8 @@ export class CameraRig {
       p.tz = q.z - Math.sin(q.pitch) * E;
       p.yaw = q.yaw;
       p.pitch = q.pitch;
+      // The eye is fixed to the hull: the view banks and rolls with her (the other views never roll).
+      p.roll = q.roll;
       p.fov = q.fov;
       p.zoom = this.viewH / (2 * E * Math.tan(q.fov / 2));
     } else if (mode === VIEW_FIRST) {
@@ -293,6 +299,14 @@ export class CameraRig {
       this.yawPrev[i] = p.yaw;
     }
 
+    // The seat's roll: only it rolls, so the blend is its roll times its weight. Wrapped to a half turn whenever it
+    // alone or none of it is on screen (where a whole turn more or less looks the same), and followed
+    // continuously in between, so a glide in or out never swings the long way round or jumps.
+    {
+      const r = this.presets[VIEW_FIRST].roll ?? 0, wf = w[VIEW_FIRST];
+      this.rollU = wf <= 0 || wf >= 1 ? wrapAngle(r) : this.rollU + wrapAngle(r - this.rollPrev);
+      this.rollPrev = r;
+    }
     let tx = 0, ty = 0, tz = 0, yaw = 0, pitch = 0, fov = 0, logZoom = 0, wmax = 0;
     for (let i = 0; i < VIEWS; i++) {
       const wi = w[i];
@@ -315,6 +329,7 @@ export class CameraRig {
     out.tz = tz;
     out.yaw = yaw;
     out.pitch = pitch;
+    out.roll = this.rollU * w[VIEW_FIRST];
     out.fov = fov;
     out.zoom = Math.exp(logZoom) * (1 - 0.3 * mixed);
     return out;

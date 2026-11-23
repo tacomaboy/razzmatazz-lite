@@ -803,7 +803,7 @@ async function boot(): Promise<void> {
       thrust: Math.min(1, pl.throttle),
       roll: pl.inst.roll,
       // From the seat: where the head is, so the window frame is drawn in depth, and which side the sun lights it from.
-      head: rig.seat ? { x: seat.hx / seat.reach, y: seat.hy / seat.reach, z: seat.hz / seat.reach, fov: seat.eye.fov, sun: stacks.lx * cam.rx + stacks.ly * cam.ry, bow: false } : undefined,
+      head: rig.seat ? { x: seat.hx / seat.reach, y: seat.hy / seat.reach, z: seat.hz / seat.reach, fov: seat.eye.fov, sun: stacks.lx * cam.rx + stacks.ly * cam.ry + stacks.lz * cam.rz, bow: false } : undefined,
     };
   }
   let cockpitMap: CockpitView['map'] = null;
@@ -1358,7 +1358,7 @@ async function boot(): Promise<void> {
     // ---- sound ---------------------------------------------------------------------------
     // Effects are heard from the pilot's ship and panned across the screen; the engine follows
     // the throttle; the bed of ambience follows where the pilot is.
-    sound.listener(p.x, p.y, cam.rx, cam.ry, cam.ux, cam.uy);
+    sound.listener(p.x, p.y, cam.lrx, cam.lry, cam.lux, cam.luy);
     const flying = p.alive && !me.docked && !me.boarding && !paused;
     sound.engine(flying ? p.throttle : -1, p.length);
     sound.ambience(me.boarding ? 'ship' : me.docked ? (menu.view === 'bar' ? 'bar' : 'port') : 'space');
@@ -1549,7 +1549,7 @@ async function boot(): Promise<void> {
       drawBeam(fb, cam, b.x, b.y, b.z, b.x - b.vx * l, b.y - b.vy * l, b.z - b.vz * l, b.core, b.glow, thick);
     }
     // A gunner's own shots, out of the barrels in front of them.
-    if (seated) seat.drawShots(fb, cam, pl0);
+    if (seated) seat.drawShots(fb, cam, pl0, stacks);
 
     // Docking tethers between a berthed capital ship and the station.
     world.dockTethers(me, tethers);

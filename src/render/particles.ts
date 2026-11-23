@@ -120,7 +120,7 @@ export class Particles {
     const { x, y, z, age, life, size, ramps, exhaust, n } = this;
     const pulse = worldBeat.kick * 0.13;
     const { width, height, color, depth } = fb;
-    const { tx, ty, tz, fx, fy, fz, rx, ry, ux, uy, uz, cx, cy, zoom, nearW } = cam;
+    const { tx, ty, tz, fx, fy, fz, rx, ry, rz, ux, uy, uz, cx, cy, zoom, nearW } = cam;
 
     for (let i = 0; i < n; ++i) {
       const dx = x[i] - tx;
@@ -131,7 +131,7 @@ export class Particles {
       if (w < nearW) continue;
 
       const iw = 1 / w;
-      const sx = cx + zoom * (dx * rx + dy * ry) * iw;
+      const sx = cx + zoom * (dx * rx + dy * ry + dz * rz) * iw;
       const sy = cy - zoom * (dx * ux + dy * uy + dz * uz) * iw;
 
       const ramp = ramps[i];
@@ -175,7 +175,7 @@ export class Particles {
 
 export function drawBeam(fb: FrameBuffer, cam: Camera, x0: number, y0: number, z0: number, x1: number, y1: number, z1: number, core: number, glow: number, thick: boolean): void {
   const { width, height, color, depth } = fb;
-  const { tx, ty, tz, fx, fy, fz, rx, ry, ux, uy, uz, cx, cy, zoom, nearW } = cam;
+  const { tx, ty, tz, fx, fy, fz, rx, ry, rz, ux, uy, uz, cx, cy, zoom, nearW } = cam;
 
   let dx0 = x0 - tx;
   let dy0 = y0 - ty;
@@ -192,11 +192,11 @@ export function drawBeam(fb: FrameBuffer, cam: Camera, x0: number, y0: number, z
   if (w1 < nearW) return;
 
   const iw0 = 1 / w0;
-  const sx0 = cx + zoom * (dx0 * rx + dy0 * ry) * iw0;
+  const sx0 = cx + zoom * (dx0 * rx + dy0 * ry + dz0 * rz) * iw0;
   const sy0 = cy - zoom * (dx0 * ux + dy0 * uy + dz0 * uz) * iw0;
 
   const iw1 = 1 / w1;
-  const sx1 = cx + zoom * (dx1 * rx + dy1 * ry) * iw1;
+  const sx1 = cx + zoom * (dx1 * rx + dy1 * ry + dz1 * rz) * iw1;
   const sy1 = cy - zoom * (dx1 * ux + dy1 * uy + dz1 * uz) * iw1;
 
   const dxScreen = Math.abs(sx1 - sx0);
@@ -233,7 +233,7 @@ export function drawBeam(fb: FrameBuffer, cam: Camera, x0: number, y0: number, z
 }
 
 export function projectPoint(cam: Camera, x: number, y: number, z: number, out: { sx: number; sy: number; zc: number; scale: number }): boolean {
-  const { tx, ty, tz, fx, fy, fz, rx, ry, ux, uy, uz, cx, cy, zoom, nearW } = cam;
+  const { tx, ty, tz, fx, fy, fz, rx, ry, rz, ux, uy, uz, cx, cy, zoom, nearW } = cam;
   const dx = x - tx;
   const dy = y - ty;
   const dz = z - tz;
@@ -242,7 +242,7 @@ export function projectPoint(cam: Camera, x: number, y: number, z: number, out: 
   if (w < nearW) return false;
 
   const iw = 1 / w;
-  out.sx = cx + zoom * (dx * rx + dy * ry) * iw;
+  out.sx = cx + zoom * (dx * rx + dy * ry + dz * rz) * iw;
   out.sy = cy - zoom * (dx * ux + dy * uy + dz * uz) * iw;
   out.zc = zc;
   out.scale = zoom * iw;
