@@ -11,6 +11,7 @@ import { Camera } from '../../src/render/camera';
 import { StackRenderer } from '../../src/render/stack';
 import { addVoxelFile } from '../../src/game/shipModels';
 import { Opening } from '../../src/ui/opening';
+import { RACES } from '../../src/game/races';
 import { beginUi } from '../../src/ui/menus';
 
 for (const f of readdirSync('public/models')) if (f.endsWith('.json')) addVoxelFile(readFileSync(`public/models/${f}`, 'utf8'));
@@ -18,7 +19,7 @@ for (const f of readdirSync('public/models')) if (f.endsWith('.json')) addVoxelF
 const shots: Shot[] = [];
 const DT = 1 / 60;
 
-function play(W: number, H: number, tag: string, only?: Set<string>, look: 'm' | 'f' = 'm'): void {
+function play(W: number, H: number, tag: string, only?: Set<string>, look: 'm' | 'f' = 'm', races = false): void {
   const fb = new FrameBuffer();
   fb.resize(W, H);
   const stacks = new StackRenderer(fb, new Camera());
@@ -31,7 +32,7 @@ function play(W: number, H: number, tag: string, only?: Set<string>, look: 'm' |
   const run = (sec: number): void => { for (let i = 0; i < Math.round(sec / DT); i++) { op.update(DT); if (i % 4 === 0) frame(); } };
   const until = (pred: () => boolean): void => { for (let i = 0; i < 3000 && !pred(); i++) { op.update(DT); if (i % 4 === 0) frame(); } };
   const snap = (name: string, what: string): void => {
-    if (only && !only.has(name)) return;
+    if (only && !only.has(name) && !(races && name.startsWith('race_'))) return;
     frame();
     const file = `${tag}${name}`;
     savePng('opening', file, fb.color, W, H, 3);
@@ -82,7 +83,18 @@ function play(W: number, H: number, tag: string, only?: Set<string>, look: 'm' |
   run(0.6); snap('20_hatch', 'The hatch open, Razz at the threshold.');
   run(0.5); snap('21_through', 'Razz stepping through into the dark.');
   until(() => op.phase === 'fade'); run(0.35); snap('22_fade', 'Fading to black.');
-  until(() => op.phase === 'ship'); run(0.6); snap('23_ship', 'The race page: the nine races, Helios picked, its shuttle on the turntable and its line.');
+  until(() => op.phase === 'ship'); run(0.6); snap('23_ship', 'Helios background and shuttle on the turntable.');
+  if (races) {
+    for (const [i, race] of RACES.entries()) {
+      op.pickRace(i);
+      do {
+        const page = op.racePage;
+        snap(`race_${race.key}_${page + 1}`, `${race.name}, page ${page + 1}.`);
+        op.handle({ pressed: (key) => key === 'ArrowRight' }, null);
+        if (op.racePage === page) break;
+      } while (true);
+    }
+  }
   op.pickRace(6); run(0.5); snap('23b_race_morvak', 'Morvak picked.');
   op.pickShip(0); run(0.5); snap('24_ship_fighter', 'The ship page: the Morvak fighter (the old scrapper).');
   op.pickShip(2); run(0.5); snap('25_ship_transport', 'The Ossar transport.');
@@ -90,7 +102,8 @@ function play(W: number, H: number, tag: string, only?: Set<string>, look: 'm' |
   op.pickDifficulty(2); run(0.3); snap('27_difficulty_hard', 'HARD picked.');
 }
 
-play(480, 270, '');
+play(480, 270, '', undefined, 'm', true);
+play(360, 216, 'phone_', new Set(), 'm', true);
 play(400, 243, 'narrow_', new Set(['01_asleep', '08_telk', '09_ask1', '23_ship', '25b_ship_dreadnought', '26_difficulty']));
 play(640, 270, 'wide_', new Set(['00_look', '06_answer', '08_telk', '23_ship', '25b_ship_dreadnought', '26_difficulty']));
 // The other look through the cabin: the same scenes with the female Razz.

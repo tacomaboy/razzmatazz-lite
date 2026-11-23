@@ -14,11 +14,13 @@ import { buildModels } from '../../src/game/models';
 import { World, type Ship } from '../../src/game/world';
 import type { SaveData } from '../../src/game/save';
 import { Opening } from '../../src/ui/opening';
+import { RACES } from '../../src/game/races';
+import { RACE_LORE } from '../../src/game/raceLore';
 import { RAZZ, RAZZ_TONES, razzLook, razzTone, setRazzLook, setRazzTone } from '../../src/ui/scenes/razz';
 import { CONTACT_LOOKS } from '../../src/ui/portraits';
 import { HUMAN_TONES, humanTone } from '../../src/ui/skinTones';
 import { PortWalk, WALK_AGAIN, WALK_FIRST } from '../../src/ui/walkScene';
-import { beginUi } from '../../src/ui/menus';
+import { beginUi, hitAt } from '../../src/ui/menus';
 import type { SceneContext } from '../../src/ui/baseScene';
 import { INK } from '../../src/ui/scenes/kit';
 
@@ -84,6 +86,30 @@ console.log("The opening's first page:");
   const op3 = new Opening();
   op3.handle(keys('Escape'), null);
   check(op3.phase === 'ship' && razzLook === 'm', 'Esc skips to the ship page, as the picked look');
+}
+
+console.log('The race pages:');
+{
+  check(RACES.every((race, i) => {
+    const lore = RACE_LORE[i];
+    return !!lore?.background && !!lore.ships && !!lore.play && !!lore.tip
+      && lore.factions.length === race.factions.length && lore.factions.every(Boolean);
+  }), 'every race and faction has selection-screen copy');
+  const op = new Opening();
+  op.handle(keys('Escape'), null);
+  beginUi({ x: -1, y: -1, click: false });
+  op.draw(fb, stacks, DT);
+  op.handle(keys('ArrowRight'), null);
+  check(op.racePage === 1 && op.raceSel === 0, 'keyboard and gamepad right page within a race');
+  op.handle({ ...none, wheel: -1 }, null);
+  check(op.racePage === 0, 'the wheel pages backward');
+  const more = hitAt(fb.width - 20, fb.height - 33);
+  op.handle(none, more);
+  check(more === 'op:lore:next' && op.racePage === 1, 'the next page is a touch and mouse hit region');
+  op.handle(keys('ArrowDown'), null);
+  check(op.racePage === 0 && op.raceSel === 1, 'choosing another race starts at the background');
+  op.handle(keys('Enter'), null);
+  check(op.step === 'hull', 'Enter still goes to the hull step');
 }
 
 // ---- in the save ------------------------------------------------------------------------------
