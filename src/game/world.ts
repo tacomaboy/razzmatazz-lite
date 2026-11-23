@@ -53,6 +53,7 @@ import type { PortActions, PortResult, PortVerb } from './port';
 import { Boarding, type BoardWire, type BoardingSetup, type ShipSystem, type Tally } from './boarding';
 import { sfx, type SfxName, type SfxOpts } from '../audio/sound';
 import { BPM } from '../audio/music';
+import { DIFFICULTIES, D_NORMAL, cleanDifficulty, type Difficulty } from './difficulty';
 import { PATROL_PASS, WRECK_LOGS, WRECK_NAMES, bearingText, compass, jobPos, rollJobs, surfacePatrol } from './quests';
 
 export { Pilot, type Controls } from './pilot';
@@ -189,6 +190,9 @@ export class Ship {
   orbit = 1;
   /** A nose-gunned hull breaking off after a pass: she runs out until well clear, then turns in again. */
   extending = false;
+  /** A light hull jinking out of her foe's arc (seconds left); opening out from point blank for another pass. */
+  jinkT = 0;
+  opening = 0;
   fleeing = 0;
   aiSteer = 0;
   aiThrust = 0;
@@ -625,8 +629,6 @@ const MISSILE_ASK = 1.25;
 const LIGHT_CD = 1.6, LIGHT_DMG = 1.1, LIGHT_MIS = 3.0, LIGHT_MIS_MIN = 60;
 /** A pilot's light-hull rack: each missile does this share of a missile's 45 (balance on the redesigned fleet). */
 const PILOT_RACK = 0.65;
-/** A nose-gunned hull breaking off: she turns this far off her foe (radians) and runs out to EXTEND x her standoff. */
-const BREAK = 1.6, EXTEND = 3;
 const BEAT_GUNS: Partial<Record<number, number>> = { [W_LASER]: 0.5, [W_CANNON]: 0.5, [W_MISSILE]: 2 };
 /** A light hull's nose cannon fires on every beat (its shells lighter to match: the same damage a second). */
 const FIXED_PACE: Partial<Record<number, number>> = { [W_LASER]: 2, [W_CANNON]: 4 };
@@ -810,7 +812,7 @@ export type PickupWire = number[];
 /** A shot: owner's id, what fired it (Bolt.k), x, y, z, vx, vy, vz, life x100, streak x1000, thick, core and glow (BOLT_COLORS), target's id, and the id + 1 of the gunner who fired it from a friend's warship (0: her own pilot, or nobody). */
 export type BoltWire = number[];
 /** The sector as it stands: which, the world's clock and wave, how the stations and wrecks are turned, wrecks on sensors, the gate jump. */
-export interface SectorWire { i: number; t: number; wave: number; yaws: number[]; wrecks: number[]; found: string[]; jump: [number, number]; desc?: [number, number] }
+export interface SectorWire { i: number; t: number; wave: number; yaws: number[]; wrecks: number[]; found: string[]; jump: [number, number]; desc?: [number, number]; diff?: number }
 /**
  * A pilot: id, name, colour, their ship's id, the id of the friend's warship they crew (0: none) and
  * their place among her gunners; then their boarding as it stands: the phase (BoardSeq), the ship
@@ -887,6 +889,9 @@ export class World implements StoryHost {
   npcSpecials = true;
   /** A combat test's throwaway world (scenarios.ts): no traffic, patrols, distress calls or raids, and it is never saved. */
   combatTest = false;
+  /** How hard the world fights (difficulty.ts): the host's, saved with the game, told to guests. */
+  difficulty = D_NORMAL;
+  get diff(): Difficulty { return DIFFICULTIES[this.difficulty] ?? DIFFICULTIES[D_NORMAL]; }
   /**
    * What the menus do for the local pilot at a port and in the journal (port.ts): carried out here
    * at once. A guest's session puts its own in, which asks the host.
@@ -1371,12 +1376,15 @@ export class World implements StoryHost {
       wreckLoot: [...this.wreckLoot.entries()],
       wreckFound: [...this.wreckFound],
       chapter: this.story.label,
+      // (Written only when it is not NORMAL: a save keeps the fields it always had.)
+      difficulty: this.difficulty !== D_NORMAL ? this.difficulty : undefined,
     };
   }
 
   /** Restore a saved game into this (freshly made) world. */
   loadState(d: SaveData): void {
     this.arcadeScores = { ...d.arcadeScores };
+    this.difficulty = cleanDifficulty(d.difficulty);
     const host = this.host;
     host.messages.length = 0;
     this.restorePilot(host, d);
@@ -2262,7 +2270,9 @@ export class World implements StoryHost {
         tgt = m.target;
         if (tgt) {
           // (A laser is a beam: it lands the instant it fires, so it is laid on her, not ahead of her.)
-          const lead = m.weapon === W_LASER ? 0 : Math.hypot(tgt.x - mx, tgt.y - my) / spec.speed;
+          // (The difficulty: an easy world's gunners lag a quick target, laying where she was a moment ago.)
+          const lag = isPlayer ? 0 : Math.max(0, this.diff.turret - 1) * 0.12;
+          const lead = (m.weapon === W_LASER ? 0 : Math.hypot(tgt.x - mx, tgt.y - my) / spec.speed) - lag;
           tx = tgt.x + tgt.vx * lead;
           ty = tgt.y + tgt.vy * lead;
           aiming = true;
@@ -2289,7 +2299,7 @@ export class World implements StoryHost {
         const onTarget = m.weapon === W_MISSILE || Math.abs(wrapAngle(rel - m.yaw)) < 0.05;
         const inRange = isPlayer || Math.hypot(tx - mx, ty - my) < spec.range * s.rangeMul;
         if (onTarget && inRange) {
-          m.cd = beats ? mountReload(m) : spec.cd * (isPlayer ? 1 : s.role === ROLE_BOSS ? 1.1 : 1.5) * (0.85 + this.rnd() * 0.3);
+          m.cd = beats ? mountReload(m) : spec.cd * (isPlayer ? 1 : (s.role === ROLE_BOSS ? 1.1 : 1.5) * (s.pilot || s.crew.length ? 1 : this.diff.reload)) * (0.85 + this.rnd() * 0.3);
           const mul = (beats ? beatShare(m.weapon) : 1) * (gunner ? CREW_DMG : 1);
           if (m.weapon === W_MISSILE) {
             m.yaw = launchBearing(rel);
@@ -2690,6 +2700,9 @@ export class World implements StoryHost {
    * The opening plays the whole course. Port cabinets can start and finish at a lesson boundary.
    */
   startSim(race: number, cls: number, flags: string[], log: string[], lesson: Lesson = 'all'): void {
+    // A warship starter: the cabinet flies her race's fighter (its lessons are a light hull's); the real game begins in her.
+    const real = cls >= C_FRIGATE ? { race, cls } : null;
+    if (real) cls = C_FIGHTER;
     const host = this.host;
     this.chooseStarter(host, race, cls);
     this.story.begin(flags, log);
@@ -2713,6 +2726,7 @@ export class World implements StoryHost {
     // The sim's warship: swapped in for Razz's hull for the warship lessons (this world is thrown away after).
     const hull = (r: number, c: number): void => this.setPilotShip(host, r, c);
     this.tutorial = new Tutorial(this, { race, cls }, flags, log, checkpoint, { drone, target, hull }, lesson);
+    this.tutorial.real = real;
   }
 
   // ------------------------------------------------------------------------------------------
@@ -5286,11 +5300,7 @@ export class World implements StoryHost {
       f.shieldMax = f.shield = Math.round(f.shieldMax * 1.8);
     } else {
       const [x, y] = at(3600);
-      const s = this.placeShip(this.makeShip(R_HELIOS, C_DREADNOUGHT, ROLE_BOSS), x, y, 0);
-      s.tag = 'boss';
-      s.label = 'ASHGRAVE (HALVARN)';
-      s.hullMax = s.hull = Math.round(s.def.hull * 0.76);
-      s.shieldMax = s.shield = Math.round(s.def.shield * 0.72);
+      const s = this.placeAshgrave(x, y, 0);
       s.target = p;
       this.say('WARNING: CAPITAL SHIP INBOUND - ASHGRAVE', C.red);
     }
@@ -6196,7 +6206,7 @@ export class World implements StoryHost {
     if (s.target && s.target.cloaked) s.target = null;
     if (s.stalk && s.stalk.cloaked) s.stalk = null;
     if (s.aiTimer <= 0) {
-      s.aiTimer = 0.5 + this.rnd() * 0.5;
+      s.aiTimer = (0.5 + this.rnd() * 0.5) * this.diff.think;
       if (this.rnd() < 0.15) s.orbit = -s.orbit;
       if (s.titan) {
         // A titan takes on whatever hostile comes in reach (her wing goes for it too); she never leaves her loop for it.
@@ -6300,7 +6310,7 @@ export class World implements StoryHost {
     const big = s.length >= CAPITAL_LEN;
     // Warships hold their batteries' range and turn broadside; small craft close in.
     const standoff = big ? 400 + s.length * 0.75 : s.mounts.length ? 420 : 120 + s.length * 1.2;
-    let desired = toT;
+    let desired = toT, thrust = -1, steer = 2.2;
     if (mode === 'flee') {
       const fx = s.target!.x - s.x, fy = s.target!.y - s.y;
       // A merchant bends her run toward port; everyone else just gets away. (Bent round the short way:
@@ -6309,7 +6319,6 @@ export class World implements StoryHost {
       desired = s.role === ROLE_MERCHANT ? away + wrapAngle(toT - away) * 0.4 : away;
       s.boosting = s.boost > 0.2;
     } else if (mode === 'fight') {
-      if (dist >= standoff * EXTEND) s.extending = false;
       if (s.hull < s.hullMax * 0.2 && s.role === ROLE_PIRATE && !s.tag && s.fleeing <= 0) s.fleeing = 3;
       if (s.fleeing > 0) {
         desired = toT + Math.PI;
@@ -6321,17 +6330,63 @@ export class World implements StoryHost {
         if (off < standoff * 0.75) desired = toT + s.orbit * 1.95;
         else if (off < standoff * 1.4) desired = toT + s.orbit * 1.4;
         else if (off < standoff * 2) desired = toT + s.orbit * 0.35;
-      } else if (dist < standoff || s.extending) {
-        // Too close: a nose-gunned hull breaks away at full burn and runs out until well clear, then comes
-        // round for another pass. (Breaking off only to her standoff, she turned back in at once and the two
-        // circled each other nose to tail at point-blank range, neither ever bearing.)
-        s.extending = true;
-        desired = toT + s.orbit * BREAK;
-      } else if (dist < standoff * 2) {
-        // Sliding past inside her own 0.3 rad firing arc.
-        desired = toT + s.orbit * 0.18;
+      } else {
+        // A nose-gunned hull turns and fights (the difficulty pass, 2026-11): she holds her nose on her foe's
+        // lead, eases off inside a few hundred units to turn inside him rather than overshoot, slides past
+        // rather than ram, burns to close, jinks out of his arc when he is on her tail, and breaks off to get
+        // her shields back when she is hurt. A gang splits: the first in draws him, the others swing round to
+        // his flank and tail first. (Before, she made a pass and ran out to three times her standoff, and had
+        // a pilot in her arc on under one frame in ten.)
+        const D = this.diff, t = s.target!;
+        const gap = dist - t.rad - s.rad;
+        let boost = false;
+        if (s.shield <= 0 && s.hull < s.hullMax * D.breakAt && gap < 700) s.extending = true;
+        else if (s.extending && (s.shield > s.shieldMax * 0.5 || gap > 1100)) s.extending = false;
+        if (s.extending) {
+          desired = toT + Math.PI + s.orbit * 0.5;
+          thrust = 1;
+          boost = D.boost && s.boost > 0.2;
+        } else {
+          const lt = (D.lead * dist) / 420;
+          let ax = t.x + (t.vx - s.vx * 0.5) * lt, ay = t.y + (t.vy - s.vy * 0.5) * lt;
+          const slot = D.team && gap > 240 ? this.gangSlot(s, t) : 0;
+          if (slot > 0) {
+            // Her flank (alternate sides) and tail, a few hundred units off.
+            const side = slot & 1 ? 1 : -1, hx = Math.sin(t.heading), hy = Math.cos(t.heading);
+            ax = t.x - hx * 200 + hy * side * 260;
+            ay = t.y - hy * 200 - hx * side * 260;
+          }
+          desired = Math.atan2(ax - s.x, ay - s.y);
+          const closing = -((t.vx - s.vx) * dx + (t.vy - s.vy) * dy) / Math.max(1, dist);
+          // Point blank: the two would circle nose to tail, neither bearing. She opens out a couple of hundred
+          // units at a burn and turns in again (her foe may get a shot at her back as she goes).
+          // (Then a moment before she will open out again: positive, opening; negative, the wait.)
+          if (s.opening > 0) { s.opening -= dt; if (gap > 200 || s.opening <= 0) s.opening = -1.2; }
+          else if (s.opening < 0) s.opening = Math.min(0, s.opening + dt);
+          else if (gap < 25 + s.length && Math.abs(wrapAngle(toT - s.heading)) > 0.6) s.opening = 0.9;
+          if (s.opening > 0) { desired = toT + s.orbit * 1.9; thrust = 1; }
+          // In her guns' reach with her nose on him: she holds the range and trades fire, edging round.
+          else if (gap < 280 && Math.abs(wrapAngle(toT - s.heading)) < 0.5) { thrust = closing > 25 ? -0.4 : 0.25; desired += s.orbit * 0.1; }
+          else if (gap < 260) thrust = closing > 70 ? 0.15 : 0.65;
+          else thrust = 1;
+          boost = D.boost && gap > 650 && s.boost > 0.5 && Math.abs(wrapAngle(desired - s.heading)) < 0.35;
+          // On her tail: a foe close behind with her in his arc. She jinks out of it, burning.
+          const foeAim = Math.abs(wrapAngle(Math.atan2(s.x - t.x, s.y - t.y) - t.heading));
+          if (s.jinkT <= 0 && foeAim < 0.3 && gap < 450 && Math.abs(wrapAngle(toT - s.heading)) > 1.6 && this.rnd() < D.evade * dt * 4) {
+            s.jinkT = 0.5 + this.rnd() * 0.6;
+            s.orbit = this.rnd() < 0.5 ? -1 : 1;
+          }
+          if (s.jinkT > 0) {
+            s.jinkT -= dt;
+            desired = s.heading + s.orbit * 1.3;
+            thrust = 1;
+            boost = D.boost && s.boost > 0.2;
+          }
+        }
+        steer = D.steer;
+        s.boosting = boost;
       }
-      s.boosting = false;
+      if (s.mounts.length || s.fleeing > 0) s.boosting = false;
     } else {
       s.boosting = false;
     }
@@ -6345,8 +6400,8 @@ export class World implements StoryHost {
       const side = rx * fy - ry * fx;
       if (Math.abs(side) < r.r + s.rad + 12) avoid += side > 0 ? -1.2 : 1.2;
     });
-    s.aiSteer = clamp(wrapAngle(desired - s.heading) * 2.2 + avoid, -1, 1);
-    s.aiThrust = mode === 'go' ? (dist > 200 ? 1 : 0.5) : dist > standoff || mode === 'flee' || (mode === 'fight' && !s.mounts.length) ? 1 : 0.55;
+    s.aiSteer = clamp(wrapAngle(desired - s.heading) * steer + avoid, -1, 1);
+    s.aiThrust = thrust >= 0 ? thrust : mode === 'go' ? (dist > 200 ? 1 : 0.5) : dist > standoff || mode === 'flee' || (mode === 'fight' && !s.mounts.length) ? 1 : 0.55;
     // Her race's special, if this is the moment for it.
     if (this.npcSpecials) this.specials.npc(s, mode, dt);
 
@@ -6363,15 +6418,16 @@ export class World implements StoryHost {
     const colors = s.role >= ROLE_PIRATE ? LASER_PIRATE : LASER_LAWFUL;
     const nshot = this.gridShot();
     this.sfxAt = nshot?.at;
-    if (s.cd1 <= 0 && (turreted || aimErr < 0.3) && nshot) {
-      s.cd1 = s.def.gunCd * (s.role === ROLE_BOSS ? 1.6 : s.def.guns < 3 ? LIGHT_CD : 2.6) * (0.8 + this.rnd() * 0.4);
+    const D = this.diff;
+    if (s.cd1 <= 0 && (turreted || aimErr < D.arc) && nshot) {
+      s.cd1 = s.def.gunCd * (s.role === ROLE_BOSS ? 1.6 : s.def.guns < 3 ? LIGHT_CD : 2.6) * D.reload * (0.8 + this.rnd() * 0.4);
       const lead = tdist / 420;
       const ax = t.x + t.vx * lead - s.x, ay = t.y + t.vy * lead - s.y;
-      const ang = Math.atan2(ax, ay) + (this.rnd() - 0.5) * 0.07;
+      const ang = Math.atan2(ax, ay) + (this.rnd() - 0.5) * D.spread;
       this.fireGun(s, Math.sin(ang), Math.cos(ang), 420, s.def.gunDmg * (s.role === ROLE_BOSS ? 1.2 : s.def.guns < 3 ? LIGHT_DMG : 0.8), colors, 0, Math.hypot(ax, ay));
     }
     if (s.def.missiles > 0 && s.cd2 <= 0 && tdist > (s.def.guns < 3 ? LIGHT_MIS_MIN : 160) && nshot && this.rnd() < 0.5) {
-      s.cd2 = (s.role === ROLE_BOSS ? 2.2 : s.def.guns < 3 ? LIGHT_MIS : 4.5) / s.def.missiles;
+      s.cd2 = ((s.role === ROLE_BOSS ? 2.2 : s.def.guns < 3 ? LIGHT_MIS : 4.5) * D.missile) / s.def.missiles;
       this.fireMissile(s, t);
     }
     this.sfxAt = undefined;
@@ -6380,6 +6436,33 @@ export class World implements StoryHost {
   // ------------------------------------------------------------------------------------------
   // Weapons
   // ------------------------------------------------------------------------------------------
+
+  /** The story's last boss, Halvarn's flagship: a Helios dreadnought (also staged by the combat tests). */
+  placeAshgrave(x: number, y: number, heading: number): Ship {
+    const s = this.placeShip(this.makeShip(R_HELIOS, C_DREADNOUGHT, ROLE_BOSS), x, y, heading);
+    s.tag = 'boss';
+    s.label = 'ASHGRAVE (HALVARN)';
+    s.hullMax = s.hull = Math.round(s.def.hull * 0.76);
+    s.shieldMax = s.shield = Math.round(s.def.shield * 0.72);
+    return s;
+  }
+
+  /** A ship on the pilots' side: flown or crewed by one, or a wing or drone one called out. */
+  private pilotSide(s: Ship): boolean {
+    return !!s.pilot || s.crew.length > 0 || (!!s.mother && (!!s.mother.pilot || s.mother.crew.length > 0));
+  }
+
+  /**
+   * Her place in a gang on the same foe (0: she draws him head on; 1, 2...: she swings round his flank first).
+   * The gang: nose-gunned hulls of her side after him within 1500 units, in the order they were made.
+   */
+  private gangSlot(s: Ship, t: Ship): number {
+    let k = 0;
+    for (const o of this.ships)
+      if (o !== s && o.alive && o.target === t && !o.mounts.length && !o.pilot && o.inst.id < s.inst.id
+        && (o.role >= ROLE_PIRATE) === (s.role >= ROLE_PIRATE) && !o.extending && Math.abs(o.x - t.x) + Math.abs(o.y - t.y) < 1500) k++;
+    return k;
+  }
 
   /** What a ship's guns do just now, against the usual: more for a few seconds after an Ambush Lunge. */
   private gunMul(s: Ship): number {
@@ -6538,6 +6621,19 @@ export class World implements StoryHost {
       this.sparks(x, y, z, 4, SPARK);
       return;
     }
+    // The difficulty: how hard the world hits a pilot's side, and how much it takes from one (NPC on NPC is as it is).
+    // A warship's armour: what gets through her shields from a light hull's guns is cut down. Warship on warship
+    // is scaled by `cap` (1 on NORMAL: the capital-ship balance stands).
+    let armour = 1;
+    if (attacker && attacker !== s) {
+      const D = this.diff, mine = this.pilotSide(s), theirs = this.pilotSide(attacker);
+      if (mine && !theirs) dmg *= s.mounts.length ? D.cap : attacker.mounts.length ? D.wdmg : D.dmg;
+      else if (theirs && !mine) {
+        if (!s.mounts.length) dmg *= D.taken;
+        else if (!attacker.mounts.length) armour = D.armour;
+        else dmg /= D.cap;
+      }
+    }
     s.inst.flash = s.length >= CAPITAL_LEN ? 0.35 : 1;
     s.shieldDelay = Math.max(s.shieldDelay, 2.5);
     s.hitT = 0;
@@ -6559,7 +6655,7 @@ export class World implements StoryHost {
         }
       }
     }
-    rest += dmg * pen;
+    rest = (rest + dmg * pen) * armour;
     sfx(hadShield && rest <= 0 ? 'shieldHit' : 'hullHit', { x: s.x, y: s.y, size: s.length });
     s.hull -= rest;
     // With a boarding party aboard she cannot be shot out from under them: she holds together until they are off (or the reactor goes).
@@ -6914,6 +7010,7 @@ export class World implements StoryHost {
       found: [...this.wreckFound],
       jump: [this.jump.phase, this.jump.dest],
       desc: [this.descent.phase, this.descent.dest],
+      diff: this.difficulty,
     };
   }
 
@@ -7041,6 +7138,7 @@ export class World implements StoryHost {
     if (w.i !== this.sectorIndex) this.loadSector(w.i, false);
     this.time = w.t;
     this.wave = w.wave;
+    this.difficulty = cleanDifficulty(w.diff);
     w.yaws.forEach((y, i) => { if (this.stations[i]) this.stations[i].inst.yaw = y; });
     w.wrecks.forEach((h, i) => { if (this.wrecks[i]) this.wrecks[i].heading = h; });
     this.wreckFound = new Set(w.found);
@@ -7078,6 +7176,7 @@ export class World implements StoryHost {
   /** The world's own news: the pirate wave, wrecks on sensors, how the gate jump stands. */
   mirrorWorld(w: SectorWire): void {
     this.wave = w.wave;
+    this.difficulty = cleanDifficulty(w.diff);
     this.wreckFound = new Set(w.found);
     if (this.jump.phase !== w.jump[0]) {
       this.jump.phase = w.jump[0];

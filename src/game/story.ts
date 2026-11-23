@@ -173,6 +173,7 @@ export const BEATS: Beat[] = [
       "If it reports in, we're both finished. Burn it out of the sky. You've got about a minute and a half.",
       { if: 'ship_fighter', say: 'Good thing you fly something with teeth.' },
       { if: 'ship_transport', say: 'In that Ossar brick? Turn early and shoot straight.' },
+      { if: 'ship_warship', say: 'In a warship? Then this will be short. Just catch it before it jumps.' },
     ],
     choices: [
       { text: "WHO'S FLYING IT?", reply: ['No transponder, no colors. That means money, not pirates.'] },

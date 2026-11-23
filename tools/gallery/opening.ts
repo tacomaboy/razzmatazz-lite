@@ -82,14 +82,18 @@ function play(W: number, H: number, tag: string, only?: Set<string>, look: 'm' |
   run(0.6); snap('20_hatch', 'The hatch open, Razz at the threshold.');
   run(0.5); snap('21_through', 'Razz stepping through into the dark.');
   until(() => op.phase === 'fade'); run(0.35); snap('22_fade', 'Fading to black.');
-  until(() => op.phase === 'ship'); run(0.6); snap('23_ship', 'The ship page: three hulls on turntables with their numbers; the shuttle selected.');
-  op.pickShip(0); run(0.5); snap('24_ship_fighter', 'The fighter selected.');
-  op.pickShip(2); run(0.5); snap('25_ship_transport', 'The transport selected.');
+  until(() => op.phase === 'ship'); run(0.6); snap('23_ship', 'The race page: the nine races, Helios picked, its shuttle on the turntable and its line.');
+  op.pickRace(6); run(0.5); snap('23b_race_morvak', 'Morvak picked.');
+  op.pickShip(0); run(0.5); snap('24_ship_fighter', 'The ship page: the Morvak fighter (the old scrapper).');
+  op.pickShip(2); run(0.5); snap('25_ship_transport', 'The Ossar transport.');
+  op.pickClass(9); run(0.5); snap('25b_ship_dreadnought', 'Any class: the Ossar dreadnought, with next to no money.');
+  op.forward(); run(0.5); snap('26_difficulty', 'The difficulty page: NORMAL picked.');
+  op.pickDifficulty(2); run(0.3); snap('27_difficulty_hard', 'HARD picked.');
 }
 
 play(480, 270, '');
-play(400, 243, 'narrow_', new Set(['01_asleep', '08_telk', '09_ask1', '23_ship']));
-play(640, 270, 'wide_', new Set(['00_look', '06_answer', '08_telk', '23_ship']));
+play(400, 243, 'narrow_', new Set(['01_asleep', '08_telk', '09_ask1', '23_ship', '25b_ship_dreadnought', '26_difficulty']));
+play(640, 270, 'wide_', new Set(['00_look', '06_answer', '08_telk', '23_ship', '25b_ship_dreadnought', '26_difficulty']));
 // The other look through the cabin: the same scenes with the female Razz.
 play(480, 270, 'f_', new Set(['01_asleep', '04_grumble', '05_situp_d', '13_think', '16_jacket', '19_carry', '20_hatch']), 'f');
 play(400, 243, 'narrow_', new Set(['00_look']));

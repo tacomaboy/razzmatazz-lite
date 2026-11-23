@@ -81,7 +81,7 @@ export class Flick {
 
 export type ControlsPref = 'auto' | 'touch' | 'keyboard';
 /** `dof`: the depth-of-field blur when zoomed in (unset = on, except by touch). `freeCam`: on a desktop, dragging with the right mouse button swings the camera round the ship. */
-export interface ControlPrefs { controls: ControlsPref; lefty: boolean; freeCam?: boolean; dof?: boolean; worldPulse?: boolean }
+export interface ControlPrefs { controls: ControlsPref; lefty: boolean; freeCam?: boolean; dof?: boolean; worldPulse?: boolean; /** The difficulty a new game starts at (difficulty.ts; missing: NORMAL). */ difficulty?: number }
 const PREFS_KEY = 'razz.controls';
 
 export function loadPrefs(): ControlPrefs {

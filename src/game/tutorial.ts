@@ -21,7 +21,7 @@
 import type { InputSource } from '../core/input';
 import type { SaveData } from './save';
 import { B_PD, BATTERY_SHORT, type Pilot, type Ship, type Station, type World } from './world';
-import { CLASSES, C_DESTROYER, C_FRIGATE, R_HELIOS, R_MORVAK, R_OSSAR } from './races';
+import { CLASSES, C_DESTROYER, C_FRIGATE, R_HELIOS, R_MORVAK, R_OSSAR, starterCredits } from './races';
 import { specialOf } from './specials';
 import { MANEUVER_COST } from './maneuvers';
 import { hex } from '../render/color';
@@ -186,6 +186,8 @@ export class Tutorial {
   private ev = freshEvidence();
   /** The heading last frame (the warship lesson adds up the turning). */
   private lastHeading = 0;
+  /** The hull Razz really starts in, when it is not the one the sim flies (a warship starter: the cabinet flies her race's fighter). */
+  real: { race: number; cls: number } | null = null;
 
   constructor(
     private w: World,
@@ -650,5 +652,7 @@ export class Tutorial {
 /** The real game, begun as a new game always has: Razz in the hull picked, and Mara's first call (after the sim, in a fresh world). */
 export function beginReal(w: World, ship: { race: number; cls: number }, flags: string[], log: string[]): void {
   w.chooseStarter(w.local, ship.race, ship.cls);
+  // Money to match: a light hull comes with Corwin's modest sum, a warship with little more than her fuel (races.ts).
+  w.local.credits = starterCredits(ship.cls);
   w.story.begin(flags, log);
 }

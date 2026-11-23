@@ -221,7 +221,8 @@ console.log('Mass Driver (Ossar):');
   hold.set(me, Z);
   run(D.charge + 0.1);
   const dmg = D.dmg + D.perClass * s.cls;
-  check(near(ahead.hull, h0 - dmg * D.pen, 2) && near(ahead.shield, s0 - dmg * (1 - D.pen), 2), `held for ${D.charge} s it fires: ${dmg} damage, half of it straight through her shields (hull ${Math.round(ahead.hull)}/${h0}, shield ${Math.round(ahead.shield)}/${s0})`);
+  // (What gets through to a warship's hull from a light hull is cut by her armour: difficulty.ts.)
+  check(near(ahead.hull, h0 - dmg * D.pen * w.diff.armour, 2) && near(ahead.shield, s0 - dmg * (1 - D.pen), 2), `held for ${D.charge} s it fires: ${dmg} damage, half of it straight through her shields (hull ${Math.round(ahead.hull)}/${h0}, shield ${Math.round(ahead.shield)}/${s0})`);
   check(hp(behind) === behind.hullMax + behind.shieldMax, 'it fires along the nose only: a ship astern is untouched');
   check(hp(beyond) === beyond.hullMax + beyond.shieldMax, 'and it stops at the first ship on the line');
   check(near(s.spCd, D.cd, 0.3) && s.spCharge < 0, `the recharge is ${D.cd} s`);
@@ -374,7 +375,7 @@ console.log('Prism Ward (Kaelos):');
   run(0.75);
   check(w.bolts.some((b) => b.owner === s && b.k === 6 && b.back === pir), 'a bolt that hits it is turned back at whoever fired it');
   run(1);
-  check(hp(s) === mine && near(hp(pir), hers - 6, 0.01), `the ship is unhurt, and the bolt's damage lands on the one who fired it (${hers - hp(pir)})`);
+  check(hp(s) === mine && near(hp(pir), hers - 6 * w.diff.taken, 0.01), `the ship is unhurt, and the bolt's damage lands on the one who fired it (${hers - hp(pir)})`);
   hid(w).fireMissile(pir, s);
   run(2);
   check(hp(s) < mine - 20 && s.warded, 'a missile goes through it');

@@ -75,6 +75,8 @@ export interface SaveData extends PilotSave {
   wreckFound: string[];
   /** For the slot list. */
   chapter: string;
+  /** How hard the world fights (difficulty.ts; missing in older saves: NORMAL). */
+  difficulty?: number;
 }
 
 const key = (slot: SlotId): string => `razz.save.${slot}`;

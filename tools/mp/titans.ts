@@ -7,6 +7,7 @@
  *
  *   npm run test:titans
  */
+import { D_ACE, D_EASY, D_HARD, D_NORMAL } from '../../src/game/difficulty';
 import { readdirSync, readFileSync } from 'node:fs';
 import { FrameBuffer } from '../../src/render/framebuffer';
 import { Camera } from '../../src/render/camera';
@@ -129,7 +130,7 @@ console.log('Titans:');
   // Shot down: a big bounty.
   const before = me.credits;
   t.shield = 0;
-  hid(w).damage(t, t.hull + 10, t.x, t.y, 0, me.ship);
+  hid(w).damage(t, (t.hull + 10) / w.diff.armour, t.x, t.y, 0, me.ship);
   check(!t.alive && me.credits - before >= TITAN.bounty && !w.titanHere(), `she pays a big bounty (+${me.credits - before} CR) and leaves the chart`);
 }
 
@@ -248,6 +249,8 @@ console.log('In a session:');
   const hw = new World(models, stacks, { multiplayer: true });
   hw.npcSpecials = false;
   hw.beatClock = () => (hostNow() - EPOCH) / BEAT_MS;
+  // (The host's game is at HARD: the session is at HARD for everyone in it.)
+  hw.difficulty = D_HARD;
   const session = new HostSession(hw, net.host('TITAN'), { now: hostNow, epoch: () => EPOCH, hulls: [{ race: 2, cls: C_FIGHTER }] });
   const gw = new World(models, stacks, { mirror: true });
   const gs = new GuestSession(gw, net.join(), { name: 'ADA', hull: 0, now: () => T + 777.5 });
@@ -269,6 +272,14 @@ console.log('In a session:');
   step(1.5);
   session.launch();
   step(1);
+  check(gw.difficulty === D_HARD, "a guest joining is told the host's difficulty (HARD)");
+  hw.difficulty = D_EASY;
+  step(0.5);
+  check(gw.difficulty === D_EASY, 'and when the host changes it in OPTIONS, the guest sees the change');
+  gw.difficulty = D_ACE;
+  hw.difficulty = D_NORMAL;
+  step(0.5);
+  check(gw.difficulty === D_NORMAL && hw.difficulty === D_NORMAL, "the host's rules: what a guest's own world says does not reach the host, and the host's word stands");
   const ada = hw.pilots[1];
   hid(hw).setPilotShip(ada, 2, C_CARRIER);
   put(ada.ship, 8000, 4000);

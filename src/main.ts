@@ -13,6 +13,7 @@
  * resources are built the first time the sector is visited (during the jump's
  * white-out) and kept.
  */
+import { DIFFICULTIES, cleanDifficulty } from './game/difficulty';
 import { FrameBuffer } from './render/framebuffer';
 import { Camera, type Ray } from './render/camera';
 import { StackRenderer, stackStats, type StackInstance } from './render/stack';
@@ -275,6 +276,16 @@ async function boot(): Promise<void> {
     sfx: () => sound.level, sfxStep: (d: number) => { sound.volume(d); },
     music: () => music.level, musicStep: (d: number) => { music.volume(d); },
     musical: () => sound.musical, musicalToggle: () => { sound.musicalToggle(); },
+    // DIFFICULTY: in a game, the game's (a guest's is the host's, and locked); on the title, a new game's. Either way it is
+    // remembered as the next new game's.
+    difficulty: (inGame: boolean) => inGame ? world.difficulty : cleanDifficulty(prefs.difficulty),
+    difficultyLocked: (inGame: boolean) => inGame && world.mirror,
+    difficultyStep: (d: number, inGame: boolean) => {
+      const n = DIFFICULTIES.length, v = ((inGame ? world.difficulty : cleanDifficulty(prefs.difficulty)) + d + n) % n;
+      if (inGame && !world.mirror) world.difficulty = v;
+      prefs.difficulty = v;
+      savePrefs(prefs);
+    },
     sharp: sharpTextOn, sharpToggle: () => { sharpTextToggle(); },
     outlines: () => outlines, outlinesToggle: () => { outlines = !outlines; },
     dof: () => prefs.dof ?? !touchUi, dofToggle: () => { prefs.dof = !(prefs.dof ?? !touchUi); savePrefs(prefs); },
@@ -412,8 +423,11 @@ async function boot(): Promise<void> {
       menu.backFromCabinet(record);
       return;
     }
+    // (The difficulty picked in the opening goes with Razz into the real game.)
+    const diff = world.difficulty;
     fresh(null);
-    beginReal(world, sim.ship, sim.flags, sim.log);
+    beginReal(world, sim.real ?? sim.ship, sim.flags, sim.log);
+    world.difficulty = diff;
     world.local.razzLook = razzLook;
     world.local.razzTone = razzTone === RAZZ_TONE_DEFAULT ? undefined : razzTone;
     cutFade = 1;
@@ -469,6 +483,7 @@ async function boot(): Promise<void> {
     else {
       const st = STARTERS[hull] ?? STARTERS[1];
       w.chooseStarter(w.host, st.race, st.cls);
+      w.difficulty = cleanDifficulty(prefs.difficulty);
     }
     w.host.name = name || saved?.hostName || 'HOST';
     adopt(w);
@@ -653,7 +668,7 @@ async function boot(): Promise<void> {
     // Any single-player game leaves a session behind.
     if (a.type === 'new' || a.type === 'continue' || a.type === 'load') dropSession();
     // A new game opens in Razz's cabin; a saved one goes straight back to where it was.
-    if (a.type === 'new') { fresh(null); setRazzLook('m'); setRazzTone(undefined); opening = new Opening(); return true; }
+    if (a.type === 'new') { fresh(null); setRazzLook('m'); setRazzTone(undefined); opening = new Opening(cleanDifficulty(prefs.difficulty)); return true; }
     if (a.type === 'continue') { const l = latestSave(); if (l) { fresh(l.data); opening = null; return true; } return false; }
     if (a.type === 'load') { const d = readSave(a.slot); if (d) { fresh(d); opening = null; return true; } return false; }
     // The host's save is the whole session, in the sessions' slots; a single player's is their own.
@@ -888,6 +903,10 @@ async function boot(): Promise<void> {
       input.endFrame();
       if (opening?.done) {
         // The ship is picked: first, a practice run at the arcade's flight sim.
+        // (The difficulty picked on its last page is this game's, and the next new game's default.)
+        world.difficulty = opening.difficulty;
+        prefs.difficulty = opening.difficulty;
+        savePrefs(prefs);
         arcade = new Arcade(opening.ship, opening.flags, opening.log);
         opening = null;
       } else if (arcade?.done) {
@@ -941,7 +960,7 @@ async function boot(): Promise<void> {
         if (replay) endSim();
         else {
           const st = world.stations.find((b) => !b.planet && !b.hidden) ?? null;
-          startWalk(st, 'starter', endSim, sim.ship);
+          startWalk(st, 'starter', endSim, sim.real ?? sim.ship);
         }
       }
       return;

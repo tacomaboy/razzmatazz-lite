@@ -14,10 +14,11 @@ export interface Scenario {
   key: string;
   name: string;
   /** Side A: classes, and which of them pilots fly (in the simulator, the scripted player bot). */
-  a: { cls: number; pilot?: boolean }[];
-  /** Side B (raiders): classes; or a titan of this class with her escorts and wing. */
+  a: { cls: number; pilot?: boolean; up?: boolean }[];
+  /** Side B (raiders): classes; or a titan of this class with her escorts and wing; or the Ashgrave (the story's last boss). */
   b: number[];
   titan?: number;
+  ashgrave?: boolean;
   /** Seconds before the simulator calls it a draw. */
   limit: number;
 }
@@ -37,6 +38,14 @@ export const SCENARIOS: Scenario[] = [
   { key: '3frigates-cruiser', name: '3 FRIGATES V CRUISER', a: [{ cls: C_FRIGATE }, { cls: C_FRIGATE }, { cls: C_FRIGATE }], b: [C_CRUISER], limit: 600 },
   { key: 'cruiser-battlecruiser', name: 'CRUISER V BATTLECRUISER', a: [{ cls: C_CRUISER }], b: [C_BATTLECRUISER], limit: 700 },
   { key: 'player-cruiser-gang', name: 'PLAYER CRUISER V PIRATE GANG', a: [{ cls: C_CRUISER, pilot: true }], b: [C_FRIGATE, C_FRIGATE, F, F, F], limit: 600 },
+  // The difficulty pass: a lone pilot against a frigate, stock and upgraded (`up`: Mk III guns; shields Mk III,
+  // engines Mk II, thrusters Mk III, boost Mk II), and the story's last boss.
+  { key: 'player-frigate', name: 'PLAYER FIGHTER V FRIGATE', a: [{ cls: F, pilot: true }], b: [C_FRIGATE], limit: 400 },
+  { key: 'ace-frigate', name: 'UPGRADED FIGHTER V FRIGATE', a: [{ cls: F, pilot: true, up: true }], b: [C_FRIGATE], limit: 400 },
+  { key: 'ace-duel', name: 'UPGRADED FIGHTER V PIRATE FIGHTER', a: [{ cls: F, pilot: true, up: true }], b: [F], limit: 300 },
+  { key: 'fighter-ashgrave', name: 'UPGRADED FIGHTER V ASHGRAVE', a: [{ cls: F, pilot: true, up: true }], b: [], ashgrave: true, limit: 600 },
+  { key: 'dread-ashgrave', name: 'UPGRADED DREADNOUGHT V ASHGRAVE', a: [{ cls: C_DREADNOUGHT, pilot: true, up: true }], b: [], ashgrave: true, limit: 900 },
+  { key: 'party-ashgrave', name: '3 UPGRADED CRUISERS V ASHGRAVE', a: [{ cls: C_CRUISER, pilot: true, up: true }, { cls: C_CRUISER, pilot: true, up: true }, { cls: C_CRUISER, pilot: true, up: true }], b: [], ashgrave: true, limit: 900 },
   { key: 'player-dread-titan', name: 'PLAYER DREADNOUGHT V TITAN', a: [{ cls: C_DREADNOUGHT, pilot: true }], b: [], titan: C_DREADNOUGHT, limit: 900 },
 ];
 
@@ -71,7 +80,7 @@ const RACE_A = R_HELIOS, RACE_B = R_MORVAK;
  */
 export function stageScenario(w: World, sc: Scenario, cx: number, cy: number, pilots: Pilot[], fly = false): Staged {
   const big = (cls: number): number => CLASSES[cls].length;
-  const widest = Math.max(...sc.a.map((e) => big(e.cls)), ...sc.b.map(big), sc.titan !== undefined ? big(sc.titan) * 2 : 0);
+  const widest = Math.max(...sc.a.map((e) => big(e.cls)), ...sc.b.map(big), sc.titan !== undefined ? big(sc.titan) * 2 : 0, sc.ashgrave ? big(C_DREADNOUGHT) : 0);
   const gap = 900 + widest * 0.8;
   const st: Staged = { a: [], b: [], pilots: [] };
   // A patrol fights only near her home: give side A's lawful ships a home here (the nearest base, moved).
@@ -87,6 +96,7 @@ export function stageScenario(w: World, sc: Scenario, cx: number, cy: number, pi
       w.chooseStarter(pilot, RACE_A, e.cls);
       s = pilot.ship;
       s.x = x; s.y = y; s.heading = Math.PI / 2; s.vx = s.vy = 0; s.angVel = 0;
+      if (e.up) upgrade(s);
       s.hull = s.hullMax; s.shield = s.shieldMax;
       st.pilots.push(pilot);
     } else {
@@ -111,6 +121,12 @@ export function stageScenario(w: World, sc: Scenario, cx: number, cy: number, pi
     t.routeK = 0;
     t.hauntX = ox; t.hauntY = cy;
   }
+  if (sc.ashgrave) {
+    const s = w.placeAshgrave(cx + gap / 2, cy, -Math.PI / 2);
+    s.committed = true;
+    s.hauntX = cx; s.hauntY = cy;
+    st.b.push(s);
+  }
   sc.b.forEach((cls, k) => {
     const s = w.placeShip(w.makeShip(RACE_B, cls, ROLE_PIRATE), cx + gap / 2, cy + spot(k, sc.b.length, cls), -Math.PI / 2);
     s.committed = true;
@@ -119,6 +135,13 @@ export function stageScenario(w: World, sc: Scenario, cx: number, cy: number, pi
   });
   for (const s of [...st.a, ...st.b]) { s.inst.x = s.x; s.inst.y = s.y; s.inst.yaw = s.heading; }
   return st;
+}
+
+/** A well-kept ship: Mk III guns; shields Mk III, engines Mk II, thrusters Mk III, boost Mk II. */
+export function upgrade(s: Ship): void {
+  s.setUpgrades([3, 2, 3, 2]);
+  for (const f of s.fixed) if (f) f.tier = 3;
+  for (const m of s.mounts) m.tier = 3;
 }
 
 /** A patch of open space, away from the gate, the bases, rocks and nebulae, as far in from the sector's edge as can be. */
