@@ -7,6 +7,12 @@
  */
 import { Boarding, FOOT_REST, type Avatar, type FootCommand } from '../../src/game/boarding';
 import { ARMORS, BATTS, CELL_PICKUP, GUNS, SUIT_DRAW, cleanGear, defaultGear, isDefault, rechargeGear, sellsArms, shopGear, type Gear } from '../../src/game/gear';
+import { buildModels } from '../../src/game/models';
+import { C_FRIGATE, R_HELIOS } from '../../src/game/races';
+import { ROLE_PIRATE, World } from '../../src/game/world';
+import { Camera } from '../../src/render/camera';
+import { FrameBuffer } from '../../src/render/framebuffer';
+import { StackRenderer } from '../../src/render/stack';
 
 let failures = 0;
 const check = (ok: boolean, msg: string): void => { if (!ok) { failures++; console.error(`FAIL: ${msg}`); } else console.log(`  ok  ${msg}`); };
@@ -185,6 +191,38 @@ console.log('Taking her:');
   const c = i.crew.find((q) => q.state !== 3 && q.state !== 4)!;
   i.hitCrew(c, c.hp - 2, i.me);
   check(c.state === 3, 'with the bridge lost, a crewman shot near to death throws down his arms');
+}
+
+{
+  class NodeImageData {
+    data: Uint8ClampedArray;
+    constructor(public width: number, public height: number) { this.data = new Uint8ClampedArray(width * height * 4); }
+  }
+  (globalThis as unknown as { ImageData: unknown }).ImageData = NodeImageData;
+  const w = new World(buildModels(), new StackRenderer(new FrameBuffer(), new Camera()));
+  const p = w.local, old = p.ship, sale = p.hullSale(), credits = p.credits;
+  const s = w.makeShip(R_HELIOS, C_FRIGATE, ROLE_PIRATE);
+  w.ships.push(s);
+  const b = solo(), i = inside(b);
+  p.docked = null;
+  p.dockSeq.phase = 0;
+  p.boardSeq.phase = 3;
+  p.boardSeq.ship = s;
+  p.boarding = b;
+  for (const c of i.crew) i.hitCrew(c, 9999, i.me);
+  i.hackDone(i.me, -1);
+  b.result.loot = 0;
+  check(w.canTakeCommandAboard(p, s), 'the prize offers her helm while the pilot is still aboard');
+  b.commandOffered = true;
+  b.frame(1 / 60, { ...FOOT_REST, use: true });
+  check(b.commandRequested && p.ship === old && p.boarding === b, 'using the capture choice asks for confirmation while staying aboard');
+  w.takeCommand(p, s);
+  w.takeCommand(p, s, false);
+  check(p.ship === old && p.boarding === b && p.credits === credits, 'leaving the choice unconfirmed keeps the old ship and the deck');
+  w.takeCommand(p, s, true);
+  const prize = Math.round((s.def.price * 0.2) / 10) * 10;
+  check(p.ship.cls === s.cls && p.boarding === null && p.boardSeq.phase === 0, 'confirmation puts the boarder straight at the helm');
+  check(!w.ships.includes(old) && !w.ships.includes(s) && p.credits === credits + prize + sale, 'the old hull is sold at trade-in and the pilot also gets her prize money');
 }
 
 // ---- the shop ---------------------------------------------------------------------------------------

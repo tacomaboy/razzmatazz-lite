@@ -217,6 +217,7 @@ export class Ship {
   down: ShipSystem[] = [];
   /** Her bridge was taken: she has struck her colours and drifts, a threat to no one. */
   captured = false;
+  prizeCrew: number[] = [];
   /** Seconds until a breached reactor takes the ship apart (-1 = it is sound), and whose boarding party breached it. */
   overloadT = -1;
   saboteur: Pilot | null = null;
@@ -3805,9 +3806,20 @@ export class World implements StoryHost {
   }
 
   /** A prize a pilot can take the helm of: captured, still whole, her reactor not counting down. */
-  commandable(s: Ship): boolean {
+  commandable(s: Ship, pilot?: Pilot): boolean {
+    if (pilot && this.multiplayer && !s.prizeCrew.includes(pilot.id)) return false;
     // (Not a titan: a save keeps a hull by her class, and could not keep her size or her battery.)
     return s.alive && !s.pilot && s.captured && !s.derelict && !s.titan && s.overloadT < 0 && !s.raid;
+  }
+
+  /** A living boarder who was there when the prize struck her colours. */
+  canTakeCommandAboard(pilot: Pilot, s: Ship): boolean {
+    const b = pilot.boarding;
+    if (!b || pilot.boardSeq.ship !== s || pilot.boardSeq.phase !== 3 || this.tutorial ||
+        !pilot.ship.alive || !s.alive || s.pilot || s.derelict || s.titan ||
+        s.overloadT >= 0 || b.result.overload || !b.result.captured) return false;
+    const av = b.avatar(this.multiplayer ? pilot.id : 0);
+    return !!av && !av.dead && !av.out && (!this.multiplayer || s.prizeCrew.includes(pilot.id));
   }
 
   /**
@@ -3816,11 +3828,31 @@ export class World implements StoryHost {
    * off and sold at trade-in, her guns going into the armory where there is room, and whatever cargo
    * the prize's hold cannot take is sold at what it cost.
    */
-  takeCommand(pilot: Pilot, s: Ship): void {
+  takeCommand(pilot: Pilot, s: Ship, confirmed = false): void {
     const p = pilot.ship;
-    if (!this.commandable(s) || pilot.berthed || !p.alive) return;
+    if (!confirmed || !p.alive) return;
+    const aboard = this.canTakeCommandAboard(pilot, s);
+    if (!aboard && (pilot.berthed || !this.commandable(s, pilot))) return;
     // (A guest asks the host.)
-    if (this.mirror) { this.ask?.('command', this.shipRef(s)); return; }
+    if (this.mirror) { this.ask?.('command', this.shipRef(s), 1); return; }
+    if (aboard) {
+      this.endBoarding(pilot);
+      pilot.boardSeq.phase = 0;
+      pilot.boardSeq.ship = null;
+      const raid = s.raid;
+      if (raid) {
+        for (const q of this.pilots) {
+          if (q.boarding === raid) this.endBoarding(q);
+          else if (q.boardSeq.ship === s && q.boardSeq.phase > 0) {
+            // Anyone still cutting in casts off with the rest of the party.
+            q.boardSeq.phase = -1;
+            q.boardSeq.t = 0;
+            q.boardSeq.dur = 1.3;
+          }
+        }
+        s.raid = null;
+      }
+    }
     const oldName = `${RACES[p.race].name} ${p.def.name}`, oldFuel = pilot.fuel;
     let paid = Math.round(p.def.price * 0.6);
     for (const h of pilot.hardpoints()) {
@@ -4143,6 +4175,7 @@ export class World implements StoryHost {
     if (s.captured) return;
     const raider = s.role >= ROLE_PIRATE;
     s.captured = true;
+    s.prizeCrew = share.map((q) => q.id);
     s.target = null;
     s.provoked = 0;
     if (!s.down.includes('bridge')) s.down.push('bridge');
@@ -5438,7 +5471,7 @@ export class World implements StoryHost {
       pilot.commandPrompt = null;
       if (!pilot.berthed && !this.jumping(pilot) && pilot.warp.phase === 0 && pilot.boardSeq.phase === 0) {
         for (const s of this.ships) {
-          if (!this.commandable(s)) continue;
+          if (!this.commandable(s, pilot)) continue;
           if (this.hullDist(s, p.x, p.y) < p.half + 90 && Math.hypot(p.vx - s.vx, p.vy - s.vy) < 90) pilot.commandPrompt = s;
         }
       }
@@ -6891,6 +6924,7 @@ export class World implements StoryHost {
    * and their arcs hang on them).
    */
   shipState(s: Ship): string {
+    if (s.prizeCrew.length) return `${s.label}|${s.down.join(',')}||${s.prizeCrew.join(',')}`;
     const fit = s.pilot && s.mounts.length ? `|${s.mounts.map((m) => (m.weapon < 0 ? '-' : `${m.weapon}.${m.tier}`)).join(',')}` : '';
     return s.down.length || fit ? `${s.label}|${s.down.join(',')}${fit}` : s.label;
   }
@@ -7325,7 +7359,8 @@ export class World implements StoryHost {
   mirrorShipState(id: number, state: string): void {
     const s = this.mShips.get(id);
     if (!s) return;
-    const [label, down, fit] = String(state).split('|');
+    const [label, down, fit, prizeCrew] = String(state).split('|');
+    s.prizeCrew = prizeCrew ? prizeCrew.split(',').map(Number) : [];
     s.label = label.slice(0, LABEL_MAX);
     s.down = down ? (down.split(',') as ShipSystem[]) : [];
     // (A breached reactor: she is not to be boarded or taken, as on the host.)

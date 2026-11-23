@@ -18,7 +18,7 @@
  *                                                          'port' (a number for the answer, a port action and its arguments: game/port.ts),
  *                                                          'chat' (a line), 'crew' (a friend's warship's id: join her crew),
  *                                                          'launch' (leave it, in one's own ship), 'board' (a ship to board:
- *                                                          World.shipRef), 'command' (a prize to take the helm of), 'bd' (aboard:
+ *                                                          World.shipRef), 'command' (prize ref, confirmation flag), 'bd' (aboard:
  *                                                          'use' with what and which, 'hackOk' or 'hackFail' with the lock),
  *                                                          'wing' (L: a carrier or dreadnought launches her fighter wing)
  *   {t:'ping', c}                              unreliable  clock sync (clock.ts)
@@ -44,8 +44,8 @@ import type { BoardEvent, BoardWire } from '../game/boarding';
 import type { PilotSave } from '../game/save';
 import type { BoltWire, DockWire, MissionsWire, OwnWire, PickupWire, PilotWire, PortWire, RockWire, SectorWire, ShipWire } from '../game/world';
 
-/** 16: ship snapshots carry an active maneuver's effect timing, including the kick and jink. */
-export const PROTOCOL = 16;
+/** 17: ship state carries prize eligibility and command requests carry confirmation. */
+export const PROTOCOL = 17;
 export const MAX_PILOTS = 4;
 /** Snapshots a second. */
 export const SNAP_HZ = 20;

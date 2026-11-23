@@ -204,7 +204,7 @@ function run(api: Api): string[] {
     me.x = prey.x + prey.rad + me.rad + 30; me.y = prey.y; me.vx = prey.vx; me.vy = prey.vy;
     step(3, 1);
     out.push(`command ${api.P(w).commandPrompt ? api.P(w).commandPrompt.label : '-'} sale ${api.own(w, 'hullSale')} tradeIn ${api.own(w, 'tradeIn')}`);
-    if (api.P(w).commandPrompt) api.act(w, 'takeCommand', api.P(w).commandPrompt);
+    if (api.P(w).commandPrompt) api.act(w, 'takeCommand', api.P(w).commandPrompt, true);
     snap('helm');
     const q = api.ship(w);
     w.spawnPirates(2, q.x + 500, q.y - 300, q);

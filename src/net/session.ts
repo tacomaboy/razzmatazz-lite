@@ -451,9 +451,12 @@ export class HostSession implements WorldTap {
       this.diffShips();
       this.flushOne(g);
     } else if (m[1] === 'command') {
-      // Enter alongside a prize: whoever asks first has her helm.
+      // A confirmed request from aboard or alongside. Account for line delay outside.
       const t = w.shipByRef(num(m[2])), s = pilot.ship;
-      if (t && s.alive && w.commandable(t) && w.hullGap(t, s) < s.half + 240 && Math.hypot(s.vx - t.vx, s.vy - t.vy) < 170) w.takeCommand(pilot, t);
+      if (m[3] === 1 && t && (w.canTakeCommandAboard(pilot, t) ||
+          (w.hullGap(t, s) < s.half + 240 && Math.hypot(s.vx - t.vx, s.vy - t.vy) < 170))) {
+        w.takeCommand(pilot, t, true);
+      }
       this.diffShips();
       this.diffOwn(g, true);
       this.flushOne(g);

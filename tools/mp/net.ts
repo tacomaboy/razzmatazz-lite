@@ -1498,38 +1498,26 @@ console.log('Boarding together');
     check(joined && raid.avatars.some((a: Avatar) => a.id === p2.id) && !!mb(g2)?.avatar(p1.id), 'they come aboard the same interior, beside their friends');
   }
 
-  // Out through the airlock, all three.
+  // The captured bridge is offered to the pilots who were there when she struck her colours.
   {
-    const sp = spots(raid);
-    stand(p1, standBy(raid, sp.hatch.x, sp.hatch.y));
-    stand(hp, standBy(raid, sp.hatch.x, sp.hatch.y));
-    stand(p2, standBy(raid, sp.hatch.x, sp.hatch.y));
-    run(0.5);
-    const loot = av(p1).tally.loot, cr = p1.credits;
-    g1.foot = (b) => botFrame(b, spots(b).hatch, fno, false);
-    g2.foot = (b) => botFrame(b, spots(b).hatch, fno, false);
-    hostFoot = () => ({ ...FOOT_REST, use: true });
-    const out = until(() => !p1.boarding && !hp.boarding && !p2.boarding, 6);
-    g1.foot = () => FOOT_REST;
-    g2.foot = () => FOOT_REST;
-    hostFoot = () => FOOT_REST;
-    run(0.3);
-    check(out && A.raid === null && m1().boarding === null && m2().boarding === null && p1.credits === cr + loot, 'all leave by the airlock: the interior closes, the guests\' mirrors are back in space, and their loot is theirs');
+    const old = p1.ship, hostShip = hp.ship, friendShip = p2.ship;
+    const credits = p1.credits, sale = p1.hullSale(), loot = av(p1).tally.loot;
+    const prize = on(g1, A);
+    check(w.canTakeCommandAboard(hp, A) && g1.world.canTakeCommandAboard(m1(), prize)
+      && !w.canTakeCommandAboard(p2, A) && !g2.world.canTakeCommandAboard(m2(), on(g2, A)), 'only the pilots aboard at capture are offered her helm');
+    g1.world.takeCommand(m1(), prize, false);
+    run(0.7);
+    check(p1.ship === old && p1.credits === credits && p1.boarding === raid && m1().boarding !== null, 'declining on the guest keeps their ship, purse and place aboard');
+    g1.world.takeCommand(m1(), prize, true);
+    check(p1.ship === old && m1().ship.cls !== 4, 'confirming aboard on a mirror only asks the host');
+    const took = until(() => m1().ship.cls === 4 && !m1().boarding && !m2().boarding, 4);
+    check(took && p1.ship.cls === 4 && !w.ships.includes(A) && !w.ships.includes(old)
+      && toldH(p1, /YOU HAVE THE HELM/), 'the host puts the guest straight at the helm and removes her old hull');
+    check(p1.credits === credits + sale + loot && m1().credits === p1.credits, 'the host pays the guest for the old hull and their boarding loot');
     run(2);
-    check(p1.boardSeq.phase === 0 && m1().boardSeq.phase === 0 && !m1().berthed && dist(m1().ship, p1.ship) < 6, 'cast off and flying again, where the host has them');
-  }
-
-  // Either can take her helm afterwards: the guest asks first.
-  {
-    beside(p1, A, -1);
-    beside(hp, A, 1);
-    run(1);
-    check(hp.commandPrompt === A && m1().commandPrompt === on(g1, A), 'both boarders are offered her helm from outside');
-    g1.world.takeCommand(m1(), m1().commandPrompt!);
-    check(m1().ship.cls !== 4, 'Enter on a mirror only asks');
-    run(1);
-    check(p1.ship.cls === 4 && !w.ships.includes(A) && m1().ship.cls === 4 && toldH(p1, /YOU HAVE THE HELM/), 'the guest who asks first has her: in command on the host and on their mirror');
-    check(g2.world.pilots.find((q) => q.name === 'ADA')!.ship.cls === 4 && hp.commandPrompt === null, 'the others see her under her new captain, and are not offered her any more');
+    check(A.raid === null && hp.boarding === null && p2.boarding === null && hp.ship === hostShip
+      && p2.ship === friendShip && hp.boardSeq.phase === 0 && p2.boardSeq.phase === 0, 'the other boarders cast off in their own ships');
+    check(g2.world.pilots.find((q) => q.name === 'ADA')!.ship.cls === 4, 'the others see her under her new captain');
   }
 
   // ---- two guests board a destroyer; the host fights on outside; the reactor goes
