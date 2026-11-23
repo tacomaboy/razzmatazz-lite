@@ -83,8 +83,77 @@ list and local aim that a guest already has.
   from the ship; from a turret it is the same direction out from the turret; a pad aims from the middle of the view.
 - `world.ts` exposes the existing fire-beat spacing to the sight. `protocol.ts` is unchanged.
 
+## Review: every cockpit and bridge (cockpits job)
+
+Looked at every race's fighter, shuttle, transport, freighter and frigate cockpit and cruiser and dreadnought
+bridge from the real seat (`SHEET=1 npm run gallery:cockpits`, before the change).
+
+Shared or near-identical:
+- **One canopy for all 45 small-craft seats.** Two A-pillars converging on the roof, the same quarter-light
+  mullions and roof bow; races differed only in colour, strut gauge (Nadir 1.25x, Ossar 1.15x) and Vex's thicker
+  left pillar. The fighter, shuttle, transport and freighter of one race were the same frame with a lower roof.
+- **One dash, pixel for pixel in layout.** Annunciator wing left, binnacle (status, shield, radar, hull, speed)
+  in the middle, nav wing right, a radar hood in the middle of the glare shield: identical for every race and hull.
+- **One overhead panel** on every hauler, with the same NAV LGT ENG FUEL COM IFF labels.
+- **One bridge.** The same three panes (five on wide screens from the battlecruiser up) with posts at the same
+  places; only the pane tops changed (round, pointed, chamfered, soft). One console row from 10% to 90% of the
+  width, the same side consoles (radar left, nav right), the same railing and steps and captain's chair.
+- **The frigate, a warship, had a fighter's cockpit.**
+
+Hiding the ship:
+- The dash lip stood at 67-71% of the height and the eye only 3-5 degrees above the hull ahead, so a small
+  craft's bow was a sliver on the dash, and the radar hood sat exactly where the bow was.
+- On a bridge (sill at 61-65%) the foredeck was a thin band at the horizon and the forward turrets edge-on or out
+  of sight: the Helios cruiser showed one turret on the tip of her bow; the dreadnoughts' turrets were level with the eye.
+- The frigate's forward turret sat right under the eye and filled the middle of the glass.
+
+Read poorly: the bottom third of every bridge was the same picture at a glance; at 240 x 135 (the old sheets) the
+dash's readouts were noise.
+
+## The redesign, as built (cockpits job)
+
+`src/ui/cockpit/design.ts` holds each race's glass, dash and bridge, scaled by hull; the painter (`cockpit.ts`,
+`cockpit/dash.ts`, `cockpit/deck.ts`) builds them from it, and the seat (`game/seat.ts`) pitches to the same
+horizon (`design.horizon`: 34% of the height in a cockpit, 30% on a bridge).
+
+| Race | Cockpit (fighter: wraps over the head, thinnest frame; haulers: a roof, overhead panel, heavier posts) | Bridge (frigate two stations .. dreadnought five) |
+|---|---|---|
+| Helios | Lancet arches (a fighter: one great pointed arch with traceried ribs) over two gilt lecterns and a low altar with the sun-dish radar | Five lancets, the middle tallest; two raised galleries, the aisle open to the window, a throne |
+| Nadir | Pressure-module panes with rounded corners over two bolted canisters and a radar puck on a bare sill | One long rounded module window, two posts (four on big hulls); a straight row; stepped plate consoles |
+| Vex | A raked blade, toothed along the top, slanted pillars; one hooked claw on the left carries everything, the right drops away | Raked high on the left, toothed, leaning posts; stations swept in an arc, nearer and bigger on the left; radar right |
+| Ossar | An armoured visor and a chin window between two hazard-striped blocks | A heavy chamfered grid with a transom; consoles in heavy blocks of two |
+| Thyren | One organic lens with grown ribs over two swelling lobes and a bud | A great lens, two ribs; round pods, staggered; swelling side consoles |
+| Kaelos | A faceted crown (a V of facets, diagonal facets) over two crystal shards and a diamond; the dash a V | A zigzag crown of facets; stations in a V pointing at the window; ridged side consoles |
+| Morvak | A salvaged pane set crooked, a porthole, a small side light, welded braces; a crate, a tilted box, a radar on a pole, a lopsided block | Three windows that never matched, braced; stations of whatever size at whatever height; radar right |
+| Dreyne | A stepped deco sunrise with gilt rays over two slim stepped towers and a clock | A wide stepped window, rays fanning from under the floor; one horseshoe desk |
+| Ixara | A compound eye: a great central cell among large ones, over two honeycomb clusters | A honeycomb wall round a great central cell; hexagonal pods in two rows; hex shelf consoles |
+
+Each race's radar sits in its own bezel (ring, plate, hexagon, diamond, spiked ring) and labels its overhead
+switches in its own words. The ship in view: every dash and sill is lowest in the middle; the helm's eye rises
+until everything of the hull ahead is 7 (cockpit) or 9 (bridge) degrees under the horizon and the forward turrets
+13, so the foredeck and its turrets are seen from above, turning and firing, framed by the glass. A frigate's
+helm moved aft to her bridge (15% of her length forward of centre), behind her forward turret.
+
+Frame time, the gallery's scenes, best of five 60-frame runs, HEAD and this tree back to back (ms/frame):
+
+| | cockpit 3D | bridge 3D | bridge, dreadnought | turret, cruiser |
+|---|---|---|---|---|
+| desktop 480 x 270 | 2.68 -> 2.63 | 3.08 -> 3.18 | 3.35 -> 3.39 | 2.62 -> 2.63 |
+| phone 507 x 234 | 2.96 -> 2.47 | 2.85 -> 2.94 | 3.17 -> 3.21 | 2.57 -> 2.57 |
+
+The same within noise; taking a seat for the first time still costs 19-38 ms. Before-and-after sheets:
+`gallery/cockpits/before/sheet_*.png` (HEAD) against `gallery/cockpits/sheet_*.png`.
+
 ## Progress
 
+- [x] Cockpits job: review (above); `cockpit/design.ts`; dash pods and slots; bridge stations; per-race bezels,
+      side consoles and overhead labels; frigate on a bridge; horizon shared with the seat; eye raised over the
+      foredeck; `test:views` speed probe moved to the new readouts; full-size sheets (`SHEET=fighter,bridge`,
+      `SHEETS_ONLY=1` skips the rest of the gallery); frame time measured; tsc, the whole test list, `test:net`
+      (and six seeds), `build` all pass; the other three views still 0 pixels different.
+- Left for later: not flown by hand (no dev server); crew at the bridge stations are mostly hidden behind the
+  near furniture, as before; a few haulers (Morvak, Dreyne freighters) show a glowing strip of their own hull
+  across the view, now more visible from the higher eye.
 - [x] Looked; plan; near-field knobs; `render/detail.ts`; `game/seat.ts`; `ui/cockpit/frame3d.ts`;
       `game/seatTurret.ts`; `cameraRig.seat`.
 - [x] Wired into `src/main.ts`: seat placed before `rig.update`; `seat.drawOwn` where the own ship used to be

@@ -21,6 +21,16 @@ import { TURRET_SIZE, WEAPONS, W_MISSILE } from './weapons';
 import { gunnerOf, isBeam, type Bolt, type Mount, type Pilot, type Ship } from './world';
 import type { FrameBuffer } from '../render/framebuffer';
 import { drawBeam } from '../render/particles';
+import { horizon, isBridge } from '../ui/cockpit/design';
+
+/**
+ * How far under the horizon (degrees) everything of the hull ahead of the helm is kept: the eye rises until
+ * it is. Enough that the foredeck and the forward turrets fill the lower glass, framed by the window, and the
+ * bow stands well clear of the fight above it.
+ */
+const HELM_DIP_LIGHT = 7, HELM_DIP = 9;
+/** And a forward turret at least this far under it: seen from above, turning on its deck. */
+const TURRET_DIP = 13;
 
 /** Where the first-person camera is and looks: the camera rig takes it as the view's preset. */
 export interface SeatEye { x: number; y: number; z: number; yaw: number; pitch: number; fov: number }
@@ -61,8 +71,9 @@ function canopyColor(ship: Ship, palette: readonly number[]): number {
 }
 
 /**
- * The pilot's station along the keel (where cameraRig.seatOffset has it), as low as keeps everything
- * ahead a few degrees under the horizon: the bow and foredeck fill the bottom of the glass and never
+ * The pilot's station along the keel (where cameraRig.seatOffset has it; a frigate's bridge farther aft), as
+ * low as keeps everything ahead HELM_DIP under the horizon and her forward turrets TURRET_DIP under it: the
+ * bow, the foredeck and the turrets on it fill the bottom of the glass, seen from above, and never
  * the view ahead.
  *
  * The glass round the station is the pilot's own canopy or bridge windows: seen from a seat perched
@@ -77,8 +88,9 @@ function helmSeat(ship: Ship): HelmSeat {
   const hit = helmSeats.get(key);
   if (hit) return hit;
   const small = ship.texLen < SMALL_HULL_TEXELS;
-  const ys = seatOffset(ship.length).fwd / s - (small ? 1 : 0);
-  const slope = Math.tan((light ? 5 : 3) * DEG), cabin = helmCabin(ship) / s;
+  // (A frigate has a bridge, aft of her forward turret, not a cockpit over it.)
+  const ys = (light && isBridge(ship.cls) ? ship.length * 0.15 : seatOffset(ship.length).fwd) / s - (small ? 1 : 0);
+  const slope = Math.tan((light ? HELM_DIP_LIGHT : HELM_DIP) * DEG), cabin = helmCabin(ship) / s;
   // (Never deeper in the hull than a seat's height under its top at the station.)
   const sink = (light ? 1.1 : 4) / s;
   let seat: HelmSeat;
@@ -108,7 +120,7 @@ function helmSeat(ship: Ship): HelmSeat {
     // Her forward turrets stand on the hull: over them too (five and a half of a turret's own texels, pivot to top).
     for (const m of ship.mounts) {
       const dy = m.ly - ys;
-      if (m.inst && dy > 0.5 && Math.abs(m.lx) < dy + 2) need = Math.max(need, m.lz + 5.5 * TURRET_SIZE[ship.cls] + dy * slope);
+      if (m.inst && dy > 0.5 && Math.abs(m.lx) < dy + 2) need = Math.max(need, m.lz + 5.5 * TURRET_SIZE[ship.cls] + dy * Math.tan(TURRET_DIP * DEG));
     }
     seat = { y: ys, z: Math.max(need, top - sink) + 0.3 / s, glass };
   } else {
@@ -228,10 +240,10 @@ export class SeatView {
       eye.yaw = ship.heading;
       eye.fov = (capital ? 72 : 80) * DEG;
       // The view is tipped down until the horizon stands where the interior was painted to have it (the
-      // point its struts and seams run to, a third of the way down the glass: cockpit/persp.ts): the fight
+      // point its struts and seams run to, a third of the way down: cockpit/design.ts horizon): the fight
       // is in the middle of the window, and the ship's own bow fills the glass under it.
       // (In a dive the view tips down with the nose, as it always has.)
-      eye.pitch = Math.atan((0.5 - (capital ? 0.33 : 0.36)) * 2 * Math.tan(eye.fov / 2)) + clamp(-ship.inst.pitch, -0.3, 1.2) * 0.8;
+      eye.pitch = Math.atan((0.5 - horizon(ship.cls)) * 2 * Math.tan(eye.fov / 2)) + clamp(-ship.inst.pitch, -0.3, 1.2) * 0.8;
       this.reach = helmReach(ship);
       this.ex = 0; this.ey = seat.y; this.glass = seat.glass;
       this.shots.length = 0;

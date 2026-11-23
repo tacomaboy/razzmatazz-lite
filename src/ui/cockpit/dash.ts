@@ -8,18 +8,14 @@
  */
 import { hex, mix } from '../../render/color';
 import { BAYER4 } from '../../core/math';
-import { Ctx, annunciator, bevel, dial, hazard, keypad, switchBank, vent, wear } from './kit';
-import { box, radial, shadow, vanish } from './persp';
+import { Ctx, annunciator, bevel, bezel, keypad, switchBank, vent, wear } from './kit';
+import type { Pod } from './design';
+import { radial, shadow, vanish } from './persp';
 import { cockpitFlair } from './races';
-
-/** Dash lip height (pixels) at x for this hull class. */
-export function dashLip(cls: number, W: number, H: number): (x: number) => number {
-  const dashC = [0.71, 0.7, 0.69, 0.67, 0.68][cls], dashS = dashC - 0.09;
-  return (x: number) => (dashC + (dashS - dashC) * ((x / W - 0.5) * 2) ** 2) * H;
-}
 
 export interface DashGeom {
   lip: (x: number) => number;
+  /** Highest point of the lip (pixels). */
   top: number;
   band: number;
   binTop: number;
@@ -35,20 +31,29 @@ export interface DashGeom {
   edge: (y: number) => number;
 }
 
-/** Layout numbers shared by the three layers. */
+/** Layout numbers shared by the three layers, from the race's own dash (cockpit/design.ts). */
 export function dashGeom(ctx: Ctx): DashGeom {
-  const { W, H, cls } = ctx;
-  const dashC = [0.71, 0.7, 0.69, 0.67, 0.68][cls];
-  const top = dashC * H, band = Math.round(H * 0.05), binTop = Math.round(top + band);
-  const sy = binTop + 4, sh = Math.round(H * 0.097), uy = sy + sh + 3, uh = Math.round(H * 0.028);
+  const { W, H } = ctx;
+  const plan = ctx.dash!, lip = plan.lip;
+  let top = H;
+  for (let x = 0; x < W; x += 2) top = Math.min(top, lip(x));
+  const band = Math.round(H * 0.05), sh = Math.round(H * 0.097), uh = Math.round(H * 0.028);
+  const st = plan.slots.find((s) => s.kind === 'status');
+  const sy = st ? st.y : Math.round(top + band + 4);
   const y0 = H * 0.745;
   return {
-    lip: dashLip(cls, W, H), top, band, binTop, binBot: uy + uh + 3, sy, sh, sw: W * 0.15, uy, uh,
-    rr: Math.min(H * 0.075, W * 0.062), nw: Math.min(W * 0.15, H * 0.16),
+    lip, top, band, binTop: Math.round(top + band), binBot: Math.round(sy + sh + uh + 6), sy, sh, sw: st ? st.w : W * 0.15, uy: sy + sh + 3, uh,
+    rr: plan.radar.r, nw: Math.min(W * 0.15, H * 0.16),
     edge: (y: number) => W * (0.23 - 0.185 * Math.max(0, Math.min(1, (y - y0) / (H - y0)))),
   };
 }
 
+/** Each race labels its overhead switches in its own way. */
+const OVERHEAD = [
+  ['SOL', 'LUX', 'AUR', 'VOX', 'ORB', 'DAY'], ['PRS', 'O2', 'SEAL', 'TRS', 'VNT', 'RAD'], ['HNT', 'CLW', 'SCN', 'VNM', 'BRD', 'TRK'],
+  ['PMP', 'BLR', 'RIG', 'GRD', 'VLV', 'LFT'], ['SAP', 'VEIN', 'ROOT', 'BLM', 'SPR', 'PUL'], ['LNS', 'FCT', 'ARC', 'IDX', 'LUM', 'PRS'],
+  ['JNK', 'PWR', 'BANG', 'FUEL', 'AUX', 'KIK'], ['BAR', 'SALN', 'LUX', 'ACCT', 'BEL', 'VAL'], ['HIVE', 'BRD', 'CELL', 'SNG', 'SWM', 'QN'],
+];
 const ANN = ['HUL', 'SHD', 'FUL', 'O2', 'TMP', 'COM'];
 
 /** Far layer: the glare-shield top surface, an underlay for the nearer layers, roof hardware. */
@@ -103,95 +108,23 @@ function surface(ctx: Ctx, g: DashGeom, x: number, y: number): number {
 
 /** Middle layer: binnacle, instruments, wing boxes, consoles and pedestal. */
 export function dashMid(ctx: Ctx, g: DashGeom, saveBase?: () => void): void {
-  const { L, R, W, H, TRIM, GLOW, SCREEN, narrow } = ctx;
-  const lo = mix(R[0], hex(0x000000), 0.35), hi = mix(R[1], R[3], 0.3), dark = hex(0x05050a);
-  // Consoles and pedestal receding to the vanishing point, below the glare shield.
-  L.fill((_x, y) => y >= g.binTop, (x, y) => surface(ctx, g, x, y), g.binTop);
+  const { L, R, W, H, GLOW, SCREEN } = ctx;
+  const plan = ctx.dash!;
+  const dark = hex(0x05050a);
+  // The console floor receding to the vanishing point, below the glare shield.
+  L.fill((x, y) => y >= g.lip(x) + g.band, (x, y) => surface(ctx, g, x, y), Math.floor(g.top + g.band));
   saveBase?.();
-  const xb0 = Math.round(W * 0.19), xb1 = Math.round(W * 0.81);
-  // The binnacle: a dark face under its overhang (it faces the pilot, away from the window).
-  L.rect(xb0, g.binTop, xb1, g.binBot, (_x, y) => mix(mix(R[1], R[0], 0.55), R[0], ((y - g.binTop) / (g.binBot - g.binTop)) * 0.6));
-  L.rect(xb0, g.binTop, xb1, g.binTop + 1, hi);
-  L.rect(xb0, g.binTop + 1, xb1, g.binTop + 4, mix(R[0], hex(0x000000), 0.5));
-  L.rect(xb0, g.binBot - 1, xb1, g.binBot, lo);
-  L.rect(xb0, g.binTop, xb0 + 1, g.binBot, hi);
-  L.rect(xb1 - 1, g.binTop, xb1, g.binBot, lo);
-  for (const sx of [Math.round(W * 0.375), Math.round(W * 0.625)]) {
-    L.rect(sx, g.binTop + 4, sx + 1, g.binBot - 1, lo);
-    L.rect(sx + 1, g.binTop + 4, sx + 2, g.binBot - 1, mix(R[1], R[3], 0.15));
-  }
-  shadow(L, xb0, xb1, g.binBot, 7, dark);
-  // Hood over the radar: a raised lump on the glare shield with its own shadow.
-  const hw = W * 0.11, hy = g.top;
-  L.fill((x, y) => Math.abs(x - W / 2) < hw - (hy - y) * 0.6 && y > hy - H * 0.05 && y < hy + 2, (_x, y) => (y < hy - H * 0.05 + 2 ? R[3] : y < hy - H * 0.05 + 3 ? mix(R[2], R[3], 0.5) : mix(R[1], R[0], (y - hy + H * 0.05) / (H * 0.07))));
-  L.rect(W / 2 - hw + 1, hy - 2, W / 2 + hw - 1, hy, R[0], true);
-  shadow(L, W / 2 - hw - 8, W / 2 - hw + 3, g.lip(W / 2 - hw) + 4, 6, dark, 0.7);
-  shadow(L, W / 2 + hw - 3, W / 2 + hw + 8, g.lip(W / 2 + hw) + 4, 6, dark, 0.7);
-  const cw = Math.min(64, (hw * 1.5) | 0);
-  ctx.screen('compass', Math.round(W / 2 - cw / 2), Math.round(hy - H * 0.036), cw, 8);
-
-  // Instrument row on the binnacle face.
-  const { sy, sh, sw, uy, uh, rr } = g, mx = W / 2, rcy = sy + sh / 2;
-  ctx.screen('status', W * 0.2, sy, sw, sh);
-  L.disc(mx, rcy, rr + 2, R[0]);
-  L.disc(mx, rcy, rr + 3, (_x, y) => (y < rcy - rr * 0.4 ? mix(R[0], R[3], 0.3) : R[0]), true);
-  L.disc(mx, rcy, rr, SCREEN);
-  ctx.widget('radar', mx - rr, rcy - rr, rr * 2, rr * 2);
-  ctx.screen('speed', W * 0.65, sy, sw, sh * 0.48);
-  ctx.screen('target', W * 0.65, sy + sh * 0.56, sw, sh * 0.44);
-  const gx = W * 0.2 + sw + 4, gw = mx - rr - 4 - gx;
-  if (gw >= 14) {
-    ctx.screen('shield', gx, sy, Math.min(gw, sh * 0.55), sh * 0.55);
-    ctx.screen('engine', gx, sy + sh * 0.62, gw, sh * 0.38);
-  }
-  const hx = mx + rr + 4, hw2 = W * 0.65 - 4 - hx;
-  if (hw2 >= 14) {
-    ctx.screen('hull', hx, sy, Math.min(hw2, sh * 0.55), sh * 0.55);
-    ctx.screen('wave', hx, sy + sh * 0.62, hw2, sh * 0.38);
-  }
-  ctx.screen('hex', W * 0.2, uy, sw, uh);
-  ctx.screen('comms', W * 0.65, uy, sw * 0.62, uh);
-  if (!narrow) ctx.screen('wire', W * 0.65 + sw * 0.62 + 3, uy, sw * 0.34, uh);
-  if (!narrow) for (let i = 0; i < 3; i++) {
-    const gr = 3.4, gcx = W * 0.35 + i * 9;
-    dial(ctx, gcx, uy + uh * 0.5 - 0.5, gr, hex(0x0a0a0e), mix(R[2], R[3], 0.4), GLOW);
-    ctx.widget('gauge', gcx - gr, uy + uh * 0.5 - 0.5 - gr, gr * 2, gr * 2, i === 0 ? 3 : 4, 0);
-  }
-  const mcx = Math.round(W * 0.2) - 6;
-  L.rect(mcx - 1, sy - 1, mcx + 4, sy + 5, R[0]);
-  ctx.lamp(mcx, sy, 2, 1, 0, 0, 8, 3);
-  ctx.text('!', mcx + 5, sy, mix(hex(0xff4a3a), R[0], 0.4));
-
-  // Wing boxes: each a front face with a lit top and a darker inner side receding.
-  const wl0 = Math.round(W * 0.015), wl1 = Math.round(W * 0.185), wr0 = Math.round(W * 0.815), wr1 = Math.round(W * 0.985);
-  const wingBot = Math.round(g.binTop + (narrow ? 38 : 34));
-  const face = (_x: number, y: number) => mix(mix(R[1], R[0], 0.5), R[0], (y - g.binTop) / 60);
-  const topC = mix(R[2], R[3], 0.45), sideC = mix(R[1], R[0], 0.5);
-  box(ctx, wl0, g.binTop, wl1, wingBot, 0.05, face, topC, sideC);
-  L.rect(wl0, g.binTop, wl1, g.binTop + 1, hi);
-  L.rect(wl0, g.binTop, wl0 + 1, wingBot, hi);
-  L.rect(wl1 - 1, g.binTop, wl1, wingBot, lo);
-  L.rect(wl0, wingBot - 1, wl1, wingBot, lo);
-  shadow(L, wl0 + 2, wl1 + 4, wingBot, 6, dark);
-  const nav = Math.round(g.nw), navBot = Math.round(g.binTop + 3 + nav + 5);
-  box(ctx, wr0, g.binTop, wr1, navBot, 0.05, face, topC, sideC);
-  L.rect(wr0, g.binTop, wr1, g.binTop + 1, hi);
-  L.rect(wr1 - 1, g.binTop, wr1, navBot, lo);
-  L.rect(wr0, g.binTop, wr0 + 1, navBot, hi);
-  L.rect(wr0, navBot - 1, wr1, navBot, lo);
-  shadow(L, wr0 - 4, wr1 - 2, navBot, 6, dark);
-  const lx = wl0 + 4, ay = g.binTop + 4;
-  annunciator(ctx, lx, ay, narrow ? 2 : 3, narrow ? ANN.slice(0, 4) : ANN, 40 + ctx.race, [0, 1]);
-  switchBank(ctx, lx + 1, ay + 20, narrow ? 4 : 7, 1, 5, 5 + ctx.race, R[2], R[3]);
-  ctx.screen('nav', W * 0.83, g.binTop + 3, nav, nav);
-  // Console surface: keypad and trim wheels (right), a throttle slot receding along a seam (left).
-  keypad(ctx, Math.round(W * 0.895), Math.round(H * 0.925), 3, 2, mix(R[2], R[3], 0.2), R[0]);
-  for (let k = 0; k < 2; k++) {
-    const wxc = Math.round(W * 0.865 - k * 11), wyc = Math.round(H * 0.955);
-    L.disc(wxc, wyc, 4, R[0]);
-    L.disc(wxc, wyc, 3, mix(R[1], R[3], 0.3));
-    for (let a = 0; a < 6; a++) L.set(wxc + Math.cos(a * 1.05) * 3, wyc + Math.sin(a * 1.05) * 3, R[0]);
-  }
+  // The race's pods, each lit along its top and carrying the race's trim, then the readouts set into them.
+  for (const p of plan.pods) pod(ctx, p);
+  for (const s of plan.slots) ctx.screen(s.kind, s.x, s.y, s.w, s.h);
+  const { cx, cy, r } = plan.radar;
+  bezel(ctx, cx, cy, r);
+  L.disc(cx, cy, r, SCREEN);
+  ctx.widget('radar', cx - r, cy - r, r * 2, r * 2);
+  for (let i = 0; i < plan.ann.length; i += 3) annunciator(ctx, plan.ann[i], plan.ann[i + 1], plan.ann[i + 2], ANN.slice(0, plan.ann[i + 2] * 2), 40 + ctx.race + i, [0, 1]);
+  for (let i = 0; i < plan.sw.length; i += 3) switchBank(ctx, plan.sw[i], plan.sw[i + 1], plan.sw[i + 2], 1, 5, 5 + ctx.race + i, R[2], R[3]);
+  // Console surface: a keypad (right), a throttle slot receding along a seam (left).
+  keypad(ctx, Math.round(W * 0.895), Math.round(H * 0.94), 3, 2, mix(R[2], R[3], 0.2), R[0]);
   const tn: [number, number] = [W * 0.04, H * 0.985], tf: [number, number] = [W * 0.11, H * 0.9];
   L.line(tn[0] + 1, tn[1] + 1, tf[0] + 1, tf[1] + 1, 5, mix(R[1], hex(0x000000), 0.5));
   L.line(tn[0], tn[1], tf[0], tf[1], 4, dark);
@@ -200,10 +133,37 @@ export function dashMid(ctx: Ctx, g: DashGeom, saveBase?: () => void): void {
   ctx.cur = 2;
   ctx.widget('throttle', tn[0], tn[1], tf[0] - tn[0], tf[1] - tn[1], ctx.race);
   ctx.cur = 1;
-  // A vent and a hazard plate on the pedestal under the binnacle, in the shadow (the centre stays calm).
-  vent(L, Math.round(W * 0.25), g.binBot + 6, 14, 5, dark, mix(R[1], R[0], 0.4));
-  hazard(L, Math.round(W * 0.68), g.binBot + 6, 14, 4, mix(R[2], TRIM, 0.5), R[0], 3);
-  cockpitFlair(ctx, { lip: g.lip, top: g.top, band: g.band, sy, sh, sw, uy, uh, rr, nw: g.nw });
+  cockpitFlair(ctx, { lip: g.lip, top: g.top, band: g.band, sy: g.sy, sh: g.sh, sw: g.sw, uy: g.uy, uh: g.uh, rr: g.rr, nw: g.nw });
+}
+
+/** A console pod in the race's manner: lit along its top, a face darkening downward, the race's trim on it. */
+function pod(ctx: Ctx, p: Pod): void {
+  const { L, R, TRIM, st, GLOW } = ctx;
+  const ins = (x: number, y: number) => x >= p.x0 - 1 && x <= p.x1 + 1 && p.inside(x, y);
+  const h = Math.max(1, p.y1 - p.y0), lo = mix(R[0], hex(0x000000), 0.35);
+  // (How far below the pod's top edge, up to 6.)
+  const depth = (x: number, y: number) => { let k = 1; while (k < 6 && ins(x, y - k)) k++; return k; };
+  const face = (x: number, y: number): number => {
+    const d = depth(x, y), t = (y - p.y0) / h;
+    if (d === 1) return mix(R[3], TRIM, 0.25);
+    if (!ins(x - 1, y)) return mix(R[2], R[3], 0.4);
+    if (!ins(x + 1, y) || !ins(x, y + 1)) return lo;
+    let c = d < 4 ? mix(R[2], R[3], 0.5 - d * 0.08) : mix(mix(R[2], R[1], 0.4), R[0], Math.min(1, t) * 0.65);
+    switch (st.motif) {
+      case 'sun': if (d === 4 || d === 5 && (x & 3) === 0) c = TRIM; break; // a gilt band under the edge
+      case 'slit': if (d === 4 && x % 7 === 0) c = R[3]; else if (d < 3 && (y & 3) === 0) c = mix(c, GLOW, 0.3); break; // bolt ring, edge light
+      case 'chitin': if (Math.floor((x + y * 0.6) / 5) % 3 === 0 && d > 3) c = mix(c, R[0], 0.4); break; // ribs
+      case 'rivet': if (d >= 3 && d <= 5) c = ((x + y) >> 2) & 1 ? hex(0xf2c14e) : hex(0x1a1a1a); break; // hazard band
+      case 'vine': if (d === 3 && (x + y) % 3 === 0) c = mix(c, TRIM, 0.6); break;
+      case 'facet': if (d > 3 && ((x - y * 2) % 13 === 0 || (x + y * 2) % 17 === 0)) c = mix(c, R[3], 0.45); break; // facet edges
+      case 'patch': { const k = Math.floor(x / 11) * 7 + Math.floor(y / 9); if (d > 3 && k % 5 === 0) c = mix(c, hex(0x6a4a2a), 0.35); break; }
+      case 'deco': if (d === 3 || d === 5) c = TRIM; else if (d > 5 && x % 6 === 0) c = mix(c, R[0], 0.3); break; // double line, fluting
+      case 'hex': if (d === 3) c = mix(c, TRIM, 0.45); break;
+    }
+    return c;
+  };
+  L.fill(ins, face, Math.max(0, Math.floor(p.y0)), Math.min(L.h, Math.ceil(p.y1) + 1));
+  shadow(L, p.x0, p.x1, Math.round(p.y1), 4, hex(0x05050a), 0.5);
 }
 
 /** Near layer: seat bolsters, knees, the stick boot, and the live controls. */
@@ -255,7 +215,7 @@ function overhead(ctx: Ctx): void {
   const half = W * [0, 0.2, 0.22, 0.27, 0.24][cls];
   const x0 = Math.round(W / 2 - half), x1 = Math.round(W / 2 + half);
   bevel(L, x0, 2, x1, rb, mix(R[1], R[0], 0.5), mix(R[1], R[3], 0.3), R[0], false, true);
-  const labels = ['NAV', 'LGT', 'ENG', 'FUEL', 'COM', 'IFF'];
+  const labels = OVERHEAD[ctx.race] ?? OVERHEAD[0];
   const n = narrow ? 4 : 6, step = (x1 - x0 - 8) / n;
   for (let i = 0; i < n; i++) {
     const x = Math.round(x0 + 5 + i * step);

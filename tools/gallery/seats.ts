@@ -203,9 +203,10 @@ export function seatShots(shots: Shot[]): void {
     { name: 'seat_turret_cloak', what: 'Solar Veil seen from a gunnerâ€™s seat', ship: cruiser, me: gunner(cruiser), mode: VIEW_FIRST, cloak: true },
   ];
   if (process.env.SHEET) {
-    // Every race: a cruiser's bridge, a frigate's cockpit and both their port turrets, small, on one sheet each.
-    const w = 240, h = 135;
-    for (const [label, cls, key, crew] of [['bridge', 6, 'cruiser', false], ['cockpit', 4, 'frigate', false], ['turret', 6, 'cruiser', true], ['turretf', 4, 'frigate', true], ['bridged', 9, 'dreadnought', false], ['freighter', 3, 'freighter', false], ['fighter', 0, 'fighter', false], ['shuttle', 1, 'shuttle', false], ['transport', 2, 'transport', false]] as const) {
+    // Every race's seat in one hull, nine to a sheet, at the desktop framebuffer's size. SHEET=fighter,bridge picks sheets.
+    const w = W, h = H, pick = process.env.SHEET.split(',');
+    for (const [label, cls, key, crew] of [['bridge', 6, 'cruiser', false], ['frigate', 4, 'frigate', false], ['turret', 6, 'cruiser', true], ['turretf', 4, 'frigate', true], ['bridged', 9, 'dreadnought', false], ['freighter', 3, 'freighter', false], ['fighter', 0, 'fighter', false], ['shuttle', 1, 'shuttle', false], ['transport', 2, 'transport', false]] as const) {
+      if (pick[0] !== '1' && !pick.includes(label)) continue;
       const sheet = new Uint32Array(w * 3 * h * 3);
       RACES.forEach((r, race) => {
         addVoxelFile(readFileSync(`public/models/${r.key}_${key}.json`, 'utf8'));
@@ -213,9 +214,10 @@ export function seatShots(shots: Shot[]): void {
         run({ name: '', what: '', ship, me: crew ? gunner(ship) : helm, mode: VIEW_FIRST, turn: 0.6, u: 0.4, aimOff: crew ? 0.2 : undefined, frames: 30 }, w, h);
         for (let y = 0; y < h; y++) sheet.set(fb.color.subarray(y * w, y * w + w), ((Math.floor(race / 3) * h + y) * 3 + (race % 3)) * w);
       });
-      savePng('cockpits', `sheet_${label}`, sheet, w * 3, h * 3, 2);
+      savePng('cockpits', `sheet_${label}`, sheet, w * 3, h * 3, 1);
     }
   }
+  if (process.env.SHEETS_ONLY) return;
   for (const sc of scenes) {
     run(sc, W, H);
     savePng('cockpits', sc.name, fb.color, W, H);

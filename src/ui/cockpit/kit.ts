@@ -6,6 +6,7 @@
 import type { FrameBuffer } from '../../render/framebuffer';
 import { hex, mix } from '../../render/color';
 import { drawText } from '../font';
+import { isBridge, type DashPlan, type DeckPlan } from './design';
 
 export type Motif = 'sun' | 'slit' | 'chitin' | 'rivet' | 'vine' | 'facet' | 'patch' | 'deco' | 'hex';
 export type Head = 'round' | 'antenna' | 'square' | 'tendril' | 'diamond' | 'hood' | 'dome';
@@ -185,6 +186,9 @@ export class Ctx {
   /** Chamfer distance (pixels, capped at 63) from every pixel to the nearest glass pixel. */
   dist: Uint8Array = new Uint8Array(0);
   readonly bridge: boolean;
+  /** This race and hull's dash (small craft) or bridge (frigate and up): cockpit/design.ts. */
+  dash: DashPlan | null = null;
+  deck: DeckPlan | null = null;
   /** Narrow screens get fewer, bigger parts. */
   readonly narrow: boolean;
   private shim: FrameBuffer;
@@ -194,7 +198,7 @@ export class Ctx {
     this.TRIM = hex(st.trim);
     this.GLOW = hex(st.glow);
     this.SCREEN = hex(st.screen);
-    this.bridge = cls >= 5;
+    this.bridge = isBridge(cls);
     this.narrow = W < 340;
     this.shim = { width: W, height: H, color: this.L.px } as unknown as FrameBuffer;
   }
@@ -359,4 +363,25 @@ export function solidRect(L: Layer, x0: number, y0: number, x1: number, y1: numb
   const xm = (x0 + x1) >> 1, ym = (y0 + y1) >> 1;
   for (const [x, y] of [[x0, y0], [x1 - 1, y0], [x0, y1 - 1], [x1 - 1, y1 - 1], [xm, y0], [xm, y1 - 1], [x0, ym], [x1 - 1, ym], [xm, ym]]) if (!L.get(x, y)) return false;
   return true;
+}
+
+/** A round instrument's bezel (the radar's) in the race's shape: a ring, a plate, a hexagon, a diamond or a spiked ring. */
+export function bezel(ctx: Ctx, cx: number, cy: number, r: number): void {
+  const { L, R, TRIM, st } = ctx;
+  const rim = (_x: number, y: number) => (y < cy - r * 0.4 ? mix(R[0], R[3], 0.3) : R[0]);
+  const shape = (k: number) => (x: number, y: number): boolean => {
+    const dx = Math.abs(x + 0.5 - cx), dy = Math.abs(y + 0.5 - cy), q = r + k;
+    switch (st.motif) {
+      case 'slit': case 'rivet': case 'patch': return dx <= q && dy <= q;
+      case 'hex': return dx <= q && dx * 0.5 + dy * 0.866 <= q;
+      case 'facet': return dx + dy <= q * 1.35;
+      default: return dx * dx + dy * dy <= q * q;
+    }
+  };
+  const outer = shape(4), inner = shape(2);
+  L.fill((x, y) => outer(x, y) && !inner(x, y), rim, Math.floor(cy - r - 6), Math.ceil(cy + r + 7));
+  L.fill((x, y) => inner(x, y), mix(R[0], hex(0x000000), 0.4), Math.floor(cy - r - 4), Math.ceil(cy + r + 5));
+  if (st.motif === 'rivet' || st.motif === 'patch') for (const [sx, sy] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) L.set(cx + sx * (r + 2), cy + sy * (r + 2), R[3]);
+  if (st.motif === 'chitin') for (let a = 0; a < 6; a++) { const ang = a * 1.047 + 0.5; L.line(cx + Math.cos(ang) * (r + 3), cy + Math.sin(ang) * (r + 3), cx + Math.cos(ang) * (r + 7), cy + Math.sin(ang) * (r + 7), 2, R[3]); }
+  if (st.motif === 'sun' || st.motif === 'deco') for (let a = 0; a < 24; a++) L.on(cx + Math.cos(a * 0.2618) * (r + 3), cy + Math.sin(a * 0.2618) * (r + 3), TRIM);
 }
