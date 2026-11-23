@@ -29,7 +29,23 @@ export interface ChangelogEntry {
 export const CHANGELOG: ChangelogEntry[] = [
   {
     date: '2026-11-23',
+    name: 'Controllers',
+    added: [
+      'The whole game plays on a controller: every screen, the seats, ports, planets, the hive and multiplayer.',
+      'Prompts show your pad\'s buttons (Xbox, PlayStation or Nintendo) and switch back when you use the keys.',
+      'An on-screen keyboard for your name, session codes, chat and feedback.',
+      'Rumble for shots on the beat, hits, boosts, the warp and landing; turn it down in the options.',
+      'OPTIONS has a CONTROLLER page: steering, stick response, dead zone, invert, rumble and button swaps.',
+      'A message when a pad connects or drops, and the game pauses if it drops mid-flight.',
+    ],
+    fixed: [
+      'A saved difficulty is kept when you reload.',
+    ],
+  },
+  {
+    date: '2026-11-23',
     name: 'Fixed to the hull',
+    build: 'B1Sz2LFD',
     fixed: [
       'In first person the cockpit or bridge is fixed to the hull: it banks, rolls and flips with your ship and its bow.',
       'Space turns round you instead, and aiming follows the rolled view.',
