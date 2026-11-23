@@ -81,11 +81,11 @@ export function deckMid(ctx: Ctx, g: DeckGeom, saveBase?: () => void): void {
     for (let kx = x; kx < x + mw; kx += 3) L.rect(kx, ky, kx + 2, ky + 2, h32(kx, i) > 0.82 ? ctx.GLOW : mix(R[1], R[3], 0.25));
     switchBank(ctx, x2, ky - 1, Math.max(2, Math.floor(w2 / 5)), 1, 5, 70 + i, R[1], R[3]);
     for (let q = 0; q < 3; q++) lights.push(Math.round(x0 + w * 0.78 + q * 4), y0 + 3);
-    // The officer, nearer (lower) stations drawn larger.
-    const near = 1 + 0.6 * Math.max(0, (y1 - g.cTop - (H * 0.08)) / (H * 0.1));
-    const rr = r * near, hx = x0 + w * 0.5, hy = y1 + H * 0.035 - rr * 0.2;
+    // Raise each seat to clear the near furniture, with room below the sill for antennae.
+    const rr = r, hx = x0 + w * 0.6;
+    const hy = Math.max(g.sill + rr * 2.7 + 1, Math.min(y0 + rr, g.sill + rr * 3.1));
     chairBack(ctx, hx, hy, rr);
-    ctx.widget('crew', hx, hy, rr, y1 - 3 - hy + rr, i, Math.max(0, HEADS.indexOf(ctx.st.head)));
+    ctx.widget('crew', hx, hy, rr, y0 + 5, i, Math.max(0, HEADS.indexOf(ctx.st.head)));
   }
   for (let i = 0; i < lights.length; i += 2) ctx.rlamp(lights[i], lights[i + 1], i % 3 === 0 ? 3 : 1, 400 + i);
   if (cls >= 7) {
@@ -225,10 +225,12 @@ function ceiling(ctx: Ctx): void {
 /** Side consoles angled toward the captain: radar left, sector map right. */
 function sideConsoles(ctx: Ctx): void {
   const { L, R, W, H, SCREEN, narrow } = ctx;
-  const sideTop = H * ctx.deck!.sideTop, lo = mix(R[0], hex(0x000000), 0.35);
+  const { sill, sideTop: top } = ctx.deck!;
+  const sideTop = H * top, lo = mix(R[0], hex(0x000000), 0.35);
+  const clear = sill + Math.max(3, H * 0.019) * 5.5;
   for (const s of [-1, 1]) {
     const f = (x: number) => (s < 0 ? x / W : 1 - x / W);
-    const edge = (x: number) => sideEdge(ctx.st.motif, 0.3 - f(x), sideTop, H);
+    const edge = (x: number) => Math.max(clear, sideEdge(ctx.st.motif, 0.3 - f(x), sideTop, H));
     L.fill((x, y) => y > edge(x) && f(x) < 0.3, (x, y) => (y < edge(x) + 2 ? R[3] : y < edge(x) + 4 ? mix(R[2], R[3], 0.4) : mix(R[2], R[1], Math.min(1, (y - edge(x)) / (H * 0.2)))));
     L.fill((x, y) => Math.abs(f(x) - 0.3) < 0.004 && y > edge(x) + 1, lo);
     // Console face: sloped inset panels with seams, a label plate, screws and a lamp row.
@@ -304,7 +306,8 @@ function rails(ctx: Ctx, cx: number): void {
 function captainChair(ctx: Ctx, cx: number): void {
   const { L, R, W, H, st, cls, TRIM } = ctx;
   const big = 1 + (cls - 5) * 0.08;
-  const w = W * 0.07 * big, top = H * (0.79 - (cls - 5) * 0.01);
+  // The captain's headrest and its crest must also clear the middle officer's shoulders.
+  const w = W * 0.07 * big, top = Math.max(H * 0.82, ctx.deck!.sill + Math.max(3, H * 0.019) * 5.5 + H * 0.04);
   const back = mix(R[0], R[1], 0.5), hi = mix(R[1], R[3], 0.3);
   L.rect(cx - w, top + H * 0.05, cx + w, H, (x, y) => (x < cx - w + 2 ? hi : x > cx + w - 3 ? mix(back, R[0], 0.5) : ((x + y) % 10 === 0 || (x - y + 1000) % 10 === 0) ? mix(back, R[0], 0.45) : ((x + y) % 10 === 1 && (x - y + 1000) % 10 < 5) ? mix(back, hi, 0.25) : back));
   L.rect(cx - w * 0.6, top, cx + w * 0.6, top + H * 0.06, mix(back, R[2], 0.25));

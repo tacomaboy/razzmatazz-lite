@@ -14,14 +14,17 @@ import { readFileSync } from 'node:fs';
 import '../gallery/common';
 import { FrameBuffer } from '../../src/render/framebuffer';
 import { Camera, NEAR_DIST } from '../../src/render/camera';
+import { hex, mix, SHADE_LEVELS } from '../../src/render/color';
 import { StackCanvas, StackModel, StackRenderer, makeInstance } from '../../src/render/stack';
-import { addVoxelFile, voxelModelTinted } from '../../src/game/shipModels';
+import { addVoxelFile, voxelModelTinted, voxelSource } from '../../src/game/shipModels';
 import { B_PORT, B_STARBOARD, Ship, World, gunnerOf, mountReload, type Bolt, type Mount, type Pilot } from '../../src/game/world';
 import { buildModels } from '../../src/game/models';
 import { CameraRig, VIEW_FIRST, VIEW_ISO, VIEW_THIRD, VIEW_TOP } from '../../src/game/cameraRig';
-import { CLASSES, RACES } from '../../src/game/races';
+import { C_FREIGHTER, CLASSES, RACES } from '../../src/game/races';
 import { SeatView, type SeatAim } from '../../src/game/seat';
 import { drawCockpit, drawTurretSight, turretSightStatus, type CockpitView } from '../../src/ui/cockpit';
+import { deckPlan } from '../../src/ui/cockpit/design';
+import { RAZZ } from '../../src/ui/scenes/razz';
 import { BPM } from '../../src/audio/music';
 import { W_CANNON, W_MISSILE, W_PLASMA } from '../../src/game/weapons';
 
@@ -86,6 +89,22 @@ for (let race = 0; race < RACES.length; race++)
       for (let x = Math.round(W * 0.2); x < W * 0.8; x++) if (fb.depth[y * W + x] !== Infinity) { if (y < horizon - 1) above++; else below++; }
     check(above === 0, `${name}: ${above} pixels of her own hull stand above the horizon ahead of the helm`);
     check(below > 0, `${name}: none of her own hull shows under the horizon from the helm`);
+    const strip = RACES[race].key === 'morvak' ? 0x42bdac : RACES[race].key === 'dreyne' ? 0x59c5cb : 0;
+    if (cls === C_FREIGHTER && strip) {
+      // The bow may still have this paint, but it must not form a bar across the windshield.
+      const model = s.inst.model;
+      const swatch = voxelSource(model)!.palette.indexOf(strip);
+      const colors = new Set(model.shades.subarray(swatch * SHADE_LEVELS, (swatch + 1) * SHADE_LEVELS));
+      let widest = 0;
+      for (let y = Math.ceil(horizon); y < H * 0.65; y++) {
+        let run = 0;
+        for (let x = 0; x < W; x++) {
+          run = fb.depth[y * W + x] !== Infinity && colors.has(fb.color[y * W + x]) ? run + 1 : 0;
+          widest = Math.max(widest, run);
+        }
+      }
+      check(widest < W * 0.25, `${name}: ${widest} pixels of the hull paint form a strip across the view`);
+    }
   }
 
 // ---- the interior: at rest it is the painted one, to the pixel --------------------------------------
@@ -96,7 +115,7 @@ const view = (race: number, cls: number, head?: CockpitView['head']): CockpitVie
 const SKY = 0xff201008;
 // The real nose must show through the window, above the consoles.
 for (let race = 0; race < RACES.length; race++)
-  for (const cls of [0, 1, 2]) {
+  for (const cls of [0, 1, 2, C_FREIGHTER]) {
     const s = ship(race, cls), seat = new SeatView();
     seat.update(1 / 60, s, helm, noAim, stacks, []);
     look(seat, s);
@@ -114,6 +133,19 @@ function interior(race: number, cls: number, head?: CockpitView['head'], speed =
   fb.color.fill(SKY);
   drawCockpit(fb, { ...view(race, cls, head), speed }, 1);
   return fb.color.slice();
+}
+
+// A seated officer should have a visible head between the sill and the foreground furniture.
+const heliosHair = mix(RAZZ.skin, hex(0x5a4a34), 0.45);
+for (let cls = 4; cls <= 9; cls++) {
+  const pixels = interior(0, cls);
+  const { sill, stations } = deckPlan(0, cls, W, H);
+  for (const { x0, x1 } of stations) {
+    let head = 0;
+    for (let y = sill; y < sill + 15; y++)
+      for (let x = x0; x < x1; x++) if (pixels[y * W + x] === heliosHair) head++;
+    check(head >= 8, `Helios ${CLASSES[cls].key}: the crew at station ${x0} are hidden`);
+  }
 }
 for (let race = 0; race < RACES.length; race++)
   for (const cls of [0, 2, 3, 4, 5, 6, 9]) {

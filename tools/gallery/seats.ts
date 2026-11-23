@@ -205,7 +205,13 @@ export function seatShots(shots: Shot[]): void {
   if (process.env.SHEET) {
     // Every race's seat in one hull, nine to a sheet, at the desktop framebuffer's size. SHEET=fighter,bridge picks sheets.
     const w = W, h = H, pick = process.env.SHEET.split(',');
-    for (const [label, cls, key, crew] of [['bridge', 6, 'cruiser', false], ['frigate', 4, 'frigate', false], ['turret', 6, 'cruiser', true], ['turretf', 4, 'frigate', true], ['bridged', 9, 'dreadnought', false], ['freighter', 3, 'freighter', false], ['fighter', 0, 'fighter', false], ['shuttle', 1, 'shuttle', false], ['transport', 2, 'transport', false]] as const) {
+    const seats = [
+      ['bridge', 6, 'cruiser', false], ['frigate', 4, 'frigate', false], ['turret', 6, 'cruiser', true],
+      ['turretf', 4, 'frigate', true], ['bridged', 9, 'dreadnought', false], ['freighter', 3, 'freighter', false],
+      ['fighter', 0, 'fighter', false], ['shuttle', 1, 'shuttle', false], ['transport', 2, 'transport', false],
+      ['destroyer', 5, 'destroyer', false], ['battlecruiser', 7, 'battlecruiser', false], ['carrier', 8, 'carrier', false],
+    ] as const;
+    for (const [label, cls, key, crew] of seats) {
       if (pick[0] !== '1' && !pick.includes(label)) continue;
       const sheet = new Uint32Array(w * 3 * h * 3);
       RACES.forEach((r, race) => {
