@@ -45,15 +45,16 @@ cap on splat size, both chosen for cameras that never come close.
    the station (the pilot's own canopy or bridge windows) is read as empty, so the eye sits where the glass was
    and looks along the bow. The view is tipped down until the horizon stands at the interior's painted vanishing
    point: the fight is in the middle of the window and the bow fills the glass under it.
-   Fighters, shuttles and transports (20-32 voxels long, four or five of them ahead of the pilot: one flat block
-   from the cockpit) keep the painted bow instead, set out beyond the frame so it moves less than the frame does.
+   Fighters, shuttles and transports use a foredeck rebuilt up to six times finer. Their eyes sit one
+   texel farther aft to give the short bow room to show through the glass.
 4. **The window frame is extruded** (`ui/cockpit/frame3d.ts`): the painted struts, posts and side walls between
    the dash and the roof are lifted off the picture: each painted pixel becomes a point on a curved shell in
    front of the eye, and pixels along the glass get depth behind them (the strut's side, lit on the sun's side).
    From the head's rest position it projects back onto exactly the painted pixels, so all nine races' art is
    kept (`test:views` checks this to the pixel); when the head moves, the struts slide against the stars and
    the bow, turn in perspective and show their sides. Lamps and glows painted on the frame ride it. The dash,
-   consoles and ceiling panel stay painted: the instrument panel in the pilot's lap, which moves with the head.
+   consoles and near controls are also lifted onto separate depths. The readouts move with the faces
+   of their consoles and the ceiling panel stays painted.
 5. **The head moves** (`SeatView.update`): into a turn, toward the aim, back under thrust and recoil. Only
    translation gives parallax (a turn of the head moves near and far alike), so the head is moved, never turned.
 6. **The turret seat** (`game/seat.ts`, `game/seatTurret.ts`): a gunner in FIRST-PERSON sits over the first
@@ -66,10 +67,12 @@ cap on splat size, both chosen for cameras that never come close.
    gun's own traverse, so they are seen swinging onto it ahead of the view. The world starts a turret's shot at
    the stock muzzle down on the deck, so for a moment each of the gunner's own shots is drawn out of the seat's
    muzzle to the shot itself (`drawShots`). The warship's hull, her other turrets and the fight are all round.
+   The sight shows reload for the selected mount and counts into its next firing line on the music grid.
    The helm of the same ship still gets the bridge (`SeatView.mountOf` is null unless the pilot crews her).
 
-Nothing new crosses the wire: the seat reads the ship, her mounts, the shot list and the local pilot's aim, all
-of which a guest's mirror already has. PROTOCOL is unchanged.
+Solar Veil uses the exterior renderer's shifting ghost dither on own-seat geometry, with greater
+coverage so the crew can still find the deck and barrel. The seat reads the same ship, mounts, shot
+list and local aim that a guest already has.
 
 ## What stays as it is
 
@@ -78,7 +81,7 @@ of which a guest's mirror already has. PROTOCOL is unchanged.
   `gallery:cockpits` redraws each view after a first-person frame and counts differing pixels (0).
 - Controls: aim with the mouse, stick or thumb, fire as now. From the cockpit the aim is still a direction out
   from the ship; from a turret it is the same direction out from the turret; a pad aims from the middle of the view.
-- `world.ts`: no changes. `protocol.ts`: no changes.
+- `world.ts` exposes the existing fire-beat spacing to the sight. `protocol.ts` is unchanged.
 
 ## Progress
 
@@ -90,16 +93,13 @@ of which a guest's mirror already has. PROTOCOL is unchanged.
 - [x] Gallery: `tools/gallery/seats.ts` (part of `gallery:cockpits`) writes `gallery/cockpits/seat_*.png`;
       `SHEET=1` adds `sheet_*.png`, every race's bridge, cockpit and turrets nine to a sheet.
 - [x] `npm run test:views` (`tools/mp/views.ts`): all 90 hulls' helm seats, the interior at rest against the
-      painted one, the gunner's pan, arc and recoil, the renderer left as found.
+      painted one, projected dash lighting and readout alignment, visible noses, the gunner's pan,
+      arc, recoil and sight timing, and the cloak dither at both stations.
 - [x] tsc, the test list, `test:net` (and six seeds), `build`.
 
 Left for later, none of it blocking:
 - Not flown by hand: there is no dev server in this job, so the pan's rates and dead zone, and the head's lean,
   are tuned from stills and numbers. `SeatView.update` holds every one of them.
-- The dash is still a painted panel (it moves with the head). Making it voxels too would let the head turn.
-- A fighter's own nose is still painted (see 3). A finer fighter model would let it be real.
-- The gunner's sight shows the aim and the recoil, not the reload (the arc and reload lines are top-down only).
-- A cloaked ship is drawn solid to her own crew from the seat.
 - No changelog entry was written (other work is landing alongside).
 
 ## Measurements
@@ -115,3 +115,16 @@ sixty frames. The machine was shared while these were taken, so the differences 
 
 So real 3D costs about 1 ms a frame at the helm (the frame's points, then the hull), and the turret seat (no painted
 interior at all) costs a little less than the helm does. Taking a seat for the first time costs one frame of 35-70 ms.
+
+## Finished seat timings
+
+The same Node gallery scenes, best of five 60-frame runs, measured back-to-back on the baseline and
+finished seat code. Image writes were skipped during this timing pass.
+
+| ms/frame | Fighter cockpit | Cruiser bridge | Cruiser turret | Dreadnought turret | Dreadnought bridge |
+|---|---|---|---|---|---|
+| Desktop 480 × 270 | 4.90 → 4.31 | 5.50 → 5.13 | 4.26 → 4.03 | 3.83 → 3.83 | 5.96 → 5.09 |
+| Phone 507 × 234 | 4.70 → 3.97 | 4.84 → 4.54 | 3.79 → 3.92 | 3.63 → 3.65 | 5.21 → 5.20 |
+
+During a turn without fore-aft movement, each cabin texel still covers one pixel. Projecting those
+texels directly pays for the extra dash surfaces in the timed scenes.

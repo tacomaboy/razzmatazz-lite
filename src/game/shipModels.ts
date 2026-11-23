@@ -59,9 +59,9 @@ function decode(f: VoxelFile): StackCanvas {
  * (the first-person seat rebuilds the hull round the eye from it: render/detail.ts). Null for a
  * model that did not come from a file.
  */
-export function voxelSource(model: StackModel): { canvas: StackCanvas; pivot: [number, number, number] } | null {
+export function voxelSource(model: StackModel): { canvas: StackCanvas; pivot: [number, number, number]; palette: readonly number[] } | null {
   const f = files.get(model.name.split('#')[0]);
-  return f ? { canvas: decode(f), pivot: [f.sx / 2, f.sy / 2, f.sz / 2] } : null;
+  return f ? { canvas: decode(f), palette: f.palette, pivot: [f.sx / 2, f.sy / 2, f.sz / 2] } : null;
 }
 
 /** The sprite stack for a voxelized model, built on first use (null if not loaded). */

@@ -54,7 +54,7 @@ import { FOOT_REST } from './game/boarding';
 import { WEAPONS, W_FLAK, W_MISSILE } from './game/weapons';
 import { TIER_NAMES, arcOf, type Fit } from './game/outfit';
 import { CameraRig, VIEW_FIRST, VIEW_NAMES, VIEW_THIRD } from './game/cameraRig';
-import { drawCockpit, drawTurretSight, type CockpitView } from './ui/cockpit';
+import { drawCockpit, drawTurretSight, turretSightStatus, type CockpitView } from './ui/cockpit';
 import { SeatView } from './game/seat';
 import { CLASSES, RACES, topSpeed } from './game/races';
 import { loadVoxelModels } from './game/shipModels';
@@ -775,7 +775,7 @@ async function boot(): Promise<void> {
       thrust: Math.min(1, pl.throttle),
       roll: pl.inst.roll,
       // From the seat: where the head is, so the window frame is drawn in depth, and which side the sun lights it from.
-      head: rig.seat ? { x: seat.hx / seat.reach, y: seat.hy / seat.reach, z: seat.hz / seat.reach, fov: seat.eye.fov, sun: stacks.lx * cam.rx + stacks.ly * cam.ry, bow: !SeatView.ownHull(pl) } : undefined,
+      head: rig.seat ? { x: seat.hx / seat.reach, y: seat.hy / seat.reach, z: seat.hz / seat.reach, fov: seat.eye.fov, sun: stacks.lx * cam.rx + stacks.ly * cam.ry, bow: false } : undefined,
     };
   }
   let cockpitMap: CockpitView['map'] = null;
@@ -1825,7 +1825,8 @@ async function boot(): Promise<void> {
     if (fpw > 0.55 && pl.alive && !me.docked) {
       if (rig.seat && seat.kind === 'turret') {
         // A gunner has no dash: the turret itself is round them. Only the sight goes over the view.
-        drawTurretSight(fb, hex(RACES[pl.race].color), aimOn ? (aimSx / fb.width) * 2 - 1 : 0, aimOn ? (aimSy / fb.height) * 2 - 1 : 0, seat.recoil);
+        drawTurretSight(fb, hex(RACES[pl.race].color), aimOn ? (aimSx / fb.width) * 2 - 1 : 0, aimOn ? (aimSy / fb.height) * 2 - 1 : 0, seat.recoil,
+          turretSightStatus(seat.mount, transportBeat ?? world.time * (BPM / 60)));
       } else {
         cockpitMap = { img: gfx.minimap, size: MINI, px: p.x * mm, py: MINI - p.y * mm, blips };
         drawCockpit(fb, cockpitView(t), Math.min(1, (fpw - 0.55) / 0.35));

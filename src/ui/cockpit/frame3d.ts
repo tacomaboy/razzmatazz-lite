@@ -11,11 +11,12 @@
  * outside, turns in perspective, and shows the sides of its struts, lit on the side the sun is.
  *
  * Only translation does this (turning the head moves near and far alike), so the head is only ever
- * moved, never turned. The dash, the consoles and the ceiling panel stay painted over the frame's ends.
+ * moved, never turned. The console faces are planes with thickness drawn over the lower shell.
  */
 import type { FrameBuffer } from '../../render/framebuffer';
 import { hex, mix } from '../../render/color';
 import { BAYER4 } from '../../core/math';
+import { MARGIN, type DepthLayer } from './kit';
 
 export interface Frame3d {
   /** Points: the pixel each was painted at (it may be off the screen's edge: the frame carries on past it). */
@@ -107,6 +108,22 @@ export function drawFrame3d(fb: FrameBuffer, fr: Frame3d, hx: number, hy: number
   const still = hx === 0 && hy === 0 && hz === 0;
   // (Depths just in front of the eye, in the camera's own terms: its eye is 60 units behind the target plane.)
   const Z0 = -60;
+  // With no fore-aft motion each texel still covers one pixel, even during a turn.
+  if (hz === 0 && alpha === 1) {
+    const dx = -f * hx, dy = f * hy;
+    for (let i = 0; i < n; i++) {
+      const s = side[i];
+      if (s && still) continue;
+      const inv = 1 / g[i];
+      const px = Math.round(x[i] + dx * inv), py = Math.round(y[i] + dy * inv);
+      if (px < 0 || px >= W || py < 0 || py >= H) continue;
+      const idx = py * W + px, zc = Z0 + g[i];
+      if (zc >= depth[idx]) continue;
+      depth[idx] = zc;
+      out[idx] = (s === 1 && sun > 0.15) || (s === 2 && sun < -0.15) ? lit[i] : c[i];
+    }
+    return;
+  }
   for (let i = 0; i < n; i++) {
     const s = side[i];
     if (s && still) continue;
@@ -127,5 +144,69 @@ export function drawFrame3d(fb: FrameBuffer, fr: Frame3d, hx: number, hy: number
         depth[idx] = zc;
         out[idx] = col;
       }
+  }
+}
+
+/** Lift the edge of a painted console into a side running back toward the deck. */
+export function consoleSides(px: Uint32Array, W: number, H: number, g: number, back: number, dark: number, solid: (x: number, y: number) => boolean): Frame3d {
+  const xs: number[] = [], ys: number[] = [], gs: number[] = [], cs: number[] = [], ls: number[] = [], ss: number[] = [];
+  const light = hex(0xfff6e0);
+  // At the limits of head travel, consecutive samples still cover the projected side.
+  const steps = Math.ceil(H * 0.04);
+  for (let y = 1; y < H - 1; y++)
+    for (let x = 1, i = y * W + 1; x < W - 1; x++, i++) {
+      if (!solid(x, y)) continue;
+      const side = !solid(x + 1, y) ? 1 : !solid(x - 1, y) ? 2 : !solid(x, y - 1) || !solid(x, y + 1) ? 3 : 0;
+      if (!side) continue;
+      const texel = px[i] || dark;
+      const c = mix(texel, dark, side === 3 ? 0.4 : 0.48), lit = mix(texel, light, 0.22);
+      for (let j = 1; j <= steps; j++) {
+        xs.push(x); ys.push(y); gs.push(g + (back - g) * j / steps);
+        cs.push(c); ls.push(lit); ss.push(side);
+      }
+    }
+  return { x: Int16Array.from(xs), y: Int16Array.from(ys), g: Float32Array.from(gs), c: Uint32Array.from(cs), lit: Uint32Array.from(ls), side: Uint8Array.from(ss), n: xs.length };
+}
+
+/** A painted face at one depth. Project whole runs so the display texture has no holes when magnified. */
+let sourceX = new Int32Array(0);
+export function drawConsolePlane(fb: FrameBuffer, layer: DepthLayer, g: number, hx: number, hy: number, hz: number, fov: number, alpha: number, lift = 0): void {
+  const W = fb.width, H = fb.height, FW = W + 2 * MARGIN;
+  const { px, runs } = layer, out = fb.color, depth = fb.depth;
+  const inv = 1 / (g - hz), m = g * inv, f = H / 2 / Math.tan(fov / 2);
+  const ax = (1 - m) * W / 2 - f * hx * inv - m * MARGIN;
+  const ay = (1 - m) * H / 2 + f * hy * inv - m * MARGIN + lift;
+  const zc = -60 + g - hz;
+  const shift = Math.round(ax), solid = alpha === 1;
+  const still = hz === 0 && hx === 0 && hy === 0;
+  if (hz !== 0) {
+    if (sourceX.length < W) sourceX = new Int32Array(W);
+    for (let x = 0; x < W; x++) sourceX[x] = Math.ceil((x + 0.5 - ax) / m) - 1;
+  }
+  for (let r = 0; r < runs.length; r += 3) {
+    const row = runs[r], start = runs[r + 1], end = runs[r + 2];
+    // Interior paint carries on beyond the screen's edges, just as the frame does.
+    const y0 = row === 0 ? 0 : Math.max(0, Math.round(ay + row * m));
+    const y1 = row === H + 2 * MARGIN - 1 ? H : Math.min(H, Math.round(ay + (row + 1) * m));
+    if (y0 >= y1) continue;
+    const x0 = start === 0 ? 0 : Math.max(0, Math.round(ax + start * m));
+    const x1 = end === FW ? W : Math.min(W, Math.round(ax + end * m));
+    const source = row * FW;
+    for (let y = y0; y < y1; y++) {
+      if (hz === 0 && solid && x0 - shift >= start && x1 - shift <= end) {
+        for (let x = x0, i = y * W + x0, s = source + x0 - shift; x < x1; x++, i++, s++) {
+          if (!still && zc >= depth[i]) continue;
+          depth[i] = zc;
+          out[i] = px[s];
+        }
+      } else {
+        for (let x = x0, i = y * W + x0; x < x1; x++, i++) {
+          if ((!still && zc >= depth[i]) || (!solid && BAYER4[((y & 3) << 2) | (x & 3)] >= alpha)) continue;
+          const s = Math.max(start, Math.min(end - 1, hz === 0 ? x - shift : sourceX[x]));
+          depth[i] = zc;
+          out[i] = px[source + s];
+        }
+      }
+    }
   }
 }
