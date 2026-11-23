@@ -1803,7 +1803,9 @@ export class Boarding {
       const dd = Math.hypot(this.consoleInst.x - me.x, this.consoleInst.y - me.y);
       if (dd < best + 1) { best = dd; kind = canLog ? 7 : 4; }
     }
-    if (this.commandOffered && (this.captureChoice() ||
+    // (The capture banner offers the helm only when nothing else is in reach: a locker, a door or the airlock
+    // right by the pilot keeps its own use, or the key would take command instead of opening it.)
+    if (this.commandOffered && ((this.captureChoice() && kind === 0) ||
         Math.hypot(this.consoleInst.x - me.x, this.consoleInst.y - me.y) < USE + 1)) kind = 8;
     this.promptKind = kind;
     this.promptIdx = idx;
@@ -3878,7 +3880,7 @@ export class Boarding {
 
     // Banner and message feed.
     if (this.banner.t > 0) {
-      const offer = this.commandOffered && this.captureChoice();
+      const offer = this.commandOffered && this.captureChoice() && this.promptKind === 8;
       const tw = textWidth(this.banner.text);
       const x = Math.max(2, Math.round((W - tw) / 2)), by = Math.round(H * 0.24);
       if (offer) fillRect(fb, x - 4, by - 3, tw + 8, 22, INK);
