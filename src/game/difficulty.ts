@@ -1,0 +1,58 @@
+/**
+ * How hard the world fights: how well the NPCs fly and shoot, and (within reason) how hard they hit and how
+ * much they take. The player's own numbers never change. Picked on a new game's last page and in OPTIONS (any
+ * time); saved with the game; in a session the host's setting rules (guests are told it and see it).
+ *
+ * Every level flies the same AI (world.ts `think`): light hulls turn and fight, gangs split to draw and
+ * flank. The level sets how well. See docs/balance.md, "Difficulty", for what each does to a fight.
+ */
+export const D_EASY = 0, D_NORMAL = 1, D_HARD = 2, D_ACE = 3;
+export const DIFFICULTY_NAMES = ['EASY', 'NORMAL', 'HARD', 'ACE'];
+export const DIFFICULTY_BLURBS = [
+  'PIRATES SHOOT WIDE, TURN SLOWLY AND GIVE UP EASILY. FOR THE STORY.',
+  'THEY FIGHT BACK. A FRIGATE IS A REAL THREAT TO A LONE FIGHTER.',
+  'SHARP AIM, QUICK TURNS, AND GANGS THAT FLANK. UPGRADES MATTER.',
+  'THEY HIT HARDER, TAKE MORE, AND NEVER LET UP. YOU WERE WARNED.',
+];
+
+export interface Difficulty {
+  /** NPC aim scatter (radians either side) for nose guns, and a turret's error multiplier. */
+  spread: number;
+  /** Turret aim error multiplier (1 = the game's own lead and lay). */
+  turret: number;
+  /** A nose gunner fires when her foe is within this many radians of her nose. */
+  arc: number;
+  /** How much of her foe's motion she leads when she steers her nose (0: at where her foe is now). */
+  lead: number;
+  /** Steering gain (how sharply she brings her nose round), and seconds between her rethinks. */
+  steer: number;
+  think: number;
+  /** Below this share of her hull, with her shields down, a light hull breaks off to get them back. */
+  breakAt: number;
+  /** Gangs split up: the first draws, the others swing round to her flank and tail. */
+  team: boolean;
+  /** She uses her boost to close and to shake a tail; and jinks out of a pilot's arc when she is the one chased. */
+  boost: boolean;
+  evade: number;
+  /** NPC fire rate (reload multiplier, lower is faster) and missile reload multiplier. */
+  reload: number;
+  missile: number;
+  /** Damage an NPC deals a pilot's ship, and damage a pilot deals an NPC (1 / her toughness). */
+  dmg: number;
+  taken: number;
+}
+
+export const DIFFICULTIES: Difficulty[] = [
+  // EASY
+  { spread: 0.16, turret: 2.2, arc: 0.22, lead: 0, steer: 1.6, think: 1.2, breakAt: 0.6, team: false, boost: false, evade: 0, reload: 1.3, missile: 1.6, dmg: 0.7, taken: 1.25 },
+  // NORMAL
+  { spread: 0.08, turret: 1, arc: 0.3, lead: 0.6, steer: 2.4, think: 0.75, breakAt: 0.35, team: true, boost: true, evade: 0.35, reload: 1, missile: 1, dmg: 1, taken: 1 },
+  // HARD
+  { spread: 0.05, turret: 0.8, arc: 0.34, lead: 0.9, steer: 3, think: 0.5, breakAt: 0.3, team: true, boost: true, evade: 0.7, reload: 0.9, missile: 0.85, dmg: 1.15, taken: 0.9 },
+  // ACE
+  { spread: 0.035, turret: 0.6, arc: 0.36, lead: 1, steer: 3.4, think: 0.35, breakAt: 0.25, team: true, boost: true, evade: 1, reload: 0.8, missile: 0.75, dmg: 1.35, taken: 0.75 },
+];
+
+export function cleanDifficulty(v: unknown): number {
+  return Number.isInteger(v) && (v as number) >= 0 && (v as number) < DIFFICULTIES.length ? (v as number) : D_NORMAL;
+}

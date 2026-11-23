@@ -23,6 +23,8 @@ class NodeImageData { data: Uint8ClampedArray; constructor(public width: number,
 for (const f of readdirSync('public/models')) if (f.endsWith('.json')) addVoxelFile(readFileSync(`public/models/${f}`, 'utf8'));
 
 const SEEDS = Number(process.env.SEEDS ?? 12);
+/** The difficulty the world fights at (difficulty.ts: 0 EASY, 1 NORMAL, 2 HARD, 3 ACE). */
+const DIFF = Number(process.env.DIFF ?? 1);
 const ONLY = process.env.SCEN ?? '';
 const SAVE_BEFORE = process.argv.includes('--before');
 const BEFORE_FILE = 'tools/balance/before.json';
@@ -50,7 +52,7 @@ function talk(w: World): void {
 
 // ---- the player bot -------------------------------------------------------------------------
 
-interface BotState { jinkT: number; jink: number; missileT: number }
+interface BotState { jinkT: number; jink: number; missileT: number; out: boolean; pass: boolean; manT: number }
 function bot(w: World, pilot: Pilot, foes: Ship[], b: BotState): Controls {
   const p = pilot.ship, c: Controls = { ...IDLE };
   let t: Ship | null = null, td = Infinity;
@@ -80,30 +82,56 @@ function bot(w: World, pilot: Pilot, foes: Ship[], b: BotState): Controls {
     c.fire = d < 1050 * p.rangeMul + t.rad;
     c.boost = d > standoff * 2 && Math.abs(wrap(desired - p.heading)) < 0.4;
   } else {
-    // Attack runs: nose on the lead, fire inside the gun arc; too close, swing out past her and come round.
-    // (Never ram: closing fast, ease off; inside the near ring, swing out.)
-    const close = t.rad + 110 + p.length * 2;
+    // A decent pilot (the difficulty pass): nose on her lead, and kept there. Against a fighter she turns with
+    // her, easing off inside a few hundred units to turn inside her rather than overshoot, and slides past rather
+    // than ram. Against a warship she makes runs: in at a burn, fire, past her, and out of her guns' reach with
+    // her shields gone until they are back. Flares when a seeker closes; a fast 180 (or a roll, short of boost)
+    // when a fighter sits on her tail. Missiles on a lock (against a warship, when her shields are down).
+    const gap = d - t.rad - p.rad;
+    const vsWar = t.mounts.length > 0;
     const closing = -((t.vx - p.vx) * dx + (t.vy - p.vy) * dy) / Math.max(1, d);
-    if (d < close) { desired = toT + side * 1.5; thrust = 0.8; }
-    else if (closing > (d - close) * 0.8) thrust = 0;
-    else if (d < close * 2.5) thrust = 0.5;
+    if (vsWar) {
+      const reach = 1000;
+      if (!b.out && p.shield <= p.shieldMax * 0.12) b.out = true;
+      if (b.out && p.shield >= p.shieldMax * 0.95) b.out = false;
+      if (b.out) {
+        desired = gap < reach ? toT + Math.PI + side * 0.35 : toT + side * Math.PI / 2;
+        thrust = gap < reach ? 1 : 0.4;
+        c.boost = gap < reach;
+      } else if (b.pass || gap < 120) {
+        // Past her and out a little, then round again.
+        b.pass = gap < 420;
+        desired = toT + side * 1.7;
+      } else {
+        thrust = closing > (gap - 120) * 0.9 ? 0.3 : 1;
+        c.boost = gap > 700 && Math.abs(wrap(toAim - p.heading)) < 0.4;
+      }
+    } else {
+      if (gap < 30 + p.length) { desired = toT + side * 1.1; thrust = 0.7; }
+      else if (gap < 280 && Math.abs(wrap(toT - p.heading)) < 0.5) thrust = closing > 25 ? -0.4 : 0.2;
+      else if (gap < 260) thrust = closing > 70 ? 0.1 : 0.6;
+      c.boost = gap > 600 && Math.abs(wrap(toAim - p.heading)) < 0.4;
+    }
     const off = Math.abs(wrap(toAim - p.heading));
-    c.fire = d < 560 + t.rad && off < Math.max(0.12, pilot.gunArc) + 0.05;
-    c.boost = d > 1300 && off < 0.4;
-    // A foe on my tail with my shields down: jink and burn.
-    const tail = foes.some((o) => o.alive && o.target === p && Math.hypot(o.x - p.x, o.y - p.y) < 320
-      && Math.abs(wrap(Math.atan2(p.x - o.x, p.y - o.y) - o.heading)) < 0.35);
-    if (tail && p.shield <= 0) {
-      b.jinkT -= DT;
-      if (b.jinkT <= 0) { b.jinkT = 0.7; b.jink = -b.jink || 1; }
-      desired = p.heading + b.jink * 1.2;
-      c.boost = true;
+    c.fire = !b.out && d < 560 + t.rad && off < Math.max(0.12, pilot.gunArc) + 0.05;
+    // Maneuvers.
+    b.manT -= DT;
+    if (b.manT <= 0 && !pilot.maneuver) {
+      const seeker = w.bolts.some((m) => m.missile && m.target === p && Math.hypot(m.x - p.x, m.y - p.y) < 220);
+      const tail = foes.find((o) => o.alive && !o.mounts.length && Math.hypot(o.x - p.x, o.y - p.y) < 350
+        && Math.abs(wrap(Math.atan2(p.x - o.x, p.y - o.y) - o.heading)) < 0.3 && Math.abs(wrap(Math.atan2(o.x - p.x, o.y - p.y) - p.heading)) > 2.2);
+      // Overshot her (she is behind, close): a fast 180 brings the nose straight round onto her.
+      const behind = !vsWar && gap < 420 && Math.abs(wrap(toT - p.heading)) > 2.0;
+      if (seeker && pilot.flareCool <= 0 && p.boost >= 0.2) { w.startManeuver(pilot, 'jink', side); b.manT = 1; }
+      else if (behind && p.boost >= 0.2) { w.startManeuver(pilot, 'flip', side); b.manT = 1.2; }
+      else if (tail && p.boost >= 0.2) { w.startManeuver(pilot, 'flip', side); b.manT = 1.5; }
+      else if (tail && p.boost >= 0.15) { w.startManeuver(pilot, 'roll', side); b.manT = 1.5; }
     }
   }
   c.steer = clamp(wrap(desired - p.heading) * 2.6, -1, 1);
   c.thrust = thrust;
   b.missileT -= DT;
-  if (pilot.lock === t && d > 160 && b.missileT <= 0) { c.missile = true; b.missileT = 0.8; }
+  if (pilot.lock === t && d > 120 && b.missileT <= 0 && !b.out && (!t.mounts.length || t.shield < t.shieldMax * 0.15 || warship)) { c.missile = true; b.missileT = 0.8; }
   return c;
 }
 
@@ -125,6 +153,7 @@ function fight(sc: Scenario, seed: number): Fight {
   talk(w);
   const h = w as unknown as Any;
   w.combatTest = true;
+  w.difficulty = DIFF;
   h.rnd = mulberry32(seed * 104729 + 3);
   // Light hulls fight without their race specials: the player bot never uses its own, and with them on, a duel
   // measured Helios's Solar Veil (a hurt Helios cloaks and her foe loses her) more than the numbers being tuned:
@@ -175,7 +204,8 @@ function fight(sc: Scenario, seed: number): Fight {
   };
 
   const bots = new Map<Pilot, BotState>();
-  for (const p of st.pilots) bots.set(p, { jinkT: 0, jink: 1, missileT: 0 });
+  const bear = { n: 0, a: 0, b: 0, o: 0, e: 0, j: 0 };
+  for (const p of st.pilots) bots.set(p, { jinkT: 0, jink: 1, missileT: 0, out: false, pass: false, manT: 0 });
   const alive = (k: number): Ship[] => (k ? st.b : st.a).filter((s) => s.alive && Math.hypot(s.x - cx, s.y - cy) < OUT);
   const t0 = w.time;
   let wasA = alive(0).length, wasB = alive(1).length;
@@ -186,6 +216,8 @@ function fight(sc: Scenario, seed: number): Fight {
       w.control(p, mine ? bot(w, p, foes, bots.get(p)!) : IDLE);
     }
     w.update(DT);
+    if (process.env.BEAR && st.a[0]?.alive && st.b[0]?.alive) { const a = st.a[0], q = st.b[0], dd = Math.hypot(a.x - q.x, a.y - q.y); const ang = (s: Ship, o: Ship): number => Math.abs(wrap(Math.atan2(o.x - s.x, o.y - s.y) - s.heading)); bear.n++; if (dd < 400 && ang(a, q) < 0.3) bear.a++; if (dd < 400 && ang(q, a) < 0.3) bear.b++; if (q.opening > 0) bear.o++; if (q.extending) bear.e++; if (q.jinkT > 0) bear.j++; }
+    if (process.env.TRACE2 && Math.floor(w.time * 60) % 30 === 0 && st.a[0] && st.b[0]) { const a = st.a[0], q = st.b[0]; const ang = (s: Ship, o: Ship): number => Math.abs(wrap(Math.atan2(o.x - s.x, o.y - s.y) - s.heading)); console.log((w.time - t0).toFixed(1), 'd', Math.round(Math.hypot(a.x - q.x, a.y - q.y)), 'offA', ang(a, q).toFixed(2), 'offB', ang(q, a).toFixed(2), 'vA', Math.round(a.speed), 'vB', Math.round(q.speed), 'hp', a.hull | 0, a.shield | 0, q.hull | 0, q.shield | 0, q.extending ? 'EXT' : '', q.jinkT > 0 ? 'J' : ''); }
     if (process.env.TRACE && Math.floor(w.time * 60) % 600 === 0) console.log((w.time - t0).toFixed(0), [...st.a, ...st.b].map((s) => `${s.alive ? "" : "X"}${s.hull | 0}/${s.shield | 0} d${Math.round(Math.hypot(s.x - cx, s.y - cy))} t${s.target ? sideOf(st, s.target) : "-"} fl${s.fleeing > 0 ? 1 : 0}${s.fleeFrom ? "F" : ""}`).join("  "), f.shots.join(","), f.hits.join(","));
     const na = alive(0).length, nb = alive(1).length;
     if (na < wasA || nb < wasB) lastKill = w.time;
@@ -193,6 +225,7 @@ function fight(sc: Scenario, seed: number): Fight {
     if (!na || !nb) break;
   }
   const na = alive(0), nb = alive(1);
+  if (process.env.BEAR) console.log('bear A', (bear.a / bear.n).toFixed(2), 'B', (bear.b / bear.n).toFixed(2), 'open', (bear.o / bear.n).toFixed(2), 'ext', (bear.e / bear.n).toFixed(2), 'jink', (bear.j / bear.n).toFixed(2));
   if (process.env.DEBUG) console.log(sc.key, seed, (w.time - t0).toFixed(1), st.a.map((s) => `${s.alive} ${Math.round(Math.hypot(s.x - cx, s.y - cy))} ${s.hull | 0}`).join(" "), "/", st.b.map((s) => `${s.alive} ${Math.round(Math.hypot(s.x - cx, s.y - cy))} ${s.hull | 0}`).join(" "));
   f.winner = !nb.length && na.length ? 'A' : !na.length && nb.length ? 'B' : '-';
   const win = f.winner === 'A' ? na : f.winner === 'B' ? nb : [];

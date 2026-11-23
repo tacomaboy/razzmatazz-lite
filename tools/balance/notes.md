@@ -94,3 +94,10 @@ nose guns, placed a quarter of a hull's width either side, sat further out.
 
 Play any test in the game: add `?scenario=<key>` to the URL (for example `?scenario=fighter-duel`). It is a
 throwaway world, never saved; the pilot flies side A's first ship.
+
+## Progress (difficulty / AI / new-game job; working notes, trimmed when done)
+
+Plan: (1) World.difficulty (0 EASY .. 3) + `DIFF` table in world.ts; (2) light-hull AI turns and fights in `think`;
+(3) sim: difficulty arg, upgraded pilots in scenarios, better bot; (4) balance; (5) options + save + net;
+(6) opening: race page then class page (any class) then difficulty; starter money per class; (7) tests, notes.
+- [ ] 1  [ ] 2  [ ] 3  [ ] 4  [ ] 5  [ ] 6  [ ] 7
