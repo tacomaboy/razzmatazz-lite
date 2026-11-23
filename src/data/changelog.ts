@@ -29,7 +29,18 @@ export interface ChangelogEntry {
 export const CHANGELOG: ChangelogEntry[] = [
   {
     date: '2026-11-23',
+    name: 'Combat tests',
+    added: [
+      'COMBAT TESTS in the title\'s OPTIONS: try any matchup, from a duel to the Ashgrave, at any difficulty.',
+    ],
+    changed: [
+      'Busy fights draw about a quarter faster.',
+    ],
+  },
+  {
+    date: '2026-11-23',
     name: 'Polish',
+    build: 'H0XvLx4h',
     changed: [
       'First person: the dash and consoles have depth, and every hull sees its own nose ahead, fighters included.',
       'The turret sight shows its reload and the beat it fires on.',
