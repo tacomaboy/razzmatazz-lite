@@ -93,7 +93,10 @@ export function depthOfField(fb: FrameBuffer, focus: number, dead: number, stren
     tr = new Int32Array(n); tg = new Int32Array(n); tb = new Int32Array(n);
   }
   const depth = fb.depth, color = fb.color, cc = coc, cm = cocMax;
-  const inv = 255 / (dead * 2.5);
+  // The sharp zone grows with the focus distance, as a lens's does: everything out to 2.5 times as far as the
+  // ship stays sharp (a station she is passing, a ship alongside; a band of a ship's length or so blurred
+  // them), and the blur builds over the next four times that, so only the far scenery softens.
+  const near = Math.max(dead, focus * 1.5), inv = 255 / Math.max(dead * 2.5, focus * 4);
   let any = false;
   for (let by = 0, b = 0; by < hh; by++) {
     const r0 = by * 2 * W, r1 = by * 2 + 1 < H ? r0 + W : r0;
@@ -101,10 +104,10 @@ export function depthOfField(fb: FrameBuffer, focus: number, dead: number, stren
       const x0 = bx * 2, x1 = x0 + 1 < W ? x0 + 1 : x0;
       const i0 = r0 + x0, i1 = r0 + x1, i2 = r1 + x0, i3 = r1 + x1;
       // (Each pixel's blur from its distance off the focus, 0..255; open sky's Infinity comes out 255.)
-      let c0 = ((depth[i0] > focus ? depth[i0] - focus : focus - depth[i0]) - dead) * inv; c0 = c0 <= 0 ? 0 : c0 >= 255 ? 255 : c0;
-      let c1 = ((depth[i1] > focus ? depth[i1] - focus : focus - depth[i1]) - dead) * inv; c1 = c1 <= 0 ? 0 : c1 >= 255 ? 255 : c1;
-      let c2 = ((depth[i2] > focus ? depth[i2] - focus : focus - depth[i2]) - dead) * inv; c2 = c2 <= 0 ? 0 : c2 >= 255 ? 255 : c2;
-      let c3 = ((depth[i3] > focus ? depth[i3] - focus : focus - depth[i3]) - dead) * inv; c3 = c3 <= 0 ? 0 : c3 >= 255 ? 255 : c3;
+      let c0 = ((depth[i0] > focus ? depth[i0] - focus : focus - depth[i0]) - near) * inv; c0 = c0 <= 0 ? 0 : c0 >= 255 ? 255 : c0;
+      let c1 = ((depth[i1] > focus ? depth[i1] - focus : focus - depth[i1]) - near) * inv; c1 = c1 <= 0 ? 0 : c1 >= 255 ? 255 : c1;
+      let c2 = ((depth[i2] > focus ? depth[i2] - focus : focus - depth[i2]) - near) * inv; c2 = c2 <= 0 ? 0 : c2 >= 255 ? 255 : c2;
+      let c3 = ((depth[i3] > focus ? depth[i3] - focus : focus - depth[i3]) - near) * inv; c3 = c3 <= 0 ? 0 : c3 >= 255 ? 255 : c3;
       cc[i0] = c0; cc[i1] = c1; cc[i2] = c2; cc[i3] = c3;
       let c = c0 > c1 ? c0 : c1; if (c2 > c) c = c2; if (c3 > c) c = c3;
       cm[b] = c;

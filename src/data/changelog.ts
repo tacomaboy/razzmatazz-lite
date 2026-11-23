@@ -29,7 +29,15 @@ export interface ChangelogEntry {
 export const CHANGELOG: ChangelogEntry[] = [
   {
     date: '2026-11-22',
+    name: 'Focus',
+    fixed: [
+      'Depth of field keeps nearby stations and ships sharp: only the far scenery softens.',
+    ],
+  },
+  {
+    date: '2026-11-22',
     name: 'Light show',
+    build: 'CXCPIA4S',
     added: [
       'Maneuvers light up on the beat: glowing ribbons on a barrel roll, a shockwave on the 180.',
       'A retro blast on the reverse kick, and afterimages and hot sparks on the jink.',
