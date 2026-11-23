@@ -44,8 +44,8 @@ import type { BoardEvent, BoardWire } from '../game/boarding';
 import type { PilotSave } from '../game/save';
 import type { BoltWire, DockWire, MissionsWire, OwnWire, PickupWire, PilotWire, PortWire, RockWire, SectorWire, ShipWire } from '../game/world';
 
-/** 15: a boarder's own place on the deck comes in hundredths (it was tenths); 14: a pilot's key (sent with 'pv', offered in the hello) is needed to have a benched pilot back; 13: the sector wire carries the descent (desc), and sectors past 99 are surfaces. */
-export const PROTOCOL = 15;
+/** 16: ship snapshots carry an active maneuver's effect timing, including the kick and jink. */
+export const PROTOCOL = 16;
 export const MAX_PILOTS = 4;
 /** Snapshots a second. */
 export const SNAP_HZ = 20;
@@ -88,7 +88,8 @@ export function unpackControls(m: ControlMsg, out: Controls): void {
 
 /**
  * One ship in a snapshot: [id, x*4, y*4, heading*100, flags], then hull and shield if SF_HP, then
- * the roll and pitch (x100) a maneuver adds if SF_ATT, then her height (x4) if SF_DOCK_Z. About 24 bytes as JSON.
+ * the roll and pitch (x100) if SF_ATT, height (x4) if SF_DOCK_Z, and the maneuver code (signed
+ * for direction), elapsed, duration and accent (ms) if SF_MANEUVER.
  */
 export type ShipRec = number[];
 export const SF_ALIVE = 1, SF_BOOST = 2, SF_CAPTURED = 4;
@@ -103,6 +104,7 @@ export const SF_SPECIAL = 1024, SF_CHARGE = 2048;
 export const SF_FINISH = 12;
 /** A visiting ship's height (x4) while she docks, sits in port or lifts off: after the hull and attitude fields (bit 14: the finish has 12 and 13). */
 export const SF_DOCK_Z = 16384;
+export const SF_MANEUVER = 32768;
 
 /**
  * The guest's own ship in a snapshot: [ack, held ms, x*100, y*100, vx*10, vy*10, heading*10000,

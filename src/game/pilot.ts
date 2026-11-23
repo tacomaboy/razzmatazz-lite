@@ -46,7 +46,7 @@ export interface Controls {
 }
 
 /** An evasive maneuver in progress (see maneuvers.ts): time into it, length, side, and where it started. */
-export interface Maneuver { kind: ManeuverKind; t: number; dur: number; dir: number; h0: number; v0x: number; v0y: number }
+export interface Maneuver { kind: ManeuverKind; t: number; dur: number; accent: number; dir: number; h0: number; v0x: number; v0y: number }
 
 export class Pilot {
   /** Flown by the world rather than by controls: a wingman who follows the host and fights (a debug stand-in for a second player). */

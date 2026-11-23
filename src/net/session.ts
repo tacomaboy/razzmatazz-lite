@@ -42,7 +42,7 @@ import type { Host, Link } from './transport';
 import { ClockSync, answerPing, type Ping, type Pong } from './clock';
 import {
   BEAT_MS, FAR_EVERY, HOLD_MS, INTERP_MS, MANEUVERS, MAX_PILOTS, NEAR, OF_ALIVE, OF_AUTO, OF_BOOST, OF_MANEUVER, PROTOCOL,
-  SF_ALIVE, SF_ANGRY, SF_ATT, SF_BOOST, SF_CAPTURED, SF_CHARGE, SF_DOCK_Z, SF_FINISH, SF_HP, SF_HUNTING, SF_SPECIAL, SF_THROTTLE, SHOT_RANGE, SNAP_HZ,
+  SF_ALIVE, SF_ANGRY, SF_ATT, SF_BOOST, SF_CAPTURED, SF_CHARGE, SF_DOCK_Z, SF_FINISH, SF_HP, SF_HUNTING, SF_MANEUVER, SF_SPECIAL, SF_THROTTLE, SHOT_RANGE, SNAP_HZ,
   packControls, unpackControls, type ControlMsg, type Event, type FiredRec, type OwnRec, type SectorMsg, type ShipRec, type SnapshotMsg,
 } from './protocol';
 import { LABEL_MAX, PREDICTED_SFX, type BoltWire, type MirrorInput, type Pilot, type Ship, type World, type WorldTap } from '../game/world';
@@ -783,6 +783,12 @@ export class HostSession implements WorldTap {
       if (s.mRoll || s.mPitch) { f |= SF_ATT; rec.push(Math.round(s.mRoll * 100), Math.round(s.mPitch * 100)); }
       // A visiting ship down on a pad or in a berth (a pilot's own height comes with her docking).
       if (!s.pilot && s.z !== 0) { f |= SF_DOCK_Z; rec.push(Math.round(s.z * 4)); }
+      const man = s.pilot?.maneuver;
+      if (man && s.alive) {
+        f |= SF_MANEUVER;
+        rec.push((MANEUVERS.indexOf(man.kind) + 1) * (man.dir < 0 ? -1 : 1),
+          Math.round(man.t * 1000), Math.round(man.dur * 1000), Math.round(man.accent * 1000));
+      }
       rec[4] = f;
       ships.push(rec);
     }
@@ -831,7 +837,7 @@ export interface GuestOptions {
   onKeep?: (s: StoredPilot, key: string) => void;
 }
 
-interface Sample { t: number; x: number; y: number; h: number }
+interface Sample { t: number; x: number; y: number; h: number; man: Ship['remoteManeuver'] }
 type Pending = MirrorInput;
 
 export class GuestSession {
@@ -1094,7 +1100,16 @@ export class GuestSession {
         s.shield = sh;
       }
       if (fl & SF_ATT) { s.xRoll = r[i++] / 100; s.xPitch = r[i++] / 100; } else s.xRoll = s.xPitch = 0;
-      if (!s.pilot) s.z = fl & SF_DOCK_Z ? r[i++] / 4 : 0;
+      const height = fl & SF_DOCK_Z ? r[i++] / 4 : 0;
+      if (!s.pilot) s.z = height;
+      let man: Ship['remoteManeuver'] = null;
+      if (fl & SF_MANEUVER) {
+        const code = r[i++], kind = MANEUVERS[Math.abs(code) - 1];
+        const t = r[i++] / 1000, dur = r[i++] / 1000, accent = r[i++] / 1000;
+        if (kind && t >= 0 && t < dur && dur <= 2 && Number.isFinite(accent)) {
+          man = { kind, t, dur, accent, dir: kind === 'kick' ? 0 : Math.sign(code) };
+        }
+      }
       const live = (fl & SF_ALIVE) !== 0;
       let list = this.samples.get(s);
       if (!list) { list = []; this.samples.set(s, list); }
@@ -1110,7 +1125,7 @@ export class GuestSession {
       w.mirrorSpecial(s, (fl & SF_SPECIAL) !== 0, (fl & SF_CHARGE) !== 0);
       const fin = (fl >> SF_FINISH) & 3;
       if (fin !== s.finish && fin <= FIN_CHROME) w.paintShip(s, fin);
-      const smp: Sample = { t: at, x: r[1] / 4, y: r[2] / 4, h: r[3] / 100 };
+      const smp: Sample = { t: at, x: r[1] / 4, y: r[2] / 4, h: r[3] / 100, man };
       const last = list[list.length - 1];
       if (last) {
         if (smp.t <= last.t) continue;
@@ -1175,6 +1190,12 @@ export class GuestSession {
       let b = list.length - 1;
       while (b > 0 && list[b - 1].t >= t) b--;
       const B = list[b], A = b > 0 ? list[b - 1] : null;
+      // Age the effect on the same clock as the ship's position. The next sample can reveal
+      // a maneuver's start between packets, and the duration lets it expire through packet loss.
+      const from = t < B.t && A?.man ? A : B;
+      const man = from.man;
+      const age = man ? man.t + (t - from.t) / 1000 : -1;
+      s.remoteManeuver = man && age >= 0 && age < man.dur ? { ...man, t: age } : null;
       if (!A) { s.x = B.x; s.y = B.y; s.heading = B.h; s.vx = s.vy = 0; s.angVel = 0; continue; }
       const span = B.t - A.t;
       // Past the newest sample (a far ship, or a late snapshot): carry on along the last leg, for a second at most.

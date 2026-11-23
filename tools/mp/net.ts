@@ -334,6 +334,27 @@ check(dist(g1.world.local.ship, pilotOf(g1).ship) < 2, `a ship the host moves is
   check(shown, 'and the other guest sees the roll');
   check(dist(g1.world.local.ship, p.ship) < 3, `and afterwards the mirror and the host agree (${dist(g1.world.local.ship, p.ship).toFixed(2)} apart)`);
 }
+{
+  // A kick has pitch but no roll. The mirror needs its identity and timing to draw the retros.
+  const p = pilotOf(g1), seen = g2.world.mirrorShipOf(p.ship.inst.id)!;
+  p.ship.boost = g1.world.local.ship.boost = 1;
+  g1.session.maneuver('kick', 0);
+  const predicted = g1.world.local.maneuver?.kind === 'kick';
+  let accent: number | undefined, shown = false, advanced = false, firstAge = -1;
+  each = () => {
+    if (p.maneuver?.kind === 'kick') accent = p.maneuver.accent;
+    const m = seen.remoteManeuver;
+    if (!m || m.kind !== 'kick') return;
+    if (firstAge < 0) firstAge = m.t;
+    advanced ||= m.t > firstAge + 0.02;
+    shown ||= m.dir === 0 && m.t >= 0 && m.t < m.dur && accent !== undefined && Math.abs(m.accent - accent) < 0.001;
+  };
+  run(1.5);
+  each = null;
+  check(predicted, 'a guest sees their own kick immediately');
+  check(shown && advanced, 'the other guest sees the kick advance with the host’s accent');
+  check(seen.remoteManeuver === null, 'and the kick effect expires on the mirror');
+}
 
 // ---- 3. the host's ships on a mirror ---------------------------------------------------------------
 
