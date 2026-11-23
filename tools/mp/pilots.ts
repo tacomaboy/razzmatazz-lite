@@ -965,11 +965,17 @@ console.log('Crewing a friend\'s warship:');
   check(bw.commandable(f1), 'and now she can be taken');
   beside(ben, f1, 1);
   runB(0.1);
-  check(ben.commandPrompt === f1, 'a pilot who was never aboard is offered her helm too');
-  ben.ship.hullMax = ben.ship.hull = ben.ship.def.hull;
-  bw.takeCommand(ben, f1);
-  check(ben.ship.cls === 4 && !bw.ships.includes(f1), 'whoever asks first has her');
-  ben.ship.hullMax = ben.ship.hull = 1e6;
+  check(ben.commandPrompt === null, 'a pilot who was never aboard is not offered her helm');
+  bw.takeCommand(ben, f1, true);
+  check(bw.ships.includes(f1), 'an ineligible pilot cannot take the prize');
+  beside(ann, f1, 1);
+  runB(0.1);
+  check(ann.commandPrompt === f1, 'an eligible pilot can still take her helm from alongside');
+  bw.takeCommand(ann, f1);
+  check(bw.ships.includes(f1), 'the outside offer requires confirmation');
+  bw.takeCommand(ann, f1, true);
+  check(ann.ship.cls === 4 && !bw.ships.includes(f1), 'the confirmed outside offer gives her helm to the boarder');
+  ann.ship.hullMax = ann.ship.hull = 1e6;
 
   // A cruiser's crew musters to the party alongside her: two boarders face far more than one would.
   {

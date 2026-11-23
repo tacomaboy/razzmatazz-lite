@@ -8,11 +8,12 @@ import { ScriptInput, beatPair, saveManifest, savePng, type Shot } from './commo
 import { FrameBuffer } from '../../src/render/framebuffer';
 import { Camera } from '../../src/render/camera';
 import { StackRenderer } from '../../src/render/stack';
-import { Boarding, type BoardingSetup } from '../../src/game/boarding';
+import { Boarding, type Avatar, type BoardingSetup } from '../../src/game/boarding';
 import { TILE } from '../../src/game/boardingDeck';
 import { projectPoint } from '../../src/render/particles';
-import { RACES, CLASSES } from '../../src/game/races';
+import { C_SHUTTLE, RACES, CLASSES } from '../../src/game/races';
 import { addVoxelFile } from '../../src/game/shipModels';
+import { drawCommandConfirm } from '../../src/ui/commandConfirm';
 
 // The ships' voxel models, read from disk as the game fetches them at boot: each deck takes its hull's shape.
 for (const f of readdirSync('public/models')) if (f.endsWith('.json')) addVoxelFile(readFileSync(`public/models/${f}`, 'utf8'));
@@ -121,6 +122,30 @@ for (let race = 0; race < RACES.length; race++) {
   }
   input.mouse = input.mouseInside = false;
   snap(f, `${RACES[race].key}_fight`, `${base}: a firefight. The crew (red rings under them; a heavy's ring doubled, an officer's gold-crowned) must be easy to tell from the boarder and from each other, and both sides' shots must stand out. HUD overlays are part of the game screen.`, { ...tags, room: 'fight' });
+}
+
+// The offer at capture, then the warning before trading in the old hull.
+{
+  const race = 0, cls = 4;
+  const b = new Boarding({ race, cls, label: 'HELIOS FRIGATE', seed: 1234, down: [], damage: 0.2 });
+  const deck = b as unknown as {
+    me: Avatar; crew: unknown[]; consoleInst: { x: number; y: number };
+    hitCrew(c: unknown, damage: number, by: Avatar): void; hackDone(by: Avatar, door: number): void;
+  };
+  stand(b, deck.consoleInst.x, deck.consoleInst.y - 7);
+  for (const c of deck.crew) deck.hitCrew(c, 9999, deck.me);
+  deck.hackDone(deck.me, -1);
+  b.commandOffered = true;
+  step(b, 2);
+  const tags = { race: RACES[race].name, cls: CLASSES[cls].name, room: 'bridge' };
+  snap(b, 'take_command_capture', 'The capture message offers command from the deck.', tags);
+  step(b, 360);
+  snap(b, 'take_command_prompt', 'The bridge console still offers command after the capture message clears.', tags);
+  fb.beginFrame();
+  b.draw(fb, stacks, time);
+  drawCommandConfirm(fb, 'SHUTTLE', Math.round(CLASSES[C_SHUTTLE].price * 0.6));
+  savePng(DIR, 'take_command_confirm', fb.color, W, H);
+  shots.push({ name: 'take_command_confirm', what: 'The confirmation shows what the old hull will sell for.', tags });
 }
 
 // Derelicts: dead ships explored by lamp light.

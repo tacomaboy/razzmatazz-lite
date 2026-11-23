@@ -68,6 +68,7 @@ import type { ManeuverCall } from './game/maneuvers';
 import { HELP_PAGES, drawHelp, drawHud, type HudState } from './ui/hud';
 import { openFeedback } from './ui/feedback';
 import { chatVisible, drawChat } from './ui/chat';
+import { drawCommandConfirm } from './ui/commandConfirm';
 import {
   DockMenu, beginUi, drawComms, drawCursor, drawJumpCharge, drawJumpMenu, drawObjective, drawPrompt,
   drawSectorTitle, drawShipBars, drawTarget, drawTeammates, drawWarpStatus, hitAt, commsRect, setHitSlop, type Pointer,
@@ -244,6 +245,8 @@ async function boot(): Promise<void> {
   const touchHeld = new Set<string>();
   /** The flight prompt's action, for the touch controls' context button ('' for none), and where it sits. */
   let contextLabel = '', contextY = 0;
+  /** The prize and the deck where the offer was made, if the pilot is aboard. */
+  let commandConfirm: { target: Ship; deck: typeof world.local.boarding } | null = null;
   /** The screen is clearly portrait: the game asks for the phone to be turned. */
   let turnAsk = false;
   /** Counts frames, and the last one the touch controls were live in (fingers are dropped when they come back). */
@@ -369,6 +372,7 @@ async function boot(): Promise<void> {
   /** Every new or loaded world autosaves when the pilot docks or arrives in a sector. */
   const adopt = (w: typeof world): void => {
     world = w;
+    commandConfirm = null;
     // Guns and the boost refill keep time with the music (as heard).
     world.beatClock = () => transportBeat;
     world.beatTime = (b: number) => music.timeOfBeat(b);
@@ -931,11 +935,20 @@ async function boot(): Promise<void> {
     // The beat grid for this frame (guns and the boost keep time with the music).
     world.beginFrame();
 
+    const deck = me.boarding, prize = me.boardSeq.ship;
+    if (deck) deck.commandOffered = prize !== null && world.canTakeCommandAboard(me, prize);
+    if (commandConfirm && (commandConfirm.deck !== deck
+      || (deck ? !deck.commandOffered || commandConfirm.target !== prize : commandConfirm.target !== me.commandPrompt))) {
+      commandConfirm = null;
+    }
+    // Keep the keys and clicks on the panel even on the frame it closes.
+    const confirming = commandConfirm !== null;
+
     // ---- touch: the flight controls, in flight with nothing open over it (elsewhere a finger is a tap)
-    const touchLive = touchUi && !turnAsk && chat === null && !paused && !pausedMenu && !journal.open && !me.docked && !me.boarding
+    const touchLive = touchUi && !confirming && !turnAsk && chat === null && !paused && !pausedMenu && !journal.open && !me.docked && !me.boarding
       && !jump.menu && !warp.menu && !story.choosing;
     // (Aboard a ship on foot they are the deck's: a stick to walk, FIRE, USE and MENU; the hacking pads take fingers too.)
-    const touchDeck = touchUi && me.boarding !== null && !me.boarding.done && !turnAsk && chat === null && !paused && !pausedMenu;
+    const touchDeck = touchUi && !confirming && me.boarding !== null && !me.boarding.done && !turnAsk && chat === null && !paused && !pausedMenu;
     const touchOn = touchLive || touchDeck;
     if (touchOn && touchLiveAt !== tickNo - 1) touch.cancel();
     if (touchOn) touchLiveAt = tickNo;
@@ -955,9 +968,23 @@ async function boot(): Promise<void> {
     if (sim) sim.mode = promptMode(input.source, touchUi);
     const journalWasOpen = journal.open;
     // (Y, or /, opens the chat line: T is the next target.)
-    const startChat = world.multiplayer && (input.pressed('KeyY') || input.pressed('Slash')) && !pausedMenu && !journal.open && !jump.menu && !warp.menu && !me.boarding?.busy;
+    const startChat = !confirming && world.multiplayer && (input.pressed('KeyY') || input.pressed('Slash')) && !pausedMenu && !journal.open && !jump.menu && !warp.menu && !me.boarding?.busy;
     const typing = chat !== null || startChat;
-    if (chat !== null) {
+    if (commandConfirm) {
+      if (!turnAsk) {
+        const no = input.pressed('KeyN') || input.pressed('Escape') || clicked === 'command:no';
+        const yes = input.pressed('KeyY') || input.pressed('Enter') || clicked === 'command:yes';
+        if (no || yes) {
+          const target = commandConfirm.target;
+          commandConfirm = null;
+          sfx('uiSelect');
+          if (!no) {
+            world.takeCommand(me, target, true);
+            if (deck && !me.boarding) cutFade = 1;
+          }
+        }
+      }
+    } else if (chat !== null) {
       // Keep Enter and Esc here even on the frame the editor closes.
       for (const ch of input.typed) if (chat.length < 48 && ch >= ' ') chat += ch.toUpperCase();
       if (input.pressed('Backspace')) chat = chat.slice(0, -1);
@@ -1044,7 +1071,7 @@ async function boot(): Promise<void> {
         else if (me.crewOf) world.leaveCrew(me);
         else if (me.crewPrompt && p.alive) world.joinCrew(me, me.crewPrompt);
         // (A guest's prize, boarding and docking are asked of the host: the mirror world does the asking.)
-        else if (me.commandPrompt && p.alive) world.takeCommand(me, me.commandPrompt);
+        else if (me.commandPrompt && p.alive) { commandConfirm = { target: me.commandPrompt, deck: null }; sfx('uiSelect'); }
         else if (me.boardPrompt && p.alive) world.beginBoard(me, me.boardPrompt);
         else if (me.dockPrompt && p.alive) world.beginDock(me, me.dockPrompt);
         // Over a planet with a surface: take the party down. On one: climb back to orbit.
@@ -1052,10 +1079,10 @@ async function boot(): Promise<void> {
         else if (world.surface && p.alive) world.requestClimb(me);
       }
       // With friends in the world it does not stop: the menu opens over it and the ship flies on, controls at rest.
-      if (input.pressed('Escape')) { grabMenuFrame(); pauseMenu.reset(); pauseMenu.crewing = me.crewOf ? `LEAVE ${me.crewOf.pilot ? `${me.crewOf.pilot.name}'S` : 'THE'} CREW IN YOUR ${me.ship.def.name}` : ''; pausedMenu = true; paused = !world.multiplayer; sfx('uiSelect'); }
+      if (!commandConfirm && input.pressed('Escape')) { grabMenuFrame(); pauseMenu.reset(); pauseMenu.crewing = me.crewOf ? `LEAVE ${me.crewOf.pilot ? `${me.crewOf.pilot.name}'S` : 'THE'} CREW IN YOUR ${me.ship.def.name}` : ''; pausedMenu = true; paused = !world.multiplayer; sfx('uiSelect'); }
     }
     // (While a line of chat is being typed the keys are letters, not commands.)
-    if (!typing) {
+    if (!typing && !confirming && !commandConfirm) {
       if (!journalWasOpen && !me.boarding && !walk && !story.choosing && input.pressed('KeyJ')) journal.open = true;
       if (input.pressed('KeyH')) showHelp = !showHelp;
       // The help's pages: TAB turns them (SHIFT+TAB back), or a click on a tab.
@@ -1148,7 +1175,7 @@ async function boot(): Promise<void> {
     // while the pilot is aboard a boarded ship. World.stopped decides: with several pilots nothing
     // stops, and the pilot's ship just flies on untouched under the overlay.
     // (The help, too: in single player it pauses while it is read.)
-    const overlay = paused || pausedMenu || journal.open || warp.menu || turnAsk || (showHelp && chat === null);
+    const overlay = confirming || commandConfirm !== null || paused || pausedMenu || journal.open || warp.menu || turnAsk || (showHelp && chat === null);
     const held = world.stopped(overlay);
     const dt = held ? 0 : dtRaw;
     if (me.boarding && world.multiplayer) {
@@ -1159,11 +1186,19 @@ async function boot(): Promise<void> {
     if (me.boarding && !paused) {
       // On foot: the hints follow the controls last used, and a touch screen's or a pad's frame joins the keys
       // (the pad works the deck while nothing is over it; by touch the mouse pointer is not the aim).
-      const b = me.boarding, quiet = typing || chat !== null || pausedMenu;
+      const b = me.boarding, quiet = confirming || typing || chat !== null || pausedMenu;
       b.controls = promptMode(input.source, touchUi);
       b.insetL = touchDeck && prefs.lefty ? deckColumn(touch) : 0;
       if (!quiet) padFlight = 'deck';
       b.update(dtRaw, input, touchDeck ? -100 : mx, touchDeck ? -100 : my, quiet, touchDeck ? deckTouch(tf) : padFlightWas === 'deck' ? deckPad(padF) : null);
+      if (b.commandRequested) {
+        b.commandRequested = false;
+        if (b.commandOffered && prize) {
+          commandConfirm = { target: prize, deck: b };
+          padFlight = false;
+          sfx('uiSelect');
+        }
+      }
     }
     // The flight sim's boarding lessons, aboard (the world, and so its update, is stopped meanwhile).
     if (me.boarding && sim && !paused && !pausedMenu) sim.aboard(dtRaw);
@@ -1281,6 +1316,11 @@ async function boot(): Promise<void> {
 
     /** Pause veil, present, and per-frame bookkeeping (shared by every screen). */
     const finish = (): void => {
+      if (commandConfirm) {
+        beginUi(ptr);
+        drawCommandConfirm(fb, me.ship.def.name, me.hullSale(), promptMode(input.source, touchUi));
+        if (!touchUi) drawCursor(fb, ptr);
+      }
       if (paused) {
         const W = fb.width, ink = hex(PAL.ink);
         for (let y = 0; y < fb.height; y += 2) for (let x = (y >> 1) & 1; x < W; x += 2) fb.color[y * W + x] = mix(fb.color[y * W + x], ink, 0.6);
@@ -1307,12 +1347,13 @@ async function boot(): Promise<void> {
     if (world.multiplayer && wasAboard && !me.boarding) cutFade = 1;
     wasAboard = me.boarding !== null;
     if (me.boarding) {
+      beginUi(ptr);
       me.boarding.draw(fb, stacks, performance.now() / 1000);
       // (The sim's lesson and its announcer over the deck: the hacking panel keeps the screen to itself.)
       if (sim && !me.boarding.busy) drawSimHud(fb, sim, now / 1000, !pausedMenu, touchDeck ? 12 : 0, true, touchDeck ? deckColumn(touch) : 0);
       if (!me.boarding.busy && !pausedMenu) drawChat(fb, world, chat, Math.ceil(fb.height * 0.32) + 12, touchDeck && !prefs.lefty ? deckColumn(touch) : 0);
       // The touch controls on foot (USE lit while there is something to use; with a panel open only MENU, which backs out).
-      if (touchDeck) drawTouchHud(fb, touch, tf, { now: now / 1000, lit: new Set<TouchButton>(me.boarding.usable ? ['use'] : []), topOnly: me.boarding.busy });
+      if (touchDeck && !commandConfirm) drawTouchHud(fb, touch, tf, { now: now / 1000, lit: new Set<TouchButton>(me.boarding.usable ? ['use'] : []), topOnly: me.boarding.busy });
       if (me.boarding.done) {
         world.endBoarding(me);
         cutFade = 1;
@@ -1833,7 +1874,7 @@ async function boot(): Promise<void> {
       else if (world.surface && world.descent.phase === 0) contextLabel = me === world.host && me.climbPrompt ? 'CLIMB' : '';
     }
     contextY = comms ? Math.max(30, promptY - 14) : promptY + 10;
-    if (touchLive) {
+    if (touchLive && !commandConfirm) {
       const lit = new Set<TouchButton>();
       if (special?.state === 'ready') lit.add('special');
       if (me.lock && me.lock.alive) lit.add('missile');

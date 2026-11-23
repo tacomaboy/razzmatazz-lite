@@ -541,6 +541,8 @@ export class Boarding {
   readonly avatars: Avatar[] = [];
   /** Shared: the pilots whose avatars took the bridge and breached the reactor (-1: nobody yet). */
   capturedBy = -1;
+  commandOffered = false;
+  commandRequested = false;
   reactorBy = -1;
   /**
    * The training deck's evidence for the flight school (setup.sim; tutorial.ts reads it): how far the
@@ -1807,6 +1809,10 @@ export class Boarding {
       const dd = Math.hypot(this.consoleInst.x - me.x, this.consoleInst.y - me.y);
       if (dd < best + 1) { best = dd; kind = canLog ? 7 : 4; }
     }
+    // (The capture banner offers the helm only when nothing else is in reach: a locker, a door or the airlock
+    // right by the pilot keeps its own use, or the key would take command instead of opening it.)
+    if (this.commandOffered && ((this.captureChoice() && kind === 0) ||
+        Math.hypot(this.consoleInst.x - me.x, this.consoleInst.y - me.y) < USE + 1)) kind = 8;
     this.promptKind = kind;
     this.promptIdx = idx;
     const u = this.useKey();
@@ -1817,6 +1823,7 @@ export class Boarding {
     else if (kind === 5) this.prompt = `${u} - OPEN CARGO POD`;
     else if (kind === 6) this.prompt = `${u} - TAKE ${this.itemName()}`;
     else if (kind === 7) this.prompt = `${u} - READ THE SHIP'S LOG`;
+    else if (kind === 8) this.prompt = `${u} - TAKE COMMAND`;
     else this.prompt = '';
   }
 
@@ -1846,6 +1853,8 @@ export class Boarding {
     } else if (k === 7) {
       this.logOpen = true;
       this.logT = 0;
+    } else if (k === 8) {
+      this.commandRequested = true;
     } else if (this.mode === MIRROR) {
       if (k > 0) this.asks.push(['use', k, i]);
     } else this.doUse(this.me, k, i);
@@ -2006,9 +2015,17 @@ export class Boarding {
     this.captured = true;
     this.result.captured = true;
     this.capturedBy = av.id;
-    this.big(`${this.setup.label} STRIKES HER COLOURS - SHE IS YOURS`, GOLD);
+    this.big(this.captureMessage(), GOLD);
     for (const c of this.crew) if (c.state !== ST_DEAD) this.yieldCrew(c);
     this.ev(['C']);
+  }
+
+  private captureMessage(): string {
+    return `${this.setup.label} STRIKES HER COLOURS - SHE IS YOURS`;
+  }
+
+  private captureChoice(): boolean {
+    return this.banner.t > 0 && this.banner.text === this.captureMessage();
   }
 
   /** Put crew within `radius` on alert toward a point (gunfire, alarms, explosions). */
@@ -3624,7 +3641,10 @@ export class Boarding {
     if (!this.derelict && kind < K_BRIDGE) {
       const m = this.machines.find((q) => q.sys === kind);
       if (!m || m.wrecked) hint = `${SYS_LABEL[kind]} DESTROYED`;
-    } else if (kind === K_BRIDGE && !this.derelict && (this.bridgeHeld || this.down[K_BRIDGE])) hint = this.captured ? 'SHE IS YOURS - GET BACK TO THE AIRLOCK' : this.bridgeHeld ? 'BRIDGE HELD - DEFEAT THE REST OF HER CREW' : '';
+    } else if (kind === K_BRIDGE && !this.derelict && (this.bridgeHeld || this.down[K_BRIDGE])) {
+      if (this.captured) hint = this.commandOffered ? 'SHE IS YOURS' : 'SHE IS YOURS - GET BACK TO THE AIRLOCK';
+      else if (this.bridgeHeld) hint = 'BRIDGE HELD - DEFEAT THE REST OF HER CREW';
+    }
     const fade = age > 2.4 ? (age - 2.4) / 0.6 : 0;
     const acc = kind <= K_AIRLOCK ? hex(ACCENT[kind]) : kind === K_ARMOURY ? hex(ACCENT[K_ARMOURY]) : hex(0xd8dce8);
     const y = this.result.overload ? 36 : 26;
@@ -3856,10 +3876,17 @@ export class Boarding {
 
     // Banner and message feed.
     if (this.banner.t > 0) {
+      const offer = this.commandOffered && this.captureChoice() && this.promptKind === 8;
       const tw = textWidth(this.banner.text);
       const x = Math.max(2, Math.round((W - tw) / 2)), by = Math.round(H * 0.24);
-      shadeRect(fb, x - 4, by - 3, tw + 8, 11, INK);
+      if (offer) fillRect(fb, x - 4, by - 3, tw + 8, 22, INK);
+      else shadeRect(fb, x - 4, by - 3, tw + 8, 11, INK);
       drawText(fb, this.banner.text, x, by, this.banner.t < 0.6 ? mix(this.banner.color, INK, 0.5) : this.banner.color, INK);
+      if (offer) {
+        const choice = `${this.useKey()} - TAKE COMMAND`;
+        const cx = Math.round((W - textWidth(choice)) / 2);
+        drawText(fb, choice, cx, by + 10, WHITE, INK);
+      }
     }
     for (let i = 0; i < this.feed.length; i++) {
       const l = this.feed[this.feed.length - 1 - i];
@@ -3867,9 +3894,11 @@ export class Boarding {
     }
 
     // Context prompt.
-    if (this.prompt && !this.hack && !this.logOpen && !me.dead) {
+    if (this.prompt && !this.hack && !this.logOpen && !me.dead &&
+        !(this.promptKind === 8 && this.commandOffered && this.captureChoice())) {
       const tw = textWidth(this.prompt), x = Math.round((W - tw) / 2), py = H - 40;
-      shadeRect(fb, x - 4, py - 3, tw + 8, 11, INK);
+      if (this.promptKind === 8) fillRect(fb, x - 4, py - 3, tw + 8, 11, INK);
+      else shadeRect(fb, x - 4, py - 3, tw + 8, 11, INK);
       drawText(fb, this.prompt, x, py, this.prompt.startsWith(`${this.useKey()} - `) ? WHITE : ORANGE, INK);
     }
 
