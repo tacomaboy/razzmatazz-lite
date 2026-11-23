@@ -29,7 +29,17 @@ export interface ChangelogEntry {
 export const CHANGELOG: ChangelogEntry[] = [
   {
     date: '2026-11-23',
+    name: 'Bugs',
+    added: [
+      'Giant flying bugs over LUMEN SHARD: skitter swarms that bite through shields, acid spitters, diving lancers.',
+      'The broodmother rises from the cloud at the hive mouth: three phases, gland sacs to burst, a final charge.',
+      'Roll to dodge a lancer\'s dive. Bug kills pay bounties to the party and can drop XENO RESIN, a new good.',
+    ],
+  },
+  {
+    date: '2026-11-23',
     name: 'Ship touch-ups',
+    build: 'Bvsy47Mz',
     changed: [
       'Fighters, shuttles and transports end in one bold, glowing drive, easier to read from behind.',
       'Ossar hulls are deeper and chunkier: plated two-tier pontoons, heavier tool arms and gantries.',
