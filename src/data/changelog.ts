@@ -29,7 +29,22 @@ export interface ChangelogEntry {
 export const CHANGELOG: ChangelogEntry[] = [
   {
     date: '2026-11-22',
+    name: 'Longer fights',
+    changed: [
+      'Fights last longer: hulls and shields are tougher, with a real shields-down stretch (the boarding window).',
+      'Your nose guns hit for less and pirates shoot back harder; warships hold range and turn broadside.',
+      'Light hulls make attack passes and break away. A held missile rack fires every fourth beat.',
+      'Repairs and bounties cost what they did.',
+    ],
+    fixed: [
+      'Nose guns converge on your aim: on the new wide hulls both shots could pass either side of a fighter.',
+      'Warship laser turrets no longer miss small craft.',
+    ],
+  },
+  {
+    date: '2026-11-22',
     name: 'In the seat',
+    build: 'C5LA1kpK',
     added: [
       'First person in real 3D: your ship\x27s own bow under the bridge glass, and window frames with depth.',
       'Crew a warship\x27s battery in first person and you sit in the turret, barrels swinging to your aim.',

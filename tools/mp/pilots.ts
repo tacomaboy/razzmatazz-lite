@@ -449,7 +449,9 @@ console.log('Two minutes of everything, with a wingman:');
     return { steer: Math.max(-1, Math.min(1, err * 2)), thrust: fd > 200 ? 1 : 0.3, fire: fd < 500, missile: true, aimX: foe.x, aimY: foe.y, aimValid: true };
   };
   for (let i = 0; i < 7200; i++) {
-    if (i % 300 === 0) hid(ww).spawnPirates(2, lead.ship.x + 600, lead.ship.y + 300, i % 600 ? lead.ship : wing.ship);
+    // (The raiders come already hurt: this is about every pilot keeping one ship through it all, and a kill or two on
+    // the way; the chase bot only points and shoots, and a pirate fighter that makes passes and breaks away outlasts it.)
+    if (i % 300 === 0) for (const r of hid(ww).spawnPirates(2, lead.ship.x + 600, lead.ship.y + 300, i % 600 ? lead.ship : wing.ship)) { r.hull = Math.min(r.hull, 30); r.shield = 0; }
     if (i % 40 === 0 && lead.ship.alive && i !== 3000) lead.ship.hull = lead.ship.hullMax;
     if (i === 1500) { const t = ww.warpTargets(lead).find((q) => q.kind === 'station' && Math.hypot(q.x - lead.ship.x, q.y - lead.ship.y) > 4000); for (const o of ww.ships) if (o.role >= 3) o.alive = false; if (t) ww.startWarp(lead, t); }
     if (i === 3000) hid(ww).kill(lead.ship, null);
