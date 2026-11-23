@@ -16,6 +16,9 @@
  */
 import type { Kind } from './kit';
 
+/** A shuttle and a freighter seat a co-pilot beside the pilot. */
+export const copilot = (cls: number): boolean => cls === 1 || cls === 3;
+
 /** A frigate and up get a bridge. */
 export const isBridge = (cls: number): boolean => cls >= 4;
 
@@ -62,6 +65,10 @@ export interface DeckPlan {
   sideTop: number;
   radarLeft: boolean;
   rails: boolean;
+  /** A carrier's well of glass looking down on her flight deck (x0, x1, its foot), between the wings. */
+  well: number[] | null;
+  /** The foot of the glass at column x (the sill, or the well's foot). */
+  foot: (x: number) => number;
 }
 
 // ---- shapes -----------------------------------------------------------------------------------------
@@ -125,7 +132,9 @@ export function cockpitGlazing(race: number, cls: number, W: number, H: number):
   const t = cls / 3, S = Math.min(W, H * 1.65);
   const bw = Math.max(1.5, (0.006 + 0.007 * t) * S);
   const X = (u: number) => u * W, Y = (v: number) => v * H;
-  const r0 = cls === 0 ? -0.05 : 0.03 + 0.05 * t;
+  // The roof (Per-hull): a fighter's canopy wraps over the head; a shuttle's light roof; a transport's cab
+  // low and heavy; a freighter's flight deck tall, with eyebrow windows over a transom.
+  const r0 = [-0.05, 0.03, 0.12, -0.01][cls] ?? 0.08;
   const bars: number[] = [];
   const bar = (u0: number, v0: number, u1: number, v1: number, k = 1) => bars.push(X(u0), Y(v0), X(u1), Y(v1), bw * k);
   let out: Pred;
@@ -219,15 +228,49 @@ export function cockpitGlazing(race: number, cls: number, W: number, H: number):
       break;
     }
   }
+  // The hull's own frame over the race's glass (Per-hull).
+  if (cls === 1) { bar(0.115, 1.1, 0.165, r0, 1.9); bar(0.885, 1.1, 0.835, r0, 1.9); } // a courier's door posts: side windows for the pair of seats
+  if (cls === 2) bar(-0.1, 0.215, 1.1, 0.215, 2.6); // a cab's roof beam: a strip of skylight over it
+  if (cls === 3) {
+    bar(-0.1, 0.13, 1.1, 0.13, 2.2); // the transom under the eyebrow windows
+    for (const u of [0.2, 0.4, 0.6, 0.8]) bar(u, r0, u + (u - 0.5) * 0.05, 0.13, 1.1);
+    bar(0.075, 1.1, 0.105, 0.13, 1.7); bar(0.925, 1.1, 0.895, 0.13, 1.7); // side windows either side of the wide glass
+  }
   return { out, bars, roof: Y(r0) };
 }
 
-/** A bridge's window (frigate .. dreadnought). */
+/**
+ * What each warship's bridge is (Per-hull): how far its walls close in on the window (each side, a fraction
+ * of the width), how low its ceiling comes, armour bands across the glass (fractions of the height: centre,
+ * thickness), and the gauge of its window bars.
+ */
+export interface BridgeHull { inset: number; ceil: number; armour: number[]; heavy: number }
+export const BRIDGE_HULLS: BridgeHull[] = [
+  { inset: 0.09, ceil: 0.15, armour: [], heavy: 1.2 }, // frigate: a compact combat bridge, low and close
+  { inset: 0.2, ceil: 0.05, armour: [], heavy: 1.4 }, // destroyer: a narrow attack bridge, tall glass between splayed walls
+  { inset: 0, ceil: 0.07, armour: [], heavy: 1 }, // cruiser: the full command bridge
+  { inset: 0.025, ceil: 0.1, armour: [0.255, 0.05, 0.47, 0.045], heavy: 1.6 }, // battlecruiser: armoured, slit glazing
+  { inset: 0, ceil: 0.06, armour: [], heavy: 1 }, // carrier: a flight-control bridge, a well of glass looking down on the deck
+  { inset: 0, ceil: 0.02, armour: [], heavy: 1.1 }, // dreadnought: the flagship command deck, the tallest glass
+];
+export const bridgeHull = (cls: number): BridgeHull => BRIDGE_HULLS[Math.max(0, Math.min(5, cls - 4))];
+
+/** A bridge's window (frigate .. dreadnought): the race's window wall set in the hull's opening. */
 export function bridgeGlazing(race: number, cls: number, W: number, H: number, sill: number): Glazing {
+  const h = bridgeHull(cls), ox = Math.round(W * h.inset), Wi = W - ox * 2;
+  const g = raceBridge(race, cls, Wi, H, h.ceil, h.heavy);
+  const bars = g.bars.map((v, i) => (i % 5 === 0 || i % 5 === 2 ? v + ox : v));
+  const bw = Math.max(2, 0.009 * Math.min(W, H * 1.6));
+  for (let i = 0; i < h.armour.length; i += 2) bars.push(-W * 0.1, h.armour[i] * H, W * 1.1, h.armour[i] * H, Math.max(bw * 2, h.armour[i + 1] * H));
+  void sill;
+  return { out: (x, y) => x >= ox && x < ox + Wi && g.out(x - ox, y), bars, roof: g.roof };
+}
+
+/** The race's window wall, `W` wide, its ceiling at `ceil` of the height and its bars `heavy` times their gauge. */
+function raceBridge(race: number, cls: number, W: number, H: number, ceil: number, heavy: number): Glazing {
   const k = cls - 4, t = k / 5, S = Math.min(W, H * 1.6);
-  const bw = Math.max(2, (0.007 + 0.004 * t) * S);
+  const bw = Math.max(2, (0.007 + 0.004 * t) * S) * heavy;
   const X = (u: number) => u * W, Y = (v: number) => v * H;
-  const ceil = 0.07 - 0.02 * t;
   const bars: number[] = [];
   const bar = (u0: number, v0: number, u1: number, v1: number, w = 1) => bars.push(X(u0), Y(v0), X(u1), Y(v1), bw * w);
   let out: Pred;
@@ -300,7 +343,6 @@ export function bridgeGlazing(race: number, cls: number, W: number, H: number, s
       break;
     }
   }
-  void sill;
   return { out, bars, roof: Y(ceil) };
 }
 
@@ -317,7 +359,9 @@ export function glassTest(g: Glazing, foot: (x: number) => number): Pred {
 // ---- the dash ---------------------------------------------------------------------------------------
 
 /** The dash of a fighter .. freighter: its foot of glass, its pods and where each readout is. */
-export function dashPlan(race: number, cls: number, W: number, H: number, narrow: boolean): DashPlan {
+export function dashPlan(race: number, cls: number, Wf: number, H: number, narrow: boolean): DashPlan {
+  // A two-seat hull's pilot has the left of the panel; the right is the co-pilot's (Per-hull: cockpit/hull.ts).
+  const W = copilot(cls) ? Math.round(Wf * 0.85) : Wf;
   const X = (u: number) => Math.round(u * W), Y = (v: number) => Math.round(v * H);
   const sw = Math.round(Math.max(52, W * 0.15)), sh = Math.round(H * 0.097), ns = Math.round(Math.min(W * 0.15, H * 0.16));
   const uh = Math.round(H * 0.028), rr = Math.min(H * 0.075, W * 0.062);
@@ -442,74 +486,114 @@ export function dashPlan(race: number, cls: number, W: number, H: number, narrow
       break;
     }
   }
-  return { lip, pods, slots, radar, ann, sw: sw2 };
+  const raceLip = lip;
+  return { lip: W === Wf ? lip : (x) => raceLip((x * W) / Wf), pods, slots, radar, ann, sw: sw2 };
 }
 
 // ---- the bridge -------------------------------------------------------------------------------------
 
-/** The bridge of a frigate .. dreadnought: its sill and its stations. */
+/**
+ * The bridge of a frigate .. dreadnought: its sill, its stations in the race's arrangement, laid out as the
+ * hull's bridge is (Per-hull): a frigate's two close together; a destroyer's at its walls round an attack
+ * console; a cruiser's full row; a battlecruiser's in two wings round the gunnery station; a carrier's in
+ * two wings either side of the well of glass over her flight deck; a dreadnought's in two tiers round a plot table.
+ */
 export function deckPlan(race: number, cls: number, W: number, H: number): DeckPlan {
-  const k = cls - 4, n = [2, 2, 3, 4, 4, 5][k] ?? 3;
-  const sill = Math.round(H * (0.665 + 0.005 * Math.min(k, 3)));
+  const k = Math.max(0, Math.min(5, cls - 4));
+  const sill = Math.round(H * [0.665, 0.67, 0.675, 0.68, 0.62, 0.6][k]);
   const s = sill / H;
   const st: Station[] = [];
-  const add = (u0: number, u1: number, v0: number, v1: number) => st.push({ x0: Math.round(u0 * W), x1: Math.round(u1 * W), y0: Math.round(v0 * H), y1: Math.round(v1 * H), kind: 'hex', crew: true });
+  const add = (u0: number, u1: number, v0: number, v1: number, kind: Kind = 'hex') => st.push({ x0: Math.round(u0 * W), x1: Math.round(u1 * W), y0: Math.round(v0 * H), y1: Math.round(v1 * H), kind, crew: true });
   let sideTop = 0.78, radarLeft = true, rails = false;
   // Evenly along a span, each station's top and depth given by where it is.
-  const along = (u0: number, u1: number, m: number, top: (u: number) => number, depth: (u: number) => number, gap = 0.012) => {
+  const along = (u0: number, u1: number, m: number, top: (u: number, i: number) => number, depth: (u: number) => number, gap = 0.012) => {
     const w = (u1 - u0 - gap * (m - 1)) / m;
-    for (let i = 0; i < m; i++) { const a = u0 + i * (w + gap), c = a + w / 2; add(a, a + w, top(c), top(c) + depth(c)); }
+    for (let i = 0; i < m; i++) { const a = u0 + i * (w + gap), c = a + w / 2; add(a, a + w, top(c, i), top(c, i) + depth(c)); }
   };
-  switch (race) {
-    case 0: // Helios: two raised galleries, the aisle to the window open between them
-      along(0.08, 0.38, Math.ceil(n / 2), () => s + 0.03, () => 0.075);
-      along(0.62, 0.92, Math.floor(n / 2) || 1, () => s + 0.03, () => 0.075);
-      sideTop = 0.8; rails = true;
-      break;
-    case 1: // Nadir: one straight row
-      along(0.08, 0.92, n, () => s + 0.045, () => 0.075, 0.006);
-      sideTop = 0.79; rails = true;
-      break;
-    case 2: // Vex: an arc swept to the left: the stations there nearer and bigger
-      along(0.03, 0.97, n, (u) => s + 0.03 + 0.07 * (1 - u), (u) => 0.06 + 0.04 * (1 - u), 0.02);
-      sideTop = 0.8; radarLeft = false;
-      break;
-    case 3: // Ossar: heavy blocks of two
-      for (let i = 0, m = Math.ceil(n / 2); i < m; i++) {
-        const c = m === 1 ? 0.5 : 0.18 + (0.64 * i) / (m - 1), w = 0.1, two = i * 2 + 1 < n;
-        if (two) { add(c - w - 0.004, c - 0.004, s + 0.04, s + 0.12); add(c + 0.004, c + w + 0.004, s + 0.04, s + 0.12); } else add(c - w / 2, c + w / 2, s + 0.04, s + 0.12);
+  /** The race's stations, m of them over u0..u1, `dv` nearer down the deck, their depth scaled by z. */
+  const row = (u0: number, u1: number, m: number, dv = 0, z = 1) => {
+    const b = s + dv;
+    switch (race) {
+      case 0: // Helios: two raised galleries, the aisle to the window open between them
+        if (u0 < 0.4 && u1 > 0.6 && m > 1) {
+          const g = (u1 - u0) * 0.36;
+          along(u0, u0 + g, Math.ceil(m / 2), () => b + 0.03, () => 0.075 * z);
+          along(u1 - g, u1, Math.floor(m / 2), () => b + 0.03, () => 0.075 * z);
+        } else along(u0, u1, m, () => b + 0.03, () => 0.075 * z);
+        sideTop = 0.8; rails = true;
+        break;
+      case 1: // Nadir: one straight row
+        along(u0, u1, m, () => b + 0.045, () => 0.075 * z, 0.006);
+        sideTop = 0.79; rails = true;
+        break;
+      case 2: // Vex: an arc swept to the left: the stations there nearer and bigger
+        along(u0, u1, m, (u) => b + 0.03 + 0.07 * (1 - u), (u) => (0.06 + 0.04 * (1 - u)) * z, 0.02);
+        sideTop = 0.8; radarLeft = false;
+        break;
+      case 3: { // Ossar: heavy blocks of two
+        const n2 = Math.ceil(m / 2), w = Math.min(0.1, (u1 - u0) / (n2 * 2) - 0.006);
+        for (let i = 0; i < n2; i++) {
+          const c = n2 === 1 ? (u0 + u1) / 2 : u0 + w + 0.004 + ((u1 - u0 - 2 * w - 0.008) * i) / (n2 - 1), two = i * 2 + 1 < m;
+          if (two) { add(c - w - 0.004, c - 0.004, b + 0.04, b + 0.04 + 0.08 * z); add(c + 0.004, c + w + 0.004, b + 0.04, b + 0.04 + 0.08 * z); } else add(c - w / 2, c + w / 2, b + 0.04, b + 0.04 + 0.08 * z);
+        }
+        sideTop = 0.76; rails = true;
+        break;
       }
-      sideTop = 0.76; rails = true;
-      break;
-    case 4: // Thyren: round pods, staggered
-      along(0.05, 0.95, n, (u) => s + 0.03 + (Math.round(u * 10) % 2 ? 0.03 : 0), () => 0.08, 0.03);
-      sideTop = 0.82;
-      break;
-    case 5: // Kaelos: a V pointing at the window: the middle stations far, the ends near
-      along(0.03, 0.97, n, (u) => s + 0.025 + 0.08 * Math.abs(u - 0.5) * 2, (u) => 0.06 + 0.03 * Math.abs(u - 0.5) * 2, 0.02);
-      sideTop = 0.81;
-      break;
-    case 6: { // Morvak: whatever was to hand, at whatever height
-      let u = 0.04;
-      for (let i = 0; i < n; i++) {
-        const w = (0.88 / n) * (0.7 + 0.5 * ((i * 7 + cls) % 3) / 2), v = s + 0.03 + 0.03 * ((i * 5 + cls) % 3) / 2;
-        add(u, Math.min(0.96, u + w), v, v + 0.07 + 0.02 * (i % 2));
-        u += w + 0.015;
+      case 4: // Thyren: round pods, staggered
+        along(u0, u1, m, (u) => b + 0.03 + (Math.round(u * 10) % 2 ? 0.03 : 0), () => 0.08 * z, 0.03);
+        sideTop = 0.82;
+        break;
+      case 5: // Kaelos: a V pointing at the window: the middle stations far, the ends near
+        along(u0, u1, m, (u) => b + 0.025 + 0.08 * Math.abs(u - 0.5) * 2, (u) => (0.06 + 0.03 * Math.abs(u - 0.5) * 2) * z, 0.02);
+        sideTop = 0.81;
+        break;
+      case 6: { // Morvak: whatever was to hand, at whatever height
+        let u = u0 + 0.01;
+        const span = u1 - u0 - 0.02;
+        for (let i = 0; i < m; i++) {
+          const w = (span / m) * (0.7 + 0.5 * ((i * 7 + cls) % 3) / 2), v = b + 0.03 + 0.03 * ((i * 5 + cls) % 3) / 2;
+          add(u, Math.min(u1 - 0.005, u + w), v, v + (0.07 + 0.02 * (i % 2)) * z);
+          u += w + 0.015;
+        }
+        sideTop = 0.77; radarLeft = false;
+        break;
       }
-      sideTop = 0.77; radarLeft = false;
-      break;
+      case 7: // Dreyne: one horseshoe desk, far in the middle and curving near at the ends
+        along(u0, u1, m, (u) => b + 0.03 + 0.09 * ((u - 0.5) * 2) ** 2, () => 0.075 * z, 0.004);
+        sideTop = 0.8; rails = true;
+        break;
+      default: // Ixara: hexagonal cells in two rows, honeycombed
+        along(u0, u1, m, (u) => b + 0.03 + (Math.round(u * 8) % 2 ? 0.045 : 0), () => 0.08 * z, 0.025);
+        sideTop = 0.8;
+        break;
     }
-    case 7: // Dreyne: one horseshoe desk, far in the middle and curving near at the ends
-      along(0.04, 0.96, n, (u) => s + 0.03 + 0.09 * ((u - 0.5) * 2) ** 2, () => 0.075, 0.004);
-      sideTop = 0.8; rails = true;
+  };
+  let well: number[] | null = null;
+  switch (k) {
+    case 0: row(0.2, 0.8, 2); rails = false; break; // frigate: two stations close in
+    case 1: // destroyer: one station at each wall, the attack console between them
+      row(0.03, 0.29, 1, 0.02); row(0.71, 0.97, 1, 0.02); rails = false;
+      add(0.39, 0.61, s + 0.07, s + 0.15, 'target');
       break;
-    default: // Ixara: hexagonal cells in two rows, honeycombed
-      along(0.05, 0.95, n, (u) => s + 0.03 + (Math.round(u * 8) % 2 ? 0.045 : 0), () => 0.08, 0.025);
-      sideTop = 0.8;
+    case 2: row(0.08, 0.92, 3); break; // cruiser: the full row
+    case 3: // battlecruiser: two wings, the gunnery station forward in the middle
+      row(0.02, 0.33, 2); row(0.67, 0.98, 2);
+      add(0.37, 0.63, s + 0.075, s + 0.165, 'target');
+      break;
+    case 4: // carrier: two wings either side of the well
+      row(0.02, 0.29, 2); row(0.71, 0.98, 2); rails = false;
+      well = [Math.round(W * 0.32), Math.round(W * 0.68), Math.round(H * 0.86)];
+      break;
+    default: // dreadnought: the far tier, five, and the upper tier's two either side of the plot table
+      row(0.06, 0.94, 5, -0.005, 0.8); rails = false;
+      add(0.24, 0.33, 0.755, 0.815); add(0.67, 0.76, 0.755, 0.815);
       break;
   }
   st[0].kind = 'status';
-  st[st.length - 1].kind = 'speed';
+  // (The speed on the last of the row along the window, where it is in plain view.)
+  for (let i = st.length - 1; i > 0; i--) if (st[i].kind === 'hex' && st[i].y0 < sill + H * 0.07) { st[i].kind = 'speed'; break; }
   const solid: Pred = (x, y) => st.some((q) => x >= q.x0 - 2 && x < q.x1 + 2 && y >= q.y0 && y < q.y1 + 4);
-  return { sill, stations: st, solid, sideTop, radarLeft, rails };
+  const w = well;
+  const foot = w ? (x: number) => (x > w[0] && x < w[1] ? w[2] : sill) : () => sill;
+  return { sill, stations: st, solid, sideTop, radarLeft, rails, well, foot };
 }
