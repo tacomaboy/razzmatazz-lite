@@ -62,18 +62,21 @@ import { BUG_MODEL_IDS } from './game/bugs';
 import { loadStationParts } from './game/stationParts';
 import { Input } from './core/input';
 import { TouchPad, deckColumn, deckTouch, touchKeys, type TouchButton, type TouchFrame } from './core/touch';
-import { PadReader, deckPad, type PadMode } from './core/gamepad';
-import { PREF_NAMES, PREF_ORDER, askToTurn, assistAim, fitScale, flickManeuver, loadPrefs, noseError, pointToFly, savePrefs } from './core/controls';
+import { B as PB, deckPad, padKind, padName, type PadMode, type PadSettings } from './core/gamepad';
+import { PadLayer } from './ui/padLayer';
+import { keys, setMenuExtras, setPromptDevice } from './ui/prompts';
+import { KICKS } from './core/rumble';
+import { PREF_NAMES, PREF_ORDER, askToTurn, assistAim, assistCone, classicStick, cleanPad, fitScale, flickManeuver, loadPrefs, noseError, pointToFly, savePrefs } from './core/controls';
 import { fullscreenOnce, lockLandscape, safeInsets } from './core/screen';
 import { drawTouchHud } from './ui/touchHud';
 import type { ManeuverCall } from './game/maneuvers';
-import { HELP_PAGES, drawHelp, drawHud, type HudState } from './ui/hud';
-import { openFeedback } from './ui/feedback';
+import { helpPages, drawHelp, drawHud, type HudState } from './ui/hud';
+import { feedbackOpen, feedbackPad, feedbackType, feedbackTyping, openFeedback } from './ui/feedback';
 import { chatVisible, drawChat } from './ui/chat';
 import { drawCommandConfirm } from './ui/commandConfirm';
 import {
-  DockMenu, beginUi, drawComms, drawCursor, drawJumpCharge, drawJumpMenu, drawObjective, drawPrompt,
-  drawSectorTitle, drawShipBars, drawTarget, drawTeammates, drawWarpStatus, hitAt, commsRect, setHitSlop, type Pointer,
+  DockMenu, dockPadExtras, beginUi, drawComms, drawCursor, drawJumpCharge, drawJumpMenu, drawObjective, drawPrompt,
+  drawSectorTitle, drawShipBars, drawTarget, drawTeammates, drawWarpStatus, hitAt, hitRects, commsRect, setHitSlop, type Pointer,
 } from './ui/menus';
 import { PAL, hex, mix } from './render/color';
 import { BAYER4, lerp } from './core/math';
@@ -240,8 +243,32 @@ async function boot(): Promise<void> {
   const input = new Input(canvas);
   // Touch and game controllers (docs/mobile-plan.md): the touch flight controls, a pad's reader, the settings.
   const touch = new TouchPad();
-  const pads = new PadReader();
+  // (The pad's layer: its reader, rumble, on-screen keyboard, pointer and toasts: docs/controllers.md.)
+  const padL = new PadLayer();
+  const pads = padL.reader;
   const prefs = loadPrefs();
+  pads.settings = cleanPad(prefs.pad);
+  padL.rumble.strength = pads.settings.rumble;
+  /** What the rumble saw last frame (main loop: hits, the ship lost, landing, the warp's beat). */
+  const rumbleWas = { ship: null as Ship | null, hp: 0, alive: false, landed: false, beat: 0 };
+  // The rumble that follows the sounds: the pilot's own shots (stronger on the beat), missiles, boost, the
+  // shield going down, explosions near by (by how near), the warp and gate drives, docking clamps.
+  sound.watch = (name, o) => {
+    if (input.source !== 'pad' || !padL.rumble.motor) return;
+    const me = world.local, s = me.crewOf ?? me.ship, t = performance.now();
+    const d = o.x === undefined || o.y === undefined ? 0 : Math.hypot(o.x - s.x, o.y - s.y);
+    const R = padL.rumble;
+    if (name === 'laser' || name === 'cannon') { if (o.x !== undefined && d < 30 + s.length) R.kick(o.at !== undefined ? KICKS.shotBeat : KICKS.shot, t); }
+    else if (name === 'missile') { if (d < 40 + s.length) R.kick(KICKS.missile, t); }
+    else if (name === 'boost') R.kick(KICKS.boost, t);
+    else if (name === 'shieldDown') R.kick(KICKS.shieldDown, t);
+    else if (name === 'explode') { const reach = 450 + (o.size ?? 20) * 4; if (d < reach) R.kick(KICKS.blast(1 - d / reach), t); }
+    else if (name === 'warpJump' || name === 'warpArrive' || name === 'gateJump') R.kick(KICKS.warpPulse, t);
+    else if (name === 'dockClamp') R.kick(KICKS.landing, t);
+    else if (name === 'bHurt') R.kick(KICKS.hit(0.35), t);
+  };
+  /** The first-person aim's cursor by pad (screen pixels from the centre), panned by the right stick. */
+  const padLook = { x: 0, y: 0, on: false };
   const coarse = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
   if (coarse) input.source = 'touch';
   /** Last frame the ship was being flown: a pad then flies rather than working the menus. */
@@ -308,6 +335,9 @@ async function boot(): Promise<void> {
     razzLook: () => razzLook,
     razzLookToggle: () => { setRazzLook(razzLook === 'f' ? 'm' : 'f'); world.local.razzLook = razzLook; },
     razzTone: () => razzTone,
+    pad: () => pads.settings,
+    padSet: (s: PadSettings) => { pads.settings = s; padL.rumble.strength = s.rumble; prefs.pad = s; savePrefs(prefs); if (s.rumble > 0) padL.rumble.kick(KICKS.ui, performance.now()); },
+    padKind: () => padKind(pads.current?.id),
     razzToneStep: (d: number) => { setRazzTone((razzTone + d + RAZZ_TONES.length) % RAZZ_TONES.length); world.local.razzTone = razzTone === RAZZ_TONE_DEFAULT ? undefined : razzTone; },
   };
   /** A right-button drag in progress (the free camera): where the pointer last was, and how far it has gone. */
@@ -817,8 +847,48 @@ async function boot(): Promise<void> {
     // ---- touch, pads and the screen (docs/mobile-plan.md) -------------------------------------
     // A pad's buttons arrive as keys (menus) or as flight controls (merged below).
     const portTabs = !!world.local.docked && menu.view === 'panel' && !pausedMenu;
-    const padF = pads.poll(typeof navigator.getGamepads === 'function' ? navigator.getGamepads() : null, now / 1000, padFlight, input, portTabs);
+    // A text field being typed: by pad, the on-screen keyboard (ui/osk.ts) takes the pad; the feedback form
+    // (a page of its own over the game) takes it whole, and the game under it hears nothing from it.
+    const fbOpen = feedbackOpen();
+    const fieldOf = (f: 'code' | 'name' | null): string | null => (f === 'code' ? 'SESSION CODE' : f === 'name' ? 'PILOT NAME' : null);
+    const fieldName = fbOpen ? feedbackTyping() : chat !== null ? 'CHAT' : intro.active && intro.menuShown(music.pos()) ? fieldOf(titleMenu.typingField())
+      : pausedMenu ? fieldOf(pauseMenu.typingField()) : null;
+    const oskOn = fieldName !== null && input.source === 'pad';
+    if (oskOn) padL.osk.show(fieldName); else padL.osk.hide();
+    pads.pointer = padL.pointer.on;
+    // A screen's own keys on pad buttons (docs/controllers.md): the journal's give up and track, the map's legend,
+    // the journal from port (BACK, as J), OUTFIT's upgrade, armory, spare and strip.
+    const padExtra: Record<number, string> = {};
+    if (journal.open) { padExtra[PB.X] = 'KeyX'; padExtra[PB.Y] = 'KeyT'; padExtra[PB.BACK] = 'KeyJ'; }
+    else if (world.local.warp.menu) padExtra[PB.Y] = 'KeyK';
+    else if (world.local.docked && !pausedMenu) { padExtra[PB.BACK] = 'KeyJ'; Object.assign(padExtra, dockPadExtras(menu)); }
+    pads.extra = padExtra;
+    setMenuExtras(padExtra);
+    const padF = pads.poll(typeof navigator.getGamepads === 'function' ? navigator.getGamepads() : null, now / 1000, oskOn || fbOpen ? 'osk' : padFlight, input, portTabs);
     if (padF.active) input.source = 'pad';
+    // Flight: BACK held with the d-pad zooms; BACK alone is the chat in a session, the help on your own.
+    if (padF.zoom) rig.zoomBy(Math.exp(padF.zoom * dtRaw * 1.5));
+    if (padF.backTap) input.tapKey(world.multiplayer ? 'KeyY' : 'KeyH');
+    // (A pad's press is the "any key" of the title; browsers may still hold the sound until a real key or click.)
+    if (padF.edges.length) { anyKey = true; sound.unlock(); }
+    if (fbOpen) {
+      if (oskOn) padL.osk.update(padF, { type: (t) => feedbackType(t), tapKey: (c) => feedbackType(c, true) });
+      else feedbackPad(padF.nav, padF.edges);
+    } else if (oskOn) padL.osk.update(padF, input);
+    padL.rumble.motor = padL.rumble.strength > 0 ? pads.current?.vibrationActuator ?? null : null;
+    setPromptDevice(input.source === 'pad' ? 'pad' : input.source === 'touch' ? 'touch' : 'keys', padKind(pads.current?.id), pads.settings.binds);
+    // Pads coming and going: a toast; one dropping mid-flight (or on foot) pauses the game, as Esc would.
+    if (padF.plugged) padL.toast(`${padName(padF.plugged)} CONNECTED`);
+    if (padF.unplugged) {
+      padL.toast(`${padName(padF.unplugged)} DISCONNECTED`, 4);
+      if (padFlight !== false && !pausedMenu && input.source === 'pad') input.tapKey('Escape');
+    }
+    // The pointer, in the menus only: the right stick brings it up; it stands in for the mouse (A clicks).
+    if (padFlight === false && !oskOn && !fbOpen && input.source === 'pad') {
+      const dpr0 = window.devicePixelRatio || 1;
+      const clickNow = padL.pointer.update(padF, dtRaw, fb.width, fb.height, hitRects());
+      if (padL.pointer.on) input.padPointer((padL.pointer.x * pixelScale) / dpr0, (padL.pointer.y * pixelScale) / dpr0, clickNow);
+    } else padL.pointer.hide();
     const padFlightWas = padFlight;
     padFlight = false;
     touchUi = prefs.controls === 'touch' || (prefs.controls === 'auto' && input.source === 'touch');
@@ -849,7 +919,8 @@ async function boot(): Promise<void> {
 
     // Pointer in framebuffer pixels (every menu is clickable).
     const dpr = window.devicePixelRatio || 1;
-    const mouseOn = input.mouseInside;
+    // (While a pad is in hand a mouse resting on the screen neither hovers nor aims; the pad's pointer is the mouse then.)
+    const mouseOn = input.mouseInside && (input.source !== 'pad' || padL.pointer.on);
     const mx = mouseOn ? (input.mouseX * dpr) / pixelScale : -100;
     const my = mouseOn ? (input.mouseY * dpr) / pixelScale : -100;
     // (Not while the screen asks to be turned: the menus under it are hidden.)
@@ -897,7 +968,7 @@ async function boot(): Promise<void> {
         intro.drawOverlay(textCtx, mp, now / 1000);
         if (intro.menuShown(mp)) titleMenu.draw(textCtx, mp, dtRaw, 0.6);
         drawTurn();
-        showPointer(intro.menuShown(mp));
+        showPointer(intro.menuShown(mp) && input.source !== 'pad');
         input.endFrame();
         anyKey = false;
         return;
@@ -914,6 +985,8 @@ async function boot(): Promise<void> {
       sound.engine(-1, p.length);
       sound.ambience(arcade ? 'bar' : 'ship');
       sound.update(dtRaw);
+      // (By pad, B steps back where there is a step back, but never skips the whole opening: START does.)
+      if (input.source === 'pad' && padF.edges.includes(PB.B) && !padF.edges.includes(PB.START) && (arcade || opening?.phase !== 'ship')) input.unpress('Escape');
       scene.handle(input, clicked);
       scene.update(dtRaw);
       fb.beginFrame();
@@ -1078,7 +1151,11 @@ async function boot(): Promise<void> {
       journal.handle(input, world, clicked);
     } else if (me.docked) {
       const base = me.docked;
-      if (story.choosing) {
+      if (input.source === 'pad' && padF.edges.includes(PB.START)) {
+        // A pad's START in port is the pause menu (to save, load, the options), as in flight; B is the step back.
+        input.unpress('Escape');
+        grabMenuFrame(); pauseMenu.reset(); pauseMenu.crewing = ''; pausedMenu = true; paused = !world.multiplayer; sfx('uiSelect');
+      } else if (story.choosing) {
         // A contact reached the pilot in port: the conversation plays out over the scene.
         const r = pickFrom(story.choices.length, story.choiceSel, 'choice:');
         story.choiceSel = r.sel;
@@ -1150,7 +1227,10 @@ async function boot(): Promise<void> {
       if (!journalWasOpen && !me.boarding && !walk && !story.choosing && input.pressed('KeyJ')) journal.open = true;
       if (input.pressed('KeyH')) showHelp = !showHelp;
       // The help's pages: TAB turns them (SHIFT+TAB back), or a click on a tab.
-      if (showHelp && input.pressed('Tab')) helpPage = (helpPage + (input.down('ShiftLeft') || input.down('ShiftRight') ? HELP_PAGES.length - 1 : 1)) % HELP_PAGES.length;
+      if (showHelp && input.pressed('Tab')) helpPage = (helpPage + (input.down('ShiftLeft') || input.down('ShiftRight') ? helpPages().length - 1 : 1)) % helpPages().length;
+      // (By pad the d-pad's left and right turn the help's pages.)
+      if (showHelp && input.source === 'pad' && (input.pressed('KeyQ') || input.pressed('KeyE'))) helpPage = (helpPage + (input.pressed('KeyQ') ? helpPages().length - 1 : 1)) % helpPages().length;
+      helpPage = Math.min(helpPage, helpPages().length - 1);
       if (showHelp && clicked?.startsWith('help:')) helpPage = Number(clicked.slice(5)) || 0;
       if (input.pressed('KeyO')) outlines = !outlines;
       if (input.pressed('F3')) debug = !debug;
@@ -1220,17 +1300,38 @@ async function boot(): Promise<void> {
     // Where the guns point, on screen and on the flight plane: the mouse; the right thumb (pulled
     // onto a hostile near it); a pad's right stick, out from the ship. Without any, straight ahead.
     let aimSx = mx, aimSy = my, aimOn = mouseOn;
-    if (touchLive && tf.aim) {
+    /** The hostiles on screen, for aim assist (touch and pad). */
+    const foesOnScreen = (): { x: number; y: number }[] => {
       const foes: { x: number; y: number }[] = [];
       for (const s of world.ships) {
         if (!s.alive || s === p || s.stowed || world.veiled(s) === 2 || !world.hostile(s, p)) continue;
         if (projectPoint(cam, s.x, s.y, s.z, proj)) foes.push({ x: proj.sx, y: proj.sy });
       }
-      const a = assistAim(tf.aim.x, tf.aim.y, foes, Math.max(10, fb.height * 0.08));
+      return foes;
+    };
+    // By pad from the seat (first person, the helm or a turret): the right stick pans a cursor that stays where
+    // it is left, as a mouse's would; near the edge of the view the seat turns after it (seat.ts).
+    if (fpw > 0.5 && input.source === 'pad' && padFlightWas !== false) {
+      if (padF.look) {
+        const v = 170 * dtRaw, inv = pads.settings.invert ? -1 : 1;
+        padLook.x = Math.max(-fb.width / 2 + 6, Math.min(fb.width / 2 - 6, padLook.x + padF.look.x * v));
+        padLook.y = Math.max(-fb.height / 2 + 6, Math.min(fb.height / 2 - 6, padLook.y + padF.look.y * inv * v));
+        padLook.on = true;
+      }
+    } else { padLook.x = 0; padLook.y = 0; padLook.on = false; }
+    if (touchLive && tf.aim) {
+      const a = assistAim(tf.aim.x, tf.aim.y, foesOnScreen(), Math.max(10, fb.height * 0.08));
+      aimSx = a.x; aimSy = a.y; aimOn = true;
+    } else if (padLook.on) {
+      // (Pulled onto a hostile near the cursor, more gently than touch's: the stick is already precise.)
+      const a = assistAim(fb.width / 2 + padLook.x, fb.height / 2 + padLook.y, foesOnScreen(), Math.max(8, fb.height * 0.05), 0.6);
       aimSx = a.x; aimSy = a.y; aimOn = true;
     } else if (padF.aim) {
+      // Out from the ship the way the stick points; a hostile within a narrow cone of it takes the aim (assist).
       const r = Math.min(fb.width, fb.height) * 0.35;
       aimSx = shipAt.x + padF.aim.x * r; aimSy = shipAt.y + padF.aim.y * r; aimOn = true;
+      const f = assistCone(shipAt.x, shipAt.y, padF.aim.x, padF.aim.y, foesOnScreen(), 0.2, Math.max(fb.width, fb.height) * 0.6);
+      if (f) { aimSx = f.x; aimSy = f.y; }
     }
     let aimX = 0, aimY = 0, aimValid = false;
     if (aimOn) { const a = castAim(aimSx, aimSy); aimX = a.x; aimY = a.y; aimValid = a.ok; }
@@ -1276,7 +1377,11 @@ async function boot(): Promise<void> {
       const gunning = me.crewOf !== null && !menuOpen && !overlay && !typing;
       // Point to fly: a touch stick or a pad's left stick takes the helm from the keys (core/controls.ts).
       const stick = (touchLive ? tf.stick : null) ?? padF.stick;
-      if (flying && stick) ({ steer, thrust } = pointToFly(noseErr(stick.x, stick.y), stick.push));
+      // By pad the view decides (OPTIONS > CONTROLLER, AUTO): where the screen turns with the ship (third person, the
+      // seat) the classic stick (sideways turns, up and down the throttle); over a still map (top, iso) point to fly.
+      const padClassic = !(touchLive && tf.stick) && (pads.settings.flight === 'classic' || (pads.settings.flight === 'auto' && (fpw > 0.5 || rig.mode === VIEW_THIRD)));
+      if (flying && stick && padClassic) ({ steer, thrust } = classicStick(stick.x * stick.push, stick.y * stick.push));
+      else if (flying && stick) ({ steer, thrust } = pointToFly(noseErr(stick.x, stick.y), stick.push));
       if (flying || gunning) padFlight = true;
       const fire = (flying || gunning) && ((input.mouseDown(0) && !hitAt(mx, my)) || input.down('Space') || (touchLive && tf.fire) || padF.fire);
       // Middle mouse (or F) fires missiles at a completed lock; the right button selects a target.
@@ -1295,7 +1400,7 @@ async function boot(): Promise<void> {
       let call: ManeuverCall | null = combos.read(input, now / 1000, flying);
       if (flying && !call) {
         const fl = (touchLive ? tf.flick : null) ?? padF.flick;
-        if (fl !== null) call = flickManeuver(noseErr(Math.cos(fl), Math.sin(fl)));
+        if (fl !== null) call = flickManeuver(padClassic ? noseError(Math.cos(fl), Math.sin(fl), null, null) : noseErr(Math.cos(fl), Math.sin(fl)));
         else if (touchLive && tf.double) { call = { kind: 'jink', dir: jinkSide }; jinkSide = -jinkSide; }
         else call = padF.call;
       }
@@ -1376,6 +1481,18 @@ async function boot(): Promise<void> {
       music.muffle(paused || journal.open || warp.menu);
     }
     if (journal.open !== heard.journal) { if (journal.open) sfx('journalOpen'); heard.journal = journal.open; }
+    // The pad's rumble from what happens to the ship (the rest follows the sounds: sound.watch, set up above):
+    // hits by their weight, the ship lost, a landing, and the warp's (or a gate jump's) pulses on the beat.
+    if (input.source === 'pad') {
+      const tNow = performance.now(), hp = p.hull + p.shield;
+      if (p === rumbleWas.ship && p.alive && hp < rumbleWas.hp - 0.5) padL.rumble.kick(KICKS.hit(Math.min(1, ((rumbleWas.hp - hp) / Math.max(1, p.hullMax + p.shieldMax)) * 6)), tNow);
+      if (p === rumbleWas.ship && rumbleWas.alive && !p.alive) padL.rumble.kick(KICKS.death, tNow);
+      if (me.landed && !rumbleWas.landed) padL.rumble.kick(KICKS.landing, tNow);
+      const beat = Math.floor(beatsNow);
+      if ((drive.phase > 0 || jump.phase > 0) && beat !== rumbleWas.beat) padL.rumble.kick(KICKS.warpPulse, tNow);
+      rumbleWas.beat = beat;
+    }
+    rumbleWas.ship = p; rumbleWas.hp = p.hull + p.shield; rumbleWas.alive = p.alive; rumbleWas.landed = me.landed;
     if (me.warp.menu !== heard.map) { if (me.warp.menu) sfx('mapOpen'); heard.map = me.warp.menu; }
     // A hull below 30% keeps warning.
     heard.alarm -= dtRaw;
@@ -1399,7 +1516,7 @@ async function boot(): Promise<void> {
       if (intro.active) intro.drawOverlay(textCtx, music.pos(), performance.now() / 1000);
       if (pausedMenu) pauseMenu.draw(textCtx, music.pos(), dtRaw, 0.36);
       drawTurn();
-      showPointer(pausedMenu);
+      showPointer(pausedMenu && input.source !== 'pad');
       input.endFrame();
       const ms = performance.now() - tFrame;
       msSmooth = msSmooth * 0.95 + ms * 0.05;
@@ -1734,7 +1851,8 @@ async function boot(): Promise<void> {
     }
     const comms = commsRect(fb, world);
     /** By touch the context button does the prompt: its line names the action without the key. */
-    const say = (line: string): string => (touchLive ? line.replace(/^ENTER - /, '') : line);
+    // (By touch the context button says it; by pad the prompt's button is drawn: ui/prompts.ts.)
+    const say = (line: string): string => (touchLive ? line.replace(/^ENTER - /, '') : keys(line, 'flight'));
     // One prompt line sits just above the comms panel (or the bottom HUD); the feed stacks above it.
     const promptY = comms ? comms.y - 9 : fb.height - 62;
     const flightPanels = !me.docked && !pausedMenu && !journal.open && !jump.menu && !warp.menu && (!showHelp || chat !== null);
@@ -1817,7 +1935,7 @@ async function boot(): Promise<void> {
         const out = world.ships.reduce((n, o) => n + (o.wing && o.alive && o.mother === p ? 1 : 0), 0);
         weaponsList.push(p.down.includes('weapons') ? { text: 'WING  BAY DOWN', color: lockC }
           : out ? { text: `WING  ${out} OUT${p.wingCd > 0 ? `  ${Math.ceil(p.wingCd)}S` : ''}`, color: hex(0x6ff3ff) }
-          : p.wingCd > 0 ? { text: `WING  ${Math.ceil(p.wingCd)}S`, color: plain } : { text: `WING  READY (L)`, color: hex(0x8fe08a) });
+          : p.wingCd > 0 ? { text: `WING  ${Math.ceil(p.wingCd)}S`, color: plain } : { text: keys(`WING  READY (L)`, 'flight'), color: hex(0x8fe08a) });
       }
     }
     // The ship's special: charging, in use, recharging, or ready (READY flashes in on the beat after it comes back).
@@ -1981,6 +2099,8 @@ async function boot(): Promise<void> {
 
   /** In portrait (by touch): a screen over everything asking for the phone to be turned. */
   function drawTurn(): void {
+    // (Every frame ends here: the pad's toasts, keyboard and pointer go over everything.)
+    padL.present(textCtx, fb.width, fb.height, pixelScale);
     if (!turnAsk) return;
     const c = textCtx, W = c.canvas.width, H = c.canvas.height;
     const size = Math.round(Math.min(W * 0.075, H * 0.05));

@@ -35,6 +35,7 @@ const CSS = `
   background:#05081a;color:#eef2f6;border:1px solid #3a4470;padding:8px;margin:0 0 8px;text-transform:none}
 .fb textarea{min-height:120px;resize:vertical}
 .fb textarea:focus,.fb input:focus{outline:none;border-color:#6ff3ff}
+.fb .padfocus{outline:2px solid #f2c230;outline-offset:2px}
 .fb .row{display:flex;gap:8px;justify-content:flex-end;align-items:center;margin-top:4px;flex-wrap:wrap}
 .fb .status{flex:1;min-width:140px;font-size:12px;color:#9aa4c8}
 .fb .status.ok{color:#8fe08a}.fb .status.bad{color:#ff7a5a}
@@ -51,6 +52,53 @@ const CSS = `
 `;
 
 let openNow = false;
+/**
+ * A pad works the form (docs/controllers.md): the d-pad or left stick moves between its parts, A presses
+ * a button, ticks the box or starts typing in a field (main.ts brings up the on-screen keyboard, whose keys
+ * come here), B leaves a field or cancels the form. Set while the form is up.
+ */
+let pad: { parts: () => HTMLElement[]; at: number; typing: boolean; close: () => void } | null = null;
+const isField = (el: HTMLElement | undefined): el is HTMLTextAreaElement | HTMLInputElement =>
+  !!el && (el.tagName === 'TEXTAREA' || (el.tagName === 'INPUT' && (el as HTMLInputElement).type === 'text'));
+function padShow(): void {
+  if (!pad) return;
+  const parts = pad.parts();
+  pad.at = Math.max(0, Math.min(parts.length - 1, pad.at));
+  for (const [i, el] of parts.entries()) el.classList.toggle('padfocus', i === pad.at);
+  parts[pad.at]?.focus();
+}
+/** One pad frame while the form is up: a step (0 up .. 3 left; -1 none) and the buttons pressed (standard layout). Returns whether a field is being typed. */
+export function feedbackPad(nav: number, edges: readonly number[]): boolean {
+  if (!pad) return false;
+  if (pad.typing) return true;
+  const parts = pad.parts();
+  if (!parts.length) return false;
+  if (nav >= 0) { pad.at = (pad.at + (nav === 0 || nav === 3 ? parts.length - 1 : 1)) % parts.length; padShow(); }
+  const el = parts[pad.at];
+  if (edges.includes(0) && el) {
+    if (isField(el)) pad.typing = true;
+    else el.click();
+    padShow();
+  } else if (edges.includes(1)) pad.close();
+  return pad.typing;
+}
+/** The on-screen keyboard's typing into the field the pad is on: text, or 'Backspace', or 'Enter' / 'Escape' to leave the field. */
+export function feedbackType(t: string, key = false): void {
+  if (!pad) return;
+  const el = pad.parts()[pad.at];
+  if (!isField(el)) { pad.typing = false; return; }
+  if (key) {
+    if (t === 'Backspace') el.value = el.value.slice(0, -1);
+    else if (t === 'Enter' || t === 'Escape') { pad.typing = false; return; }
+    else return;
+  } else el.value = (el.value + t).slice(0, el.maxLength > 0 ? el.maxLength : 2000);
+  el.dispatchEvent(new Event('input'));
+}
+/** What the pad is typing into (the keyboard's label), or null. */
+export function feedbackTyping(): string | null {
+  if (!pad?.typing) return null;
+  return pad.parts()[pad.at]?.tagName === 'TEXTAREA' ? 'FEEDBACK' : 'REPLY TO';
+}
 
 /** Whether the form is up (the game leaves the keyboard to it meanwhile). */
 export function feedbackOpen(): boolean {
@@ -99,6 +147,7 @@ export function openFeedback(ctx: FeedbackCtx, done: () => void = () => undefine
     veil.remove();
     style.remove();
     window.removeEventListener('keydown', onKey, true);
+    pad = null;
     done();
   };
   const say = (msg: string, tone: '' | 'ok' | 'bad' = ''): void => {
@@ -156,5 +205,9 @@ export function openFeedback(ctx: FeedbackCtx, done: () => void = () => undefine
   });
   ready();
   // (On a phone the keyboard comes up with the field: focus only where a pointer is fine.)
+  pad = {
+    parts: () => [...veil.querySelectorAll<HTMLElement>('[data-kind], textarea, .shot.on input, input.reply, button.cancel, button.send:not([disabled])')],
+    at: 3, typing: false, close,
+  };
   if (!matchMedia('(pointer: coarse)').matches) text.focus();
 }

@@ -20,6 +20,7 @@ import { compass, jobPos } from '../game/quests';
 import { sfx } from '../audio/sound';
 import { hex, mix, PAL } from '../render/color';
 import { fillRect, textWidth } from './font';
+import { keys } from './prompts';
 import { border, button, region, text, wrap, type Pointer } from './menus';
 
 const INK = hex(PAL.ink), GOLD = hex(PAL.gold), WHITE = hex(PAL.white), CYAN = hex(PAL.cyan), ALERT = hex(PAL.alert);
@@ -550,12 +551,12 @@ export class SectorMap {
     region(px, py, pw, ph, 'map:panel');
     text(fb, world.surface ? 'SURFACE MAP' : 'SECTOR MAP', px + 6, py + 5, GOLD);
     text(fb, world.surface ? world.surface.def.planet : world.sector.name, px + 6 + (world.surface ? 48 : 44), py + 5, WHITE);
-    const cl = 'CLOSE (M)';
+    const cl = keys('CLOSE (M)');
     const cw = button(fb, cl, px + pw - 5 - (textWidth(cl) + 6), py + 2, 'map:close', GOLD);
     // KEY (K): the symbols, on call.
-    const kl = this.showKey ? 'LIST (K)' : 'KEY (K)';
+    const kl = keys(this.showKey ? 'LIST (K)' : 'KEY (K)');
     const kw = button(fb, kl, px + pw - 5 - cw - 4 - (textWidth(kl) + 6), py + 2, 'map:key', CYAN) + 4;
-    const hint = 'W/S SELECT  ENTER WARP';
+    const hint = keys('W/S SELECT  ENTER WARP');
     if (pw >= 340) text(fb, hint, px + pw - 10 - cw - kw - textWidth(hint), py + 5, DIM);
     fillRect(fb, px + 4, py + 13, pw - 8, 1, DIM);
 
@@ -818,7 +819,7 @@ export class SectorMap {
       const lines = wrap(why, r.w).slice(0, Math.max(1, Math.floor((by - (r.y + 35)) / 7)));
       lines.forEach((l, i) => text(fb, l, r.x, r.y + 35 + i * 7, ORANGE));
     }
-    button(fb, 'WARP (ENTER)', r.x, by, 'map:warp', GREEN, !why);
+    button(fb, keys('WARP (ENTER)'), r.x, by, 'map:warp', GREEN, !why);
   }
 
   /** What the pointer is on: name, what it is, distance and bearing, fuel; kept inside the panel. */

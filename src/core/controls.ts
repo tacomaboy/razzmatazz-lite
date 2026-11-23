@@ -6,6 +6,7 @@
  * Nothing here touches the page, so the headless test (tools/mp/touch.ts) can run it in node.
  */
 import type { ManeuverCall } from '../game/maneuvers';
+import { DEFAULT_PAD, cleanBinds, type FlightMap, type PadSettings } from './gamepad';
 
 export const wrapAngle = (a: number): number => Math.atan2(Math.sin(a), Math.cos(a));
 const clamp1 = (v: number): number => Math.max(-1, Math.min(1, v));
@@ -81,13 +82,13 @@ export class Flick {
 
 export type ControlsPref = 'auto' | 'touch' | 'keyboard';
 /** `dof`: the depth-of-field blur when zoomed in (unset = on, except by touch). `freeCam`: on a desktop, dragging with the right mouse button swings the camera round the ship. */
-export interface ControlPrefs { controls: ControlsPref; lefty: boolean; freeCam?: boolean; dof?: boolean; worldPulse?: boolean; /** The difficulty a new game starts at (difficulty.ts; missing: NORMAL). */ difficulty?: number }
+export interface ControlPrefs { controls: ControlsPref; lefty: boolean; freeCam?: boolean; dof?: boolean; worldPulse?: boolean; /** The difficulty a new game starts at (difficulty.ts; missing: NORMAL). */ difficulty?: number; /** OPTIONS > CONTROLLER (core/gamepad.ts). */ pad?: PadSettings }
 const PREFS_KEY = 'razz.controls';
 
 export function loadPrefs(): ControlPrefs {
   try {
     const p = JSON.parse(localStorage.getItem(PREFS_KEY) ?? '{}') as Partial<ControlPrefs>;
-    return { controls: p.controls === 'touch' || p.controls === 'keyboard' ? p.controls : 'auto', lefty: p.lefty === true, ...(p.freeCam ? { freeCam: true } : {}), ...(typeof p.dof === 'boolean' ? { dof: p.dof } : {}), ...(typeof p.worldPulse === 'boolean' ? { worldPulse: p.worldPulse } : {}) };
+    return { controls: p.controls === 'touch' || p.controls === 'keyboard' ? p.controls : 'auto', lefty: p.lefty === true, ...(p.freeCam ? { freeCam: true } : {}), ...(typeof p.dof === 'boolean' ? { dof: p.dof } : {}), ...(typeof p.worldPulse === 'boolean' ? { worldPulse: p.worldPulse } : {}), ...(typeof p.difficulty === 'number' ? { difficulty: p.difficulty } : {}), ...(p.pad ? { pad: cleanPad(p.pad) } : {}) };
   } catch { return { controls: 'auto', lefty: false }; }
 }
 export function savePrefs(p: ControlPrefs): void {
@@ -130,4 +131,43 @@ export function fitScale(devW: number, devH: number, cssH: number, touch: boolea
 export function noseError(x: number, y: number, a0: number | null, a1: number | null): number {
   if (a0 === null || a1 === null) return wrapAngle(Math.atan2(x, -y));
   return wrapAngle(Math.atan2(y, x) - a0) * (wrapAngle(a1 - a0) >= 0 ? 1 : -1);
+}
+
+/** Saved controller settings, checked (anything odd falls back to the default). */
+export function cleanPad(p: Partial<PadSettings> | undefined): PadSettings {
+  const num = (v: unknown, lo: number, hi: number, d: number): number => (typeof v === 'number' && isFinite(v) ? Math.max(lo, Math.min(hi, v)) : d);
+  const flights: FlightMap[] = ['auto', 'point', 'classic'];
+  return {
+    dead: num(p?.dead, 0.1, 0.4, DEFAULT_PAD.dead),
+    sens: num(p?.sens, 0.5, 2, DEFAULT_PAD.sens),
+    invert: p?.invert === true,
+    flight: flights.includes(p?.flight as FlightMap) ? (p!.flight as FlightMap) : 'auto',
+    rumble: num(p?.rumble, 0, 1, DEFAULT_PAD.rumble),
+    binds: cleanBinds(p?.binds),
+  };
+}
+
+/**
+ * The classic stick (a pad, OPTIONS > CONTROLLER): sideways turns (+: to starboard), pushed up is the
+ * throttle, pulled back the brake. `x`, `y`: the stick with its push (-1..1, y down).
+ */
+export function classicStick(x: number, y: number): { steer: number; thrust: number } {
+  const t = -y;
+  return { steer: clamp1(x * 1.1), thrust: t >= 0 ? Math.min(1, t * 1.15) : Math.max(-0.6, t * 0.8) };
+}
+
+/**
+ * Aim assist for a pad's right stick (out from the ship): the target nearest the stick's direction,
+ * within `cone` radians of it and `reach` pixels of (x, y); or null.
+ */
+export function assistCone(x: number, y: number, dx: number, dy: number, targets: readonly { x: number; y: number }[], cone: number, reach: number): { x: number; y: number } | null {
+  const a = Math.atan2(dy, dx);
+  let best: { x: number; y: number } | null = null, bestD = cone;
+  for (const t of targets) {
+    const d = Math.hypot(t.x - x, t.y - y);
+    if (d < 4 || d > reach) continue;
+    const off = Math.abs(wrapAngle(Math.atan2(t.y - y, t.x - x) - a));
+    if (off < bestD) { bestD = off; best = t; }
+  }
+  return best;
 }

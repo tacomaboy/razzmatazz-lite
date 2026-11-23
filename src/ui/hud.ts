@@ -8,6 +8,8 @@ import { hex, mix, PAL } from '../render/color';
 import { worldBeat } from '../render/worldBeat';
 import { drawText, textWidth, fillRect, shadeRect } from './font';
 import { region, wrap } from './menus';
+import { G, glyph as gl } from './glyphs';
+import { act, keys as keyHint, padPrompts } from './prompts';
 
 const INK = hex(PAL.ink);
 const GOLD = hex(PAL.gold);
@@ -122,7 +124,7 @@ function bar(fb: FrameBuffer, x: number, y: number, w: number, frac: number, c: 
  * filling as it recharges or charges) or READY, which flashes white as it comes back.
  */
 function special(fb: FrameBuffer, sp: NonNullable<HudState['special']>, x: number, y: number): void {
-  const label = `Z ${sp.name}`, bx = x + textWidth(label) + 4;
+  const label = keyHint(`Z ${sp.name}`, 'flight'), bx = x + textWidth(label) + 4;
   const lit = mix(sp.color, WHITE, sp.flash);
   textShadow(fb, label, x, y, sp.state === 'ready' ? lit : sp.state === 'recharge' ? DIM : WHITE);
   if (sp.state === 'ready') textShadow(fb, 'READY', bx, y, lit);
@@ -184,7 +186,7 @@ export function drawHud(fb: FrameBuffer, s: HudState): void {
   drawText(fb, `SPD ${Math.round(s.speed)}${s.topSpeed ? '/' + Math.round(s.topSpeed) : ''}  HOLD ${s.hold}`, 6, H - 8, DIM);
   } else if (s.special && !s.dead) {
     // In the cockpit the readout floats over the foot of the dash.
-    const w = textWidth(`Z ${s.special.name}`) + 24;
+    const w = textWidth(keyHint(`Z ${s.special.name}`, 'flight')) + 24;
     special(fb, s.special, Math.floor((W - w) / 2), H - 15);
   }
 
@@ -293,7 +295,7 @@ export function drawHud(fb: FrameBuffer, s: HudState): void {
 
   // 10. Help: the panel itself is drawn by drawHelp (after the frame's click regions are reset, for its tabs).
   if (!s.showHelp) {
-    const t = 'H - HELP';
+    const t = padPrompts() ? `${gl(G.BACK)} HELP` : 'H - HELP';
     drawText(fb, t, Math.floor((W - textWidth(t)) / 2), H - 7, DIM);
   }
 }
@@ -340,6 +342,37 @@ export const HELP_PAGES: { tab: string; rows: [string, string][] }[] = [
   },
 ];
 
+/** The help by pad (docs/controllers.md): the same pages, the pad's buttons (as swapped in OPTIONS > CONTROLLER). */
+export function padHelpPages(): { tab: string; rows: [string, string][] }[] {
+  return [
+    { tab: 'FLY', rows: [
+      [gl(G.LS), 'FLY: POINT, OR CLASSIC BY VIEW'], [act('boost'), 'BOOST'], [gl(G.LS), 'FLICK SIDEWAYS: BARREL ROLL'],
+      [gl(G.LS), 'FLICK BACK: FAST 180'], [gl(G.L3), 'REVERSE KICK'], [act('jinkL') + ' / ' + act('jinkR'), 'JINK AND FLARES'],
+      [gl(G.UP), 'MAP AND WARP'], [act('use'), 'THE PROMPT: DOCK, LAND, JUMP, BOARD'],
+    ] },
+    { tab: 'FIGHT', rows: [
+      [gl(G.RS), 'AIM (PULLED ONTO A HOSTILE NEAR IT)'], [act('fire'), 'FIRE'], [act('missile'), 'MISSILES AT A LOCK'],
+      [act('special'), 'SPECIAL (HOLD TO CHARGE)'], [gl(G.R3), 'NEXT TARGET'], [act('view'), 'HOLD: LAUNCH THE WING'],
+    ] },
+    { tab: 'VIEW', rows: [
+      [act('view'), 'NEXT VIEW'], [gl(G.BACK) + gl(G.DPAD_UD), 'HOLD BACK: ZOOM'], [gl(G.DPAD_LR), 'TURN THE VIEW'],
+      [gl(G.RS), 'FIRST PERSON: PAN THE SIGHT'], [gl(G.DOWN), 'JOURNAL'], [gl(G.BACK), 'HELP (IN A SESSION: CHAT)'], [gl(G.START), 'PAUSE MENU'],
+    ] },
+    { tab: 'ON FOOT', rows: [
+      [gl(G.LS), 'WALK (ALL THE WAY OR CLICKED IN: RUN)'], [gl(G.RS), 'AIM'], [act('fire') + ' / ' + gl(G.A), 'FIRE'],
+      [gl(G.X), 'USE'], [gl(G.DPAD), 'THE HACKING PANEL ARROWS'], [gl(G.B), 'OUT OF A PANEL'], [gl(G.Y), 'VIEW'],
+    ] },
+    { tab: 'MENUS', rows: [
+      [gl(G.DPAD) + ' / ' + gl(G.LS), 'MOVE'], [gl(G.A), 'CHOOSE'], [gl(G.B), 'BACK'], [gl(G.LB) + ' / ' + gl(G.RB), 'CHANGE A SETTING, OR THE TAB'],
+      [gl(G.X), 'REFUEL, RECHARGE'], [gl(G.RT), 'HOLD: TEN AT A TIME'], [gl(G.RS), 'POINTER (A CLICKS)'], [gl(G.START), 'IN PORT: THE PAUSE MENU'],
+    ] },
+  ];
+}
+/** The help's pages for the device in hand. */
+export function helpPages(): { tab: string; rows: [string, string][] }[] {
+  return padPrompts() ? padHelpPages() : HELP_PAGES;
+}
+
 const HELP_BG = hex(0x0b1024);
 const CAP_FACE = hex(0xe4e8f2), CAP_SHINE = hex(0xffffff), CAP_SKIRT = hex(0x8e94ac), CAP_RIM = hex(0x2a3048), CAP_INK = hex(0x1a2040);
 
@@ -367,6 +400,8 @@ function keys(fb: FrameBuffer, k: string, x: number, y: number, draw: boolean): 
   let w = 0;
   for (const t of k.split(' ')) {
     if (t === '') { w += 3; continue; }
+    // (A pad's buttons are pictures already: no keycap round them.)
+    if (/[\uE000-\uE0FE]/.test(t)) { if (draw) drawText(fb, t, x + w, y + 2, WHITE); w += textWidth(t) + 2; continue; }
     if (t === '/') { if (draw) drawText(fb, '/', x + w + 1, y + 2, DIM); w += textWidth('/') + 3; continue; }
     w += (draw ? keycap(fb, t, x + w, y) : Math.max(11, textWidth(t) + 8)) + 2;
   }
@@ -381,6 +416,7 @@ function keys(fb: FrameBuffer, k: string, x: number, y: number, draw: boolean): 
  */
 export function drawHelp(fb: FrameBuffer, page: number, full: boolean): void {
   const W = fb.width, H = fb.height;
+  const HELP_PAGES = helpPages();
   const rows = Math.max(...HELP_PAGES.map((p) => p.rows.length));
   const keyW = Math.max(...HELP_PAGES.flatMap((p) => p.rows.map((r) => keys(fb, r[0], 0, 0, false))));
   const actW = Math.max(...HELP_PAGES.flatMap((p) => p.rows.map((r) => textWidth(r[1]))));
@@ -410,6 +446,6 @@ export function drawHelp(fb: FrameBuffer, page: number, full: boolean): void {
     if (k) keys(fb, k, kx - keys(fb, k, 0, 0, false), y, true);
     drawText(fb, a, k ? ax : px + 8, y + 2, k ? WHITE : DIM);
   });
-  const foot = 'TAB / CLICK - NEXT PAGE     H - CLOSE';
+  const foot = padPrompts() ? `${gl(G.DPAD_LR)} NEXT PAGE     ${gl(G.BACK)} CLOSE` : 'TAB / CLICK - NEXT PAGE     H - CLOSE';
   drawText(fb, foot, px + Math.floor((pw - textWidth(foot)) / 2), py + ph - 9, DIM);
 }

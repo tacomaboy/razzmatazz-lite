@@ -36,6 +36,11 @@ import { latestSession, readHosting } from '../game/keep';
 import { CODE_ALPHABET, CODE_LENGTH } from '../net/code';
 import { ChangelogView, drawButton } from './changelog';
 import { CHANGELOG, showDate } from '../data/changelog';
+import { DEFAULT_PAD, PAD_ACTIONS, PAD_ACTION_NAMES, BIND_BUTTONS, bindSwap, type FlightMap, type PadAction, type PadKind, type PadSettings } from '../core/gamepad';
+import { fillGlyphText, glyphName } from './glyphs';
+import { keys } from './prompts';
+import { PAD_PIC_H, PAD_PIC_W, drawPadPicture } from './padPicture';
+import { FrameBuffer } from '../render/framebuffer';
 
 export type MenuAction =
   | { type: 'continue' } | { type: 'new' } | { type: 'load'; slot: SlotId } | { type: 'save'; slot: SlotId }
@@ -115,13 +120,23 @@ export interface MenuOptions {
   razzLookToggle(): void;
   razzTone(): number;
   razzToneStep(d: number): void;
+  /** CONTROLLER (docs/controllers.md): the pad's settings, saved with the rest; and which pad's pictures to draw. */
+  pad(): PadSettings;
+  padSet(p: PadSettings): void;
+  padKind(): PadKind;
 }
 
-type Page = 'main' | 'load' | 'save' | 'options' | 'game' | 'sound' | 'display' | 'input' | 'razz' | 'saves' | 'credits' | 'quit' | 'new' | 'mp' | 'host' | 'hostload' | 'hostnew' | 'join' | 'lobby' | 'changelog' | 'combat';
+type Page = 'main' | 'load' | 'save' | 'options' | 'game' | 'sound' | 'display' | 'input' | 'razz' | 'saves' | 'credits' | 'quit' | 'new' | 'mp' | 'host' | 'hostload' | 'hostnew' | 'join' | 'lobby' | 'changelog' | 'combat' | 'pad' | 'padmap';
 /** The pages under OPTIONS (back from them goes to OPTIONS), and their titles. */
-const OPTION_PAGES: Partial<Record<Page, string>> = { game: 'DIFFICULTY', sound: 'SOUND', display: 'DISPLAY', input: 'CONTROLS', razz: 'RAZZ', saves: 'SAVES', credits: 'CREDITS', combat: 'COMBAT TESTS' };
+const OPTION_PAGES: Partial<Record<Page, string>> = { game: 'DIFFICULTY', sound: 'SOUND', display: 'DISPLAY', input: 'CONTROLS', pad: 'CONTROLLER', padmap: 'BUTTONS', razz: 'RAZZ', saves: 'SAVES', credits: 'CREDITS', combat: 'COMBAT TESTS' };
 /** The pages whose rows are settings changed with A/D (or a tap on either side). */
-const SETTING_PAGES: Page[] = ['game', 'sound', 'display', 'input', 'razz', 'combat'];
+const SETTING_PAGES: Page[] = ['game', 'sound', 'display', 'input', 'pad', 'padmap', 'razz', 'combat'];
+const FLIGHT_NAMES: Record<FlightMap, string> = { auto: 'AUTO', point: 'POINT TO FLY', classic: 'CLASSIC' };
+const FLIGHT_BLURBS: Record<FlightMap, string> = {
+  auto: 'POINT TO FLY OVER TOP AND ISO; CLASSIC IN THIRD PERSON AND THE COCKPIT',
+  point: 'THE STICK POINTS WHERE TO GO; PUSH FOR THROTTLE, PULL BACK TO BRAKE',
+  classic: 'SIDEWAYS TURNS; UP IS THE THROTTLE, DOWN THE BRAKE',
+};
 const TESTS_PER_PAGE = 5;
 const TEST_PAGES = Math.ceil(SCENARIOS.length / TESTS_PER_PAGE);
 
@@ -337,6 +352,7 @@ export class GameMenu {
         { id: 'opt:sound', label: 'SOUND' },
         { id: 'opt:display', label: 'DISPLAY' },
         { id: 'opt:input', label: 'CONTROLS' },
+        { id: 'opt:pad', label: 'CONTROLLER' },
         ...(this.mode === 'pause' ? [{ id: 'opt:razz', label: 'RAZZ' }] : []),
         ...(!this.combatTest ? [{ id: 'opt:saves', label: 'SAVES' }] : []),
         { id: 'feedback', label: 'FEEDBACK' },
@@ -377,6 +393,26 @@ export class GameMenu {
         { id: 'hand', label: 'TOUCH STICK', value: this.opts.lefty() ? 'RIGHT HAND' : 'LEFT HAND' },
         { id: 'back', label: 'BACK' },
       ];
+      case 'pad': {
+        const s = this.opts.pad();
+        return [
+          { id: 'padflight', label: 'FLIGHT STICK', value: FLIGHT_NAMES[s.flight], detail: FLIGHT_BLURBS[s.flight] },
+          { id: 'padsens', label: 'STICK RESPONSE', value: s.sens.toFixed(2), detail: 'BELOW 1 GENTLE NEAR THE MIDDLE; ABOVE 1 QUICK' },
+          { id: 'paddead', label: 'DEAD ZONE', value: pct(s.dead), detail: 'RAISE IT IF A RESTING STICK DRIFTS' },
+          { id: 'padinvert', label: 'INVERT SIGHT', value: s.invert ? 'ON' : 'OFF', detail: 'FROM THE COCKPIT AND TURRETS: STICK UP LOOKS DOWN' },
+          { id: 'padrumble', label: 'RUMBLE', value: pct(s.rumble) },
+          { id: 'opt:padmap', label: 'BUTTONS' },
+          { id: 'back', label: 'BACK' },
+        ];
+      }
+      case 'padmap': {
+        const s = this.opts.pad(), k = this.opts.padKind();
+        return [
+          ...PAD_ACTIONS.map((a) => ({ id: `bind:${a}`, label: PAD_ACTION_NAMES[a], value: glyphName(s.binds[a], k) })),
+          { id: 'padreset', label: 'RESET TO DEFAULTS' },
+          { id: 'back', label: 'BACK' },
+        ];
+      }
       case 'razz': return [
         { id: 'razzlook', label: 'LOOK', value: this.opts.razzLook() === 'f' ? 'FEMALE' : 'MALE' },
         { id: 'razztone', label: 'SKIN', value: RAZZ_TONE_NAMES[this.opts.razzTone()] },
@@ -399,6 +435,39 @@ export class GameMenu {
       ];
       case 'new': return [{ id: 'new-yes', label: 'START A NEW GAME' }, { id: 'back', label: 'BACK' }];
     }
+  }
+
+  private padPic: { fb: FrameBuffer; c: HTMLCanvasElement } | null = null;
+  /** The pad picture (ui/padPicture.ts) to the right of the rows, scaled like the game's pixels. */
+  private drawPad(ctx: CanvasRenderingContext2D, W: number, H: number): void {
+    if (!this.padPic) { const fb = new FrameBuffer(); fb.resize(PAD_PIC_W, PAD_PIC_H); this.padPic = { fb, c: document.createElement('canvas') }; }
+    const { fb, c } = this.padPic;
+    fb.color.fill(0);
+    drawPadPicture(fb, 0, 0, this.opts.pad().binds, this.opts.padKind());
+    if (c.width !== fb.width) { c.width = fb.width; c.height = fb.height; }
+    c.getContext('2d')!.putImageData(fb.image, 0, 0);
+    const k = Math.max(1, Math.floor(H / 270)), w = fb.width * k, h = fb.height * k;
+    ctx.save();
+    ctx.imageSmoothingEnabled = false;
+    ctx.globalAlpha = 1;
+    ctx.drawImage(c, Math.round(W - w - H * 0.04), Math.round(H * 0.5 - h / 2), w, h);
+    ctx.restore();
+  }
+
+  /** OPTIONS > CONTROLLER: a setting stepped down (-1) or up (+1). A button row takes the next button, and whichever action had it takes this one's. */
+  private padStep(id: string, d: number): void {
+    const s = { ...this.opts.pad() }, n = (v: number): number => Math.round(v * 100) / 100;
+    const flights: FlightMap[] = ['auto', 'point', 'classic'];
+    if (id === 'padflight') s.flight = flights[(flights.indexOf(s.flight) + d + 3) % 3];
+    else if (id === 'padsens') s.sens = n(Math.max(0.5, Math.min(2, s.sens + d * 0.25)));
+    else if (id === 'paddead') s.dead = n(Math.max(0.1, Math.min(0.4, s.dead + d * 0.05)));
+    else if (id === 'padinvert') s.invert = !s.invert;
+    else if (id === 'padrumble') s.rumble = n(Math.max(0, Math.min(1, s.rumble + d * 0.25)));
+    else if (id.startsWith('bind:')) {
+      const a = id.slice(5) as PadAction, i = BIND_BUTTONS.indexOf(s.binds[a]);
+      s.binds = bindSwap(s.binds, a, BIND_BUTTONS[(i + d + BIND_BUTTONS.length) % BIND_BUTTONS.length]);
+    }
+    this.opts.padSet(s);
   }
 
   /** The session is up (hosting, or joined): show the lobby. */
@@ -528,7 +597,7 @@ export class GameMenu {
       // Still looking for the host: Esc calls it off.
       if (this.page === 'join' && this.lobby.busy) { sfx('uiBack'); this.go('main'); return { type: 'leave' }; }
       if (this.page === 'hostload' || this.page === 'hostnew') { sfx('uiBack'); this.go('host'); return null; }
-      if (OPTION_PAGES[this.page]) { sfx('uiBack'); this.go('options'); return null; }
+      if (OPTION_PAGES[this.page]) { sfx('uiBack'); this.go(this.page === 'padmap' ? 'pad' : 'options'); return null; }
       if (this.page !== 'main') { sfx('uiBack'); this.go('main'); return null; }
       if (this.mode === 'pause') { sfx('uiBack'); return { type: 'resume' }; }
       return null;
@@ -561,6 +630,7 @@ export class GameMenu {
         else if (it.id === 'hand') this.opts.leftyToggle();
         else if (it.id === 'razzlook') this.opts.razzLookToggle();
         else if (it.id === 'razztone') this.opts.razzToneStep(d);
+        else if (it.id.startsWith('pad') || it.id.startsWith('bind:')) this.padStep(it.id, d);
         sfx('uiTab');
         return null;
       }
@@ -570,7 +640,7 @@ export class GameMenu {
     if (it.id.startsWith('test:')) return { type: 'combat-test', key: it.id.slice(5), difficulty: this.testDifficulty };
     if (it.id === 'back') {
       if (this.page === 'hostload' || this.page === 'hostnew') { this.go('host'); return null; }
-      if (OPTION_PAGES[this.page]) { this.go('options'); return null; }
+      if (OPTION_PAGES[this.page]) { this.go(this.page === 'padmap' ? 'pad' : 'options'); return null; }
       const calledOff = this.page === 'join' && this.lobby.busy;
       this.go('main');
       return calledOff ? { type: 'leave' } : null;
@@ -596,6 +666,9 @@ export class GameMenu {
       case 'opt:display': this.go('display'); return null;
       case 'opt:input': this.go('input'); return null;
       case 'opt:razz': this.go('razz'); return null;
+      case 'opt:pad': this.go('pad'); return null;
+      case 'opt:padmap': this.go('padmap'); return null;
+      case 'padreset': this.opts.padSet({ ...this.opts.pad(), binds: { ...DEFAULT_PAD.binds } }); this.notice('BUTTONS RESET'); return null;
       case 'opt:saves': this.go('saves'); return null;
       case 'credits': this.go('credits'); return null;
       case 'changelog': this.log.open(); this.go('changelog'); return null;
@@ -783,6 +856,8 @@ export class GameMenu {
     // The keys, quietly, at the foot of the screen.
     // Razz as the look and skin now stand, beside the rows, so a change can be seen.
     if (this.page === 'razz') drawRazzPreview(ctx, W * 0.5 + H * 0.5, H * 0.3, H * 0.4);
+    // The pad and its buttons beside the rows, on the controller's pages.
+    if (this.page === 'pad' || this.page === 'padmap') this.drawPad(ctx, W, H);
     ctx.font = `bold ${(H * 0.022).toFixed(0)}px Consolas, ui-monospace, monospace`;
     ctx.textAlign = 'center';
     ctx.fillStyle = 'rgba(200,190,240,0.55)';
@@ -791,7 +866,7 @@ export class GameMenu {
       : SETTING_PAGES.includes(this.page) ? 'W/S CHOOSE   A/D CHANGE   ESC BACK'
       : this.page === 'join' || this.page === 'host' ? 'TYPE IN A FIELD   ARROWS / TAB / ENTER MOVE   A/D PICK A SHIP   CTRL+V PASTES A CODE   ESC BACK'
       : this.page === 'main' && this.mode === 'title' ? 'W/S CHOOSE   ENTER SELECT' : 'W/S CHOOSE   ENTER SELECT   ESC BACK';
-    ctx.fillText(hint, cx, H * 0.965, this.page === 'combat' ? W * 0.96 : undefined);
+    fillGlyphText(ctx, keys(hint), cx, H * 0.965, this.page === 'combat' ? W * 0.96 : undefined);
     // Whose game it is, in the title screen's corner.
     if (this.mode === 'title' && this.page === 'main') {
       ctx.font = `bold ${(H * 0.018).toFixed(0)}px Consolas, ui-monospace, monospace`;

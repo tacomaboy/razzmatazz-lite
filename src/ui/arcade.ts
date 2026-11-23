@@ -17,6 +17,7 @@ import { makeInstance, type StackRenderer } from '../render/stack';
 import { hex, mix, shade } from '../render/color';
 import { sfx } from '../audio/sound';
 import { drawTextScaled, fillRect, textWidth } from './font';
+import { keys } from './prompts';
 import { border, region, text } from './menus';
 import { CLASSES, RACES, modelId } from '../game/races';
 import { voxelModel } from '../game/shipModels';
@@ -109,7 +110,7 @@ export class Arcade {
     if (this.shot === 'room') this.drawRoom(fb);
     else this.drawScreen(fb, stacks);
     // SKIP, quietly in the corner (as in the opening).
-    const W = this.W, sk = 'ESC  SKIP', sx = W - textWidth(sk) - 6;
+    const W = this.W, sk = keys('ESC  SKIP'), sx = W - textWidth(sk) - 6;
     const hot = region(sx - 3, 3, textWidth(sk) + 6, 10, 'op:skip');
     fillRect(fb, sx - 3, 3, textWidth(sk) + 6, 10, hot ? H_(0x2a3150) : H_(0x0c0e18));
     border(fb, sx - 3, 3, textWidth(sk) + 6, 10, hot ? WHITE : H_(0x3a4060));

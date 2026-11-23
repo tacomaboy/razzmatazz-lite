@@ -11,6 +11,8 @@ import { drawTextScaled, fillRect, textWidth } from './font';
 import { border, button, region, text, wrap } from './menus';
 import { PH, PW } from './portraits';
 import { SIM_NAME, SIM_VOICE, type Tutorial } from '../game/tutorial';
+import { padWords } from './prompts';
+import { G, glyph } from './glyphs';
 import { bayer, disc, put, rect, type Surf } from './scenes/kit';
 
 const WHITE = hex(0xeef2f6), GOLD = hex(0xf2d36b), PINK = hex(0xff4fa8), CYAN = hex(0x5ff0ff), GREEN = hex(0x7aff7a), RED = hex(0xff4040);
@@ -91,14 +93,14 @@ export function drawSimHud(fb: FrameBuffer, sim: Tutorial, time: number, panel: 
   if (sim.phase !== 'run') return;
   if (panel) {
     button(fb, 'LEAVE SIM', tx + tw + 4, ty, 'simleave', CYAN);
-    if (sim.mode === 'pad') text(fb, 'START: MENU', tx - textWidth('START: MENU') - 4, ty + 3, CYAN);
+    if (sim.mode === 'pad') { const m = `${glyph(G.START)} MENU`; text(fb, m, tx - textWidth(m) - 4, ty + 3, CYAN); }
   }
   // The step, what to do, and how (in the words of the controls last used).
   const o = sim.objective;
   const clear = sim.clear >= 0;
   const line1 = clear ? `${o.head}  CLEAR` : `${o.head}  ${o.title}`;
   if (backing) {
-    const hl = clear ? [] : wrap(o.hint, W - 150);
+    const hl = clear ? [] : wrap(sim.mode === 'pad' ? padWords(o.hint) : o.hint, W - 150);
     const bw = Math.max(textWidth(line1), ...hl.map((l) => textWidth(l))) + 12, bx = (W - bw) >> 1, by = 14 + top, bh = 9 + hl.length * 7 + 2;
     for (let y = Math.max(0, by); y < Math.min(H, by + bh); y++) for (let i = y * W + Math.max(0, bx), e = y * W + Math.min(W, bx + bw); i < e; i++) fb.color[i] = dim(dim(fb.color[i]));
   }
@@ -108,7 +110,7 @@ export function drawSimHud(fb: FrameBuffer, sim: Tutorial, time: number, panel: 
     text(fb, line1.slice(o.head.length), x + textWidth(o.head), 16 + top, clear ? GREEN : WHITE);
   }
   if (!clear) {
-    const hl = wrap(o.hint, W - 150);
+    const hl = wrap(sim.mode === 'pad' ? padWords(o.hint) : o.hint, W - 150);
     hl.forEach((l, i) => text(fb, l, (W - textWidth(l)) >> 1, 24 + top + i * 7, CYAN));
   }
   // Progress pips under the tag's foot.
@@ -171,7 +173,7 @@ export function drawSimCard(fb: FrameBuffer, sim: Tutorial, time: number, touch:
     : sim.rank === 'HOTSHOT' ? 'SOLID FLYING. THE CABINET IS QUIETLY IMPRESSED.'
     : 'EVERYONE STARTS SOMEWHERE. USUALLY RIGHT HERE.';
   if (t > 1.2) wrap(quip, fw - 12).forEach((l, i) => at(y0 + 100 + i * 8, l, CYAN));
-  const key = sim.mode === 'pad' ? 'A' : touch ? 'TAP' : 'ENTER';
+  const key = sim.mode === 'pad' ? glyph(G.A) : touch ? 'TAP' : 'ENTER';
   const go = `${key} - ${sim.lesson === 'all' ? 'LAUNCH FOR REAL' : 'RETURN TO ARCADE'}`;
   if (t > 1.5 && Math.floor(time * 2.5) % 2 === 0) at(H - 22, go, GOLD);
   region(0, 0, W, H, 'simcard');

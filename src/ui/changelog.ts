@@ -11,6 +11,8 @@
  */
 import type { Input } from '../core/input';
 import { CHANGELOG, currentEntry, showDate } from '../data/changelog';
+import { keys } from './prompts';
+import { fillGlyphText } from './glyphs';
 
 /** The running build: the hash Vite puts in the game script's name ('dev' from the dev server). */
 const build = /index-([A-Za-z0-9_-]{4,16})\.js/.exec(import.meta.url)?.[1] ?? 'dev';
@@ -372,7 +374,7 @@ export class ChangelogView {
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillStyle = 'rgba(200,190,240,0.55)';
-    ctx.fillText(touch ? 'DRAG TO SCROLL   TAP BACK TO RETURN' : 'W/S OR WHEEL SCROLL   A/D BUILD BY BUILD   ESC BACK', cx, H * 0.965);
+    fillGlyphText(ctx, touch ? 'DRAG TO SCROLL   TAP BACK TO RETURN' : keys('W/S OR WHEEL SCROLL   A/D BUILD BY BUILD   ESC BACK'), cx, H * 0.965);
     ctx.restore();
   }
 }
