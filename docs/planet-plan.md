@@ -526,3 +526,31 @@ one can be taken away and the turret code never has to know about acid; bounties
 range and strafes); there is no camera shake on her shriek.
 
 Next (phase 3): the hive cave (section 3). The story spawns 'swarm' and 'brood' are ready for phase 4's beats.
+
+## Progress (phase 3: the hive)
+
+Built (23 November), all in this worktree:
+- src/game/hiveDeck.ts: generateHive (chambers on a tree of tunnels from the mouth, CA roughening, membranes in
+  necks, a sealed one into the heart (and sometimes a larder) held by a nest, clutches, cocoons, spires, growths,
+  the brood with eggs and the heart's burrowers; sub-seeds until every check passes), paintHive (uneven rock,
+  resin, crystal veins, daylight at the mouth), hiveCapZ.
+- src/game/hiveArt.ts: buildBugSet (crawler, spitter, guardian, queen: crawl cycle, rear-up, dead), membranes and
+  their rims, clutches, cocoons, the relic in resin, growths; hivePalette per planet kind.
+- src/game/boarding.ts: BoardingSetup.hive; the ship parts off (all systems down, no console, no dock); bug AI
+  (bite, charge, acid globs and puddles, guardian front armour, sound carries 1.5x), ST_EGG eggs and burrowers,
+  hatching near a boarder, membranes shot through, seals withering when the nest is cleared, the relic's held
+  6 s cut that wakes the heart, bounties and resin; HUD, room cards, the cave's lighting; mirrors (wire, snapshot,
+  events 'hw' 'hh' 'hm' 'hc' 'hx').
+- World: LAND AT THE HIVE prompt (no bug within 600), beginHive / updateHiveSeq / enterHive / endHive, the shared
+  hive (World.hiveRaid), relic pay and hiveRelics, onHiveRelic hook for phase 4; pilot wire carries the phase;
+  guest request 'hive'; PROTOCOL 22. main.ts prompt and key. bugs.ts skips pilots in the hive.
+- npm run test:hive, npm run gallery:hive (gallery/hive, gallery/hive-iso); tools/mp/boardbot.ts works a hive.
+
+Done: every listed test prints OK (test:net with NET_SEEDS=6 too), tsc and the build pass; pictures in gallery/hive and gallery/hive-iso.
+
+Departures: the shared hive lives on World.hiveRaid, not on the Surface (Surfaces are cached across visits); in a
+session a pilot who dies in the hive comes to in their ship at the mouth (the party shares one sky, so only single
+player wakes in orbit); the relic pays its carrier 1200 CR and the story hook (onHiveRelic) follows the host; the
+relic is called RELIC until phase 4 names it; bugs on foot are code-painted (hiveArt.ts), not Blender models; a
+sealed membrane withers by itself when its nest is cleared (it is not then shot through); burrowers wake one by
+one from the heart's walls rather than pouring in from the nests.

@@ -1126,6 +1126,7 @@ async function boot(): Promise<void> {
         // (A guest's prize, boarding and docking are asked of the host: the mirror world does the asking.)
         else if (me.commandPrompt && p.alive) { commandConfirm = { target: me.commandPrompt, deck: null }; sfx('uiSelect'); }
         else if (me.boardPrompt && p.alive) world.beginBoard(me, me.boardPrompt);
+        else if (me.hivePrompt && p.alive) world.beginHive(me);
         else if (me.dockPrompt && p.alive) world.beginDock(me, me.dockPrompt);
         // Over a planet with a surface: take the party down. On one: climb back to orbit.
         else if (me.descendPrompt >= 0 && p.alive) world.requestDescend(me);
@@ -1885,6 +1886,7 @@ async function boot(): Promise<void> {
         else if (me.crewPrompt && me.crewPrompt.pilot) drawPrompt(fb, say(`ENTER - JOIN ${me.crewPrompt.pilot.name}'S CREW`), hex(0x6ff3ff), promptY);
         else if (me.commandPrompt) drawPrompt(fb, say(`ENTER - TAKE COMMAND  (YOUR ${me.ship.def.name} SELLS FOR ${me.hullSale()} CR)`), hex(0xffd166), promptY);
         else if (me.boardPrompt) drawPrompt(fb, say(me.boardPrompt.derelict ? `ENTER - BOARD THE ${me.boardPrompt.label}` : `ENTER - BOARD ${me.boardPrompt.label}`), hex(0xff9a4a), promptY);
+        else if (me.hivePrompt) drawPrompt(fb, say('ENTER - LAND AT THE HIVE'), hex(0xc8ff6a), promptY);
         else if (me.scanning > 0) drawPrompt(fb, `SCANNING ${Math.round(me.scanning * 100)}% - HOLD STILL`, hex(0x6ff3ff), promptY);
         else if (me.dockPrompt) drawPrompt(fb, say(me.dockPrompt.planet ? `ENTER - LAND ON ${me.dockPrompt.def.name}` : me.dockPrompt.city ? `ENTER - LAND AT ${me.dockPrompt.def.name}` : `ENTER - DOCK AT ${me.dockPrompt.def.name}`), undefined, promptY);
         else if (me.descendPrompt >= 0) drawPrompt(fb, say(me !== world.host ? `${world.host.name} TAKES THE PARTY DOWN` : `ENTER - DESCEND TO ${surfaceDefOf(me.descendPrompt)?.planet ?? ''}`), hex(0x8fd0ff), promptY);
@@ -1929,6 +1931,7 @@ async function boot(): Promise<void> {
       else if (me.crewPrompt && me.crewPrompt.pilot) contextLabel = 'JOIN CREW';
       else if (me.commandPrompt) contextLabel = 'TAKE COMMAND';
       else if (me.boardPrompt) contextLabel = 'BOARD';
+      else if (me.hivePrompt) contextLabel = 'LAND';
       else if (me.dockPrompt) contextLabel = me.dockPrompt.planet || me.dockPrompt.city ? 'LAND' : 'DOCK';
       else if (me.descendPrompt >= 0) contextLabel = me === world.host ? 'DESCEND' : '';
       else if (world.surface && world.descent.phase === 0) contextLabel = me === world.host && me.climbPrompt ? 'CLIMB' : '';

@@ -19,6 +19,21 @@ export interface Goal {
 
 const path = new Int32Array(512);
 
+/** Whether a shot from (x0, y0) would reach (x1, y1) (or the tile it stands on) without stopping at cover on the way. */
+function clearShot(b: any, x0: number, y0: number, x1: number, y1: number): boolean {
+  const n = Math.ceil(Math.hypot(x1 - x0, y1 - y0));
+  const goal = b.tileAt(x1, y1);
+  // (The muzzle is ahead of the body and off to one side: a shot from a doorway into its jamb never leaves.)
+  const l = Math.hypot(x1 - x0, y1 - y0) || 1, ux = (x1 - x0) / l, uy = (y1 - y0) / l;
+  for (const [a, s] of [[2, 0], [4, 1.5], [4, -1.5], [5, 0]]) if (b.shotStop(x0 + ux * a - uy * s, y0 + uy * a + ux * s)) return false;
+  for (let k = 1; k <= n; k++) {
+    const x = x0 + ((x1 - x0) * k) / n, y = y0 + ((y1 - y0) * k) / n;
+    if (b.tileAt(x, y) === goal) return true;
+    if (b.shotStop(x, y)) return false;
+  }
+  return true;
+}
+
 /** The local boarder of an interior. */
 export const meOf = (b: Boarding): { id: number; x: number; y: number; yaw: number; hp: number; suit: number; dead: boolean; tally: { kills: number; loot: number; cargo: [number, number][] } } => (b as any).me;
 
@@ -52,7 +67,7 @@ export function botFrame(bb: Boarding, goal: Goal | null, f: number, fight = tru
     return c;
   }
   if (b.logOpen) { c.use = f % 30 === 0; return c; }
-  let tx = p.x, ty = p.y, fire = false;
+  let tx = p.x, ty = p.y, fire = false, close = false;
   let foe: any = null, fd = 70;
   if (fight)
     for (const cr of b.crew) {
@@ -60,10 +75,37 @@ export function botFrame(bb: Boarding, goal: Goal | null, f: number, fight = tru
       const dd = Math.hypot(cr.x - p.x, cr.y - p.y);
       if (dd < fd && b.los(p.x, p.y, cr.x, cr.y)) { fd = dd; foe = cr; }
     }
-  if (foe) { tx = foe.x; ty = foe.y; fire = true; }
+  if (foe && !clearShot(b, p.x, p.y, foe.x, foe.y)) {
+    // (Cover in the way: go round it to the foe rather than shoot the crate.)
+    const s2 = toward(b, p.x, p.y, foe.x, foe.y);
+    if (s2) { tx = s2[0]; ty = s2[1]; }
+  } else if (foe) { tx = foe.x; ty = foe.y; fire = true; }
   else if (goal) {
     let step = toward(b, p.x, p.y, goal.x, goal.y);
-    if (!step)
+    if (!step && b.hive) {
+      // The hive: a membrane in the way is shot through; a sealed one wants its egg chamber's clutches shot first.
+      let near: any = null, ns: [number, number, number] | null = null;
+      for (const dr of b.doors) {
+        if (!dr.locked) continue;
+        const s2 = toward(b, p.x, p.y, dr.x, dr.y);
+        if (s2 && (!ns || s2[2] < ns[2])) { ns = s2; near = dr; }
+      }
+      if (near && near.seal >= 0) {
+        let cl: any = null, cs: [number, number, number] | null = null;
+        for (const q of b.clutches) {
+          if (q.burst || q.room !== near.seal) continue;
+          const s2 = toward(b, p.x, p.y, q.x, q.y);
+          if (s2 && (!cs || s2[2] < cs[2])) { cs = s2; cl = q; }
+        }
+        if (cl && cs) {
+          tx = cs[0]; ty = cs[1];
+          if (Math.hypot(cl.x - p.x, cl.y - p.y) < 40 && b.los(p.x, p.y, cl.x, cl.y) && clearShot(b, p.x, p.y, cl.x, cl.y)) { tx = cl.x; ty = cl.y; fire = true; close = true; }
+        }
+      } else if (near && ns) {
+        tx = ns[0]; ty = ns[1];
+        if (Math.hypot(near.x - p.x, near.y - p.y) < 30) { tx = near.x; ty = near.y; fire = true; close = true; }
+      }
+    } else if (!step)
       for (const dr of b.doors) {
         if (!dr.locked) continue;
         const s2 = toward(b, p.x, p.y, dr.x, dr.y);
@@ -73,7 +115,8 @@ export function botFrame(bb: Boarding, goal: Goal | null, f: number, fight = tru
     if (goal.shoot && Math.hypot(goal.x - p.x, goal.y - p.y) < 45 && b.los(p.x, p.y, goal.x, goal.y)) { tx = goal.x; ty = goal.y; fire = true; }
   }
   const dx = tx - p.x, dy = ty - p.y, dl = Math.hypot(dx, dy);
-  if (dl > 0.8 && !(fire && dl < 26)) { c.ix = dx / dl; c.iy = dy / dl; }
+  // (A clutch or a membrane is shot from close by: from across a chamber a jamb or a spire too often takes the shot.)
+  if (dl > 0.8 && !(fire && dl < (close ? 11 : 26))) { c.ix = dx / dl; c.iy = dy / dl; }
   if (fire) { c.fire = true; c.aim = true; c.aimX = tx; c.aimY = ty; }
   if (f % 6 === 0 && typeof b.prompt === 'string' && b.prompt.startsWith('E') && (b.promptKind === 2 || (goal && goal.use === b.promptKind))) c.use = true;
   return c;

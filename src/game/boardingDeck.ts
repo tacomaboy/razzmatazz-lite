@@ -11,6 +11,7 @@ import { StackCanvas, StackModel } from '../render/stack';
 import { mulberry32 } from '../core/noise';
 import { BAYER4, clamp } from '../core/math';
 import { STYLES, mixRGB, scaleRGB } from './boardingArt';
+import type { HiveInfo } from './hiveDeck';
 
 export const TILE = 6;
 /** Chunk size in tiles (one floor, wall and prop model per chunk). */
@@ -207,6 +208,8 @@ export interface Deck {
   pods: LockerSpot[];
   /** A dead ship found adrift. */
   derelict: boolean;
+  /** A hive cave (hiveDeck.ts): its nests, clutches, seals and brood; absent on a ship. */
+  hive?: HiveInfo;
   /** Derelicts: hull-wall tiles blown open to space (still not walkable). */
   breaches: number[];
   /** Derelicts: floor tiles with loose debris / scorch marks. */
