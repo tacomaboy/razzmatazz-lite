@@ -21,7 +21,7 @@ import { W_MISSILE } from '../../src/game/weapons';
 import { FOOT_REST, type Boarding, type FootCommand, type FootDevice } from '../../src/game/boarding';
 import { deckTouch, type TouchFrame } from '../../src/core/touch';
 import { PadReader, deckPad, type PadLike } from '../../src/core/gamepad';
-import { TILE } from '../../src/game/boardingDeck';
+import { T_FLOOR, TILE } from '../../src/game/boardingDeck';
 import { Arcade } from '../../src/ui/arcade';
 import { STARTERS } from '../../src/ui/opening';
 import { GameMenu } from '../../src/ui/gameMenu';
@@ -81,7 +81,7 @@ type Aboard = {
   crew: { x: number; y: number; state: number }[];
   hack: { seq: number[]; idx: number } | null;
   consoleInst: { x: number; y: number };
-  deck: { hatch: number; W: number };
+  deck: { hatch: number; W: number; tile: Uint8Array };
 };
 const inside = (b: Boarding): Aboard => b as unknown as Aboard;
 /** One frame on foot, the lesson stepped and the airlock handled as main.ts does them. */
@@ -249,8 +249,15 @@ function playBoarding(w: World): void {
   for (let n = 0; n < 2 && fighting().length; n++) {
     const c = fighting()[0];
     for (let f = 0; f < 600 && c.state !== 3 && c.state !== 4; f++) {
-      // (Stand off the crewman and shoot, stepping back up every second as they move.)
-      if (f % 60 === 0) { i.me.x = c.x - 12; i.me.y = c.y; }
+      // (Stand off the crewman and shoot, stepping back up every second as they move: round the sides of
+      // them that are open floor all the way, in turn, as a hull's deck may put a wall or their cover
+      // on one side.)
+      if (f % 60 === 0) {
+        const floor = (x: number, y: number) => i.deck.tile[Math.floor(y / TILE) * i.deck.W + Math.floor(x / TILE)] === T_FLOOR;
+        const open = ([[-12, 0], [12, 0], [0, -12], [0, 12]] as const).filter(([ox, oy]) => floor(c.x + ox, c.y + oy) && floor(c.x + ox / 2, c.y + oy / 2));
+        const [ox, oy] = open.length ? open[(f / 60) % open.length] : [-12, 0];
+        i.me.x = c.x + ox; i.me.y = c.y + oy;
+      }
       foot(w, { fire: true, aim: true, aimX: c.x, aimY: c.y });
     }
     if (n === 0) check(!b.result.captured && step() === 'capture', 'capture: one crewman down is not enough');
