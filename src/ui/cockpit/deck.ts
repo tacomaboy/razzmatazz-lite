@@ -7,6 +7,7 @@
 import { hex, mix } from '../../render/color';
 import { Ctx, Kind, bevel, bezel, h32, keypad, switchBank, vent } from './kit';
 import { bridgeFlair } from './races';
+import { bridgeHullFar, bridgeHullMid, bridgeHullNear } from './hull';
 import { radial, shadow } from './persp';
 import type { Station } from './design';
 import { BAYER4 } from '../../core/math';
@@ -38,10 +39,12 @@ export function deckGeom(ctx: Ctx): DeckGeom {
 export function deckFar(ctx: Ctx, g: DeckGeom): void {
   const { L, R, W, H, TRIM } = ctx;
   const lo = mix(R[0], hex(0x000000), 0.35);
-  L.rect(0.04 * W, g.sill, 0.96 * W, g.sill + 3, TRIM);
-  L.rect(0.04 * W, g.sill + 3, 0.96 * W, g.sill + 5, R[3]);
-  L.rect(0, g.floorTop, W, H, mix(R[1], R[0], 0.6));
+  const well = ctx.deck!.well, out = (x: number, y: number) => !well || x < well[0] || x >= well[1] || y >= well[2];
+  L.rect(0.04 * W, g.sill, 0.96 * W, g.sill + 3, (x, y) => (out(x, y) ? TRIM : 0));
+  L.rect(0.04 * W, g.sill + 3, 0.96 * W, g.sill + 5, (x, y) => (out(x, y) ? R[3] : 0));
+  L.rect(0, g.floorTop, W, H, (x, y) => (out(x, y) ? mix(R[1], R[0], 0.6) : 0));
   ceiling(ctx);
+  bridgeHullFar(ctx, g);
   // Walls and ceiling run back to the window wall: seams converge on the vanishing point.
   for (let i = 0; i < 9; i++) {
     const y = H * (0.02 + i * 0.07);
@@ -55,11 +58,11 @@ export function deckMid(ctx: Ctx, g: DeckGeom, saveBase?: () => void): void {
   const { L, R, W, H, cls, SCREEN } = ctx;
   const { r, k } = g;
   const plan = ctx.deck!;
-  const cx = W / 2, lo = mix(R[0], hex(0x000000), 0.35);
+  const lo = mix(R[0], hex(0x000000), 0.35);
   floor(ctx, g.floorTop);
   saveBase?.();
   const lights: number[] = [];
-  if (cls >= 7) ctx.widget('walker', W * 0.14, g.cBot - 4, W * 0.72, H * 0.16, k);
+  if (k === 2 || k === 5) ctx.widget('walker', W * 0.14, g.cBot - 4, W * 0.72, H * 0.16, k);
   // Farthest first: a nearer station and its officer stand in front of a farther one.
   const order = plan.stations.map((_s, i) => i).sort((a, b) => plan.stations[a].y1 - plan.stations[b].y1);
   for (const i of order) {
@@ -83,15 +86,13 @@ export function deckMid(ctx: Ctx, g: DeckGeom, saveBase?: () => void): void {
     for (let q = 0; q < 3; q++) lights.push(Math.round(x0 + w * 0.78 + q * 4), y0 + 3);
     // Raise each seat to clear the near furniture, with room below the sill for antennae.
     const rr = r, hx = x0 + w * 0.6;
-    const hy = Math.max(g.sill + rr * 2.7 + 1, Math.min(y0 + rr, g.sill + rr * 3.1));
+    // (At a station on a raised tier, nearer down the deck, the officer sits at it.)
+    const hy = y0 > g.sill + H * 0.07 ? y0 - rr * 0.6 : Math.max(g.sill + rr * 2.7 + 1, Math.min(y0 + rr, g.sill + rr * 3.1));
     chairBack(ctx, hx, hy, rr);
     ctx.widget('crew', hx, hy, rr, y0 + 5, i, Math.max(0, HEADS.indexOf(ctx.st.head)));
   }
   for (let i = 0; i < lights.length; i += 2) ctx.rlamp(lights[i], lights[i + 1], i % 3 === 0 ? 3 : 1, 400 + i);
-  if (cls >= 7) {
-    const tw = W * 0.2, tcy = H * 0.78;
-    ctx.widget('table', cx - tw / 2, g.cTop, tw, tcy + 4 - g.cTop, W * 0.035, H * (0.82 - k * 0.005));
-  }
+  bridgeHullMid(ctx, g);
   ctx.lamp(W * 0.2 - 8, Math.round(g.sill + H * 0.02), 2, 1, 0, 0, 8, 3);
   bridgeFlair(ctx, { sill: g.sill, cTop: g.cTop, cBot: g.cBot, floorTop: g.floorTop, slot: g.slot, crew: g.crew, r });
 }
@@ -135,7 +136,9 @@ export function deckNear(ctx: Ctx): void {
   const { L, R, W } = ctx, cx = W / 2;
   sideConsoles(ctx);
   if (ctx.deck!.rails) rails(ctx, cx);
-  captainChair(ctx, cx);
+  // A carrier's air boss stands at the rail over the well; every other bridge has its chair, a dreadnought an admiral's.
+  if (!ctx.deck!.well) captainChair(ctx, cx);
+  bridgeHullNear(ctx);
   void L; void R;
 }
 
@@ -160,7 +163,8 @@ function floor(ctx: Ctx, floorTop: number): void {
   const { L, R, W, H, st, TRIM, race } = ctx;
   const cx = W / 2, span = H - floorTop;
   const hz = hex(0x1a1a1a), yel = hex(0xf2c14e);
-  L.fill((_x, y) => y >= floorTop, (x, y) => {
+  const well = ctx.deck!.well;
+  L.fill((x, y) => y >= floorTop && (!well || x < well[0] || x >= well[1] || y >= well[2]), (x, y) => {
     const t = (y - floorTop) / span;
     const wz = 1 / (t * 1.1 + 0.12), wx = (x - cx) * wz * 0.05;
     const tx = Math.floor(wx / 3), tz = Math.floor(wz * 2.2), fx = wx / 3 - tx, fz = wz * 2.2 - tz;
@@ -193,6 +197,7 @@ function floor(ctx: Ctx, floorTop: number): void {
     for (let x = 0; x < W; x++) {
       const i = y * W + x, t = (y - floorTop) / span;
       let c = L.px[i];
+      if (!c) continue;
       c = mix(c, hazeC, (1 - t) * 0.16);
       const pool = 1 - Math.hypot((x - cx) / (W * 0.42), (y - floorTop) / (H * 0.26));
       if (pool > 0 && BAYER4[((y & 3) << 2) | (x & 3)] < pool * 0.45) c = mix(c, poolC, 0.22);
@@ -278,7 +283,7 @@ function sideEdge(m: string, d: number, top: number, H: number): number {
 /** A railing with posts on either side of the captain's pit, and steps going down beyond it. */
 function rails(ctx: Ctx, cx: number): void {
   const { L, R, W, H, TRIM } = ctx;
-  const chairW = W * 0.07 * (1 + (ctx.cls - 5) * 0.08) * 1.5;
+  const chairW = W * 0.07 * [0.8, 0.92, 1.08, 1.16, 1, 1.2][Math.max(0, Math.min(5, ctx.cls - 4))] * 1.5;
   for (const s of [-1, 1]) {
     const a = s < 0 ? W * 0.31 : cx + chairW + 2, b = s < 0 ? cx - chairW - 2 : W * 0.69;
     const ry = Math.round(H * 0.835);
@@ -305,9 +310,9 @@ function rails(ctx: Ctx, cx: number): void {
 /** The captain's chair, seen from behind, with armrest controls. */
 function captainChair(ctx: Ctx, cx: number): void {
   const { L, R, W, H, st, cls, TRIM } = ctx;
-  const big = 1 + (cls - 5) * 0.08;
+  const big = [0.8, 0.92, 1.08, 1.16, 1, 1.2][Math.max(0, Math.min(5, cls - 4))];
   // The captain's headrest and its crest must also clear the middle officer's shoulders.
-  const w = W * 0.07 * big, top = Math.max(H * 0.82, ctx.deck!.sill + Math.max(3, H * 0.019) * 5.5 + H * 0.04);
+  const w = W * 0.07 * big, top = cls >= 9 ? H * 0.88 : Math.max(H * 0.82, ctx.deck!.sill + Math.max(3, H * 0.019) * 5.5 + H * 0.04);
   const back = mix(R[0], R[1], 0.5), hi = mix(R[1], R[3], 0.3);
   L.rect(cx - w, top + H * 0.05, cx + w, H, (x, y) => (x < cx - w + 2 ? hi : x > cx + w - 3 ? mix(back, R[0], 0.5) : ((x + y) % 10 === 0 || (x - y + 1000) % 10 === 0) ? mix(back, R[0], 0.45) : ((x + y) % 10 === 1 && (x - y + 1000) % 10 < 5) ? mix(back, hi, 0.25) : back));
   L.rect(cx - w * 0.6, top, cx + w * 0.6, top + H * 0.06, mix(back, R[2], 0.25));

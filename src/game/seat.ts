@@ -14,7 +14,7 @@ import { StackRenderer, makeInstance, type StackInstance, type StackModel } from
 import { NEAR_DIST, type Camera } from '../render/camera';
 import { detailModel } from '../render/detail';
 import { BRIDGE_LEN, seatOffset } from './cameraRig';
-import { C_FREIGHTER, RACES } from './races';
+import { C_CARRIER, C_FREIGHTER, RACES } from './races';
 import { EYE_BACK, EYE_UP, FINE, muzzles, seatTurret, type SeatTurret } from './seatTurret';
 import { voxelSource } from './shipModels';
 import { TURRET_SIZE, WEAPONS, W_MISSILE } from './weapons';
@@ -28,7 +28,7 @@ import { horizon, isBridge } from '../ui/cockpit/design';
  * it is. Enough that the foredeck and the forward turrets fill the lower glass, framed by the window, and the
  * bow stands well clear of the fight above it.
  */
-const HELM_DIP_LIGHT = 7, HELM_DIP = 9;
+const HELM_DIP_LIGHT = 7, HELM_DIP = 9, CARRIER_DIP = 24;
 /** And a forward turret at least this far under it: seen from above, turning on its deck. */
 const TURRET_DIP = 13;
 
@@ -98,7 +98,8 @@ function helmSeat(ship: Ship): HelmSeat {
   const small = ship.texLen < SMALL_HULL_TEXELS;
   // (A frigate has a bridge, aft of her forward turret, not a cockpit over it.)
   const ys = (light && isBridge(ship.cls) ? ship.length * 0.15 : seatOffset(ship.length).fwd) / s - (small ? 1 : 0);
-  const slope = Math.tan((light ? HELM_DIP_LIGHT : HELM_DIP) * DEG), cabin = helmCabin(ship) / s;
+  // (A carrier's flight-control bridge stands high over her flight deck, which fills the well of glass at its foot.)
+  const slope = Math.tan((light ? HELM_DIP_LIGHT : ship.cls === C_CARRIER ? CARRIER_DIP : HELM_DIP) * DEG), cabin = helmCabin(ship) / s;
   // (Never deeper in the hull than a seat's height under its top at the station.)
   const sink = (light ? 1.1 : 4) / s;
   let seat: HelmSeat;

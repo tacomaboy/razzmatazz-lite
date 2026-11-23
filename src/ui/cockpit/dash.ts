@@ -12,6 +12,7 @@ import { Ctx, annunciator, bevel, bezel, keypad, switchBank, vent, wear } from '
 import type { Pod } from './design';
 import { radial, shadow, vanish } from './persp';
 import { cockpitFlair } from './races';
+import { cockpitHullMid, cockpitHullNear } from './hull';
 
 export interface DashGeom {
   lip: (x: number) => number;
@@ -134,6 +135,8 @@ export function dashMid(ctx: Ctx, g: DashGeom, saveBase?: () => void): void {
   ctx.widget('throttle', tn[0], tn[1], tf[0] - tn[0], tf[1] - tn[1], ctx.race);
   ctx.cur = 1;
   cockpitFlair(ctx, { lip: g.lip, top: g.top, band: g.band, sy: g.sy, sh: g.sh, sw: g.sw, uy: g.uy, uh: g.uh, rr: g.rr, nw: g.nw });
+  cockpitHullMid(ctx, g);
+  ctx.cur = 1;
 }
 
 /** A console pod in the race's manner: lit along its top, a face darkening downward, the race's trim on it. */
@@ -198,6 +201,7 @@ export function dashNear(ctx: Ctx, g: DashGeom): void {
   ctx.cur = 2;
   if (cls <= 1) ctx.widget('stick', W / 2, H * 0.905, 8, H - H * 0.905, ctx.race);
   else ctx.widget('yoke', W / 2, H * 0.915, W * 0.12, H - H * 0.915, ctx.race);
+  cockpitHullNear(ctx);
   if (cls >= 1) {
     // An overhead grab handle at the top, nearest to the pilot's head.
     L.rect(W * 0.09, 0, W * 0.2, 6, mix(R[0], hex(0x000000), 0.4), true);
@@ -208,9 +212,8 @@ export function dashNear(ctx: Ctx, g: DashGeom): void {
 
 /** Overhead panel in the roof band: switch rows, labels, lamps. */
 function overhead(ctx: Ctx): void {
-  const { L, R, W, cls, GLOW, narrow, H } = ctx;
-  const roofV = [-0.2, 0.08, 0.1, 0.13, 0.1][cls];
-  const rb = Math.round(roofV * H) - 3;
+  const { L, R, W, cls, GLOW, narrow } = ctx;
+  const rb = Math.round(ctx.win.roof) - 3;
   if (rb < 14) return;
   const half = W * [0, 0.2, 0.22, 0.27, 0.24][cls];
   const x0 = Math.round(W / 2 - half), x1 = Math.round(W / 2 + half);

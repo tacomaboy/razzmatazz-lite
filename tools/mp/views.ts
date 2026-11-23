@@ -140,9 +140,10 @@ const heliosHair = mix(RAZZ.skin, hex(0x5a4a34), 0.45);
 for (let cls = 4; cls <= 9; cls++) {
   const pixels = interior(0, cls);
   const { sill, stations } = deckPlan(0, cls, W, H);
-  for (const { x0, x1 } of stations) {
+  // (On a dreadnought's upper tier the officers sit at their stations, nearer down the deck.)
+  for (const { x0, x1, y0 } of stations) {
     let head = 0;
-    for (let y = sill; y < sill + 15; y++)
+    for (let y = sill; y < Math.max(sill + 15, y0 + 4); y++)
       for (let x = x0; x < x1; x++) if (pixels[y * W + x] === heliosHair) head++;
     check(head >= 8, `Helios ${CLASSES[cls].key}: the crew at station ${x0} are hidden`);
   }

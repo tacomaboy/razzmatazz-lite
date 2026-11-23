@@ -144,7 +144,45 @@ Frame time, the gallery's scenes, best of five 60-frame runs, HEAD and this tree
 The same within noise; taking a seat for the first time still costs 19-38 ms. Before-and-after sheets:
 `gallery/cockpits/before/sheet_*.png` (HEAD) against `gallery/cockpits/sheet_*.png`.
 
+## Per-hull: a cockpit or bridge for every hull (per-hull job)
+
+The user: "Each ship should have a different cockpit." Before, a race's four small craft were one canopy
+with a lower roof and its six warships one room with more stations (`gallery/cockpits/before-hull/`).
+Now the race gives the style (the shapes of its glass, its pods and stations, its materials) and the hull
+gives the layout. The glass and station layouts are in `cockpit/design.ts` (`BRIDGE_HULLS`, `copilot`,
+the per-hull roof and bars in `cockpitGlazing`, the hull layouts in `deckPlan`); the hull's own furniture
+in `cockpit/hull.ts`, painted in the race's colours and trim.
+
+| Hull | Glass and frame | What else makes it its own |
+|---|---|---|
+| Fighter | The canopy wraps over the head, the thinnest frame | A gunsight: the combiner glass on its projector at the middle of the glare shield, a pipper on it; a master-arm panel (guarded switch, hazard stripes); stick |
+| Shuttle | A light roof; heavy door posts cut side windows for the pair of seats | The co-pilot beside the pilot on the right (their seat, their stick); the pilot's panel squeezed to the left; a ROUTE panel |
+| Transport | A low, heavy cab roof with a skylight strip over its beam; overhead panel | The hold camera hung from the roof beam (crates in the hold); the HOLD board (bays lit as loaded, load and trim gauges); yoke |
+| Freighter | The tallest glass: eyebrow windows over a transom, side windows either side | A co-pilot station (its own console with engine and systems screens, the co-pilot and their yoke); a four-lever throttle quadrant |
+| Frigate | Walls close in (9% a side), a low ceiling | Two stations close together, a smaller helm chair, no rails |
+| Destroyer | A narrow, tall window between splayed walls (20% a side), seams running to it | One station at each wall and the ATTACK console in the middle with its scope; no rails |
+| Cruiser | The race's full window wall | The full command bridge: three stations, the pit's rails, the captain's chair, a crewman walking by |
+| Battlecruiser | Armoured: two bolted bands across the glass leave three slits; heavy bars | Two wings of stations round the gunnery station (FIRE CTL, its scope, turret lamps) |
+| Carrier | A well of glass in the middle down to 86% of the height, between the wings | The eye stands high over her flight deck (24 degrees, not 9: `game/seat.ts`), which fills the well; LAUNCH and RECOVER boards hung over the wings; the air boss's rail at the well, no chair |
+| Dreadnought | The tallest window wall; a pennant over it | Two tiers: five stations below a lit balustrade right across the deck; on the upper tier the plot table (a hologram over it) between two officers; the admiral's chair |
+
+The races still read from the style: the glass outlines (lancets, module panes, the raked blade, the visor,
+the lens, the crown, the salvaged panes, the sunrise, the comb) are each race's at every hull, set in the
+hull's opening; pods, stations, bezels, trims and materials are the race's.
+
 ## Progress
+
+- [x] Per-hull job: glass, layouts and furniture per hull (Per-hull, above; `cockpit/hull.ts` new); all ten
+      sheets rendered before (`gallery/cockpits/before-hull/`) and after (`gallery/cockpits/sheet_*.png`) and looked
+      at seat by seat; the carrier's eye raised over her flight deck (`game/seat.ts`); `test:views`' crew check
+      follows a station's own height (the dreadnought's upper tier); tsc, the whole test list, `test:net` (and six
+      seeds), `build` pass; the other three views still unchanged. Frame time, HEAD against this tree, each the first
+      of a back-to-back pair (the second run of a pair is always ~12% slower, unchanged paths too), ms/frame:
+      desktop cockpit 3D 2.62 -> 2.64, bridge 3D 3.15 -> 3.18, dreadnought bridge 4.04 -> 3.43; phone 2.51 -> 2.47,
+      2.96 -> 2.92, 3.23 -> 3.25: the same within noise.
+- Left for later: some carriers (Helios, Vex, Kaelos) have little hull under the well, so it shows mostly space;
+  the cruiser is the baseline command bridge, much as it was; the shuttle's and freighter's co-pilot is a head
+  and shoulders at the right edge, small at 480 x 270.
 
 - [x] Cockpits job: review (above); `cockpit/design.ts`; dash pods and slots; bridge stations; per-race bezels,
       side consoles and overhead labels; frigate on a bridge; horizon shared with the seat; eye raised over the

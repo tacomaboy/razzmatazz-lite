@@ -169,7 +169,7 @@ function build(race: number, cls: number, W: number, H: number, real = false, bo
   let console: Console | null = null;
   const riders: Rider[] = [];
   if (real) {
-    const lip = dg ? (x: number) => dg.lip(x) - 2 : () => ctx.win.sill;
+    const lip = dg ? (x: number) => dg.lip(x) - 2 : ctx.deck!.foot;
     frame = buildFrame3d(far, W, H, ctx.win.roof, lip, bridge, ctx.INK, bow ? bowMask : null);
     const was = far.slice();
     const gone = (x: number, y: number): boolean => x >= 0 && x < W && y > ctx.win.roof && y < lip(x) && was[y * W + x] !== 0 && !mid[y * W + x] && !near[y * W + x];
@@ -254,7 +254,7 @@ function bridgeWindow(ctx: Ctx): WindowShape {
   const sill = ctx.deck!.sill, g = bridgeGlazing(race, cls, W, H, sill);
   const struts: number[] = [];
   for (let i = 0; i < g.bars.length; i += 5) struts.push(g.bars[i], Math.max(g.roof, Math.min(g.bars[i + 1], sill)), g.bars[i + 2], Math.max(g.roof, Math.min(g.bars[i + 3], sill)));
-  return { inside: glassTest(g, () => sill), sill, struts, roof: Math.max(0, g.roof) };
+  return { inside: glassTest(g, ctx.deck!.foot), sill, struts, roof: Math.max(0, g.roof) };
 }
 
 
