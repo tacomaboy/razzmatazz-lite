@@ -260,14 +260,16 @@ console.log('Haunts:');
   me4.ship.x = 400; me4.ship.y = 400; // out of the way, in a corner
   const mid = SECTOR / 2, corners = [[3000, 3000], [SECTOR - 3000, 3000], [3000, SECTOR - 3000], [SECTOR - 3000, SECTOR - 3000]];
   const raiders = corners.flatMap(([x, y]) => hid(w4).spawnPirates(2, x, y, null, [0, 0]));
-  run(w4, 60 * 60, () => { me4.ship.hull = me4.ship.hullMax; me4.ship.x = 400; me4.ship.y = 400; me4.ship.vx = me4.ship.vy = 0; });
+  // (A raider that found something to chase, a passing merchant or a patrol, is not idle: she is left out of the haunt check.)
+  const engaged = new Set<Ship>();
+  run(w4, 60 * 60, () => { me4.ship.hull = me4.ship.hullMax; me4.ship.x = 400; me4.ship.y = 400; me4.ship.vx = me4.ship.vy = 0; for (const r of raiders) if (r.target) engaged.add(r); });
   const alive = raiders.filter((r) => r.alive);
   const nearMid = alive.filter((r) => Math.hypot(r.x - mid, r.y - mid) < 2500).length;
   // (Each against her own corner: a raider a patrol shot down drops out of the count, not out of step.)
-  const spread = raiders.flatMap((r, i) => (r.alive ? [Math.hypot(r.x - corners[Math.floor(i / 2)][0], r.y - corners[Math.floor(i / 2)][1])] : []));
+  const spread = raiders.flatMap((r, i) => (r.alive && !engaged.has(r) ? [Math.hypot(r.x - corners[Math.floor(i / 2)][0], r.y - corners[Math.floor(i / 2)][1])] : []));
   check(sec >= 0 && w4.sector.denIndex < 0, `sector ${sec} (${w4.sector.name}) has no den`);
   check(alive.length >= 6 && nearMid === 0, `after a minute idle the raiders are not gathered in the middle (${nearMid} of ${alive.length} near it)`);
-  check(spread.every((d) => d < 1800), `each keeps near where she came in (at most ${Math.round(Math.max(...spread))} away)`);
+  check(spread.length >= 4 && spread.every((d) => d < 1800), `each idle one keeps near where she came in (at most ${Math.round(Math.max(...spread))} away; ${engaged.size} went after something)`);
 }
 
 console.log(failures === 0 ? 'OK' : `${failures} FAILED`);

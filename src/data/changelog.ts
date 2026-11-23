@@ -29,7 +29,16 @@ export interface ChangelogEntry {
 export const CHANGELOG: ChangelogEntry[] = [
   {
     date: '2026-11-23',
+    name: 'Ship touch-ups',
+    changed: [
+      'Fighters, shuttles and transports end in one bold, glowing drive, easier to read from behind.',
+      'Ossar hulls are deeper and chunkier: plated two-tier pontoons, heavier tool arms and gantries.',
+    ],
+  },
+  {
+    date: '2026-11-23',
     name: 'Combat tests',
+    build: 'DXKBkYhG',
     added: [
       'COMBAT TESTS in the title\'s OPTIONS: try any matchup, from a duel to the Ashgrave, at any difficulty.',
     ],
