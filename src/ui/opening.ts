@@ -70,6 +70,12 @@ const CALL: Item[] = [
 
 /** The three hulls Razz might have been scraping by in. */
 export interface Starter { race: number; cls: number; role: string; blurb: string; flag: string }
+/**
+ * The hulls a new pilot may start in, of any race: a fighter, a shuttle or a transport (the user: "the starter
+ * ships are supposed to only be three ships"). Warships are bought later; a new game in one was too slow to fly.
+ */
+export const STARTER_HULLS = 3;
+
 export const STARTERS: Starter[] = [
   { race: 6, cls: 0, role: 'THE SCRAPPER', blurb: 'PATCHED TOGETHER FROM THREE MORVAK WRECKS. QUICK AND MEAN, WITH MISSILES, BUT SHE HOLDS ALMOST NOTHING.', flag: 'ship_fighter' },
   { race: 0, cls: 1, role: 'THE ALL-ROUNDER', blurb: 'A HELIOS COURIER SHUTTLE ON HER THIRD OWNER. NIMBLE, DECENTLY ARMED, A FAIR HOLD. A BIT OF EVERYTHING.', flag: 'ship_shuttle' },
@@ -315,7 +321,7 @@ export class Opening {
   }
 
   pickClass(i: number): void {
-    if (i < 0 || i >= CLASSES.length || i === this.clsSel) return;
+    if (i < 0 || i >= STARTER_HULLS || i === this.clsSel) return;
     this.clsSel = i;
     sfx('uiMove');
   }
@@ -369,13 +375,12 @@ export class Opening {
     }
     if (this.phase === 'ship') {
       // Up and down (or left and right) through the page's list, 1-9 straight to one; Enter on, Esc back.
-      const n = this.step === 'race' ? RACES.length : this.step === 'hull' ? CLASSES.length : DIFFICULTY_NAMES.length;
+      const n = this.step === 'race' ? RACES.length : this.step === 'hull' ? STARTER_HULLS : DIFFICULTY_NAMES.length;
       const cur = this.step === 'race' ? this.raceSel : this.step === 'hull' ? this.clsSel : this.difficulty;
       const pick = (i: number): void => { if (this.step === 'race') this.pickRace(i); else if (this.step === 'hull') this.pickClass(i); else this.pickDifficulty(i); };
       if (input.pressed('KeyA') || input.pressed('ArrowLeft') || input.pressed('KeyW') || input.pressed('ArrowUp')) pick((cur + n - 1) % n);
       if (input.pressed('KeyD') || input.pressed('ArrowRight') || input.pressed('KeyS') || input.pressed('ArrowDown')) pick((cur + 1) % n);
       for (let i = 0; i < Math.min(9, n); i++) if (input.pressed(`Digit${i + 1}`)) pick(i);
-      if (this.step === 'hull' && input.pressed('Digit0')) pick(9);
       if (clicked && clicked.startsWith('op:pick:')) {
         const i = +clicked.slice(8);
         if (i === cur) this.forward(); else pick(i);
@@ -1019,7 +1024,7 @@ export class Opening {
     const head = step === 'race' ? "RAZZ'S PEOPLE" : step === 'hull' ? "RAZZ'S SHIP" : 'HOW HARD A WORLD?';
     text(fb, head, (W - textWidth(head)) >> 1, 6, GOLD);
     const sub = step === 'race' ? 'WHO ARE RAZZ AND CORWIN? THE RACE SETS THE LOOK OF YOUR SHIPS AND YOUR SPECIAL.'
-      : step === 'hull' ? `WHICH ${race.name} HULL? ANY CLASS, FIGHTER TO DREADNOUGHT. THE BIGGER, THE LESS MONEY LEFT.`
+      : step === 'hull' ? `WHICH ${race.name} HULL? A FIGHTER, A SHUTTLE OR A TRANSPORT. WARSHIPS ARE BOUGHT LATER.`
       : 'HOW WELL THE PIRATES FLY AND FIGHT. YOUR OWN SHIP IS THE SAME EITHER WAY. CHANGE IT ANY TIME IN OPTIONS.';
     const subs = wrap(sub, W - 20);
     subs.forEach((l, i) => text(fb, l, (W - textWidth(l)) >> 1, 15 + i * 7, DIM));
@@ -1030,7 +1035,7 @@ export class Opening {
     steps.forEach((s, i) => { text(fb, s, sx, 16 + subs.length * 7, i === on ? WHITE : i < on ? GOLD : H_(0x3a4060)); sx += textWidth(s) + 12; });
     const top = 26 + subs.length * 7, bottom = H - 22;
     // The list on the left.
-    const names = step === 'race' ? RACES.map((r) => r.name) : step === 'hull' ? CLASSES.map((k) => k.name) : DIFFICULTY_NAMES;
+    const names = step === 'race' ? RACES.map((r) => r.name) : step === 'hull' ? CLASSES.slice(0, STARTER_HULLS).map((k) => k.name) : DIFFICULTY_NAMES;
     const cur = step === 'race' ? this.raceSel : step === 'hull' ? this.clsSel : this.difficulty;
     const lw = Math.min(118, Math.floor(W * 0.28)), lx = 8;
     const rh = Math.max(9, Math.min(step === 'diff' ? 30 : 14, Math.floor((bottom - top) / names.length)));

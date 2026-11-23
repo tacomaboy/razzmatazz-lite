@@ -86,7 +86,6 @@ function play(W: number, H: number, tag: string, only?: Set<string>, look: 'm' |
   op.pickRace(6); run(0.5); snap('23b_race_morvak', 'Morvak picked.');
   op.pickShip(0); run(0.5); snap('24_ship_fighter', 'The ship page: the Morvak fighter (the old scrapper).');
   op.pickShip(2); run(0.5); snap('25_ship_transport', 'The Ossar transport.');
-  op.pickClass(9); run(0.5); snap('25b_ship_dreadnought', 'Any class: the Ossar dreadnought, with next to no money.');
   op.forward(); run(0.5); snap('26_difficulty', 'The difficulty page: NORMAL picked.');
   op.pickDifficulty(2); run(0.3); snap('27_difficulty_hard', 'HARD picked.');
 }

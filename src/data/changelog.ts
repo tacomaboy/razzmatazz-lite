@@ -29,6 +29,15 @@ export interface ChangelogEntry {
 export const CHANGELOG: ChangelogEntry[] = [
   {
     date: '2026-11-23',
+    name: 'Starters',
+    changed: [
+      'A new pilot starts in a fighter, a shuttle or a transport of any race; warships are bought later.',
+      'In a session, a new pilot picks a race and one of those three hulls.',
+      'Cruisers and bigger move and turn much faster: a dreadnought is slow, no longer stuck.',
+    ],
+  },
+  {
+    date: '2026-11-23',
     name: 'Sound fix',
     fixed: [
       'Sound no longer stays silent for a whole visit when your headphones or speakers switch as the game starts.',

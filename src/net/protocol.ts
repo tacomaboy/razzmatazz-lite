@@ -46,8 +46,8 @@ import type { BoltWire, DockWire, MissionsWire, OwnWire, PickupWire, PilotWire, 
 
 /** 19: the sector wire carries the host's difficulty (difficulty.ts; guests see it in OPTIONS, the host's rules); 18: ship state carries prize eligibility and command requests carry confirmation (take command from aboard); 17: a light hull too wide for a pad takes a berth (a mirror decides it again on undock), and a hull's boarding deck is held to 1.4x the plain one, so both sides must build them alike; the pilot wire carries a separate thruster level alongside engines; 16: ship snapshots carry an active maneuver's effect timing, including the kick and jink; 15: a boarder's own place on the deck comes in hundredths (it was tenths); 14: a pilot's key (sent with 'pv', offered in the hello) is needed to have a benched pilot back; 13: the sector wire carries the descent (desc), and sectors past 99 are surfaces. */
 // 20: hosts and guests reconstruct the same hull-specific berth glide and phase timing.
-// 22: a new guest's hull is an index into every race's every class (it was the three starters), and capital
-// hulls move faster (the class table both sides read).
+// 22: a new guest's hull is an index into every race's fighter, shuttle and transport (it was three fixed starters),
+// and capital hulls move faster (the class table both sides read).
 // 21: the bugs (bugs.ts): a ship record can carry a bug's kind, a snapshot a bug's state word (SF_FAUNA), and a
 // bolt can be an acid glob (k 7); XENO RESIN is a seventh good in markets and holds.
 export const PROTOCOL = 22;

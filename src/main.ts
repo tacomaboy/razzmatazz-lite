@@ -35,7 +35,7 @@ import { BPM, lookAhead, music, type Song } from './audio/music';
 import { setWorldBeat } from './render/worldBeat';
 import { Intro } from './ui/intro';
 import { GameMenu, type MenuAction } from './ui/gameMenu';
-import { Opening, STARTERS } from './ui/opening';
+import { Opening, STARTERS, STARTER_HULLS } from './ui/opening';
 import { Arcade } from './ui/arcade';
 import { drawSimCard, drawSimHud, drawSimView, handleSimClick } from './ui/simHud';
 import { ArcadePlay } from './game/arcadePlay';
@@ -384,9 +384,10 @@ async function boot(): Promise<void> {
   /** A guest's own pilot as the host last sent it, and the name it is kept under (game/keep.ts). */
   let guestKeep: { name: string; s: StoredPilot; code: string; key: string } | null = null;
   const keepGuest = (): void => { if (guestKeep) writePilot(guestKeep.name, guestKeep.s, guestKeep.code, guestKeep.key); };
-  // A session's new pilots start in any hull of any race, as a new single-player game does (the old three
-  // starters only, before): race by race, class by class, so the menu's RACE and SHIP rows make one index.
-  const HULL_CHOICES = RACES.flatMap((_, race) => CLASSES.map((__, cls) => ({ race, cls })));
+  // A session's new pilots start, as a new single-player game does, in a fighter, a shuttle or a transport of
+  // any race (three fixed race-and-hull pairs before): race by race, class by class, so the menu's RACE and SHIP
+  // rows make one index.
+  const HULL_CHOICES = RACES.flatMap((_, race) => CLASSES.slice(0, STARTER_HULLS).map((__, cls) => ({ race, cls })));
   /** Every new or loaded world autosaves when the pilot docks or arrives in a sector. */
   const adopt = (w: typeof world): void => {
     world = w;
@@ -722,7 +723,7 @@ async function boot(): Promise<void> {
     }
   }
   titleMenu.races = RACES.map((r) => r.name);
-  titleMenu.hulls = CLASSES.map((c) => c.name);
+  titleMenu.hulls = CLASSES.slice(0, STARTER_HULLS).map((c) => c.name);
   titleMenu.raceSel = 0;
   titleMenu.hullSel = 1;
   // An invite link (?join=CODE, from SHARE INVITE): JOIN GAME opens with the code filled in.

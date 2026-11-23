@@ -592,7 +592,8 @@ console.log('Saves:');
 }
 
 
-// ---- any starting hull, fighter to dreadnought (the opening picks a race, then any class) -----------
+// ---- any starting hull, fighter to dreadnought (the opening offers a fighter, shuttle or transport; a world can
+// still start in any class, as the arcade and an old save do) ---------------------------------------------------
 console.log('Any starting hull:');
 {
   for (let cls = 0; cls < CLASSES.length; cls++) {

@@ -100,7 +100,7 @@ export interface HostOptions {
   now(): number;
   /** When beat 0 of the host's music sounded on that clock (null: no music is running). */
   epoch(): number | null;
-  /** The hulls a new guest may start in (every race's every class, race by race); the second is the default. */
+  /** The hulls a new guest may start in (every race's fighter, shuttle and transport, race by race); the second is the default. */
   hulls: { race: number; cls: number }[];
   /** How long a link may go without saying hello (ms; HELLO_MS unless a test says otherwise). */
   helloMs?: number;
