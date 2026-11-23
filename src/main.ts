@@ -1368,7 +1368,7 @@ async function boot(): Promise<void> {
       if (zc - inst.model.radius * inst.scale > maxDepth) continue;
       if (stacks.visible(inst)) {
         const active = maneuvers.get(inst);
-        if (active) stacks.draw(inst, active[1].color, maneuverLight(active[1]));
+        if (active) stacks.draw(inst, maneuverLight(active[1]));
         else stacks.draw(inst);
       }
     }
@@ -1414,7 +1414,7 @@ async function boot(): Promise<void> {
     }
     for (const [ship, fx] of maneuvers.values()) {
       drawManeuverEcho(stacks, ship, fx);
-      drawManeuverFx(fb, cam, ship, fx);
+      drawManeuverFx(fb, cam, ship, fx, stacks);
     }
     // The specials' rings, beams, tethers and shells.
     drawSpecialFx(fb, cam, world, performance.now() / 1000);

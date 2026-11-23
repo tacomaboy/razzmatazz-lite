@@ -1,4 +1,4 @@
-﻿/** Real maneuver poses and the flight renderer's lighting, sampled around each accent. */
+/** Real maneuver poses and the flight renderer's lighting, sampled around each accent. */
 import { readdirSync, readFileSync } from 'node:fs';
 import { saveManifest, savePng, type Shot } from './common';
 import { addVoxelFile } from '../../src/game/shipModels';
@@ -43,13 +43,16 @@ for (const [row, kind] of kinds.entries()) {
   world.beginFrame();
   if (!world.startManeuver(world.host, kind, 1)) throw new Error(`Could not start ${kind}`);
   const { accent, dur } = world.host.maneuver!;
+  maneuverFx(ship);
   const times = kind === 'flip' ? [dur * 0.23, accent + 0.03, dur * 0.8]
-    : kind === 'jink' ? [0.035, Math.max(0.085, accent + 0.02), dur * 0.45 + 0.085]
-    : [0.025, Math.max(0.095, accent + 0.025), dur * 0.62];
+    : kind === 'jink' ? [0.065, Math.max(0.085, accent + dt), dur * 0.6]
+    : [dur * 0.15, Math.max(dur * 0.23, accent + dt), dur * 0.77];
   for (const [column, time] of times.entries()) {
     while (world.host.maneuver && world.host.maneuver.t + 1e-8 < time) {
       world.control(world.host, idle);
       world.update(dt);
+      // Keep the same pose history between pictures as the flight renderer.
+      maneuverFx(ship);
     }
     const fx = maneuverFx(ship);
     if (!fx) throw new Error(`Missing ${kind} at ${time}`);
@@ -59,7 +62,7 @@ for (const [row, kind] of kinds.entries()) {
     const frame = (effects: boolean): number => {
       fb.beginFrame();
       sky.begin(cam);
-      if (effects) stacks.draw(ship.inst, fx.color, maneuverLight(fx));
+      if (effects) stacks.draw(ship.inst, maneuverLight(fx));
       else stacks.draw(ship.inst);
       outlinePass(fb, cam);
       sky.drawSky(fb, cam);
@@ -67,7 +70,7 @@ for (const [row, kind] of kinds.entries()) {
       if (!effects) return 0;
       const start = performance.now();
       drawManeuverEcho(stacks, ship, fx);
-      drawManeuverFx(fb, cam, ship, fx);
+      drawManeuverFx(fb, cam, ship, fx, stacks);
       return performance.now() - start;
     };
     // Alternate order so cached background work and JIT warmup do not favor one version.
@@ -91,4 +94,4 @@ for (const [row, kind] of kinds.entries()) {
 savePng('maneuvers', 'contact-sheet', sheet, W * 3, H * 4, 1);
 saveManifest('maneuvers', shots);
 const frames = repeats * shots.length;
-console.log(`12 frames written. Mean per frame at ${W}x${H}: +${(extra / frames).toFixed(3)} ms including hull lighting, ${(fxOnly / frames).toFixed(3)} ms for the echo and streaks.`);
+console.log(`12 frames written. Mean per frame at ${W}x${H}: +${(extra / frames).toFixed(3)} ms including hull lighting, ${(fxOnly / frames).toFixed(3)} ms for echoes and glow.`);
