@@ -29,7 +29,15 @@ export interface ChangelogEntry {
 export const CHANGELOG: ChangelogEntry[] = [
   {
     date: '2026-11-23',
+    name: 'Turrets',
+    fixed: [
+      'A warship\'s turrets stay on her hull while she docks, lands or dives to a planet; they used to float off.',
+    ],
+  },
+  {
+    date: '2026-11-23',
     name: 'Corwin\'s recorder',
+    build: 'DHC5BRjb',
     added: [
       'A story detour after Graxis: Locke traces Corwin\'s last ping to the ground on LUMEN SHARD. Go down, or not.',
       'Bring down the broodmother, then find Corwin\'s recorder in the heart of the hive.',
