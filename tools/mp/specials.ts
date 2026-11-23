@@ -448,8 +448,13 @@ console.log('Swarm Call (Ixara):');
   check(drones().length === W.drones, `a fighter launches ${W.drones} drones`);
   check(drones().every((d) => d.length < CLASSES[0].length && d.hullMax < CLASSES[0].hull && topSpeed(d.def) > topSpeed(CLASSES[0])), 'small, fragile and fast');
   const h0 = hp(pir), o0 = hp(other), f0 = hp(friend);
+  // (The lowest she falls, not where she is at 8 s: the drones make a pass and break off to come round again,
+  // and a frigate's shield is back by the time they do. Which moment of that the clock lands on is chance.)
+  let low = h0;
+  each = () => { low = Math.min(low, hp(pir)); };
   run(8);
-  check(drones().every((d) => d.target === pir) && hp(pir) < h0, `they fight the pilot's selected ship (it is down ${Math.round(h0 - hp(pir))})`);
+  each = null;
+  check(drones().every((d) => d.target === pir) && low < h0, `they fight the pilot's selected ship (it is down ${Math.round(h0 - low)} at the most)`);
   check(hp(other) === o0, 'and leave the other alone while it lives');
   check(hp(friend) === f0 && !w.hostile(drones()[0], friend) && !w.hostile(friend, drones()[0]), 'they are the party\'s own: no fire between them and a friend');
   me.selected = null;

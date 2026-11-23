@@ -309,6 +309,9 @@ check(a.maneuver === null && b.maneuver === null, 'both finish');
 }
 const [mark] = hid(w).spawnPirates(1, a.ship.x, a.ship.y + 300, null, [0]);
 put(mark, a.ship.x, a.ship.y + 300);
+// (Her race special held back: these checks are of the pilot's lock and launcher. The race is the world's dice,
+// and a Helios raider, hit by a destroyer far stronger than her, runs and cloaks, which rightly ends the lock.)
+mark.spCd = 1e9;
 w.selectAt(a, mark.x, mark.y);
 check(a.selected === mark && b.selected === null, 'a target pilot 1 selects is their selection only');
 // No launcher, no lock: a hull without missiles only marks what it selects.
