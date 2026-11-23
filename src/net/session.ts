@@ -449,6 +449,10 @@ export class HostSession implements WorldTap {
       w.leaveCrew(pilot);
       this.diffShips();
       this.flushOne(g);
+    } else if (m[1] === 'hive') {
+      // Enter over a hive's mouth: the host lands them there if its own reckoning offers it (no bug close, near enough, slow).
+      w.beginHive(pilot);
+      this.flushOne(g);
     } else if (m[1] === 'board') {
       // Enter alongside a ship to board: the host starts the approach, if the pilot is where they say (with room for the line's delay).
       const t = w.shipByRef(num(m[2])), s = pilot.ship;

@@ -49,6 +49,13 @@ import {
   crewLook, pilotLook, scavLook, buildCredits, FIG_SCALE, FIG_SIZE, PERSON_SCALE, STRIDE, WALK_FRAMES,
   type FigureSet, type MachinePalette,
 } from './boardingArt';
+import { G_RESIN } from './economy';
+import { K_HEART, K_LARDER, K_MOUTH, K_NEST, K_TUNNEL, generateHive, hiveCapZ, paintHive } from './hiveDeck';
+import {
+  BUG_CRAWLER, BUG_GUARDIAN, BUG_QUEEN, BUG_SPITTER, buildBugSet, buildClutch, buildCocoon, buildGrowth, buildMembrane, buildMembraneRim, buildRelic,
+  hivePalette, type HivePalette,
+} from './hiveArt';
+import type { PlanetKind } from '../world/sector';
 
 export type ShipSystem = 'engines' | 'shields' | 'weapons' | 'reactor' | 'bridge';
 
@@ -83,6 +90,14 @@ export interface BoardingSetup {
    * nothing to loot, machines that only flash, and a boarder who is never hurt. Single player only.
    */
   sim?: boolean;
+  /**
+   * The hive under a hive world (docs/planet-plan.md 3.2; hiveDeck.ts) instead of a ship: a cave from the
+   * seed, bugs for crew, membranes for doors, clutches for machines, cocoons for lockers and, if `item` is
+   * named, the relic in the heart. None of a ship's parts (systems, bridge, reactor, capture) exist in it.
+   * `count` and `hp` are bugsScale's (difficulty, threat and party), worked out by the world so a mirror
+   * builds the same brood; `brood`: the queen is in the heart.
+   */
+  hive?: { kind: PlanetKind; item?: string; brood: boolean; count: number; hp: number };
 }
 
 export interface BoardingResult {
@@ -246,6 +261,8 @@ export interface BoardWire {
   crew: number[][];
   /** id, name, colour, x*10, y*10, yaw*100, hp, dead, gun, armour, battery capacity, charge. */
   avatars: [number, string, number, number, number, number, number, number, number, number, number, number][];
+  /** The hive: each membrane's hp (-1 burst), each clutch's hp, the relic's cut (thousandths; -1 not begun), and whether the heart is awake. */
+  hive?: { mem: number[]; clu: number[]; cut: number; woke: number };
 }
 
 /** Something that happened aboard, for the guests' mirrors (see Boarding.mirrorEvent). */
@@ -296,22 +313,33 @@ const CELL_ODDS = 0.3;
 /** Near a hull breach (within VAC_R tiles) life support draws VAC_DRAW charge a second. */
 const VAC_R = 3.5, VAC_DRAW = 1.5;
 
-// Crew by type: guard, heavy, officer.
-const C_HP = [30, 80, 45];
-const C_SPEED = [22, 15, 20];
-const C_TELE = [0.45, 0.55, 0.35];
-const C_CD = [1.5, 2.5, 1.2];
-const C_DMG = [8, 9, 12];
-const C_SPREAD = [0.09, 0.13, 0.035];
-const C_BURST = [1, 3, 1];
+// Crew by type: guard, heavy, officer; then the hive's bugs (hiveArt.ts): crawler, spitter, guardian, queen.
+// A bug's "tele" is its wind-up (a bite's rear-up, a spit, a guardian's charge) and its "dmg" the bite's or the glob's.
+const C_HP = [30, 80, 45, 34, 42, 120, 420];
+const C_SPEED = [22, 15, 20, 31, 18, 17, 13];
+const C_TELE = [0.45, 0.55, 0.35, 0.4, 0.6, 0.55, 0.7];
+const C_CD = [1.5, 2.5, 1.2, 0.9, 2.2, 2.6, 2.4];
+const C_DMG = [8, 9, 12, 9, 8, 16, 12];
+const C_SPREAD = [0.09, 0.13, 0.035, 0, 0.08, 0, 0.16];
+const C_BURST = [1, 3, 1, 1, 1, 1, 3];
+/** What a bug's kill pays its killer (credits: the bounty on it). */
+const C_BOUNTY = [0, 0, 0, 15, 25, 60, 400];
 
 const ST_IDLE = 0, ST_COMBAT = 1, ST_SEARCH = 2, ST_SURRENDER = 3, ST_DEAD = 4;
+/** A bug not yet out: an egg in a clutch, or burrowed in the heart's wall. Not drawn, does nothing until it hatches. */
+const ST_EGG = 5;
 
 const WHITE = hex(PAL.white), GOLD = hex(PAL.gold), CYAN = hex(PAL.cyan), ALERT = hex(PAL.alert), INK = hex(PAL.ink);
 const DIM = hex(0x7c86a8), GREEN = hex(0x7cf08a), PANEL = hex(0x10131f), ORANGE = hex(0xff9a6a);
 const BOLT_SHADOW = hex(0x0c0e16);
+/** A spitter's glob of acid (the space bugs' colours, bugs.ts). */
+const ACID_CORE = hex(0xe8ff8a), ACID_GLOW = hex(0x6fd83a);
 /** What each room kind is called on its name card (index: room kind). */
-const ROOM_NAME = ['ENGINE ROOM', 'SHIELD GENERATOR', 'FIRE CONTROL', 'REACTOR', 'BRIDGE', 'AIRLOCK', 'CREW QUARTERS', 'CARGO HOLD', 'MESS HALL', 'ARMOURY', 'CORRIDOR'];
+const ROOM_NAME = ['ENGINE ROOM', 'SHIELD GENERATOR', 'FIRE CONTROL', 'REACTOR', 'BRIDGE', 'AIRLOCK', 'CREW QUARTERS', 'CARGO HOLD', 'MESS HALL', 'ARMOURY', 'CORRIDOR', 'THE MOUTH', 'TUNNELS', 'EGG CHAMBER', 'LARDER', 'THE HEART'];
+/** The hive's chambers' lines (index: room kind - K_MOUTH). */
+const HIVE_HINT = ['DAYLIGHT - YOUR WAY OUT', '', 'SHOOT THE CLUTCHES BEFORE THEY HATCH', 'CUT THE COCOONS OPEN', 'THE RELIC IS SEALED IN THE RESIN HERE'];
+/** The hive's chambers' name-card colours. */
+const HIVE_ACCENT = [0xffe8b0, 0xb0b8d0, 0xb8ff4a, 0xe0a060, 0xff6ab0];
 /** And the line under it: what the room's machine is for, while it still runs. */
 const ROOM_HINT = [
   'WRECK THE ENGINES AND SHE CANNOT RUN', 'WRECK THE GENERATOR AND HER SHIELDS FALL', 'WRECK FIRE CONTROL AND HER GUNS GO QUIET',
@@ -361,6 +389,14 @@ interface Crew {
   tgt: Avatar | null;
   /** Mirror: where the host had him, to be drawn between. */
   samples: { t: number; x: number; y: number; yaw: number }[];
+  /** The hive: -1 a bug awake from the start (or any crewman); a clutch's index (an egg in it); -2 burrowed in the heart's wall. */
+  egg: number;
+  /** An egg that died in its clutch: never drawn. */
+  gone: boolean;
+  /** A guardian's charge: seconds left of it, and its heading. */
+  charge: number;
+  chX: number;
+  chY: number;
 }
 
 interface DoorRt {
@@ -376,6 +412,9 @@ interface DoorRt {
   lamp: StackInstance;
   /** Derelicts: unpowered doors stuck at this openness (always passable); -1 = working door. */
   stuck: number;
+  /** The hive: a resin membrane's hp (shot through at 0), and the nest whose clutches seal it (-1: none, or no longer). */
+  hp: number;
+  seal: number;
 }
 
 interface MachineRt {
@@ -391,6 +430,36 @@ interface MachineRt {
   top: number;
 }
 
+
+/** A clutch of eggs in a hive's nest: shot to pieces, or wobbling before an egg hatches. */
+interface ClutchRt {
+  x: number;
+  y: number;
+  room: number;
+  hp: number;
+  burst: boolean;
+  inst: StackInstance;
+  /** Seconds left of the wobble before the next egg breaks out (0: still), and before another may start. */
+  wob: number;
+  cool: number;
+}
+
+/** A splash of acid on the floor: it burns whoever stands in it. */
+interface Puddle {
+  x: number;
+  y: number;
+  t: number;
+}
+/** How long a splash of acid lasts, how far it reaches and what it does a second. */
+const PUDDLE_T = 3, PUDDLE_R = 1.3 * TILE, PUDDLE_DPS = 7;
+/** A membrane's and a clutch's health; how long the relic takes to cut free, and how near the cutter must stay. */
+const MEMBRANE_HP = 70, CLUTCH_HP = 55, CUT_TIME = 6, CUT_REACH = 3 * TILE;
+/** An egg hatches when a boarder comes this near its clutch (and in sight of it), after the wobble. */
+const HATCH_R = 4 * TILE, HATCH_WOB = 0.9;
+/** A spitter's glob (its bolt's gun): slow, and it splashes. */
+const GUN_ACID = -2, ACID_SPEED = 70;
+/** How near a shot must pass a bug to hit it (crawler, spitter, guardian, queen): they are wider than people. */
+const BUG_R = [2.3, 2.4, 3.2, 5.2];
 interface LockerRt {
   x: number;
   y: number;
@@ -697,26 +766,49 @@ export class Boarding {
 
   private readonly doorBeat: (() => number | null | undefined) | undefined;
 
+  // The hive (setup.hive; null aboard a ship).
+  private readonly hive: NonNullable<BoardingSetup['hive']> | null;
+  private readonly hivePal: HivePalette | null = null;
+  private readonly clutches: ClutchRt[] = [];
+  private readonly growths: { inst: StackInstance; phase: number }[] = [];
+  private readonly puddles: Puddle[] = [];
+  /** The relic's cut: how far along (0..1) once someone has begun it, -1 before. */
+  private cut = -1;
+  /** Who is cutting it (the nearest boarder within reach this frame), for the credit. */
+  private cutBy: Avatar | null = null;
+  /** The heart woke when the cut began: seconds since, and until the next bug breaks out of its walls. */
+  private woke = 0;
+  private wakeT = 0;
+  private clutchBurst: StackModel | null = null;
+  private relicFreed: StackModel | null = null;
+  private memRim: StackModel[] = [];
+
   constructor(setup: BoardingSetup, opts: { shared?: boolean; mirror?: boolean; doorBeat?: () => number | null | undefined } = {}) {
     this.doorBeat = opts.doorBeat;
     this.setup = setup;
     this.mode = opts.mirror ? MIRROR : opts.shared ? HOST : SOLO;
     this.race = clamp(Math.round(setup.race) || 0, 0, STYLES.length - 1);
     // A derelict is dead throughout: every system counts as already down.
-    this.derelict = !!setup.derelict;
-    this.down = SYS.map((s) => this.derelict || setup.down.includes(s));
+    this.derelict = !!setup.derelict && !setup.hive;
+    // The hive is no ship: it has no systems, so every one of them counts as down (nothing to wreck or hack).
+    this.hive = setup.hive ?? null;
+    this.down = SYS.map((s) => this.derelict || !!this.hive || setup.down.includes(s));
     this.rnd = mulberry32((setup.seed ^ 0x5bd1e995) >>> 0);
     const stripped = clamp(setup.stripped ?? 0, 0, 1);
     // The deck follows the boarded ship's own hull when her voxel model is loaded.
     const cls = clamp(Math.round(setup.cls) || 4, 4, 9);
     const party = this.derelict ? 1 : clamp(Math.round(setup.party ?? 1), 1, 4);
-    this.hpMul = this.derelict ? 1 : (setup.massive ? 1.6 : [1, 1, 1.25, 1.35, 1.35, 1.5][cls - 4]) * (1 + 0.1 * (party - 1));
-    this.dmgMul = this.derelict ? 1 : setup.massive ? 1.35 : [1, 1, 1.15, 1.2, 1.2, 1.3][cls - 4];
+    const hv = this.hive;
+    this.hpMul = hv ? clamp(hv.hp || 1, 0.5, 1.5) : this.derelict ? 1 : (setup.massive ? 1.6 : [1, 1, 1.25, 1.35, 1.35, 1.5][cls - 4]) * (1 + 0.1 * (party - 1));
+    this.dmgMul = hv ? 0.85 + 0.15 * clamp(hv.count || 1, 0.5, 2) : this.derelict ? 1 : setup.massive ? 1.35 : [1, 1, 1.15, 1.2, 1.2, 1.3][cls - 4];
     // A massive derelict was a great ship's stores: her lockers and pods hold more.
     const haul = this.derelict && setup.massive ? MASSIVE_LOOT : 1;
     // (A titan or a massive derelict gets the largest deck there is: generateDeck's class 10.)
-    const d = (this.deck = generateDeck(setup.massive ? DECK_MASSIVE : cls, setup.seed >>> 0, clamp(setup.damage || 0, 0, 1), this.down, this.derelict, voxelFootprint(modelId(this.race, cls)), party));
-    if (setup.sim) trainingDeck(d);
+    const d = (this.deck = hv
+      ? generateHive(setup.seed >>> 0, party, hv.kind, hv.count || 1, hv.brood)
+      : generateDeck(setup.massive ? DECK_MASSIVE : cls, setup.seed >>> 0, clamp(setup.damage || 0, 0, 1), this.down, this.derelict, voxelFootprint(modelId(this.race, cls)), party));
+    if (setup.sim && !hv) trainingDeck(d);
+    if (hv) this.hivePal = hivePalette(hv.kind);
     this.shape = wallShape(d);
     const st = STYLES[this.race];
     const N = d.W * d.H;
@@ -728,7 +820,7 @@ export class Boarding {
     const bg = deckBackground(this.race);
 
     // Deck chunks: floor, walls and props share ids so outlines only fall between the three layers.
-    const dm = paintDeck(d, this.race);
+    const dm = hv ? paintHive(d) : paintDeck(d, this.race);
     for (let cy = 0; cy < dm.ny; cy++)
       for (let cx = 0; cx < dm.nx; cx++) {
         const k = cy * dm.nx + cx;
@@ -748,7 +840,9 @@ export class Boarding {
     const stolen = STYLES[(this.race + 1 + Math.floor(this.rnd() * 8)) % 9].trim;
     const sets = this.derelict
       ? [buildFigureSet('scav', scavLook(false, stolen)), buildFigureSet('scav-heavy', scavLook(true, stolen)), buildFigureSet('scav', scavLook(false, stolen))]
-      : [0, 1, 2].map((type) => buildFigureSet(['guard', 'heavy', 'officer'][type], crewLook(this.race, type)));
+      : hv ? [] : [0, 1, 2].map((type) => buildFigureSet(['guard', 'heavy', 'officer'][type], crewLook(this.race, type)));
+    // The hive's crew are its bugs.
+    if (hv) for (const t of [BUG_CRAWLER, BUG_SPITTER, BUG_GUARDIAN, BUG_QUEEN]) sets[t] = buildBugSet(t);
     // Open space around the hull: a deep tint of the race's darkness, far and near stars.
     {
       const deep = mixRGB(bg, 0x02030a, 0.55);
@@ -767,13 +861,19 @@ export class Boarding {
     this.lampRed = buildDoorLamp(0xff3030);
     this.lampGreen = buildDoorLamp(0x40ff70);
     const lampDead = buildDoorLamp(0x2a2a30);
+    const hp = this.hivePal;
+    const memSealed = hp ? buildMembrane(hp, true) : null, memShut = hp ? buildMembrane(hp, false) : null;
+    if (hp) this.memRim = [buildMembraneRim(hp, 'sealed'), buildMembraneRim(hp, 'shut'), buildMembraneRim(hp, 'torn')];
 
     for (let i = 0; i < d.doors.length; i++) {
       const s = d.doors[i];
       const x = (s.tx + 0.5) * TILE, y = (s.ty + 0.5) * TILE;
       const yaw = s.axis === 0 ? 0 : -Math.PI / 2;
-      const leaf = s.locked ? leafLocked : this.derelict ? leafDead : leafOpen;
-      const a = makeInstance(leaf, 1100 + i), b = makeInstance(leaf, 1100 + i), lamp = makeInstance(s.locked ? this.lampRed : this.derelict ? lampDead : this.lampGreen, 1050);
+      // (The hive's doors are resin membranes: two leaves of resin, a rim of it on the rock where a door's lamps would be.)
+      const sealed = hv ? d.hive!.seal[i] >= 0 : false;
+      const leaf = hv ? (sealed ? memSealed! : memShut!) : s.locked ? leafLocked : this.derelict ? leafDead : leafOpen;
+      const a = makeInstance(leaf, 1100 + i), b = makeInstance(leaf, 1100 + i);
+      const lamp = makeInstance(hv ? this.memRim[sealed ? 0 : 1] : s.locked ? this.lampRed : this.derelict ? lampDead : this.lampGreen, 1050);
 
       a.yaw = yaw;
       b.yaw = yaw + Math.PI;
@@ -782,9 +882,17 @@ export class Boarding {
       lamp.y = y;
       lamp.z = WALL_Z;
       lamp.yaw = s.axis === 0 ? 0 : Math.PI / 2;
+      if (hv) {
+        // The rim sits on the uneven rock either side of the neck.
+        const ox = s.axis === 0 ? 5 : 0, oy = s.axis === 0 ? 0 : 5, seed = d.hive!.capSeed;
+        lamp.z = Math.max(hiveCapZ(seed, Math.floor(x - ox), Math.floor(y - oy)), hiveCapZ(seed, Math.floor(x + ox), Math.floor(y + oy))) - 1;
+      }
       // Unpowered derelict doors hang stuck somewhere between half and fully open.
       const stuck = this.derelict && !s.locked ? 0.5 + this.rnd() * 0.5 : -1;
-      this.doors.push({ spot: s, x, y, open: Math.max(0, stuck), locked: s.locked, cool: 0, wait: 0, leafA: a, leafB: b, lamp, stuck });
+      this.doors.push({
+        spot: s, x, y, open: Math.max(0, stuck), locked: s.locked, cool: 0, wait: 0, leafA: a, leafB: b, lamp, stuck,
+        hp: Math.round(MEMBRANE_HP * this.hpMul), seal: hv ? d.hive!.seal[i] : -1,
+      });
     }
 
     // Machines.
@@ -826,8 +934,8 @@ export class Boarding {
     this.consoleInst.z = FLOOR_Z;
 
     // Lockers and medkits.
-    const lockShut = buildLocker(mixRGB(st.ramp[1], 0x5a6070, 0.45), st.trim, false);
-    const lockOpen = buildLocker(mixRGB(st.ramp[1], 0x5a6070, 0.45), st.trim, true);
+    const lockShut = hp ? buildCocoon(hp, false) : buildLocker(mixRGB(st.ramp[1], 0x5a6070, 0.45), st.trim, false);
+    const lockOpen = hp ? buildCocoon(hp, true) : buildLocker(mixRGB(st.ramp[1], 0x5a6070, 0.45), st.trim, true);
     this.medkit = buildMedkit();
     this.cell = buildCell();
     this.creditModels = [buildCredits(false), buildCredits(true)];
@@ -862,15 +970,40 @@ export class Boarding {
     });
     this.podOpenModel = podOpen;
     // Derelict extras: the quest item, flickering emergency lamps.
-    if (this.derelict && setup.item && d.itemCell >= 0) {
-      const inst = makeInstance(buildItemCase(), 1600);
+    // (The hive's is the relic, sealed in resin in the heart.)
+    if ((this.derelict && setup.item || hv?.item) && d.itemCell >= 0) {
+      const inst = makeInstance(hp ? buildRelic(hp, false) : buildItemCase(), 1600);
       inst.x = ((d.itemCell % d.W) + 0.5) * TILE;
       inst.y = (((d.itemCell / d.W) | 0) + 0.5) * TILE;
       inst.z = FLOOR_Z;
       this.item = { inst, x: inst.x, y: inst.y, taken: false };
     }
+    if (hp && hv) {
+      // The hive's lights: growths on the rock, and its clutches of eggs.
+      const crystal = hv.kind === 'crystal' || hv.kind === 'ice';
+      const gm = [buildGrowth(hp, crystal, 0), buildGrowth(hp, crystal, 1)];
+      this.relicFreed = buildRelic(hp, true);
+      this.clutchBurst = buildClutch(hp, true);
+      d.lamps.forEach((w, k) => {
+        const inst = makeInstance(gm[k & 1], 1060);
+        inst.x = ((w % d.W) + 0.5) * TILE;
+        inst.y = (((w / d.W) | 0) + 0.5) * TILE;
+        inst.z = hiveCapZ(d.hive!.capSeed, Math.floor(inst.x), Math.floor(inst.y)) + 1;
+        inst.yaw = k * 1.7;
+        this.growths.push({ inst, phase: (k * 0.37) % 1 });
+      });
+      const cm = buildClutch(hp, false);
+      d.hive!.clutches.forEach((c, k) => {
+        const inst = makeInstance(cm, 1300 + k);
+        inst.x = (c.tx + 0.5) * TILE;
+        inst.y = (c.ty + 0.5) * TILE;
+        inst.z = FLOOR_Z;
+        inst.yaw = (k * 2.1) % TAU;
+        this.clutches.push({ x: inst.x, y: inst.y, room: c.room, hp: Math.round(CLUTCH_HP * this.hpMul), burst: false, inst, wob: 0, cool: 0 });
+      });
+    }
     const emRed = buildEmergencyLamp(0xff3020), emAmber = buildEmergencyLamp(0xffa020);
-    for (const w of d.lamps) {
+    for (const w of hv ? [] : d.lamps) {
       const inst = makeInstance(this.rnd() < 0.6 ? emRed : emAmber, 1060);
       inst.x = ((w % d.W) + 0.5) * TILE;
       inst.y = (((w / d.W) | 0) + 0.5) * TILE;
@@ -891,13 +1024,18 @@ export class Boarding {
         type: c.type, x, y, yaw: this.rnd() * TAU, hp: this.crewHp(c.type), set: sets[c.type], inst, home: c.room, state: ST_IDLE,
         path: new Int32Array(512), pathLen: 0, pathI: 0, wait: 1 + this.rnd() * 4, think: this.rnd() * 0.3, sees: false, seeT: 0,
         lastX: x, lastY: y, fire: 0, tele: 0, burst: 0, burstT: 0, strafe: 1, strafeT: 0, alert: 0, hitT: 99, walk: 0, moving: false,
-        stuckT: 0, stuckX: x, stuckY: y, tgt: null, samples: [],
+        stuckT: 0, stuckX: x, stuckY: y, tgt: null, samples: [], egg: hv ? d.hive!.hatch[i] ?? -1 : -1, gone: false, charge: 0, chX: 0, chY: 0,
       };
       if (this.down[K_BRIDGE] && c.room === d.systemRoom[K_BRIDGE]) cr.state = ST_IDLE;
+      // Eggs and burrowers are not out yet; the queen is drawn big.
+      if (cr.egg !== -1) cr.state = ST_EGG;
+      if (c.type === BUG_QUEEN) inst.scale = PERSON_SCALE * 1.7;
       this.crew.push(cr);
-      const ring = makeInstance(crewRings[c.type] ??= buildCrewRing(c.type), 1990);
+      // (A guardian's and the queen's ring is a heavy's, doubled.)
+      const rt = c.type === BUG_GUARDIAN || c.type === BUG_QUEEN ? 1 : c.type >= BUG_CRAWLER ? 0 : c.type;
+      const ring = makeInstance(crewRings[rt] ??= buildCrewRing(rt), 1990);
       ring.z = FLOOR_Z;
-      ring.scale = PERSON_SCALE;
+      ring.scale = inst.scale;
       this.crewRings.push(ring);
     });
 
@@ -1572,9 +1710,16 @@ export class Boarding {
     }
 
     this.updateDoors(dt);
-    if (this.mode === MIRROR) this.mirrorCrew(dt);
-    else {
+    if (this.mode === MIRROR) {
+      this.mirrorCrew(dt);
+      if (this.hive) {
+        // (The hive as a mirror sees it: the clutches wobble out their time, the acid fades; the host says the rest.)
+        for (const cl of this.clutches) cl.wob = Math.max(0, cl.wob - dt);
+        this.updatePuddles(dt);
+      }
+    } else {
       this.updateCrew(dt);
+      if (this.hive) this.updateHive(dt);
       // The bridge is held and the last of her crew has fallen: she is taken.
       if (this.bridgeHeld && !this.captured && this.holdout() === 0) this.capture(this.bridgeBy && this.avatars.includes(this.bridgeBy) ? this.bridgeBy : this.avatars.find((a) => !a.dead && !a.out) ?? this.me);
     }
@@ -1743,7 +1888,8 @@ export class Boarding {
     this.fxMuzzle(sx, sy, dx, dy, 30, g.draw > 0 ? FX_ARC : FX_GOLD);
     if (this.mode !== MIRROR && av.noiseCd <= 0) {
       av.noiseCd = 0.5;
-      this.alert(av.x, av.y, NOISE * g.noise, false);
+      // (Bugs hunt by sound as well as sight: in the hive a shot carries further.)
+      this.alert(av.x, av.y, NOISE * g.noise * (this.hive ? 1.5 : 1), false);
     }
   }
 
@@ -1780,13 +1926,13 @@ export class Boarding {
     let best = USE, kind = 0, idx = -1;
     const hx = ((d.hatch % d.W) + 0.5) * TILE, hy = (((d.hatch / d.W) | 0) + 0.5) * TILE;
     const dh = Math.hypot(hx - me.x, hy - me.y);
-    if (dh < best + 1.5) { best = dh; kind = 1; }
+    if (dh < best + (this.hive ? 4 : 1.5)) { best = dh; kind = 1; }
     // Time to go (stranded with your ship gone, the reactor counting down, or the bridge taken): at
     // the airlock E means leave, whatever locked door or locker is as close.
-    const leaving = (this.outside?.lost ?? false) || this.overT > 0 || this.captured;
+    const leaving = (this.outside?.lost ?? false) || this.overT > 0 || this.captured || (this.hive !== null && !!this.item?.taken);
     if (kind === 1 && leaving) best = -1;
     this.doors.forEach((dr, i) => {
-      if (!dr.locked) return;
+      if (!dr.locked || this.hive) return;
       const dd = Math.hypot(dr.x - me.x, dr.y - me.y);
       if (dd < best) { best = dd; kind = 2; idx = i; }
     });
@@ -1800,7 +1946,7 @@ export class Boarding {
       const dd = Math.hypot(l.x - me.x, l.y - me.y);
       if (dd < best - 1) { best = dd; kind = 5; idx = i; }
     });
-    if (this.item && !this.item.taken) {
+    if (this.item && !this.item.taken && !(this.hive && this.cut >= 0)) {
       const dd = Math.hypot(this.item.x - me.x, this.item.y - me.y);
       if (dd < best) { best = dd; kind = 6; }
     }
@@ -1816,19 +1962,34 @@ export class Boarding {
     this.promptKind = kind;
     this.promptIdx = idx;
     const u = this.useKey();
-    if (kind === 1) this.prompt = this.outside && this.outside.lost ? `${u} - LEAVE BY ESCAPE POD` : `${u} - RETURN TO SHIP`;
+    if (kind === 1) this.prompt = this.hive ? `${u} - LEAVE THE HIVE` : this.outside && this.outside.lost ? `${u} - LEAVE BY ESCAPE POD` : `${u} - RETURN TO SHIP`;
     else if (kind === 2) this.prompt = this.doors[idx].cool > 0 ? `LOCK RESETTING ${this.doors[idx].cool.toFixed(1)}` : `${u} - HACK DOOR`;
-    else if (kind === 3) this.prompt = `${u} - OPEN LOCKER`;
+    else if (kind === 3) this.prompt = this.hive ? `${u} - CUT OPEN THE COCOON` : `${u} - OPEN LOCKER`;
     else if (kind === 4) this.prompt = this.bridgeCrew() > 0 ? 'CLEAR THE BRIDGE FIRST' : this.consoleCool > 0 ? `CONSOLE RESETTING ${this.consoleCool.toFixed(1)}` : `${u} - HACK COMMAND CONSOLE`;
     else if (kind === 5) this.prompt = `${u} - OPEN CARGO POD`;
-    else if (kind === 6) this.prompt = `${u} - TAKE ${this.itemName()}`;
+    else if (kind === 6) this.prompt = this.hive ? `${u} - CUT THE ${this.itemName()} FREE` : `${u} - TAKE ${this.itemName()}`;
     else if (kind === 7) this.prompt = `${u} - READ THE SHIP'S LOG`;
     else if (kind === 8) this.prompt = `${u} - TAKE COMMAND`;
+    else if (this.hive) this.prompt = this.hivePrompt();
     else this.prompt = '';
   }
 
+  /** The hive's word when nothing is to hand: how the cut goes, what a membrane wants. */
+  private hivePrompt(): string {
+    const me = this.me, it = this.item;
+    if (it && !it.taken && this.cut >= 0 && Math.hypot(it.x - me.x, it.y - me.y) < CUT_REACH + 6)
+      return Math.hypot(it.x - me.x, it.y - me.y) < CUT_REACH ? `CUTTING IT FREE ${Math.floor(this.cut * 100)}%` : 'STAND BY THE RELIC TO CUT IT FREE';
+    for (const dr of this.doors) {
+      if (!dr.locked || Math.hypot(dr.x - me.x, dr.y - me.y) > USE + 6) continue;
+      if (dr.seal < 0) return 'RESIN MEMBRANE - SHOOT THROUGH IT';
+      const left = this.clutches.filter((c) => c.room === dr.seal && !c.burst).length;
+      return `SEALED - ${left} CLUTCH${left === 1 ? '' : 'ES'} LEFT IN ITS EGG CHAMBER`;
+    }
+    return '';
+  }
+
   private itemName(): string {
-    return (this.setup.item ?? '').toUpperCase();
+    return (this.hive ? this.hive.item ?? '' : this.setup.item ?? '').toUpperCase();
   }
 
   /** Hostile crew standing on the bridge. */
@@ -1893,6 +2054,9 @@ export class Boarding {
       this.say(`+${p.credits} ${GOOD_NAMES[p.good]}`, hex(GOOD_COLORS[p.good]), av);
       this.fxBurst(p.x, p.y, 10, FX_SPARK);
       this.ev(['D', i]);
+    } else if (k === 6 && this.hive) {
+      // The relic is sealed in resin: E begins the cut (held, see updateHive), and wakes the heart.
+      this.startCut(av);
     } else if (k === 6 && this.item && !this.item.taken) {
       this.item.taken = true;
       this.snd('bLoot', av);
@@ -1992,7 +2156,7 @@ export class Boarding {
 
   /** A crewman still in the fight (not down, not surrendered). */
   private fighting(c: Crew): boolean {
-    return c.state !== ST_DEAD && c.state !== ST_SURRENDER;
+    return c.state !== ST_DEAD && c.state !== ST_SURRENDER && c.state !== ST_EGG;
   }
 
   /** How many of her crew still fight (the capture waits for none: see bridgeHeld). */
@@ -2031,7 +2195,7 @@ export class Boarding {
   /** Put crew within `radius` on alert toward a point (gunfire, alarms, explosions). */
   private alert(x: number, y: number, radius: number, alarm: boolean): void {
     for (const c of this.crew) {
-      if (c.state === ST_DEAD || c.state === ST_SURRENDER || c.state === ST_COMBAT) continue;
+      if (c.state === ST_DEAD || c.state === ST_SURRENDER || c.state === ST_COMBAT || c.state === ST_EGG) continue;
       if (Math.hypot(c.x - x, c.y - y) > radius) continue;
       if (!alarm && c.state === ST_SEARCH) continue;
       c.lastX = x;
@@ -2084,7 +2248,7 @@ export class Boarding {
   private updateCrew(dt: number): void {
     for (const c of this.crew) {
       c.inst.flash = Math.max(0, c.inst.flash - dt * 6);
-      if (c.state === ST_DEAD) continue;
+      if (c.state === ST_DEAD || c.state === ST_EGG) continue;
       c.alert = Math.max(0, c.alert - dt);
       c.hitT += dt;
       c.moving = false;
@@ -2125,7 +2289,8 @@ export class Boarding {
       let wantYaw = c.yaw;
 
       if (c.state === ST_COMBAT) {
-        if (c.sees) {
+        if (this.bug(c) && P && (c.sees || c.charge > 0 || c.tele > 0)) wantYaw = this.bugFight(c, P, dist, dt);
+        else if (c.sees) {
           wantYaw = Math.atan2(dx, dy);
           const ux = dx / (dist || 1), uy = dy / (dist || 1);
           let mvx = 0, mvy = 0;
@@ -2184,8 +2349,8 @@ export class Boarding {
       }
 
       // Firing: a visible wind-up before every shot or burst.
-      c.fire -= dt;
-      if (c.tele > 0) {
+      if (!this.bug(c)) c.fire -= dt;
+      if (this.bug(c)) { /* (A bug strikes in bugFight.) */ } else if (c.tele > 0) {
         c.tele -= dt;
         if (!c.sees || c.state !== ST_COMBAT) {
           c.tele = 0;
@@ -2209,7 +2374,8 @@ export class Boarding {
 
       c.yaw = dampAngle(c.yaw, wantYaw, 12, dt);
       if (c.moving) c.walk += (dt * sp) / STRIDE;
-      c.inst.model = c.moving ? c.set.walk[walkFrame(c.walk)] : c.set.walk[0];
+      // (A bug winding up rears to strike.)
+      c.inst.model = this.bug(c) && c.tele > 0 ? c.set.up : c.moving ? c.set.walk[walkFrame(c.walk)] : c.set.walk[0];
       // Stuck while walking a path: drop it and re-plan.
       c.stuckT += dt;
       if (c.stuckT > 1) {
@@ -2227,10 +2393,10 @@ export class Boarding {
     const n = this.crew.length;
     for (let i = 0; i < n; i++) {
       const a = this.crew[i];
-      if (a.state === ST_DEAD) continue;
+      if (a.state === ST_DEAD || a.state === ST_EGG) continue;
       for (let j = i + 1; j < n; j++) {
         const b = this.crew[j];
-        if (b.state === ST_DEAD) continue;
+        if (b.state === ST_DEAD || b.state === ST_EGG) continue;
         const dx = b.x - a.x, dy = b.y - a.y, d2 = dx * dx + dy * dy;
         if (d2 > (4.2 * FIG_SIZE) ** 2 || d2 < 1e-6) continue;
         const dd = Math.sqrt(d2), push = (4.2 * FIG_SIZE - dd) * 0.5;
@@ -2354,10 +2520,10 @@ export class Boarding {
         }
         if (this.bown[i] === 0) {
           for (const c of this.crew) {
-            if (c.state === ST_DEAD || c.state === ST_SURRENDER) continue;
-            const ex = c.x - x, ey = c.y - y;
-            if (ex * ex + ey * ey < 2.7 * 2.7 * FIG_SIZE * FIG_SIZE) {
-              this.hitCrew(c, this.bdmg[i], this.bfrom[i]);
+            if (c.state === ST_DEAD || c.state === ST_SURRENDER || c.state === ST_EGG) continue;
+            const ex = c.x - x, ey = c.y - y, hr = this.bug(c) ? BUG_R[c.type - BUG_CRAWLER] : 2.7 * FIG_SIZE;
+            if (ex * ex + ey * ey < hr * hr) {
+              this.hitCrew(c, this.bdmg[i], this.bfrom[i], this.bvx[i], this.bvy[i]);
               this.blife[i] = 0;
               this.sparks(x, y, GUN_Z, 5, FX_GOLD);
               break;
@@ -2369,6 +2535,7 @@ export class Boarding {
             const ex = av.x - x, ey = av.y - y;
             if (ex * ex + ey * ey < 2.4 * 2.4 * FIG_SIZE * FIG_SIZE) {
               this.hitPlayer(av, this.bdmg[i]);
+              if (this.bgun[i] === GUN_ACID) this.splash(av.x, av.y);
               this.blife[i] = 0;
               this.sparks(x, y, GUN_Z, 5, FX_RED);
               break;
@@ -2385,6 +2552,16 @@ export class Boarding {
     const ix = x - this.bvx[i] * back * 1.2, iy = y - this.bvy[i] * back * 1.2;
     this.sparks(ix, iy, GUN_Z, 6, this.bown[i] === 0 ? FX_SPARK : FX_RED);
     const t = this.tileAt(x, y);
+    if (this.hive) {
+      // In the hive a boarder's shot tears at a membrane or a clutch; a glob of acid splashes where it lands.
+      if (this.bgun[i] === GUN_ACID) this.splash(ix, iy);
+      else if (t >= 0 && this.bown[i] === 0) {
+        const dmg = this.bdmg[i] * (GUNS[this.bgun[i]]?.wreck ?? 1);
+        if (this.deck.tile[t] === T_DOOR) this.hitMembrane(this.deck.doorAt[t], dmg, this.bfrom[i]);
+        else if (this.deck.machAt[t] >= 0) this.hitClutch(this.deck.machAt[t], dmg, this.bfrom[i]);
+      }
+      return;
+    }
     if (t >= 0 && this.bown[i] === 0 && this.deck.machAt[t] >= 0) this.hitMachine(this.deck.machAt[t], this.bdmg[i] * (GUNS[this.bgun[i]]?.wreck ?? 1), this.bfrom[i]);
   }
 
@@ -2403,9 +2580,17 @@ export class Boarding {
     }
   }
 
-  private hitCrew(c: Crew, dmg: number, by: Avatar | null): void {
+  private hitCrew(c: Crew, dmg: number, by: Avatar | null, vx = 0, vy = 0): void {
     // (On a mirror a shot only shows: the host says what it did.)
     if (this.mode === MIRROR) return;
+    if ((c.type === BUG_GUARDIAN || c.type === BUG_QUEEN) && (vx || vy)) {
+      // Armoured in front: a shot coming at its face glances off. Take it from the side or behind.
+      const v = Math.hypot(vx, vy), fx = Math.sin(c.yaw), fy = Math.cos(c.yaw);
+      if ((vx * fx + vy * fy) / v < -0.45) {
+        dmg *= c.type === BUG_GUARDIAN ? 0.15 : 0.5;
+        this.sparks(c.x + fx * 3, c.y + fy * 3, GUN_Z, 4, FX_SPARK);
+      }
+    }
     c.hp -= dmg;
     c.inst.flash = 1;
     c.hitT = 0;
@@ -2417,9 +2602,20 @@ export class Boarding {
       (by ?? this.me).tally.kills++;
       this.snd('bKill');
       this.fxKill(c);
-      // What he carried spills from the body: some credits, now and then a medkit.
-      if (this.rnd() < [0.6, 0.7, 0.9][c.type]) this.spillCredits(Math.round((10 + this.rnd() * [20, 35, 60][c.type]) / 5) * 5, c.x, c.y, this.rnd() * TAU, 2, 10);
-      if (this.rnd() < [0.15, 0.4, 0.25][c.type]) this.addPickup(PK_MEDKIT, MEDKIT_HP, c.x, c.y, this.rnd() * TAU, 9);
+      if (this.bug(c)) {
+        // A bug's bounty is its killer's; a spitter bursts in a splash of its own acid.
+        const who = by ?? this.me, pay = Math.round(C_BOUNTY[c.type] * (0.8 + 0.2 * this.hpMul) / 5) * 5;
+        who.tally.loot += pay;
+        this.floater(c.x, c.y, pay, 'CR', GOLD);
+        this.fxHatch(c.x, c.y);
+        if (c.type === BUG_SPITTER || c.type === BUG_QUEEN) this.splash(c.x, c.y);
+        if (c.type === BUG_QUEEN) this.big('THE QUEEN IS DEAD', GOLD);
+        if (this.rnd() < 0.08) this.addPickup(PK_MEDKIT, MEDKIT_HP, c.x, c.y, this.rnd() * TAU, 9);
+      } else {
+        // What he carried spills from the body: some credits, now and then a medkit.
+        if (this.rnd() < [0.6, 0.7, 0.9][c.type]) this.spillCredits(Math.round((10 + this.rnd() * [20, 35, 60][c.type]) / 5) * 5, c.x, c.y, this.rnd() * TAU, 2, 10);
+        if (this.rnd() < [0.15, 0.4, 0.25][c.type]) this.addPickup(PK_MEDKIT, MEDKIT_HP, c.x, c.y, this.rnd() * TAU, 9);
+      }
       if (this.mode === HOST) this.ev(['k', this.crew.indexOf(c), Math.round(c.inst.yaw * 100)]);
       return;
     }
@@ -2620,6 +2816,340 @@ export class Boarding {
   }
 
   // ------------------------------------------------------------------------------------------
+  // The hive (setup.hive): eggs, membranes, the relic's cut, acid, and the bugs' way of fighting
+  // ------------------------------------------------------------------------------------------
+
+  /** A bug: the hive's crew. */
+  private bug(c: Crew): boolean {
+    return c.type >= BUG_CRAWLER;
+  }
+
+  /** The nearest boarder on their feet within `r` of a point (and, `sight`, in its line of sight), or null. */
+  private nearestAvatar(x: number, y: number, r: number, sight: boolean): Avatar | null {
+    let best: Avatar | null = null, bd = r;
+    for (const av of this.avatars) {
+      if (av.dead || av.out) continue;
+      const d = Math.hypot(av.x - x, av.y - y);
+      if (d < bd && (!sight || this.los(x, y, av.x, av.y))) { bd = d; best = av; }
+    }
+    return best;
+  }
+
+  /** An egg is still in this clutch. */
+  private eggIn(k: number): boolean {
+    for (const c of this.crew) if (c.state === ST_EGG && c.egg === k) return true;
+    return false;
+  }
+
+  /**
+   * The hive's own turn (single player and the host): a boarder near a clutch sets it wobbling and an
+   * egg breaks out at the end of it; the relic's cut runs while someone stands by it; once the heart has
+   * woken its walls give up their bugs one by one; acid on the floor burns.
+   */
+  private updateHive(dt: number): void {
+    for (let k = 0; k < this.clutches.length; k++) {
+      const cl = this.clutches[k];
+      if (cl.burst) continue;
+      cl.cool = Math.max(0, cl.cool - dt);
+      if (cl.wob > 0) {
+        cl.wob -= dt;
+        if (cl.wob <= 0) {
+          cl.wob = 0;
+          const i = this.crew.findIndex((c) => c.state === ST_EGG && c.egg === k);
+          if (i >= 0) this.hatch(i, cl);
+        }
+        continue;
+      }
+      if (cl.cool > 0 || !this.eggIn(k)) continue;
+      if (this.nearestAvatar(cl.x, cl.y, HATCH_R, true)) {
+        cl.wob = HATCH_WOB;
+        this.ev(['hw', k]);
+      }
+    }
+    const it = this.item;
+    if (it && !it.taken && this.cut >= 0) {
+      // (The cut is held, not keyed: it runs while anyone stands at the relic, and waits while nobody does.)
+      this.cutBy = this.nearestAvatar(it.x, it.y, CUT_REACH, false);
+      if (this.cutBy) {
+        this.cut = Math.min(1, this.cut + dt / CUT_TIME);
+        if (this.cut >= 1) this.relicFree(this.cutBy);
+      }
+    }
+    if (this.woke > 0) {
+      this.woke += dt;
+      this.wakeT -= dt;
+      if (this.wakeT <= 0) {
+        this.wakeT = 1.2 + this.rnd() * 0.9;
+        const i = this.crew.findIndex((c) => c.state === ST_EGG && c.egg === -2);
+        if (i >= 0) this.hatch(i, null);
+      }
+    }
+    this.updatePuddles(dt);
+  }
+
+  /** A bug comes out: from its clutch (toward whoever woke it), or out of the heart's wall where it lay. */
+  private hatch(i: number, cl: ClutchRt | null): void {
+    const c = this.crew[i];
+    if (!c || c.state !== ST_EGG) return;
+    const tgt = this.nearestAvatar(c.x, c.y, 1e9, false);
+    if (cl) {
+      const a = tgt ? Math.atan2(tgt.x - cl.x, tgt.y - cl.y) : this.rnd() * TAU;
+      c.x = cl.x + Math.sin(a) * TILE;
+      c.y = cl.y + Math.cos(a) * TILE;
+      this.resolve(c, R_BODY);
+      cl.cool = 2.2;
+    }
+    c.state = ST_COMBAT;
+    c.alert = 1;
+    c.fire = 0.5 + this.rnd() * 0.4;
+    c.tgt = tgt;
+    if (tgt) {
+      c.lastX = tgt.x;
+      c.lastY = tgt.y;
+      c.yaw = Math.atan2(tgt.x - c.x, tgt.y - c.y);
+    }
+    this.place(c);
+    this.fxHatch(c.x, c.y);
+    this.snd('squish');
+    this.ev(['hh', i, r10(c.x), r10(c.y)]);
+  }
+
+  private fxHatch(x: number, y: number): void {
+    for (let n = 0; n < 16; n++) {
+      const a = this.fxr() * TAU, s = 8 + this.fxr() * 26;
+      this.particles.spawn(x, y, FLOOR_Z + 3, Math.cos(a) * s, Math.sin(a) * s, 8 + this.fxr() * 22, 0.4 + this.fxr() * 0.4, 1.3, n & 1 ? FX_HEAL : FX_DEBRIS, 80, 1.5);
+    }
+  }
+
+  /** A shot hits a membrane: it gives way when its hp runs out (a sealed one shrugs it off). */
+  private hitMembrane(k: number, dmg: number, by: Avatar | null): void {
+    const dr = this.doors[k];
+    if (!dr || !dr.locked) return;
+    dr.leafA.flash = dr.leafB.flash = 0.7;
+    if (this.mode === MIRROR) return;
+    if (dr.seal >= 0) {
+      if (by && dr.cool <= 0) { dr.cool = 4; this.say('SEALED - CLEAR THE EGG CHAMBER TO OPEN IT', ORANGE, by); }
+      return;
+    }
+    dr.hp -= dmg;
+    if (dr.hp <= 0) this.burstMembrane(k, true);
+  }
+
+  /** A membrane gives way (shot through, or withered when its nest was cleared): the neck is open for good. */
+  private burstMembrane(k: number, shot: boolean): void {
+    const dr = this.doors[k];
+    if (!dr || !dr.locked) return;
+    dr.locked = false;
+    dr.hp = 0;
+    dr.seal = -1;
+    dr.stuck = 1;
+    dr.open = 1;
+    dr.lamp.model = this.memRim[2] ?? dr.lamp.model;
+    for (let n = 0; n < 22; n++) {
+      const a = this.fxr() * TAU, s = 6 + this.fxr() * 30;
+      this.particles.spawn(dr.x, dr.y, FLOOR_Z + 2 + this.fxr() * 7, Math.cos(a) * s, Math.sin(a) * s, 4 + this.fxr() * 16, 0.5 + this.fxr() * 0.5, 1.4, n & 1 ? FX_HEAL : FX_DEBRIS, 70, 1.5);
+    }
+    this.snd('splat');
+    if (this.mode === MIRROR) return;
+    // The bugs beyond hear it go.
+    this.alert(dr.x, dr.y, NOISE, false);
+    this.ev(['hm', k, shot ? 1 : 0]);
+  }
+
+  /** A shot hits a clutch: it bursts when its hp runs out. */
+  private hitClutch(k: number, dmg: number, by: Avatar | null): void {
+    const cl = this.clutches[k];
+    if (!cl || cl.burst) return;
+    cl.inst.flash = 0.7;
+    if (this.mode === MIRROR) return;
+    cl.hp -= dmg;
+    if (cl.hp <= 0) this.burstClutch(k, by);
+  }
+
+  /**
+   * A clutch bursts: the eggs still in it die with it, and its resin is the shooter's. A nest with no
+   * clutch left lets go of the membrane it held sealed.
+   */
+  private burstClutch(k: number, by: Avatar | null): void {
+    const cl = this.clutches[k];
+    if (!cl || cl.burst) return;
+    cl.burst = true;
+    cl.hp = 0;
+    cl.wob = 0;
+    if (this.clutchBurst) cl.inst.model = this.clutchBurst;
+    // (A burst clutch is a low pool of shell: shots pass over it now. Only cover changes, which the deck's sig leaves out.)
+    this.deck.cover[this.tileAt(cl.x, cl.y)] = 0;
+    cl.inst.flash = 1;
+    for (const c of this.crew) if (c.state === ST_EGG && c.egg === k) { c.state = ST_DEAD; c.gone = true; c.hp = 0; }
+    this.fxHatch(cl.x, cl.y);
+    this.snd('splat');
+    if (this.mode === MIRROR) return;
+    const who = by ?? this.me;
+    const slot = who.tally.cargo.find((g) => g[0] === G_RESIN);
+    if (slot) slot[1]++;
+    else who.tally.cargo.push([G_RESIN, 1]);
+    this.floater(cl.x, cl.y, 1, 'XENO RESIN', hex(0xc8ff6a));
+    this.ev(['hc', k]);
+    if (this.clutches.every((q) => q.room !== cl.room || q.burst)) {
+      let opened = false;
+      this.doors.forEach((dr, i) => {
+        if (dr.seal === cl.room && dr.locked) { this.burstMembrane(i, false); opened = true; }
+      });
+      this.big(opened ? 'NEST CLEARED - THE SEALED MEMBRANE WITHERS' : 'NEST CLEARED', GREEN);
+    }
+  }
+
+  /** E at the relic: the cut begins, and the heart wakes. */
+  private startCut(av: Avatar): void {
+    if (this.cut >= 0 || !this.item || this.item.taken) return;
+    this.cut = 0;
+    this.cutBy = av;
+    this.woke = 1e-3;
+    this.wakeT = 0.5;
+    this.alarmT = 1e9;
+    // Every bug in the cave hears it.
+    this.alert(this.item.x, this.item.y, 1e9, true);
+    this.snd('screech');
+    this.big('THE HIVE WAKES - HOLD THE HEART', ALERT);
+    this.ev(['hx']);
+  }
+
+  /** The cut is done: the relic is the cutter's. */
+  private relicFree(av: Avatar): void {
+    const it = this.item;
+    if (!it || it.taken) return;
+    it.taken = true;
+    this.cut = 1;
+    if (this.relicFreed) it.inst.model = this.relicFreed;
+    av.tally.item = true;
+    this.snd('bLoot', av);
+    this.big(`${this.itemName()} CUT FREE - GET OUT`, GOLD);
+    this.fxItem();
+    this.ev(['I']);
+  }
+
+  /** Acid on the floor: it fades, and (single player and the host) burns whoever stands in it. */
+  private updatePuddles(dt: number): void {
+    for (let k = this.puddles.length - 1; k >= 0; k--) {
+      const p = this.puddles[k];
+      p.t -= dt;
+      if (p.t <= 0) { this.puddles.splice(k, 1); continue; }
+      if (this.fxr() < dt * 6) this.particles.spawn(p.x + (this.fxr() - 0.5) * 6, p.y + (this.fxr() - 0.5) * 6, FLOOR_Z + 0.5, 0, 0, 6 + this.fxr() * 6, 0.5, 1, FX_HEAL, 0, 0.6);
+      if (this.mode === MIRROR) continue;
+      for (const av of this.avatars) {
+        if (av.dead || av.out || Math.hypot(av.x - p.x, av.y - p.y) > PUDDLE_R) continue;
+        // (Burns come in bites of two, not a flicker of hurts every frame.)
+        const acc = (this.burn.get(av.id) ?? 0) + PUDDLE_DPS * dt * this.dmgMul;
+        if (acc >= 2) { this.burn.set(av.id, acc - 2); this.hitPlayer(av, 2); } else this.burn.set(av.id, acc);
+      }
+    }
+  }
+  private readonly burn = new Map<number, number>();
+
+  /** A glob of acid lands: a splash, and a puddle that burns for a while. */
+  private splash(x: number, y: number): void {
+    if (this.puddles.length > 24) this.puddles.shift();
+    this.puddles.push({ x, y, t: PUDDLE_T });
+    for (let n = 0; n < 8; n++) {
+      const a = this.fxr() * TAU, s = 6 + this.fxr() * 18;
+      this.particles.spawn(x, y, FLOOR_Z + 2, Math.cos(a) * s, Math.sin(a) * s, 6 + this.fxr() * 14, 0.4, 1.2, FX_HEAL, 60, 1);
+    }
+  }
+
+  /**
+   * A bug in a fight that sees its boarder (or is in the middle of a strike): crawlers run in and bite,
+   * guardians close and charge, spitters and the queen keep their distance and lob acid. Returns the
+   * heading it wants.
+   */
+  private bugFight(c: Crew, P: Avatar, dist: number, dt: number): number {
+    const sp = C_SPEED[c.type], dx = P.x - c.x, dy = P.y - c.y, ux = dx / (dist || 1), uy = dy / (dist || 1);
+    c.fire -= dt;
+    if (c.charge > 0) {
+      // Head down and straight on, whatever is in the way: a wall ends it, and so does a boarder.
+      c.charge -= dt;
+      const ox = c.x, oy = c.y, v = sp * 3.2 * dt;
+      this.move(c, c.chX * v, c.chY * v, R_BODY);
+      c.moving = true;
+      if (Math.hypot(c.x - ox, c.y - oy) < v * 0.3) c.charge = 0;
+      for (const av of this.avatars) {
+        if (av.dead || av.out || Math.hypot(av.x - c.x, av.y - c.y) > SPACING + 1.5) continue;
+        this.hitPlayer(av, Math.round(C_DMG[c.type] * this.dmgMul));
+        c.charge = 0;
+        break;
+      }
+      return Math.atan2(c.chX, c.chY);
+    }
+    const yaw = Math.atan2(dx, dy);
+    if (c.tele > 0) {
+      c.tele -= dt;
+      if (c.tele <= 0) this.bugStrike(c, P, dist, ux, uy);
+      return yaw;
+    }
+    const melee = c.type === BUG_CRAWLER, guard = c.type === BUG_GUARDIAN;
+    const reach = melee ? 2 * TILE : guard ? 6 * TILE : 9 * TILE;
+    if (c.sees && c.fire <= 0 && dist <= reach && this.inView(c, P)) {
+      c.tele = C_TELE[c.type];
+      return yaw;
+    }
+    let mvx = 0, mvy = 0;
+    if (melee || guard) {
+      if (dist > (melee ? 1.3 : 2.5) * TILE) { mvx = ux; mvy = uy; }
+      // (Crawlers come in on a weave, not a straight line.)
+      if (melee) { const w = Math.sin(this.t * 5 + c.home * 1.7) * 0.6; mvx += -uy * w; mvy += ux * w; }
+    } else {
+      if (dist > 7 * TILE || !this.inView(c, P)) { mvx = ux; mvy = uy; }
+      else if (dist < 4 * TILE) { mvx = -ux; mvy = -uy; }
+      c.strafeT -= dt;
+      if (c.strafeT <= 0) {
+        c.strafeT = 1 + this.rnd() * 1.4;
+        c.strafe = this.rnd() < 0.3 ? 0 : this.rnd() < 0.5 ? -1 : 1;
+      }
+      mvx += -uy * c.strafe * 0.8;
+      mvy += ux * c.strafe * 0.8;
+    }
+    const ml = Math.hypot(mvx, mvy);
+    if (ml > 0.01) {
+      const v = sp / ml;
+      const ox = c.x, oy = c.y;
+      this.move(c, mvx * v * dt, mvy * v * dt, R_BODY);
+      const moved = Math.hypot(c.x - ox, c.y - oy);
+      if (moved < v * ml * dt * 0.3) c.strafe = -c.strafe;
+      c.moving = moved > 0.01;
+    }
+    return yaw;
+  }
+
+  /** The end of a bug's wind-up: the bite, the charge, or the spit. */
+  private bugStrike(c: Crew, P: Avatar, dist: number, ux: number, uy: number): void {
+    c.fire = C_CD[c.type] + this.rnd() * 0.5;
+    if (c.type === BUG_CRAWLER) {
+      // A lunge: the bite lands if the boarder is still in reach.
+      this.move(c, ux * TILE * 0.7, uy * TILE * 0.7, R_BODY);
+      if (!P.dead && !P.out && Math.hypot(P.x - c.x, P.y - c.y) < 1.6 * TILE) this.hitPlayer(P, Math.round((C_DMG[c.type] + this.rnd() * 3) * this.dmgMul));
+      this.snd('squish');
+      return;
+    }
+    if (c.type === BUG_GUARDIAN) {
+      c.charge = 0.8;
+      c.chX = ux;
+      c.chY = uy;
+      this.snd('screech');
+      return;
+    }
+    // Spitters (and the queen, three at a time): a glob of acid lobbed at the boarder, with a little lead.
+    const lead = (dist / ACID_SPEED) * 0.5;
+    const ax = P.x + P.lastMx * (P.moving ? SPEED : 0) * lead - c.x, ay = P.y + P.lastMy * (P.moving ? SPEED : 0) * lead - c.y;
+    const n = C_BURST[c.type], base = Math.atan2(ax, ay);
+    for (let k = 0; k < n; k++) {
+      const a = base + (k - (n - 1) / 2) * 0.25 + (this.rnd() + this.rnd() - 1) * C_SPREAD[c.type];
+      this.spawnBolt(c.x + Math.sin(a) * 3, c.y + Math.cos(a) * 3, Math.sin(a), Math.cos(a), ACID_SPEED, 1, Math.round(C_DMG[c.type] * this.dmgMul), null, GUN_ACID);
+    }
+    this.snd('spit');
+    // The queen's shriek calls the walls as well.
+    if (c.type === BUG_QUEEN && this.woke > 0 && this.rnd() < 0.4) this.wakeT = Math.min(this.wakeT, 0.1);
+  }
+
+  // ------------------------------------------------------------------------------------------
   // A shared interior: the host's side
   // ------------------------------------------------------------------------------------------
 
@@ -2748,8 +3278,10 @@ export class Boarding {
       over: this.result.overload ? [Math.round(this.overT * 10) / 10, this.overTotal] : [-1, 0],
       alarm: this.alarmT > 0 ? 1 : 0,
       pickups: this.pickups.filter((p) => !p.taken).map((p) => [p.id, p.kind, p.value, r10(p.x), r10(p.y)]),
-      crew: this.crew.map((c) => [r10(c.x), r10(c.y), Math.round((c.state === ST_DEAD ? c.inst.yaw : c.yaw) * 100), c.state, Math.max(0, Math.round(c.hp))]),
+      // (An egg that died in its clutch goes as dead with hp -1: a mirror leaves no body for it.)
+      crew: this.crew.map((c) => [r10(c.x), r10(c.y), Math.round((c.state === ST_DEAD ? c.inst.yaw : c.yaw) * 100), c.state, c.gone ? -1 : Math.max(0, Math.round(c.hp))]),
       avatars: this.avatars.map((av) => [av.id, av.name, av.color, r10(av.x), r10(av.y), Math.round(av.yaw * 100), Math.max(0, Math.round(av.hp)), av.dead ? 1 : 0, av.gun, av.armor, av.cap, Math.round(av.charge)]),
+      hive: this.hive ? { mem: this.doors.map((dr) => (dr.locked ? Math.round(dr.hp) : -1)), clu: this.clutches.map((c) => (c.burst ? -1 : Math.round(c.hp))), cut: Math.round(this.cut * 1000), woke: this.woke > 0 ? 1 : 0 } : undefined,
     };
   }
 
@@ -2787,7 +3319,8 @@ export class Boarding {
         if (me.repCrew[i] > 0) me.repCrew[i]--;
       }
     }
-    const ms = this.machines.map((m) => Math.max(0, Math.round(m.hp)));
+    // (The hive has no machines: its membranes', its clutches' and the relic's cut take their place.)
+    const ms = this.hive ? [...this.doors.map((dr) => (dr.locked ? Math.max(0, Math.round(dr.hp)) : -1)), ...this.clutches.map((c) => Math.max(0, Math.round(c.hp))), Math.round(this.cut * 1000)] : this.machines.map((m) => Math.max(0, Math.round(m.hp)));
     const msig = ms.join();
     if (msig !== me.sentMach) { me.sentMach = msig; me.repMach = 3; }
     const mach = me.repMach > 0 || tick % 40 === 0 ? ms : 0;
@@ -2802,7 +3335,7 @@ export class Boarding {
   /** Mirror: the interior as the host has it now (on coming aboard), and which boarder is this machine's. */
   mirrorState(w: BoardWire, localId: number): void {
     this.mismatch = w.sig !== this.sig;
-    w.doors.forEach((v, i) => {
+    if (!this.hive) w.doors.forEach((v, i) => {
       const dr = this.doors[i];
       if (!dr || dr.locked === (v === 1)) return;
       dr.locked = v === 1;
@@ -2831,12 +3364,22 @@ export class Boarding {
     w.crew.forEach(([x, y, yaw, state, hp], i) => {
       const c = this.crew[i];
       if (!c) return;
-      c.x = x / 10; c.y = y / 10; c.yaw = yaw / 100; c.hp = hp; c.state = state;
+      c.x = x / 10; c.y = y / 10; c.yaw = yaw / 100; c.hp = Math.max(0, hp); c.state = state;
+      c.gone = state === ST_DEAD && hp < 0;
       c.samples.length = 0;
       c.inst.model = state === ST_DEAD ? c.set.dead : state === ST_SURRENDER ? c.set.up : c.set.walk[0];
       this.place(c);
       if (state === ST_DEAD) c.inst.yaw = yaw / 100;
     });
+    if (w.hive && this.hive) {
+      // The hive: membranes burst or how much they have left, clutches burst, the cut and the heart.
+      w.hive.mem.forEach((hp, i) => { const dr = this.doors[i]; if (!dr) return; if (hp < 0) this.burstMembrane(i, false); else dr.hp = hp; });
+      w.hive.clu.forEach((hp, i) => { const cl = this.clutches[i]; if (!cl) return; if (hp < 0) this.burstClutch(i, null); else cl.hp = hp; });
+      this.cut = w.hive.cut / 1000;
+      if (w.hive.woke) this.woke = 1e-3;
+      // (Bursting what had already gone threw its debris about: not news to someone just arriving.)
+      this.particles.clear();
+    }
     this.avatars.length = 0;
     for (const [id, name, color, x, y, yaw, hp, dead, gun, armor, cap, charge] of w.avatars) {
       const av = this.newAvatar(id, name, color, { ...defaultGear(), gun: gun ?? 0, armor: armor ?? 0 });
@@ -2929,7 +3472,25 @@ export class Boarding {
         this.consoleInst.model = this.consoleModels[1];
         if (this.hack && this.hack.door < 0) this.hack = null;
         break;
-      case 'k': { const c = this.crew[n(1)]; if (c) this.mirrorDead(c, n(2) / 100); break; }
+      case 'k': {
+        const c = this.crew[n(1)];
+        if (c) { if (c.type === BUG_SPITTER || c.type === BUG_QUEEN) this.splash(c.x, c.y); this.mirrorDead(c, n(2) / 100); }
+        break;
+      }
+      case 'hw': { const cl = this.clutches[n(1)]; if (cl && !cl.burst) cl.wob = HATCH_WOB; break; }
+      case 'hh': {
+        const c = this.crew[n(1)];
+        if (!c || c.state !== ST_EGG) break;
+        c.x = n(2) / 10; c.y = n(3) / 10;
+        c.samples.length = 0;
+        c.state = ST_COMBAT;
+        this.place(c);
+        this.fxHatch(c.x, c.y);
+        break;
+      }
+      case 'hm': this.burstMembrane(n(1), n(2) === 1); break;
+      case 'hc': this.burstClutch(n(1), null); break;
+      case 'hx': this.cut = Math.max(0, this.cut); this.woke = Math.max(this.woke, 1e-3); this.alarmT = 1e9; break;
       case 'A+':
         if (!this.avatar(n(1))) this.avatars.push(this.newAvatar(n(1), String(e[2]), n(3), { ...defaultGear(), gun: n(4) > 0 ? n(4) : 0, armor: n(5) > 0 ? n(5) : 0 }));
         break;
@@ -2943,6 +3504,7 @@ export class Boarding {
 
   private mirrorDead(c: Crew, fall: number): void {
     if (c.state === ST_DEAD) return;
+    if (c.state === ST_EGG) { c.state = ST_DEAD; c.gone = true; return; }
     c.state = ST_DEAD;
     c.hp = 0;
     c.moving = false;
@@ -3032,15 +3594,40 @@ export class Boarding {
       if (r[4] < c.hp && state !== ST_DEAD) { c.hitT = 0; c.inst.flash = 1; }
       c.hp = r[4];
       this.sample(c.samples, at, r[1] / 10, r[2] / 10, r[3] / 20);
-      if (state === ST_DEAD) this.mirrorDead(c, this.fallYaw(r[3] / 20));
-      else if (c.state !== ST_DEAD) c.state = state;
+      if (state === ST_DEAD) {
+        // (An egg that died in its clutch leaves no body.)
+        if (c.state === ST_EGG) { c.state = ST_DEAD; c.gone = true; } else this.mirrorDead(c, this.fallYaw(r[3] / 20));
+      } else if (c.state !== ST_DEAD) {
+        if (c.state === ST_EGG && state !== ST_EGG) {
+          // Hatched (the snapshot beat the event here).
+          c.x = r[1] / 10; c.y = r[2] / 10;
+          this.place(c);
+          this.fxHatch(c.x, c.y);
+        }
+        c.state = state;
+      }
       c.moving = (f & 8) !== 0;
       c.sees = (f & 16) !== 0;
       c.alert = f & 32 ? Math.max(c.alert, 0.2) : 0;
       c.tele = f & 64 ? Math.max(c.tele, 0.12) : 0;
     }
 
-    if (Array.isArray(mach)) mach.forEach((hp, i) => {
+    if (Array.isArray(mach) && this.hive) {
+      // The hive's: each membrane (-1 burst), each clutch, then the relic's cut in thousandths.
+      const nd = this.doors.length, nc = this.clutches.length;
+      mach.forEach((hp, i) => {
+        if (i < nd) {
+          const dr = this.doors[i];
+          if (hp < 0) this.burstMembrane(i, false);
+          else if (dr.locked) { if (hp < dr.hp) dr.leafA.flash = dr.leafB.flash = 0.7; dr.hp = hp; }
+        } else if (i < nd + nc) {
+          const cl = this.clutches[i - nd];
+          if (cl.burst) return;
+          if (hp < cl.hp) cl.inst.flash = 0.7;
+          cl.hp = hp;
+        } else if (hp >= 0) this.cut = hp / 1000;
+      });
+    } else if (Array.isArray(mach)) mach.forEach((hp, i) => {
       const m = this.machines[i];
       if (!m || m.wrecked) return;
       if (hp < m.hp) { m.hitT = 0; for (const inst of m.insts) inst.flash = 0.7; }
@@ -3128,7 +3715,8 @@ export class Boarding {
     while (n < this.lateShots.length && this.lateShots[n].at <= this.hostMs) {
       const [x, y, a, speed, who, gun] = this.lateShots[n++].w;
       const dx = Math.sin(a / 1000), dy = Math.cos(a / 1000);
-      this.spawnBolt(x / 10, y / 10, dx, dy, speed, who ? 0 : 1, 0, null, who && gun > 0 ? gun - 1 : -1);
+      // (A crew shot with gun -1 on the wire is a spitter's glob of acid.)
+      this.spawnBolt(x / 10, y / 10, dx, dy, speed, who ? 0 : 1, 0, null, who && gun > 0 ? gun - 1 : !who && gun === -1 ? GUN_ACID : -1);
       if (this.here) sfx(who ? 'bGun' : 'bGunEnemy');
       this.fxMuzzle(x / 10, y / 10, dx, dy, who ? 30 : 25, who ? FX_GOLD : FX_RED);
     }
@@ -3140,7 +3728,7 @@ export class Boarding {
     const t = this.hostMs - B_INTERP, o = { x: 0, y: 0, yaw: 0 };
     for (const c of this.crew) {
       c.inst.flash = Math.max(0, c.inst.flash - dt * 6);
-      if (c.state === ST_DEAD) continue;
+      if (c.state === ST_DEAD || c.state === ST_EGG) continue;
       c.hitT += dt;
       o.x = c.x; o.y = c.y; o.yaw = c.yaw;
       this.between(c.samples, t, o);
@@ -3149,7 +3737,8 @@ export class Boarding {
       else {
         if (c.moving) c.walk += (dt * C_SPEED[c.type]) / STRIDE;
         c.inst.model = c.moving ? c.set.walk[walkFrame(c.walk)] : c.set.walk[0];
-        if (c.tele > 0) { c.tele -= dt; this.fxWindUp(c); }
+        // (A bug winding up rears to strike rather than showing a muzzle's glint.)
+        if (c.tele > 0) { c.tele -= dt; if (this.bug(c)) c.inst.model = c.set.up; else this.fxWindUp(c); }
       }
       this.place(c);
     }
@@ -3211,15 +3800,23 @@ export class Boarding {
       }
     }
     for (const m of this.machines) for (const inst of m.insts) if (stacks.visible(inst)) stacks.draw(inst);
-    if (stacks.visible(this.consoleInst)) stacks.draw(this.consoleInst);
+    if (!this.hive && stacks.visible(this.consoleInst)) stacks.draw(this.consoleInst);
+    for (const cl of this.clutches) {
+      if (!stacks.visible(cl.inst)) continue;
+      // A clutch about to give up an egg shivers.
+      const w = cl.wob > 0 ? Math.min(1, cl.wob * 2) : 0;
+      cl.inst.roll = w * 0.12 * Math.sin(time * 47);
+      cl.inst.pitch = w * 0.1 * Math.sin(time * 39 + 1);
+      stacks.draw(cl.inst);
+    }
     for (const l of this.lockers) if (stacks.visible(l.inst)) stacks.draw(l.inst);
     for (const l of this.pods) if (stacks.visible(l.inst)) stacks.draw(l.inst);
     for (const inst of this.wreckage) if (stacks.visible(inst)) stacks.draw(inst);
     for (const pk of this.pickups) if (!pk.taken && stacks.visible(pk.inst)) stacks.draw(pk.inst);
     for (let i = 0; i < this.crew.length; i++) {
       const c = this.crew[i];
-      if (!stacks.visible(c.inst)) continue;
-      if (c.state !== ST_DEAD) this.drawShadow(stacks, c.x, c.y);
+      if (c.state === ST_EGG || c.gone || !stacks.visible(c.inst)) continue;
+      if (c.state !== ST_DEAD && !this.bug(c)) this.drawShadow(stacks, c.x, c.y);
       // Hostile crew stand in a red ring; one who has given up loses it.
       const ring = this.crewRings[i];
       if (ring && c.state !== ST_DEAD && c.state !== ST_SURRENDER) {
@@ -3227,7 +3824,8 @@ export class Boarding {
         ring.y = c.y;
         stacks.draw(ring);
       }
-      this.lean(c.inst, c.state !== ST_DEAD);
+      // (Bugs are low to the ground: seen from above they read as they are, with no lean.)
+      this.lean(c.inst, c.state !== ST_DEAD && !this.bug(c));
       stacks.draw(c.inst);
     }
     // The boarders, this machine's own last (each stands in a ring of their colour while on their feet).
@@ -3242,11 +3840,25 @@ export class Boarding {
         this.lean(av.inst, !av.dead);
         stacks.draw(av.inst);
       }
-    this.drawSpace(fb);
-    this.drawDock(fb);
+    if (this.hive) {
+      // The cave has no space round it: whatever the rock does not cover is rock in shadow.
+      this.drawCaveBack(fb);
+    } else {
+      this.drawSpace(fb);
+      this.drawDock(fb);
+    }
     outlinePass(fb, cam);
-    if (this.derelict) this.lampMask(fb, time);
+    if (this.derelict || this.hive) this.lampMask(fb, time);
     this.drawGlows(fb, time);
+    if (this.hive) {
+      // The growths glow over the dark; the relic (or the hollow it left) is lit by its own light.
+      for (const g of this.growths) if (stacks.visible(g.inst)) stacks.draw(g.inst);
+      if (this.item) {
+        this.item.inst.z = FLOOR_Z;
+        if (this.cut >= 0 && this.cut < 1) this.item.inst.flash = 0.3 + 0.3 * Math.sin(time * 18);
+        stacks.draw(this.item.inst);
+      }
+    }
     if (this.derelict) {
       // Dead ship: the few lights that still burn sit on top of the darkness.
       for (const l of this.emLamps) if (stacks.visible(l.inst)) stacks.draw(l.inst);
@@ -3265,6 +3877,13 @@ export class Boarding {
       // Each gun's bolt looks its own: the arc rifle's long and blue-white, shotgun slugs short.
       const gun = this.bown[i] === 0 ? GUNS[this.bgun[i]] : undefined, arc = (gun?.draw ?? 0) > 0;
       const vx = this.bvx[i], vy = this.bvy[i], k = (arc ? 12 : gun && gun.pellets > 1 ? 4 : 7) / (Math.hypot(vx, vy) || 1);
+      if (this.bgun[i] === GUN_ACID) {
+        // A spitter's glob: a fat, glowing blob with a short drip of a trail.
+        drawBeam(fb, cam, this.bx[i] - vx * k * 0.5, this.by[i] - vy * k * 0.5, GUN_Z - 1.4, this.bx[i], this.by[i], GUN_Z - 1.4, BOLT_SHADOW, BOLT_SHADOW, true);
+        drawBeam(fb, cam, this.bx[i] - vx * k * 0.5, this.by[i] - vy * k * 0.5, GUN_Z, this.bx[i], this.by[i], GUN_Z, ACID_CORE, ACID_GLOW, true);
+        drawBeam(fb, cam, this.bx[i] - vx * k * 0.15, this.by[i] - vy * k * 0.15, GUN_Z + 0.6, this.bx[i], this.by[i], GUN_Z + 0.6, ACID_CORE, ACID_CORE, true);
+        continue;
+      }
       const pl = this.bown[i] === 0;
       // A dark line under every bolt keeps it readable on any deck, gold or red or blue.
       drawBeam(fb, cam, this.bx[i] - vx * k, this.by[i] - vy * k, GUN_Z - 1.4, this.bx[i], this.by[i], GUN_Z - 1.4, BOLT_SHADOW, BOLT_SHADOW, true);
@@ -3310,7 +3929,8 @@ export class Boarding {
     const W = fb.width, H = fb.height, n = W * H;
     if (this.dark.length !== n) this.dark = new Uint8Array(n);
     const dk = this.dark;
-    dk.fill(62);
+    // (The hive is darker than a dead ship: rock, with no hull lights at all.)
+    dk.fill(this.hive ? 44 : 62);
     const L = this.lights;
     L.length = 0;
     const flick = 0.92 + 0.08 * Math.sin(time * 23) * Math.sin(time * 7.3);
@@ -3319,7 +3939,15 @@ export class Boarding {
     const f = this.fires;
     for (let i = 0; i < f.length; i += 3) this.addLight(f[i], f[i + 1], 0, 2 * TILE, 0.42 + 0.08 * Math.sin(time * 9 + i));
     const d = this.deck;
-    this.addLight(((d.hatch % d.W) + 0.5) * TILE, (((d.hatch / d.W) | 0) + 0.5) * TILE, 0, 2.5 * TILE, 0.55);
+    if (this.hive) {
+      // The cave: daylight in at the mouth, the growths' glow on the rock, the clutches and the acid faintly.
+      const [hx, hy] = this.hatchXY();
+      this.addLight(hx + TILE, hy, 2.5 * TILE, 8 * TILE, 1);
+      for (const g of this.growths) this.addLight(g.inst.x, g.inst.y, 0, 2.9 * TILE, 0.5 + 0.06 * Math.sin(time * 1.3 + g.phase * 6) + worldBeat.kick * 0.05);
+      for (const cl of this.clutches) if (!cl.burst) this.addLight(cl.x, cl.y, 0, 1.6 * TILE, 0.3 + (cl.wob > 0 ? 0.2 : 0));
+      for (const p of this.puddles) this.addLight(p.x, p.y, 0, 1.3 * TILE, 0.36 * Math.min(1, p.t));
+      if (this.item) this.addLight(this.item.x, this.item.y, 0, 2.6 * TILE, this.item.taken ? 0.3 : 0.6 + 0.12 * Math.sin(time * 4));
+    } else this.addLight(((d.hatch % d.W) + 0.5) * TILE, (((d.hatch / d.W) | 0) + 0.5) * TILE, 0, 2.5 * TILE, 0.55);
     if (this.item && !this.item.taken) this.addLight(this.item.x, this.item.y, 0, 2 * TILE, 0.55 + 0.15 * Math.sin(time * 4));
     const iS = 1 / Math.sin(this.camP.pitch);
     for (let k = 0; k < L.length; k += 5) {
@@ -3409,8 +4037,22 @@ export class Boarding {
     const flick = this.bridgeHeld ? 0 : 0.14 * worldBeat.kick;
     if (this.consoleInst.model !== this.consoleModels[2]) glow(this.consoleInst.x, this.consoleInst.y - 2, 2.4 * T, this.bridgeHeld ? 0xffd86a : STYLES[this.race].glow, 0.8 + flick);
     // Lockers and cargo pods not yet opened glow faintly: a green lock light, the pod's stripe.
-    for (const l of this.lockers) if (!l.open && this.onScreen(l.x, l.y)) glow(l.x, l.y, 0.8 * T, 0x40ff80, 0.35 + 0.1 * Math.sin(time * 2 + l.x));
+    for (const l of this.lockers) if (!l.open && this.onScreen(l.x, l.y)) glow(l.x, l.y, 0.8 * T, this.hivePal ? this.hivePal.glow : 0x40ff80, 0.35 + 0.1 * Math.sin(time * 2 + l.x));
     for (const p of this.pods) if (!p.open && this.onScreen(p.x, p.y)) glow(p.x, p.y, 1.1 * T, GOOD_COLORS[p.good] ?? 0xffffff, 0.45);
+    if (this.hive) {
+      const hp = this.hivePal!;
+      // Daylight spilling in at the mouth; the growths' glow on the rock round them.
+      const [hx, hy] = this.hatchXY();
+      glow(hx + 1.5 * T, hy, 6 * T, hp.day, 1.5);
+      glow(hx + 0.5 * T, hy, 2.6 * T, 0xfff4e0, 1.2);
+      for (const g of this.growths) glow(g.inst.x, g.inst.y, 2.4 * T, hp.glow, 0.75 + 0.15 * Math.sin(time * 1.3 + g.phase * 6) + worldBeat.kick * 0.1);
+      // Clutches pulse (fast while one wobbles); membranes show their resin, a sealed one red-veined and throbbing.
+      for (const cl of this.clutches) if (!cl.burst && this.onScreen(cl.x, cl.y)) glow(cl.x, cl.y, 1.5 * T, 0xb8ff4a, 0.5 + 0.2 * Math.sin(time * (cl.wob > 0 ? 22 : 2.5) + cl.x));
+      for (const dr of this.doors)
+        if (dr.locked && this.onScreen(dr.x, dr.y)) glow(dr.x, dr.y, 1.3 * T, dr.seal >= 0 ? 0xff4a8a : hp.glow, dr.seal >= 0 ? 0.6 + 0.25 * Math.sin(time * 3) : 0.4);
+      for (const p of this.puddles) glow(p.x, p.y, 1.3 * T, 0x9ae84a, 0.9 * Math.min(1, p.t));
+      if (this.item) glow(this.item.x, this.item.y, 2.2 * T, this.item.taken ? hp.glow : 0xffe070, this.item.taken ? 0.4 : 0.85 + 0.2 * worldBeat.kick + (this.cut >= 0 ? 0.3 * Math.sin(time * 12) : 0));
+    } else
     if (!this.derelict)
       for (const dr of this.doors) {
         const lc = dr.locked ? 0xff3030 : 0x40ff70;
@@ -3433,6 +4075,17 @@ export class Boarding {
     this.shadow.x = x;
     this.shadow.y = y;
     stacks.draw(this.shadow);
+  }
+
+  /** The hive: past the edge of the painted rock is more rock, in deep shadow (a dark dither, no stars). */
+  private drawCaveBack(fb: FrameBuffer): void {
+    const W = fb.width, H = fb.height, col = fb.color, depth = fb.depth;
+    const p = this.hivePal!, a = hex(mixRGB(p.rock, 0x000000, 0.5)), b = hex(mixRGB(p.rock, 0x000000, 0.3));
+    for (let y = 0; y < H; y++) {
+      let idx = y * W;
+      const brow = (y & 3) << 2;
+      for (let x = 0; x < W; x++, idx++) if (depth[idx] === Infinity) col[idx] = BAYER4[brow | (x & 3)] > 0.7 ? b : a;
+    }
   }
 
   /**
@@ -3476,7 +4129,7 @@ export class Boarding {
    */
   airlockCue(): number {
     if (this.me.dead || this.me.out) return 0;
-    if (this.result.overload || this.captured || this.capturedBy >= 0) return 2;
+    if (this.result.overload || this.captured || this.capturedBy >= 0 || (this.hive && this.item?.taken)) return 2;
     return this.titleT < 7 ? 1 : 0;
   }
 
@@ -3569,14 +4222,15 @@ export class Boarding {
     const blink = (time * 3) % 1 < 0.6;
     const col = cue === 2 ? (blink ? ALERT : WHITE) : GOLD;
     // The pilot's own ship, named in the space where it lies.
-    if (projectPoint(this.cam, hx + d.hatchDir * (TUBE_LEN + 0.5 + 23), hy, FLOOR_Z, pp) && pp.sx > 20 && pp.sx < W - 20 && pp.sy > 10 && pp.sy < H - 10) {
+    if (!this.hive && projectPoint(this.cam, hx + d.hatchDir * (TUBE_LEN + 0.5 + 23), hy, FLOOR_Z, pp) && pp.sx > 20 && pp.sx < W - 20 && pp.sy > 10 && pp.sy < H - 10) {
       const t = 'YOUR SHIP';
       drawText(fb, t, Math.round(pp.sx - textWidth(t) / 2), Math.round(pp.sy - 3), GOLD, INK);
     }
     if (!projectPoint(this.cam, hx, hy, FLOOR_Z + WALL_Z, pp)) return;
     const px = pp.sx, py = pp.sy, pad = 14;
     if (px >= pad && px < W - pad && py >= pad + 10 && py < H - pad) {
-      const msg = cue === 2 ? 'AIRLOCK - LEAVE HERE' : cue === 1 ? 'AIRLOCK - YOU CAME IN HERE' : 'AIRLOCK';
+      const way = this.hive ? 'THE MOUTH' : 'AIRLOCK';
+      const msg = cue === 2 ? `${way} - LEAVE HERE` : cue === 1 ? `${way} - YOU CAME IN HERE` : way;
       const tw = textWidth(msg), x = clamp(Math.round(px - tw / 2), 2, W - tw - 2), y = Math.round(py - 14);
       if (cue) shadeRect(fb, x - 2, y - 2, tw + 4, 9, INK);
       drawText(fb, msg, x, y, cue ? col : mix(GOLD, INK, 0.25), INK);
@@ -3614,13 +4268,22 @@ export class Boarding {
         else if (inT(1.3)) fillRect(fb, Math.round(ex + i), Math.round(ey + j), 1, 1, INK);
       }
     const dist = Math.round(Math.hypot(hx - me.x, hy - me.y) / TILE);
-    const msg = `AIRLOCK ${dist}M`, tw = textWidth(msg);
+    const msg = `${this.hive ? 'THE MOUTH' : 'AIRLOCK'} ${dist}M`, tw = textWidth(msg);
     const tx = clamp(Math.round(ex - ca * 14 - tw / 2), 2, W - tw - 2), ty = clamp(Math.round(ey - sa * 12 - 3), 2, H - 9);
     shadeRect(fb, tx - 2, ty - 2, tw + 4, 9, INK);
     drawText(fb, msg, tx, ty, col, INK);
   }
 
   /** The room the pilot has just walked into, by name, with what its machine does while it runs. */
+  /** A hive chamber's line on its name card, as things stand. */
+  private hiveHint(kind: number): string {
+    if (kind === K_HEART) return this.item?.taken ? 'THE RELIC IS YOURS - BACK TO THE MOUTH' : this.cut >= 0 ? 'HOLD THE HEART UNTIL IT IS CUT FREE' : HIVE_HINT[4];
+    if (kind === K_NEST && this.roomAt >= 0 && this.clutches.every((c) => c.room !== this.roomAt || c.burst)) return 'NEST CLEARED';
+    if (kind === K_MOUTH && this.item?.taken) return 'LEAVE HERE WITH THE RELIC';
+    if (kind === K_LARDER) return HIVE_HINT[3];
+    return HIVE_HINT[kind - K_MOUTH] ?? '';
+  }
+
   private drawRoomCard(fb: FrameBuffer, time: number): void {
     const d = this.deck, me = this.me;
     const k = this.cellAt(me.x, me.y);
@@ -3630,15 +4293,15 @@ export class Boarding {
       if (r !== this.roomAt) {
         this.roomAt = r;
         // Not over the title card on arrival: the airlock has its own label then.
-        if (d.rooms[r].kind !== K_CORRIDOR && this.titleT > 3.2) this.roomT0 = time;
+        if (d.rooms[r].kind !== K_CORRIDOR && d.rooms[r].kind !== K_TUNNEL && this.titleT > 3.2) this.roomT0 = time;
       }
     }
     const age = time - this.roomT0;
     if (this.roomAt < 0 || age < 0 || age > 3 || me.dead) return;
     const kind = d.rooms[this.roomAt].kind, W = fb.width;
     const name = ROOM_NAME[kind] ?? '';
-    let hint = this.derelict ? (kind === K_AIRLOCK ? ROOM_HINT[K_AIRLOCK] : '') : (ROOM_HINT[kind] ?? '');
-    if (!this.derelict && kind < K_BRIDGE) {
+    let hint = this.hive ? this.hiveHint(kind) : this.derelict ? (kind === K_AIRLOCK ? ROOM_HINT[K_AIRLOCK] : '') : (ROOM_HINT[kind] ?? '');
+    if (!this.derelict && !this.hive && kind < K_BRIDGE) {
       const m = this.machines.find((q) => q.sys === kind);
       if (!m || m.wrecked) hint = `${SYS_LABEL[kind]} DESTROYED`;
     } else if (kind === K_BRIDGE && !this.derelict && (this.bridgeHeld || this.down[K_BRIDGE])) {
@@ -3646,7 +4309,7 @@ export class Boarding {
       else if (this.bridgeHeld) hint = 'BRIDGE HELD - DEFEAT THE REST OF HER CREW';
     }
     const fade = age > 2.4 ? (age - 2.4) / 0.6 : 0;
-    const acc = kind <= K_AIRLOCK ? hex(ACCENT[kind]) : kind === K_ARMOURY ? hex(ACCENT[K_ARMOURY]) : hex(0xd8dce8);
+    const acc = this.hive ? hex(HIVE_ACCENT[kind - K_MOUTH] ?? 0xd8dce8) : kind <= K_AIRLOCK ? hex(ACCENT[kind]) : kind === K_ARMOURY ? hex(ACCENT[K_ARMOURY]) : hex(0xd8dce8);
     const y = this.result.overload ? 36 : 26;
     const nw = textWidth(name), hw = hint ? textWidth(hint) : 0, bw = Math.max(nw * 2, hw) + 12;
     const x0 = Math.round((W - bw) / 2);
@@ -3718,7 +4381,7 @@ export class Boarding {
       drawText(fb, av.name, Math.round(pp.sx - textWidth(av.name) / 2), Math.round(pp.sy - 6), av.dead ? DIM : hex(av.color), INK);
     }
     for (const c of this.crew) {
-      if (c.state === ST_DEAD || c.state === ST_SURRENDER) continue;
+      if (c.state === ST_DEAD || c.state === ST_SURRENDER || c.state === ST_EGG) continue;
       if (!projectPoint(this.cam, c.x, c.y, FLOOR_Z + 15 * FIG_SIZE, pp)) continue;
       // Health once hurt (a heavy's bar is longer: there is more of him), the alert mark above it.
       const max = this.crewHp(c.type);
@@ -3754,7 +4417,7 @@ export class Boarding {
     }
     if (!this.derelict)
       for (const dr of this.doors) {
-        if (!dr.locked || !near(dr.x, dr.y) || !at(dr.x, dr.y, FLOOR_Z + 16)) continue;
+        if (!dr.locked || (this.hive && dr.seal < 0) || !near(dr.x, dr.y) || !at(dr.x, dr.y, FLOOR_Z + 16)) continue;
         const c = dr.cool > 0 ? ORANGE : hex(0xff5a5a);
         badge(fb, 'lock', pp.sx, pp.sy, c, mix(c, INK, 0.5));
       }
@@ -3765,7 +4428,7 @@ export class Boarding {
     }
     if (this.item && !this.item.taken && near(this.item.x, this.item.y) && at(this.item.x, this.item.y, FLOOR_Z + 12)) badge(fb, 'star', pp.sx, pp.sy + bob(1), GOLD, hex(0x806020));
     for (const c of this.crew) {
-      if (c.state === ST_DEAD || !near(c.x, c.y) || !at(c.x, c.y, FLOOR_Z + 22 * FIG_SIZE)) continue;
+      if (c.state === ST_DEAD || c.state === ST_EGG || !near(c.x, c.y) || !at(c.x, c.y, FLOOR_Z + 22 * FIG_SIZE)) continue;
       if (c.state === ST_SURRENDER) { badge(fb, 'flag', pp.sx, pp.sy + bob(c.x), WHITE, DIM); continue; }
       // Guard, heavy, officer: their mark in the colour of their ring, so a heavy is known before he is shot at.
       const col = [hex(0xd0d4dc), hex(0xff9a50), GOLD][c.type] ?? WHITE;
@@ -3797,10 +4460,10 @@ export class Boarding {
     }
 
     // Top-left: ship, health, suit, objectives.
-    const label = `${this.derelict ? 'DERELICT' : 'BOARDING'}: ${this.setup.label}`;
+    const label = this.hive ? this.setup.label : `${this.derelict ? 'DERELICT' : 'BOARDING'}: ${this.setup.label}`;
     const itemLine = this.item ? `${this.itemName()}: ${this.item.taken ? 'RECOVERED' : 'ABOARD'}` : '';
     const holdout = this.bridgeHeld && !this.captured ? this.holdout() : 0;
-    const top = (this.derelict ? (this.item ? 62 : 55) : 75 + (holdout ? 7 : 0)) + 18;
+    const top = (this.hive ? (this.item ? 62 : 55) : this.derelict ? (this.item ? 62 : 55) : 75 + (holdout ? 7 : 0)) + 18;
     shadeRect(fb, 0, 0, Math.max(106, textWidth(label) + 9, textWidth(itemLine) + 9), top, INK);
     drawText(fb, label, 4, 4, GOLD, INK);
     const bar = (y: number, name: string, v: number, max: number, col: number) => {
@@ -3838,7 +4501,21 @@ export class Boarding {
       }
       drawText(fb, `LOOT ${me.tally.loot} CR${me.tally.kills ? `  KILLS ${me.tally.kills}` : ''}`, 4, y + 1, DIM, INK);
     }
-    for (let s = 0; s < 5 && !this.derelict; s++) {
+    if (this.hive) {
+      // The hive's list: the clutches and cocoons, the relic, and what the brood has paid so far.
+      const cl = this.clutches, burst = cl.filter((c) => c.burst).length;
+      drawText(fb, `CLUTCHES ${burst}/${cl.length}`, 4, y, burst === cl.length && cl.length ? GREEN : WHITE, INK);
+      const lk = this.lockers, open = lk.filter((l) => l.open).length;
+      drawText(fb, `COCOONS ${open}/${lk.length}`, 4, y + 7, open === lk.length && lk.length ? GREEN : WHITE, INK);
+      y += 14;
+      if (this.item) {
+        const it = this.item;
+        drawText(fb, `${this.itemName()}: ${it.taken ? 'CUT FREE' : this.cut >= 0 ? `CUTTING ${Math.floor(this.cut * 100)}%` : 'IN THE HEART'}`, 4, y, it.taken ? GREEN : this.cut >= 0 && blink ? ORANGE : GOLD, INK);
+        y += 7;
+      }
+      drawText(fb, `BOUNTY ${me.tally.loot} CR${me.tally.kills ? `  KILLS ${me.tally.kills}` : ''}`, 4, y + 1, DIM, INK);
+    }
+    for (let s = 0; s < 5 && !this.derelict && !this.hive; s++) {
       let state = 'ONLINE', col = ORANGE;
       if (s === K_BRIDGE) {
         if (this.captured) { state = 'CAPTURED'; col = GOLD; }
@@ -3858,7 +4535,7 @@ export class Boarding {
       drawText(fb, `${holdout} CREW STILL FIGHTING`, 4, y + 1, blink ? ORANGE : hex(0xc06040), INK);
       y += 7;
     }
-    if (!this.derelict) drawText(fb, `KILLS ${me.tally.kills}  LOOT ${me.tally.loot} CR`, 4, y + 1, DIM, INK);
+    if (!this.derelict && !this.hive) drawText(fb, `KILLS ${me.tally.kills}  LOOT ${me.tally.loot} CR`, 4, y + 1, DIM, INK);
     if (this.mode !== SOLO) this.drawParty(fb, top, blink);
 
     this.drawMinimap(fb, blink);
@@ -3907,7 +4584,7 @@ export class Boarding {
 
     // Title card.
     if (this.titleT < 3.2 && !me.dead) {
-      const t1 = `BOARDING ${this.derelict ? 'DERELICT ' : ''}${this.setup.label}`, t2 = HINTS[this.controls].title;
+      const t1 = this.hive ? `INTO ${this.setup.label}` : `BOARDING ${this.derelict ? 'DERELICT ' : ''}${this.setup.label}`, t2 = HINTS[this.controls].title;
       const sc = textWidth(t1) * 2 <= W - 8 ? 2 : 1;
       const by = Math.round(H * 0.32);
       shadeRect(fb, 0, by - 6, W, 30, INK);

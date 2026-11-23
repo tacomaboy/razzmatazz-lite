@@ -526,7 +526,7 @@ export class Bugs {
   private prey(s: Ship, x: number, y: number, range: number): Ship | null {
     let best: Ship | null = null, bd = range;
     for (const o of this.w.ships) {
-      if (!o.alive || o.stowed || o.fauna || o.cloaked || (o.pilot && o.pilot.landed) || !this.h.canHit(s, o)) continue;
+      if (!o.alive || o.stowed || o.fauna || o.cloaked || (o.pilot && (o.pilot.landed || o.pilot.berthed)) || !this.h.canHit(s, o)) continue;
       const d = Math.hypot(o.x - x, o.y - y) * (o.pilot ? 1 : 1.6);
       if (d < bd) { bd = d; best = o; }
     }
@@ -733,7 +733,7 @@ export class Bugs {
 
   /** Whether a bug's jaws or dive can touch this hull (canHit without the lancer's height). */
   private hostileTo(s: Ship, o: Ship): boolean {
-    return this.h.canHit(s, o) && !(o.pilot && o.pilot.landed);
+    return this.h.canHit(s, o) && !(o.pilot && (o.pilot.landed || o.pilot.berthed));
   }
 
   /**
@@ -987,7 +987,7 @@ export class Bugs {
    */
   private ambientSpawn(hive: { x: number; y: number }): void {
     const w = this.w, sc = this.scale;
-    const pilots = w.pilots.filter((p) => p.ship.alive && !p.ship.stowed && !p.landed);
+    const pilots = w.pilots.filter((p) => p.ship.alive && !p.ship.stowed && !p.landed && p.hiveSeq.phase === 0);
     if (!pilots.length) return;
     const unseen = (x: number, y: number, r = 1900): boolean => pilots.every((p) => Math.hypot(p.ship.x - x, p.ship.y - y) > r);
     // Somewhere out of sight: near the hive for the guards, else anywhere 2,000 to 3,500 from a pilot.

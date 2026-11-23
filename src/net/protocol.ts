@@ -20,7 +20,8 @@
  *                                                          'launch' (leave it, in one's own ship), 'board' (a ship to board:
  *                                                          World.shipRef), 'command' (prize ref, confirmation flag), 'bd' (aboard:
  *                                                          'use' with what and which, 'hackOk' or 'hackFail' with the lock),
- *                                                          'wing' (L: a carrier or dreadnought launches her fighter wing)
+ *                                                          'wing' (L: a carrier or dreadnought launches her fighter wing),
+ *                                                          'hive' (Enter over a hive's mouth: land there and go in on foot)
  *   {t:'ping', c}                              unreliable  clock sync (clock.ts)
  *
  * Host to guest
@@ -50,7 +51,9 @@ import type { BoltWire, DockWire, MissionsWire, OwnWire, PickupWire, PilotWire, 
 // and capital hulls move faster (the class table both sides read).
 // 21: the bugs (bugs.ts): a ship record can carry a bug's kind, a snapshot a bug's state word (SF_FAUNA), and a
 // bolt can be an acid glob (k 7); XENO RESIN is a seventh good in markets and holds.
-export const PROTOCOL = 22;
+// 23: the hive (planets phase 3): the pilot wire carries the hive landing's phase, a guest asks 'hive' to land at its mouth,
+// and a boarding's wire, snapshots and events carry a hive's membranes, clutches, eggs, acid and the relic's cut.
+export const PROTOCOL = 23;
 export const MAX_PILOTS = 4;
 /** Snapshots a second. */
 export const SNAP_HZ = 20;

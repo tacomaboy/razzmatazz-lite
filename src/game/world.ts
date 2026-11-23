@@ -55,7 +55,7 @@ import { Boarding, type BoardWire, type BoardingSetup, type ShipSystem, type Tal
 import { sfx, type SfxName, type SfxOpts } from '../audio/sound';
 import { BPM } from '../audio/music';
 import { DIFFICULTIES, D_NORMAL, cleanDifficulty, type Difficulty } from './difficulty';
-import { ACID_CORE, ACID_GLOW, BUG_KINDS, Bugs, K_ACID, K_BROOD, ROLE_FAUNA, dressBug, type BugState } from './bugs';
+import { ACID_CORE, ACID_GLOW, BUG_KINDS, Bugs, K_ACID, K_BROOD, ROLE_FAUNA, bugsScale, dressBug, type BugState } from './bugs';
 import { PATROL_PASS, WRECK_LOGS, WRECK_NAMES, bearingText, compass, jobPos, rollJobs, surfacePatrol } from './quests';
 
 export { Pilot, type Controls } from './pilot';
@@ -406,6 +406,10 @@ export const STATION_SCALE = 2.25;
 const STATION_DETAIL: Record<string, number> = { station_den: 2 };
 /** How small the ship is drawn once it is down on a planet (it shrinks with the dive). */
 const LAND_SIZE = 0.3;
+/** How near the hive's mouth a pilot must be to land there, and how far apart the party's ships are set down round it. */
+const HIVE_LAND_R = 260, HIVE_PARK_R = 70;
+/** What bringing a hive's relic out pays (credits; with the clutches' resin and the bounties). */
+const RELIC_PAY = 1200;
 /** Feed line when the pilot's fire collapses a warship's shields. */
 const T_SHIELDS = (label: string): string => `${label}: SHIELDS DOWN - CLOSE IN TO BOARD`;
 
@@ -872,9 +876,9 @@ export interface SectorWire { i: number; t: number; wave: number; yaws: number[]
  * A pilot: id, name, colour, their ship's id, the id of the friend's warship they crew (0: none) and
  * their place among her gunners; then their boarding as it stands: the phase (BoardSeq), the ship
  * (World.shipRef; 0: none), the flank they are latched to and where along her keel; and the battery
- * they work aboard the warship they crew. Their own hull's upgrade levels follow.
+ * they work aboard the warship they crew. Their own hull's upgrade levels follow, and the hive landing's phase (Pilot.hiveSeq).
  */
-export type PilotWire = [number, string, number, number, number, number, number, number, number, number, number, Upgrades];
+export type PilotWire = [number, string, number, number, number, number, number, number, number, number, number, Upgrades, number?];
 /** What is a pilot's own and changes now and then (their purse, hold, standing, guns). */
 export interface OwnWire { credits: number; kills: number; fuel: number; warpCool: number; cargo: number[]; cargoCost: number[]; standing: number[]; armory: Fit[]; fits: (Fit | null)[]; paint: number; gear: Gear }
 /**
@@ -984,6 +988,16 @@ export class World implements StoryHost {
   readonly jump: JumpState = { phase: 0, t: 0, dest: 0, menu: false, sel: 0 };
   /** The planet surface being flown (docs/planet-plan.md; null in space), and the flight box's side (this.span in space). */
   surface: Surface | null = null;
+  /**
+   * In a session: the one hive interior under this surface, shared by every pilot who lands at its mouth
+   * (the first to land makes it, as a boarded ship's `raid`); null when nobody is in it. Single player keeps
+   * the pilot's own in `boarding`.
+   */
+  hiveRaid: Boarding | null = null;
+  /** The hive worlds whose relic has been cut free and brought out (by planet name): their hives have none left. */
+  readonly hiveRelics = new Set<string>();
+  /** Phase 4's hook: a pilot has come out of a hive with its relic (the story's 'uncovered'). */
+  onHiveRelic: ((pilot: Pilot, planet: string) => void) | null = null;
   span = SECTOR;
   /**
    * The party's descent to a surface or climb back to orbit, the host's like the gate jump: 1 line up,
@@ -1118,6 +1132,7 @@ export class World implements StoryHost {
     this.clearCrew(pilot.ship, 'launch', `${pilot.name} HAS LEFT - YOU ARE LAUNCHED`);
     // Off the deck of a ship they were boarding.
     if (pilot.boarding) { pilot.boarding.remove(pilot.id); pilot.boarding = null; }
+    pilot.hiveSeq.phase = 0;
     pilot.boardSeq.phase = 0;
     pilot.boardSeq.ship = null;
     this.pilots.splice(i, 1);
@@ -1683,7 +1698,11 @@ export class World implements StoryHost {
       pilot.boardSeq.phase = 0;
       pilot.boardSeq.ship = null;
       pilot.boarding = null;
+      pilot.hiveSeq.phase = 0;
+      pilot.hivePrompt = false;
     }
+    // (A hive belongs to the surface it is under: it is left behind with it.)
+    this.hiveRaid = null;
     this.booms.length = 0;
     this.specials.reset();
     if (viaGate) {
@@ -4039,6 +4058,162 @@ export class World implements StoryHost {
     this.autosaveSoon = 1;
   }
 
+  // ---- the hive (docs/planet-plan.md 3.1-3.3) -------------------------------------------------
+
+  /** Where this pilot's ship is set down at the hive's mouth (the party round the clearing, apart). */
+  private hiveSpot(pilot: Pilot): [number, number] {
+    const site = this.surface?.def.hive ?? { x: 0, y: 0 };
+    const k = Math.max(0, this.pilots.indexOf(pilot)), a = k * 1.9 + 0.6;
+    return [site.x + Math.sin(a) * HIVE_PARK_R * (k ? 1 : 0.4), site.y + Math.cos(a) * HIVE_PARK_R * (k ? 1 : 0.4)];
+  }
+
+  /** Land at the hive's mouth and go in on foot (Enter at the LAND AT THE HIVE prompt). */
+  beginHive(pilot: Pilot): void {
+    const p = pilot.ship, q = pilot.hiveSeq;
+    if (!p.alive || !pilot.hivePrompt || q.phase !== 0) return;
+    // (A guest asks the host.)
+    if (this.mirror) { this.ask?.('hive'); return; }
+    // (Her gunners do not come down into a cave: they launch.)
+    this.clearCrew(p, 'launch', `${pilot.name} IS LANDING AT THE HIVE - YOU ARE LAUNCHED`);
+    q.phase = 1;
+    q.t = 0;
+    q.dur = 2.2;
+    q.fromX = p.x;
+    q.fromY = p.y;
+    const [lx, ly] = this.hiveSpot(pilot);
+    q.course = Math.hypot(lx - p.x, ly - p.y) > 20 ? Math.atan2(lx - p.x, ly - p.y) : p.heading;
+    pilot.lock = pilot.lockOn = null;
+    pilot.lockT = 0;
+    pilot.hivePrompt = false;
+    this.hear(pilot, 'reentry');
+    this.tell(pilot, 'LANDING AT THE HIVE', C.orange);
+  }
+
+  /** The hive interior's setup: the cave from the planet's seed, the brood mustered to difficulty, threat and party. */
+  private hiveSetup(): BoardingSetup {
+    const sd = this.surface!.def, party = this.multiplayer ? clamp(this.pilots.length, 1, 4) : 1;
+    const sc = bugsScale(this.difficulty, this.sector.def.threat, party);
+    return {
+      race: 0, cls: 6, label: `THE HIVE UNDER ${sd.planet}`, seed: (Math.imul(sd.seed, 7919) + 4242) >>> 0, down: [], damage: 0, party,
+      hive: { kind: sd.kind, item: this.hiveRelics.has(sd.planet) ? undefined : 'RELIC', brood: true, count: Math.round(sc.count * 100) / 100, hp: Math.round(sc.hp * 100) / 100 },
+    };
+  }
+
+  /** Down at the mouth: in on foot (in a session, into the one hive the party shares). */
+  private enterHive(pilot: Pilot): void {
+    const q = pilot.hiveSeq;
+    q.phase = 2;
+    q.t = 0;
+    if (this.multiplayer) {
+      const raid = (this.hiveRaid ??= new Boarding(this.hiveSetup(), { shared: true, doorBeat: this.doorBeat }));
+      for (const o of this.pilots) if (o.boarding === raid) this.tell(o, `${pilot.name} IS IN THE HIVE WITH YOU`, C.cyan);
+      pilot.boarding = raid;
+      raid.join(pilot.id, pilot.name, pilot.color, pilot === this.local, pilot.gear);
+    } else pilot.boarding = new Boarding({ ...this.hiveSetup(), gear: { ...pilot.gear } }, { doorBeat: this.doorBeat });
+  }
+
+  /**
+   * The hive landing as it stands: 1 the flare down to the clearing (the boarding's dive, short), 2 parked
+   * there while the pilot is inside (untargetable: Pilot.berthed), -1 the lift back up to the flight plane.
+   * A mirror flies its own copy from the phase the host sends.
+   */
+  private updateHiveSeq(pilot: Pilot, dt: number): void {
+    const q = pilot.hiveSeq, p = pilot.ship;
+    if (q.phase === 0) return;
+    if (!this.surface?.def.hive) { q.phase = 0; return; }
+    const [lx, ly] = this.hiveSpot(pilot), lz = this.surface.groundZ(lx, ly);
+    p.vx = p.vy = 0;
+    p.angVel = 0;
+    q.t = this.mirror ? Math.min(q.dur || 1, q.t + dt) : q.t + dt;
+    const k = Math.min(1, q.t / (q.dur || 1)), e = k * k * (3 - 2 * k);
+    let pitch = 0, size = LAND_SIZE;
+    if (q.phase === 1) {
+      this.flyDive(p, q.fromX, q.fromY, lx, ly, lz, q.course, k, false, LAND_SIZE);
+      pitch = this.dive.pitch;
+      size = this.dive.size;
+      if (k >= 1 && !this.mirror) this.enterHive(pilot);
+    } else if (q.phase === 2) {
+      p.x = lx; p.y = ly; p.z = lz;
+      p.heading = q.course;
+    } else {
+      // Lift-off: nose high, out along the way she came in, up to the flight plane.
+      p.x = lx + Math.sin(q.course) * 260 * e;
+      p.y = ly + Math.cos(q.course) * 260 * e;
+      p.z = lz * (1 - e);
+      p.heading = q.course;
+      pitch = 0.85 * Math.sin(Math.PI * Math.pow(k, 0.8));
+      size = LAND_SIZE + (1 - LAND_SIZE) * (1 - (1 - k) * (1 - k));
+      p.throttle = 1.2;
+      if (k >= 1 && !this.mirror) {
+        q.phase = 0;
+        p.z = 0;
+        p.vx = Math.sin(p.heading) * 60;
+        p.vy = Math.cos(p.heading) * 60;
+        size = 1;
+      }
+    }
+    p.inst.scale = p.scale * size;
+    p.inst.x = p.x; p.inst.y = p.y; p.inst.z = p.z; p.inst.yaw = p.heading;
+    p.inst.pitch = pitch;
+    p.inst.roll = 0;
+  }
+
+  /**
+   * Out of the hive (3.3): by the mouth with what was found (the bounties and cocoons' credits, the clutches'
+   * XENO RESIN, and the relic, worth RELIC_PAY), then the lift-off. Dying in it is a retry (the user's decision
+   * 6): nothing found is kept and the relic stays in its resin; in single player Razz wakes in orbit (the climb),
+   * in a session the pilot comes to in their ship at the mouth (the party shares one sky and cannot split).
+   */
+  private endHive(pilot: Pilot): void {
+    const b = pilot.boarding, q = pilot.hiveSeq, p = pilot.ship, planet = this.surface?.def.planet ?? '';
+    pilot.boarding = null;
+    if (!b) { q.phase = 0; return; }
+    const shared = this.hiveRaid === b;
+    const av = shared ? b.avatar(pilot.id) : null;
+    if (shared) b.remove(pilot.id);
+    const r: Tally = av ? av.tally : shared ? { kills: 0, loot: 0, item: false, cargo: [] } : b.result;
+    const died = shared ? av !== null && (av.dead || av.out === 'died') : b.result.died;
+    const was = shared ? av : b.avatar(0);
+    if (was) pilot.gear.charge = Math.max(0, Math.min(was.cap, was.charge));
+    q.t = 0;
+    q.dur = 2.4;
+    if (died) {
+      this.tell(pilot, 'DRAGGED OUT OF THE HIVE - WHAT YOU FOUND IS LOST', C.red);
+      if (!this.multiplayer) {
+        q.phase = 0;
+        p.z = 0;
+        p.inst.scale = p.scale;
+        this.startClimb();
+        this.tell(pilot, 'YOU WAKE IN ORBIT - THE HIVE IS STILL THERE TO TRY AGAIN', C.cyan);
+      } else {
+        q.phase = -1;
+        this.tell(pilot, 'YOU COME TO IN YOUR SHIP AT THE MOUTH', C.cyan);
+      }
+      return;
+    }
+    if (r.loot > 0) {
+      pilot.credits += r.loot;
+      this.tell(pilot, `${r.loot} CR IN BOUNTIES AND LOOT FROM THE HIVE`, C.gold);
+    }
+    let left = 0;
+    for (const [good, qty] of r.cargo) {
+      const n = Math.max(0, Math.min(qty, p.def.cargo - pilot.cargoUsed()));
+      pilot.cargo[good] += n;
+      left += qty - n;
+      if (n > 0) this.tell(pilot, `BROUGHT OUT ${n} ${GOODS[good]}`, C.gold);
+    }
+    if (left > 0) this.tell(pilot, `HOLD FULL - ${left} UNITS LEFT BEHIND`, C.orange);
+    if (r.item && planet && !this.hiveRelics.has(planet)) {
+      this.hiveRelics.add(planet);
+      pilot.credits += RELIC_PAY;
+      this.tell(pilot, `THE RELIC IS ABOARD - ${RELIC_PAY} CR FROM THE SURVEY OFFICE`, C.gold);
+      // (The story follows the host, whoever carried it out: docs/planet-plan.md 5.1.)
+      this.onHiveRelic?.(this.host, planet);
+    }
+    q.phase = -1;
+    this.hear(pilot, 'launch');
+  }
+
   /** Come alongside a warship whose shields are down and cut a way in. */
   beginBoard(pilot: Pilot, s: Ship): void {
     const p = pilot.ship, q = pilot.boardSeq;
@@ -4185,6 +4360,17 @@ export class World implements StoryHost {
    * inside and out. Boarders who leave or die are taken off the deck; the last one closes it.
    */
   private updateRaids(dt: number): void {
+    // The hive under this surface, whoever is in it: those who have come out (or fallen) are taken off it.
+    const h = this.hiveRaid;
+    if (h) {
+      h.step(dt);
+      for (const q of this.pilots) {
+        if (q.boarding !== h) continue;
+        const av = h.avatar(q.id);
+        if (!av || av.out) this.endBoarding(q);
+      }
+      if (!h.avatars.length) this.hiveRaid = null;
+    }
     for (const list of [this.ships, this.wrecks])
       for (const s of list) {
         const b = s.raid;
@@ -4238,6 +4424,7 @@ export class World implements StoryHost {
    * them aboard. A boarder whose own ship was shot away outside leaves in an escape pod.
    */
   endBoarding(pilot: Pilot, lost = false): void {
+    if (pilot.hiveSeq.phase === 2) { this.endHive(pilot); return; }
     const b = pilot.boarding, q = pilot.boardSeq, s = q.ship, p = pilot.ship;
     pilot.boarding = null;
     if (!b || !s) { q.phase = 0; q.ship = null; return; }
@@ -5552,6 +5739,7 @@ export class World implements StoryHost {
     this.updateHolds();
     this.updateVisitClock(dt);
     for (const pilot of this.pilots) this.updateBoard(pilot, dt);
+    for (const pilot of this.pilots) this.updateHiveSeq(pilot, dt);
     if (this.multiplayer) this.updateRaids(dt);
     this.updateWrecks(dt);
     // (A job that throws, from data no check foresaw, fails on its own: it must not stop the world, and
@@ -5603,7 +5791,8 @@ export class World implements StoryHost {
       pilot.climbPrompt = false;
       if (!pilot.berthed && !this.jumping(pilot) && pilot.warp.phase === 0 && !this.tutorial) {
         if (this.surface) {
-          pilot.climbPrompt = !this.ships.some((s) => s.alive && s !== p && !s.pilot && this.hostile(s, p) && Math.hypot(s.x - p.x, s.y - p.y) < 900);
+          // (Nobody climbs while a friend is down in the hive: the party goes up together.)
+          pilot.climbPrompt = !this.ships.some((s) => s.alive && s !== p && !s.pilot && this.hostile(s, p) && Math.hypot(s.x - p.x, s.y - p.y) < 900) && !this.pilots.some((q) => q.hiveSeq.phase !== 0);
           const into = pilot.edgeTouching && p.speed > 15;
           pilot.wallHold = into ? pilot.wallHold + dt : 0;
           if (pilot === this.host && !this.mirror && pilot.wallHold > 2 && pilot.climbPrompt) { pilot.wallHold = 0; this.startClimb(); }
@@ -5615,6 +5804,12 @@ export class World implements StoryHost {
           }
         }
       }
+      // Over the clearing at a hive's mouth, slow, with no bug within 600: Enter lands there (docs/planet-plan.md 3.1).
+      pilot.hivePrompt = false;
+      const site = this.surface?.def.hive;
+      if (site && !pilot.berthed && !this.jumping(pilot) && pilot.warp.phase === 0 && this.descent.phase === 0 && !this.tutorial &&
+          Math.hypot(p.x - site.x, p.y - site.y) < HIVE_LAND_R && p.speed < 140)
+        pilot.hivePrompt = !this.ships.some((s) => s.alive && s.fauna && Math.hypot(s.x - p.x, s.y - p.y) < 600);
       pilot.boardPrompt = null;
       if (!pilot.berthed && !this.jumping(pilot) && pilot.warp.phase === 0) {
         for (const s of this.ships) {
@@ -5643,6 +5838,7 @@ export class World implements StoryHost {
       if (pilot.crewOf) pilot.dockPrompt = null;
     } else {
       pilot.boardPrompt = null;
+      pilot.hivePrompt = false;
       pilot.commandPrompt = null;
       pilot.crewPrompt = null;
       pilot.deadTimer -= dt;
@@ -7137,7 +7333,7 @@ export class World implements StoryHost {
     return this.pilots.map((q) => [
       q.id, q.name, q.color, q.ship.inst.id, q.crewOf ? q.crewOf.inst.id : 0, q.crewOf ? q.crewOf.crew.indexOf(q) : 0,
       q.boardSeq.ship ? q.boardSeq.phase : 0, q.boardSeq.ship ? this.shipRef(q.boardSeq.ship) : 0, q.boardSeq.side, Math.round(q.boardSeq.along),
-      q.crewOf ? q.battery : B_HELM, [...q.ship.upgrades],
+      q.crewOf ? q.battery : B_HELM, [...q.ship.upgrades], q.hiveSeq.phase,
     ]);
   }
 
@@ -7365,6 +7561,15 @@ export class World implements StoryHost {
       bq.ship = ship;
       bq.side = w[8] ?? 1;
       bq.along = w[9] ?? 0;
+      // The hive landing: a mirror flies its own copy of the flare down and the lift-off from the phase.
+      const hq = q.hiveSeq, hp = w[12] ?? 0;
+      if (hq.phase !== hp) {
+        hq.t = 0;
+        hq.dur = 2.2;
+        if (hp === 1) { hq.fromX = q.ship.x; hq.fromY = q.ship.y; }
+        hq.course = q.ship.heading;
+        hq.phase = hp;
+      }
     }
     if (!next.length) return;
     this.pilots.length = 0;

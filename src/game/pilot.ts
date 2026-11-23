@@ -125,6 +125,13 @@ export class Pilot {
   holdSince = 0;
   /** A hostile warship with her shields down, close enough to board. */
   boardPrompt: Ship | null = null;
+  /** On a hive world, over the clearing at the hive's mouth with no bug close: Enter lands there and goes in on foot (World.beginHive). */
+  hivePrompt = false;
+  /**
+   * The hive (docs/planet-plan.md 3.1): 1 the flare down to the site, 2 down (the pilot is in the hive on foot,
+   * `boarding` has the controls), -1 the climb back up to the flight plane. `course`: the heading she lands on.
+   */
+  readonly hiveSeq = { phase: 0, t: 0, dur: 0, fromX: 0, fromY: 0, course: 0 };
   /** A captured ship close alongside: Enter takes her helm. */
   commandPrompt: Ship | null = null;
   /**
@@ -194,9 +201,9 @@ export class Pilot {
     ship.pilot = this;
   }
 
-  /** Docked, in the hands of the docking / landing / boarding autopilot, aboard another ship, or crewing a friend's: nobody shoots at the pilot. */
+  /** Docked, in the hands of the docking / landing / boarding autopilot, aboard another ship, in the hive, or crewing a friend's: nobody shoots at the pilot. */
   get berthed(): boolean {
-    return this.docked !== null || this.dockSeq.phase !== 0 || this.boardSeq.phase !== 0 || this.boarding !== null || this.crewOf !== null;
+    return this.docked !== null || this.dockSeq.phase !== 0 || this.boardSeq.phase !== 0 || this.hiveSeq.phase !== 0 || this.boarding !== null || this.crewOf !== null;
   }
 
   /** True while the pilot's ship is down on a planet (it is not drawn). */

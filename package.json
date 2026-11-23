@@ -51,6 +51,8 @@
     "test:audio": "rolldown tools/audio/reverbtest.ts --file .gallery/reverbtest.mjs --platform node && node .gallery/reverbtest.mjs",
     "test:bugs": "rolldown tools/bugs/test.ts --file .gallery/bugs-test.mjs --platform node && node .gallery/bugs-test.mjs",
     "gallery:bugs": "rolldown tools/gallery/bugs.ts --file .gallery/bugs.mjs --platform node && node .gallery/bugs.mjs",
+    "test:hive": "rolldown tools/hive/test.ts --file .gallery/hive-test.mjs --platform node && node .gallery/hive-test.mjs",
+    "gallery:hive": "rolldown tools/gallery/hive.ts --file .gallery/hive.mjs --platform node && node .gallery/hive.mjs",
     "gallery:surface": "rolldown tools/gallery/surface.ts --file .gallery/surface.mjs --platform node && node .gallery/surface.mjs"
   },
   "devDependencies": {
