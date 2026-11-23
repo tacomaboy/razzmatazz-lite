@@ -273,7 +273,7 @@ export class SunFx {
     this.axis = zc;
     if (zc <= MIN_AXIS) return false;
     const F = cam.zoom / backgroundK(cam);
-    let ox = (F * (dx * cam.rx + dy * cam.ry)) / zc;
+    let ox = (F * (dx * cam.rx + dy * cam.ry + dz * cam.rz)) / zc;
     let oy = (-F * (dx * cam.ux + dy * cam.uy + dz * cam.uz)) / zc;
     const ol = Math.hypot(ox, oy), max = 4 * F;
     if (ol > max) { ox *= max / ol; oy *= max / ol; }
@@ -350,7 +350,7 @@ export class SunFx {
     let nd = ax * this.dx + ay * this.dy + az * this.dz;
     const fl = nd > 0 ? -1 : 1;
     nd = nd < 0 ? -nd : nd;
-    let mx = fl * (ax * cam.rx + ay * cam.ry), my = fl * (ax * cam.ux + ay * cam.uy + az * cam.uz);
+    let mx = fl * (ax * cam.rx + ay * cam.ry + az * cam.rz), my = fl * (ax * cam.ux + ay * cam.uy + az * cam.uz);
     const ml = Math.hypot(mx, my);
     if (ml < 1e-6) { mx = 0; my = 1; } else { mx /= ml; my /= ml; }
     const sinE = Math.max(0.09, nd), cosE = Math.sqrt(1 - sinE * sinE);
@@ -477,7 +477,7 @@ export class SunFx {
     if (!this.sky) return fallback;
     const kb = backgroundK(cam), zoom = cam.zoom;
     const a = (qx - cam.cx) / zoom, b = -(qy - cam.cy) / zoom;
-    return this.sky.sample(cam.fx + kb * (a * cam.rx + b * cam.ux), cam.fy + kb * (a * cam.ry + b * cam.uy), cam.fz + kb * b * cam.uz, px, py);
+    return this.sky.sample(cam.fx + kb * (a * cam.rx + b * cam.ux), cam.fy + kb * (a * cam.ry + b * cam.uy), cam.fz + kb * b * cam.uz + kb * a * cam.rz, px, py);
   }
 
   /** 0..1: how much of the body is in view (sky, or off the screen edge, rather than covered). */

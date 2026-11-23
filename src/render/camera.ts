@@ -27,6 +27,11 @@ export interface CamParams {
   tz: number;
   yaw: number;
   pitch: number;
+  /**
+   * Turn about the view axis (radians, positive = the right side of the view down). Only the first-person
+   * seat sets it (the eye is fixed to a banking, rolling hull); every other view leaves it 0.
+   */
+  roll?: number;
   /** Vertical field of view in radians; 0 = orthographic. */
   fov: number;
   /** Pixels per world unit at the target plane. */
@@ -39,13 +44,14 @@ export function copyParams(src: CamParams, dst: CamParams): CamParams {
   dst.tz = src.tz;
   dst.yaw = src.yaw;
   dst.pitch = src.pitch;
+  dst.roll = src.roll ?? 0;
   dst.fov = src.fov;
   dst.zoom = src.zoom;
   return dst;
 }
 
 export function makeParams(): CamParams {
-  return { tx: 0, ty: 0, tz: 0, yaw: 0, pitch: Math.PI / 2, fov: 0, zoom: 1 };
+  return { tx: 0, ty: 0, tz: 0, yaw: 0, pitch: Math.PI / 2, roll: 0, fov: 0, zoom: 1 };
 }
 
 export interface Ray {
@@ -63,18 +69,25 @@ export class Camera implements CamParams {
   tz = 0;
   yaw = 0;
   pitch = Math.PI / 2;
+  roll = 0;
   fov = 0;
   zoom = 1;
 
-  // Derived basis (right has no z component: the camera never rolls).
+  // Derived basis: right (r), up (u), forward (f). The right has a z component only while the view rolls.
   rx = 1;
   ry = 0;
+  rz = 0;
   ux = 0;
   uy = 1;
   uz = 0;
   fx = 0;
   fy = 0;
   fz = -1;
+  /** The view's right and up before its roll (the right level); what stereo sound pans by. */
+  lrx = 1;
+  lry = 0;
+  lux = 0;
+  luy = 1;
 
   /** Perspective factor 1/E (0 = orthographic). */
   k = 0;
@@ -89,6 +102,7 @@ export class Camera implements CamParams {
   private lastFov = -1;
   private lastYaw = 0;
   private lastPitch = 0;
+  private lastRoll = 0;
   /** Frames the view has held still (pixel snapping waits for a few). */
   private stillFrames = 0;
   private lastSx = 0;
@@ -116,6 +130,15 @@ export class Camera implements CamParams {
     this.ux = sp * sy;
     this.uy = sp * cy;
     this.uz = cp;
+    this.rz = 0;
+    this.lrx = this.rx; this.lry = this.ry; this.lux = this.ux; this.luy = this.uy;
+    if (this.roll !== 0) {
+      // Turn right and up about the view axis: r = c r0 - s u0, u = s r0 + c u0.
+      const c = Math.cos(this.roll), s = Math.sin(this.roll);
+      const r0x = this.rx, r0y = this.ry, u0x = this.ux, u0y = this.uy, u0z = this.uz;
+      this.rx = c * r0x - s * u0x; this.ry = c * r0y - s * u0y; this.rz = -s * u0z;
+      this.ux = s * r0x + c * u0x; this.uy = s * r0y + c * u0y; this.uz = c * u0z;
+    }
     this.k = this.fov > 1e-4 ? (2 * this.zoom * Math.tan(this.fov / 2)) / H : 0;
     this.nearW = this.k * NEAR_DIST;
     if (this.k > 0) {
@@ -137,11 +160,12 @@ export class Camera implements CamParams {
     // has held still for a few frames, so it can never flicker on and off frame to frame.
     const still =
       Math.abs(this.zoom - this.lastZoom) <= this.zoom * 2e-4 && Math.abs(this.fov - this.lastFov) < 1e-4 &&
-      Math.abs(this.yaw - this.lastYaw) < 2e-4 && Math.abs(this.pitch - this.lastPitch) < 2e-4;
+      Math.abs(this.yaw - this.lastYaw) < 2e-4 && Math.abs(this.pitch - this.lastPitch) < 2e-4 &&
+      Math.abs(this.roll - this.lastRoll) < 2e-4;
     // Nor while the camera travels: the ship it follows sits on the target, so snapping the world to
     // whole pixels would leave the ship on a different fraction of a pixel every frame and it would
     // shudder (worst flying flat out or in reverse). Snapping is for a view that holds still.
-    const spx = this.zoom * (this.tx * this.rx + this.ty * this.ry);
+    const spx = this.zoom * (this.tx * this.rx + this.ty * this.ry + this.tz * this.rz);
     const spy = -this.zoom * (this.tx * this.ux + this.ty * this.uy + this.tz * this.uz);
     const travelling = Math.hypot(spx - this.lastSx, spy - this.lastSy) > 0.02;
     this.lastSx = spx;
@@ -152,8 +176,9 @@ export class Camera implements CamParams {
     this.lastFov = this.fov;
     this.lastYaw = this.yaw;
     this.lastPitch = this.pitch;
+    this.lastRoll = this.roll;
     if (steady) {
-      const px = this.zoom * (this.tx * this.rx + this.ty * this.ry);
+      const px = this.zoom * (this.tx * this.rx + this.ty * this.ry + this.tz * this.rz);
       const py = -this.zoom * (this.tx * this.ux + this.ty * this.uy + this.tz * this.uz);
       this.cx = W / 2 - (px - Math.round(px));
       this.cy = H / 2 - (py - Math.round(py));
@@ -177,10 +202,10 @@ export class Camera implements CamParams {
     const b = -(py - this.cy) / this.zoom;
     out.ox = this.tx + a * this.rx + b * this.ux;
     out.oy = this.ty + a * this.ry + b * this.uy;
-    out.oz = this.tz + b * this.uz;
+    out.oz = this.tz + a * this.rz + b * this.uz;
     out.dx = this.fx + this.k * (a * this.rx + b * this.ux);
     out.dy = this.fy + this.k * (a * this.ry + b * this.uy);
-    out.dz = this.fz + this.k * (b * this.uz);
+    out.dz = this.fz + this.k * (a * this.rz + b * this.uz);
     return out;
   }
 

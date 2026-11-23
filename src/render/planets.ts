@@ -332,7 +332,7 @@ export class PlanetRenderer {
       const vx = d.x + (c & 1 ? ext : -ext) - ex, vy = d.y + (c & 2 ? ext : -ext) - ey, vz = d.z + (c & 4 ? ext : -ext) - ez;
       const zf = vx * cam.fx + vy * cam.fy + vz * cam.fz;
       if (zf <= 1) { full = true; break; }
-      const sx = cam.cx + (zoom * (vx * cam.rx + vy * cam.ry)) / (kb * zf);
+      const sx = cam.cx + (zoom * (vx * cam.rx + vy * cam.ry + vz * cam.rz)) / (kb * zf);
       const sy = cam.cy - (zoom * (vx * cam.ux + vy * cam.uy + vz * cam.uz)) / (kb * zf);
       if (sx < x0) x0 = sx;
       if (sx > x1) x1 = sx;
@@ -370,8 +370,8 @@ export class PlanetRenderer {
     const reach = Math.max(halo, rOut);
     const reach2 = reach * reach;
     const Cr = ox * ox + oy * oy + oz * oz - reach2;
-    const sxv = (kb * cam.rx) / zoom, syv = (kb * cam.ry) / zoom;
-    const A2 = sxv * sxv + syv * syv, B1 = sxv * ox + syv * oy;
+    const sxv = (kb * cam.rx) / zoom, syv = (kb * cam.ry) / zoom, szv = (kb * cam.rz) / zoom;
+    const A2 = sxv * sxv + syv * syv + szv * szv, B1 = sxv * ox + syv * oy + szv * oz;
     const qa = B1 * B1 - Cr * A2;
     const clip = Cr > 0 && qa < 0;
 
@@ -381,7 +381,7 @@ export class PlanetRenderer {
       let xa = px0, xb = px1;
       if (clip) {
         const B0 = drx * ox + dry * oy + drz * oz;
-        const qb = B0 * B1 - Cr * (drx * sxv + dry * syv), qc = B0 * B0 - Cr * (drx * drx + dry * dry + drz * drz);
+        const qb = B0 * B1 - Cr * (drx * sxv + dry * syv + drz * szv), qc = B0 * B0 - Cr * (drx * drx + dry * dry + drz * drz);
         const q = qb * qb - qa * qc;
         if (q < 0) continue;
         const sq = Math.sqrt(q);
@@ -392,7 +392,7 @@ export class PlanetRenderer {
       }
       for (let px = xa; px <= xb; px++) {
         const a = (px + 0.5 - cam.cx) / zoom;
-        const Dx = drx + kb * a * cam.rx, Dy = dry + kb * a * cam.ry, Dz = drz;
+        const Dx = drx + kb * a * cam.rx, Dy = dry + kb * a * cam.ry, Dz = drz + kb * a * cam.rz;
         const A = Dx * Dx + Dy * Dy + Dz * Dz;
         const B = Dx * ox + Dy * oy + Dz * oz;
         const disc = B * B - A * C;

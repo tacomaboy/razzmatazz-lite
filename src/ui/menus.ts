@@ -1619,7 +1619,7 @@ function waypoint(fb: FrameBuffer, cam: Camera, world: World, target: { x: numbe
   const w = 1 + cam.k * zc;
   let sx = NaN, sy = NaN;
   if (w > cam.nearW) {
-    sx = cam.cx + (cam.zoom * (dx * cam.rx + dy * cam.ry)) / w;
+    sx = cam.cx + (cam.zoom * (dx * cam.rx + dy * cam.ry + dz * cam.rz)) / w;
     sy = cam.cy - (cam.zoom * (dx * cam.ux + dy * cam.uy + dz * cam.uz)) / w;
   }
   const blink = Math.floor(time * 3 + phase) % 2 === 0;
@@ -1746,7 +1746,7 @@ export function drawTeammates(fb: FrameBuffer, world: World, cam: Camera): void 
   for (const q of live) {
     const ship = q.crewOf ?? q.ship, at = !ship.alive && q.boardSeq.phase === 3 && q.boardSeq.ship ? q.boardSeq.ship : ship;
     const dx = at.x - own.x, dy = at.y - own.y, dist = Math.hypot(dx, dy);
-    const ax = dx * cam.rx + dy * cam.ry, ay = dx * cam.ry - dy * cam.rx;
+    const ax = dx * cam.lrx + dy * cam.lry, ay = dx * cam.lry - dy * cam.lrx;
     row(q, ship, pilotActivity(world, q), dist >= 1000 ? `${(dist / 1000).toFixed(1)}K` : `${Math.round(dist)}`, ax, ay);
     if (at !== own) {
       const tag = edgeTag(fb, cam, q, at, ax, ay);

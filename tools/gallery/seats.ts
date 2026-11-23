@@ -40,14 +40,15 @@ stacks.light = def.sun.light;
 
 const mk = (race: number, cls: number, m: string, id: number) => new Ship(race, cls, 1, voxelModelTinted(m, RACES[race].color)!, id);
 /** Put a ship in the scene and seat her turrets on her, as the world's own step does. */
-function place(s: Ship, x: number, y: number, yaw: number): Ship {
-  Object.assign(s.inst, { x, y, z: 0, yaw });
+function place(s: Ship, x: number, y: number, yaw: number, roll = 0, pitch = 0): Ship {
+  Object.assign(s.inst, { x, y, z: 0, yaw, roll, pitch });
   Object.assign(s, { x, y, z: 0, heading: yaw });
   const t = { x: 0, y: 0, z: 0 };
   for (const m of s.mounts) {
     if (!m.inst) continue;
     stacks.localToWorld(s.inst, m.lx, m.ly, m.lz, t);
-    Object.assign(m.inst, { x: t.x, y: t.y, z: t.z, yaw: yaw + m.yaw });
+    // (As World.poseTurrets: the hull's attitude, the mount's own traverse about her up.)
+    Object.assign(m.inst, { x: t.x, y: t.y, z: t.z, yaw, roll, pitch, localYaw: m.yaw });
   }
   return s;
 }
@@ -68,6 +69,8 @@ interface Scene {
   /** Draw the old way: no seat, the painted interior alone (for the before picture and the comparison). */
   old?: boolean;
   cloak?: boolean;
+  /** The hull's attitude for the picture (a bank, or a barrel roll part way): radians, as StackInstance. */
+  roll?: number; pitch?: number;
 }
 
 const helm = { crewOf: null, battery: 0 } as unknown as Pilot;
@@ -96,7 +99,7 @@ function render(sc: Scene, W: number, H: number, seat: SeatView, rig: CameraRig,
     if (seat.mount && aim.valid && step) {
       const m = seat.mount;
       m.yaw = Math.atan2(aim.x - m.inst!.x, aim.y - m.inst!.y) - ship.heading;
-      m.inst!.yaw = ship.heading + m.yaw;
+      m.inst!.localYaw = m.yaw;
     }
   } else rig.seat = null;
   cam.set(rig.update(1 / 60, ship, H));
@@ -113,7 +116,7 @@ function render(sc: Scene, W: number, H: number, seat: SeatView, rig: CameraRig,
   } else if (sc.mode !== VIEW_FIRST) { stacks.draw(ship.inst); for (const m of ship.mounts) if (m.inst) stacks.draw(m.inst); }
   outlinePass(fb, cam);
   for (const b of bolts) drawBeam(fb, cam, b.x, b.y, b.z, b.x - b.vx * b.len, b.y - b.vy * b.len, b.z - b.vz * b.len, b.core, b.glow, b.thick);
-  if (first) seat.drawShots(fb, cam, ship);
+  if (first) seat.drawShots(fb, cam, ship, stacks);
   sky.drawSky(fb, cam);
   sky.drawStars(fb, cam, 1.5);
   sun.drawBody(fb, cam, 1.5);
@@ -141,7 +144,7 @@ function render(sc: Scene, W: number, H: number, seat: SeatView, rig: CameraRig,
     target: { label: 'ROGUE CLUTCH FRIGATE', dist: 840, hull: 0.6, shield: 0.3 }, blips: [], range: 3000, map: null,
     turn: sc.turn ?? 0, thrust: 0, roll: 0,
   };
-  if (first) view.head = { x: seat.hx / seat.reach, y: seat.hy / seat.reach, z: seat.hz / seat.reach, fov: seat.eye.fov, sun: stacks.lx * cam.rx + stacks.ly * cam.ry, bow: false };
+  if (first) view.head = { x: seat.hx / seat.reach, y: seat.hy / seat.reach, z: seat.hz / seat.reach, fov: seat.eye.fov, sun: stacks.lx * cam.rx + stacks.ly * cam.ry + stacks.lz * cam.rz, bow: false };
   drawCockpit(fb, view, 1);
 }
 
@@ -151,6 +154,7 @@ function run(sc: Scene, W: number, H: number, overlay?: WarpOverlay): { seat: Se
   const seat = new SeatView(), rig = new CameraRig(sc.ship);
   rig.setMode(sc.mode);
   bolts.length = 0;
+  place(sc.ship, sc.ship.x, sc.ship.y, sc.ship.heading, sc.roll ?? 0, sc.pitch ?? 0);
   const n = sc.frames ?? 90;
   for (let i = 0; i < n; i++) {
     if (sc.fire && i === n - 2 && seat.mount?.inst) {
@@ -223,12 +227,20 @@ export function seatShots(shots: Shot[]): void {
       savePng('cockpits', `sheet_${label}`, sheet, w * 3, h * 3, 1);
     }
   }
+  // Fixed to the hull: the bow, turrets and frame hold still while space turns round them.
+  const freighter = place(mk(3, 3, 'ossar_freighter', 1), 0, 0, 0);
+  for (const [tag, ship] of [['cockpit', fighter], ['freighter', freighter], ['dreadnought', dread], ['turret', cruiser]] as const)
+    for (const [pose, roll, pitch] of [['rest', 0, 0], ['bank', 0.85, 0], ['roll25', Math.PI / 2, 0], ['roll50', Math.PI, 0], ['roll75', Math.PI * 1.5, 0], ['flip', 0.45, -1.0]] as const)
+      scenes.push({ name: `seat_hull_${tag}_${pose}`, what: `the ${tag === 'turret' ? 'cruiser gunner' : `${tag} helm`}, the hull ${pose === 'rest' ? 'level' : pose === 'bank' ? 'banked 0.85 rad' : pose === 'flip' ? 'half way through a flip' : `${pose.slice(4)}% through a barrel roll`}: bow and frame where they were, space turned`, ship, me: tag === 'turret' ? gunner(cruiser) : helm, mode: VIEW_FIRST, roll, pitch });
   if (process.env.SHEETS_ONLY) return;
+  const only = process.env.SEATS ? new RegExp(process.env.SEATS) : null;
   for (const sc of scenes) {
+    if (only && !only.test(sc.name)) continue;
     run(sc, W, H);
     savePng('cockpits', sc.name, fb.color, W, H);
     shots.push({ name: sc.name, what: `First person over a real scene: ${sc.what}.`, tags: { seat: sc.name } });
   }
+  if (only) return;
 
   // The other three views must not change: with the seat's code in place and never asked for, each is
   // drawn twice from scratch and the frames compared; and the near-field knobs are back at rest.
@@ -246,6 +258,9 @@ export function seatShots(shots: Shot[]): void {
   const timed: [string, Scene][] = [
     ['cockpit, old', scenes[0]], ['cockpit, 3D', scenes[3]], ['bridge, old', scenes[1]], ['bridge, 3D', scenes[6]],
     ['turret (cruiser)', scenes[10]], ['turret (dreadnought)', scenes[14]], ['bridge (dreadnought)', scenes[7]],
+    // (Rolled with the hull: the same scenes, the view banked or a quarter through a barrel roll.)
+    ['cockpit, banked', scenes.find((s) => s.name === 'seat_hull_cockpit_bank')!],
+    ['bridge (dreadnought), rolled', scenes.find((s) => s.name === 'seat_hull_dreadnought_roll25')!],
   ];
   // (A 1080p desktop's framebuffer, and a phone's held sideways: 844 x 390 at 3x, by core/controls.fitScale.
   // The best of five runs of sixty frames: other work on the machine only ever adds.)

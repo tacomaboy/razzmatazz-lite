@@ -30,7 +30,7 @@ function project(cam: Camera, x: number, y: number, z: number): boolean {
   const w = 1 + cam.k * zc;
   if (w < cam.nearW) return false;
   const iw = 1 / w;
-  P.sx = cam.cx + cam.zoom * (dx * cam.rx + dy * cam.ry) * iw;
+  P.sx = cam.cx + cam.zoom * (dx * cam.rx + dy * cam.ry + dz * cam.rz) * iw;
   P.sy = cam.cy - cam.zoom * (dx * cam.ux + dy * cam.uy + dz * cam.uz) * iw;
   P.zc = zc;
   P.scale = cam.zoom * iw;

@@ -235,3 +235,41 @@ finished seat code. Image writes were skipped during this timing pass.
 
 During a turn without fore-aft movement, each cabin texel still covers one pixel. Projecting those
 texels directly pays for the extra dash surfaces in the timed scenes.
+
+## Fixed to the hull (hull-roll job)
+
+The eye ignored the hull's bank, roll and most of its pitch (`SeatView.update` took only the heading and
+0.8 of a clamped pitch), so in every turn the bow and turrets tilted in the window while the painted cockpit
+stayed level. Now the camera rolls (`Camera.roll`, a full basis: the right gets a z component; 0 in every
+other view, so they compute exactly what they did) and the seat's view is the hull's own axes
+(`StackRenderer.axes`), turned to the seat's bearing and tipped down, decomposed into yaw, pitch and roll
+(`SeatView.orient`). Every consumer of the basis takes `rz`; the nebula's layers, which assumed one depth per
+row, get an exact per-pixel path while rolled (`NebulaGas.rolled`).
+
+Progress:
+- [x] Camera roll; consumers (stack, backdrop, dust, stars, planets, sun, terrain splat, barrier, particles,
+      beams, waypoints, nebula); sound pans by the level right (`lrx`); the rig passes the seat's roll and
+      blends it without a jump; the seat's eye, the gunner's tub/barrels/shot streaks on the banked hull;
+      the painted interior no longer sways with the bank from the 3D seat.
+- [x] Stills: `SEATS=seat_hull_ npm run gallery:cockpits` writes `gallery/cockpits/seat_hull_<seat>_<pose>.png`
+      (fighter cockpit, Ossar freighter, dreadnought bridge, cruiser gunner; at rest, banked 0.85, a quarter, half and
+      three quarters through a barrel roll, half through a flip). Looked at: bow, foredeck, turrets and frame hold
+      still, the station, ships, stars, sun and sky turn round them, the right way (a bank to starboard lifts the
+      horizon on the right).
+- [x] `test:views`: for four helms and a port gunner, points of the hull (bow, deck, turret pivots) land on the same
+      pixel (< 1 px) at rest, banked either way, through a barrel roll, a flip, a kick and under thrust; a point
+      fixed in space moves and the view's basis turns; the aim ray through a point's pixel finds the point; gliding
+      into the seat mid-roll never jumps the roll; the other views never roll; the nebula's rolled path matches its
+      row path (0 of 6190 gas pixels differ) and the gas turns with the view.
+- [x] Also changed: the gunner's tub was posed with the mount's traverse added to the arc (`localYaw` copied from
+      the turret): it is now bolted to the deck at the arc's middle, as described above. The gallery and
+      `test:views` seat turrets as `World.poseTurrets` does (hull attitude, traverse as `localYaw`).
+- Frame time (Node gallery scene, best of five 60-frame runs, HEAD -> this tree, ms): desktop cockpit 3D 3.05 -> 3.06,
+  bridge 3D 3.66 -> 3.76, dreadnought bridge 3.96 -> 4.17; phone 2.88 -> 2.94, 3.42 -> 3.49, 3.75 -> 3.72: noise.
+  Banked or rolled the same scenes cost about the same (cockpit banked 2.77, dreadnought a quarter rolled 4.36).
+  The nebula (not in the gallery scene) costs more while rolled: in the thickest gas of sector 0 at 480 x 270,
+  0.31 ms level, 1.0 ms banked 0.85, 0.7 ms on its side; it is per-pixel there (a row meets each layer at many
+  depths), against the row path's patch skipping.
+- Left for later: the rolled nebula could skip empty patches along a row (a row of the screen is a straight line
+  on each layer, so the next patch edge is one division away); the warp and every turn now bank the view, which
+  nobody has yet flown by hand.

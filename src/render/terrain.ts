@@ -365,7 +365,7 @@ export class TerrainRenderer {
     const w = 1 + cam.k * zc;
     if (w < cam.nearW) return;
     const scr = cam.zoom / w;
-    const cx = cam.cx + (dx * cam.rx + dy * cam.ry) * scr, cy = cam.cy - (dx * cam.ux + dy * cam.uy + dz * cam.uz) * scr;
+    const cx = cam.cx + (dx * cam.rx + dy * cam.ry + dz * cam.rz) * scr, cy = cam.cy - (dx * cam.ux + dy * cam.uy + dz * cam.uz) * scr;
     const R = r * scr * 1.6 + 2;
     const W = fb.width, H = fb.height;
     const x0 = Math.max(0, Math.floor(cx - R)), x1 = Math.min(W - 1, Math.ceil(cx + R));

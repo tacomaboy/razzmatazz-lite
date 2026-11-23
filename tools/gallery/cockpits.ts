@@ -37,7 +37,8 @@ function space(): void {
 
 const map = { img: new Uint32Array(72 * 72).fill(hex(0x0b1020)), size: 72, px: 30, py: 40, blips: [{ x: 20, y: 22, color: hex(0xf2c14e) }, { x: 50, y: 48, color: hex(0xff4a4a) }, { x: 44, y: 18, color: hex(0x8ab4ff) }] };
 
-for (let race = 0; race < (process.env.SHEETS_ONLY ? 0 : RACES.length); race++) {
+// (SEATS=<regexp>: only the seat pictures whose names match, nothing else, and the manifest left as it is.)
+for (let race = 0; race < (process.env.SHEETS_ONLY || process.env.SEATS ? 0 : RACES.length); race++) {
   for (const cls of [0, 3, 6, 9]) {
     const c = CLASSES[cls];
     const view: CockpitView = {
@@ -58,5 +59,5 @@ for (let race = 0; race < (process.env.SHEETS_ONLY ? 0 : RACES.length); race++) 
   }
 }
 seatShots(shots);
-saveManifest('cockpits', shots);
+if (!process.env.SEATS) saveManifest('cockpits', shots);
 console.log(`${shots.length} pictures in gallery/cockpits`);
