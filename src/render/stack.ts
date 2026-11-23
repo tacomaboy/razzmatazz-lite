@@ -372,7 +372,7 @@ export class StackRenderer {
     return c.cx + c.zoom * x1 + 2 >= 0 && c.cx + c.zoom * x0 - 2 <= c.W && c.cy - c.zoom * y0 + 2 >= 0 && c.cy - c.zoom * y1 - 2 <= c.H;
   }
 
-  draw(inst: StackInstance): void {
+  draw(inst: StackInstance, tint = 0, light = 0): void {
     const model = inst.model;
     const cam = this.cam, fb = this.fb;
     const W = fb.width, H = fb.height;
@@ -501,6 +501,11 @@ export class StackRenderer {
       } else {
         if (level > SHADE_LEVELS - 1) level = SHADE_LEVELS - 1;
         c = shades[col[i] * SHADE_LEVELS + level];
+      }
+      // A maneuver catches light across the hull while leaving its shaded faces visible.
+      if (light > 0) {
+        const facing = nx[i] * lmx + ny[i] * lmy + nz[i] * lmz;
+        c = mix(c, tint, light * (0.43 + 0.57 * Math.max(0, facing)));
       }
       if (flash > 0 && (flash > 0.55 || ((i + (sx | 0)) & 1) === 0)) c = 0xffffffff;
 

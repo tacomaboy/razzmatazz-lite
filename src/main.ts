@@ -22,6 +22,7 @@ import { NebulaGas } from './render/nebula';
 import { outlinePass, depthOfField, dofStrength } from './render/post';
 import { drawBeam, projectPoint } from './render/particles';
 import { drawBarrier, drawShieldAlarm } from './render/barrier';
+import { drawManeuverEcho, drawManeuverFx, maneuverFx, maneuverLight } from './render/maneuverFx';
 import { drawSpecialFx } from './render/specialFx';
 import { SPECIALS } from './game/specials';
 import { wingSize } from './game/titans';
@@ -81,7 +82,7 @@ import { startPulse, watchErrors } from './net/pulse';
 import { setRazzLook, razzLook, setRazzTone, razzTone, RAZZ_TONES, RAZZ_TONE_DEFAULT } from './ui/scenes/razz';
 import { PortWalk, WALK_AGAIN, WALK_FIRST, WALK_STARTER, type WalkDirection } from './ui/walkScene';
 import type { SceneContext } from './ui/baseScene';
-import type { Station } from './game/world';
+import type { Ship, Station } from './game/world';
 
 
 const canvas = document.getElementById('screen') as HTMLCanvasElement;
@@ -679,6 +680,7 @@ async function boot(): Promise<void> {
   const ray: Ray = { ox: 0, oy: 0, oz: 0, dx: 0, dy: 0, dz: 0 };
   const proj = { sx: 0, sy: 0, zc: 0, scale: 0 };
   const instances: StackInstance[] = [];
+  const maneuvers = new Map<StackInstance, [Ship, NonNullable<ReturnType<typeof maneuverFx>>]>();
   const tethers: number[] = [];
   const blipColor = {
     merchant: hex(0xc8ccd8), patrol: hex(0x5aa0ff), pirate: hex(0xff4a4a), loot: hex(0x6ff3ff), rock: hex(0x4c4a52), objective: hex(0xf2d36b),
@@ -1318,6 +1320,7 @@ async function boot(): Promise<void> {
     // Only when the eye is really inside: every seat is within half a hull length of the centre.
     const eyeInHull = cam.k > 0 && Math.hypot(cam.eyeX - pl0.x, cam.eyeY - pl0.y) < pl0.half + 2 && Math.abs(cam.eyeZ - pl0.z) < pl0.length * 0.2 + 20;
     instances.length = 0;
+    maneuvers.clear();
     for (const st of world.stations) {
       if (st.hidden) continue;
       instances.push(st.inst);
@@ -1344,6 +1347,8 @@ async function boot(): Promise<void> {
       // The sim's practice drone is a hologram.
       if (s === sim?.drone) ghost = 0.55;
       s.inst.ghost = ghost;
+      const fx = veil !== 2 ? maneuverFx(s) : null;
+      if (fx && stacks.visible(s.inst)) maneuvers.set(s.inst, [s, fx]);
       instances.push(s.inst);
       for (const m of s.mounts) if (m.inst) { m.inst.ghost = ghost; instances.push(m.inst); }
     }
@@ -1361,7 +1366,11 @@ async function boot(): Promise<void> {
     for (const inst of instances) {
       const zc = (inst.x - cam.tx) * cam.fx + (inst.y - cam.ty) * cam.fy + (inst.z - cam.tz) * cam.fz;
       if (zc - inst.model.radius * inst.scale > maxDepth) continue;
-      if (stacks.visible(inst)) stacks.draw(inst);
+      if (stacks.visible(inst)) {
+        const active = maneuvers.get(inst);
+        if (active) stacks.draw(inst, active[1].color, maneuverLight(active[1]));
+        else stacks.draw(inst);
+      }
     }
 
     const pl = p;
@@ -1402,6 +1411,10 @@ async function boot(): Promise<void> {
       // The star's disc where the sky is still open, then its glare over whatever is in front.
       gfx.sun.drawBody(fb, cam, performance.now() / 1000);
       gfx.sun.drawGlare(fb, cam, performance.now() / 1000);
+    }
+    for (const [ship, fx] of maneuvers.values()) {
+      drawManeuverEcho(stacks, ship, fx);
+      drawManeuverFx(fb, cam, ship, fx);
     }
     // The specials' rings, beams, tethers and shells.
     drawSpecialFx(fb, cam, world, performance.now() / 1000);

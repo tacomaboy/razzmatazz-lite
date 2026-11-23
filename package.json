@@ -42,6 +42,7 @@
     "gallery:gate": "rolldown tools/gallery/gate.ts --file .gallery/gate.mjs --platform node && node .gallery/gate.mjs",
     "gallery:stations": "rolldown tools/gallery/stations.ts --file .gallery/stations.mjs --platform node && node .gallery/stations.mjs",
     "gallery:titans": "rolldown tools/gallery/titans.ts --file .gallery/titans.mjs --platform node && node .gallery/titans.mjs",
+    "gallery:maneuvers": "rolldown tools/gallery/maneuvers.ts --file .gallery/maneuvers.mjs --platform node && node .gallery/maneuvers.mjs",
     "gallery:map": "rolldown tools/gallery/map.ts --file .gallery/map.mjs --platform node && node .gallery/map.mjs",
     "test:surface": "rolldown tools/surface/test.ts --file .gallery/surface-test.mjs --platform node && node .gallery/surface-test.mjs",
     "gallery:surface": "rolldown tools/gallery/surface.ts --file .gallery/surface.mjs --platform node && node .gallery/surface.mjs"
