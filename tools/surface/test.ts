@@ -18,6 +18,7 @@ import { CLASSES, topSpeed } from '../../src/game/races';
 import { SECTORS } from '../../src/world/sector';
 import { SURFACES, SURFACE_BASE, isSurface, surfaceIndexOf, validSector, type SurfaceDef } from '../../src/world/surface';
 import type { SaveData } from '../../src/game/save';
+import { flightTrials } from './turret-flight';
 const cleanSave = (d: unknown): SaveData => d as SaveData;
 
 class NodeImageData { data: Uint8ClampedArray; constructor(public width: number, public height: number) { this.data = new Uint8ClampedArray(width * height * 4); } }
@@ -296,6 +297,8 @@ console.log('LUMEN SHARD:');
   check(w6.ships.filter((s) => !s.pilot && !s.fauna).length === 0, 'no traffic where there are no cities');
   check(w6.ships.some((s) => s.alive && s.fauna), 'but the bugs come to meet the party');
 }
+
+check(flightTrials() < 1e-6, 'warship turrets stay seated and follow hull attitude and scale on host and mirror');
 
 if (failures) { console.error(`\n${failures} FAILED`); process.exit(1); }
 console.log('\nsurface OK');

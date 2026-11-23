@@ -2423,14 +2423,22 @@ export class World implements StoryHost {
           if (pilot && this.tutorial) this.tutorial.gunFired(pilot, mountBattery(m));
         }
       }
-      // The turret model rides the hull.
-      if (m.inst) {
-        m.inst.x = mx; m.inst.y = my; m.inst.z = mz;
-        m.inst.yaw = s.inst.yaw + m.yaw;
-        m.inst.roll = s.inst.roll;
-        m.inst.pitch = s.inst.pitch;
-        m.inst.flash = s.inst.flash;
-      }
+    }
+  }
+
+  /** Seat the models after flight, docking and sector transitions have finished posing the hull. */
+  private poseTurrets(s: Ship): void {
+    const hull = s.inst;
+    for (const m of s.mounts) {
+      const inst = m.inst;
+      if (!inst) continue;
+      this.stacks.localToWorld(hull, m.lx, m.ly, m.lz, inst);
+      inst.yaw = hull.yaw;
+      inst.roll = hull.roll;
+      inst.pitch = hull.pitch;
+      inst.localYaw = m.yaw;
+      inst.scale = hull.scale * TURRET_SIZE[s.cls];
+      inst.flash = hull.flash;
     }
   }
 
@@ -5264,7 +5272,10 @@ export class World implements StoryHost {
     for (const s of this.wrecks) {
       s.heading = wrapAngle(s.heading + s.spin * dt);
       s.inst.x = s.x; s.inst.y = s.y; s.inst.z = s.z; s.inst.yaw = s.heading;
-      if (s.mounts.length) this.updateMounts(s, dt);
+      if (s.mounts.length) {
+        this.updateMounts(s, dt);
+        this.poseTurrets(s);
+      }
       // Sparks for whoever is near enough to see them.
       let d = Infinity;
       for (const pilot of this.pilots) d = Math.min(d, Math.hypot(pilot.ship.x - s.x, pilot.ship.y - s.y));
@@ -5829,6 +5840,7 @@ export class World implements StoryHost {
       for (const m of pilot.missions) if (m.kind === 'bounty' && !m.done && m.progress >= m.count) this.completeMission(m);
       this.pruneMissions(pilot);
     }
+    for (const s of this.ships) if (s.mounts.length) this.poseTurrets(s);
   }
 
   /** What one pilot is offered this frame (dock, board, take command) and whether a nebula jams them; or, shot down, the wait to respawn. */
@@ -7953,11 +7965,11 @@ export class World implements StoryHost {
 
   /**
    * One turret on a mirror: the local gunner's own battery follows their aim at once (the host fires
-   * it); any other turns to where the host last had it; and the model rides the hull.
+   * it); any other turns to where the host last had it.
    */
   private mirrorMount(s: Ship, m: Mount, dt: number): void {
     this.stacks.localToWorld(s.inst, m.lx, m.ly, m.lz, this.tmp);
-    const mx = this.tmp.x, my = this.tmp.y, mz = this.tmp.z, me = this.local;
+    const mx = this.tmp.x, my = this.tmp.y, me = this.local;
     if (m.weapon >= 0 && m.weapon !== W_MISSILE && me.crewOf === s && gunnerOf(s, m) === me) {
       const spec = WEAPONS[m.weapon], half = this.mountHalf(m);
       if (spec.traverse > 0) {
@@ -7967,13 +7979,6 @@ export class World implements StoryHost {
         m.yaw += clamp(wrapAngle(goal - m.yaw), -step, step);
       }
     } else if (m.want !== undefined) m.yaw += wrapAngle(m.want - m.yaw) * (1 - Math.exp(-dt / 0.06));
-    if (m.inst) {
-      m.inst.x = mx; m.inst.y = my; m.inst.z = mz;
-      m.inst.yaw = s.inst.yaw + m.yaw;
-      m.inst.roll = s.inst.roll;
-      m.inst.pitch = s.inst.pitch;
-      m.inst.flash = s.inst.flash;
-    }
   }
 
   /** A special's effect, as the host showed it (Specials.show). */
@@ -8105,6 +8110,7 @@ export class World implements StoryHost {
     this.updateBooms(dt);
     // Pilots docking, landing, in port or lifting off: each phase flown here as the host flies it.
     for (const q of this.pilots) this.updateDock(q, dt);
+    for (const q of this.pilots) this.updateHiveSeq(q, dt);
     this.updateDescent(dt);
     this.updateWrecks(dt);
     this.updateRocks(dt);
@@ -8131,6 +8137,7 @@ export class World implements StoryHost {
     for (let i = this.rocks.length - 1; i >= 0; i--) if (!this.rocks[i].alive) this.rocks.splice(i, 1);
     this.specials.mirrorUpdate(dt);
     this.particles.update(dt, () => -1e9);
+    for (const s of this.ships) if (s.mounts.length) this.poseTurrets(s);
     this.hush = false;
   }
 }
