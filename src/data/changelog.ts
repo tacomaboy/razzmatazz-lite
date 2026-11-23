@@ -29,7 +29,18 @@ export interface ChangelogEntry {
 export const CHANGELOG: ChangelogEntry[] = [
   {
     date: '2026-11-23',
+    name: 'The hive',
+    added: [
+      'Land at the hive mouth on LUMEN SHARD and go in on foot: dark caves lit by your lamp and glowing growths.',
+      'Shoot through resin membranes, burn egg clutches before they hatch, and fight crawlers, spitters and guardians.',
+      'Deep in the heart a relic is sealed in resin. Cutting it free wakes the whole hive: hold the heart.',
+      'Carry it out for 1200 CR, with XENO RESIN from every clutch. Die and you wake in orbit to try again.',
+    ],
+  },
+  {
+    date: '2026-11-23',
     name: 'Race pages',
+    build: 'BoZadfN5',
     added: [
       'New-game race pages: each race\'s background, how they build ships, their factions and who should fly them.',
       'Each race\x27s ship special explained: what it does, how long it lasts, its recharge, the key and a tip.',
