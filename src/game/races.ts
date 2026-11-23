@@ -149,10 +149,10 @@ export interface ClassDef {
 // Cruise speeds (accel / drag): fighter 135, shuttle 115, transport 92, freighter 65,
 // frigate 90, destroyer 58, cruiser 42, battlecruiser 32, carrier 24, dreadnought 18.
 export const CLASSES: ClassDef[] = [
-  { key: 'fighter', name: 'FIGHTER', length: 20, accel: 175, drag: 1.3, latDrag: 3.8, turn: 3.1, turnResp: 9, bankMax: 0.85, hull: 90, shield: 50, guns: 2, gunDmg: 6, gunCd: 0.17, missiles: 1, cargo: 4, price: 1400, repair: 0.5 },
-  { key: 'shuttle', name: 'SHUTTLE', length: 22, accel: 135, drag: 1.17, latDrag: 3.4, turn: 2.5, turnResp: 8, bankMax: 0.7, hull: 120, shield: 60, guns: 2, gunDmg: 5, gunCd: 0.22, missiles: 0, cargo: 12, price: 1200, repair: 0.5 },
-  { key: 'transport', name: 'TRANSPORT', length: 32, accel: 90, drag: 0.98, latDrag: 3.0, turn: 1.6, turnResp: 6, bankMax: 0.55, hull: 190, shield: 80, guns: 2, gunDmg: 6, gunCd: 0.24, missiles: 0, cargo: 30, price: 2600, repair: 0.5 },
-  { key: 'freighter', name: 'FREIGHTER', length: 56, accel: 40, drag: 0.62, latDrag: 2.2, turn: 0.75, turnResp: 3, bankMax: 0.35, hull: 400, shield: 120, guns: 2, gunDmg: 7, gunCd: 0.28, missiles: 0, cargo: 70, price: 4600, repair: 0.5 },
+  { key: 'fighter', name: 'FIGHTER', length: 20, accel: 175, drag: 1.3, latDrag: 3.8, turn: 3.1, turnResp: 9, bankMax: 0.85, hull: 180, shield: 100, guns: 2, gunDmg: 6, gunCd: 0.17, missiles: 1, cargo: 4, price: 1400, repair: 0.25 },
+  { key: 'shuttle', name: 'SHUTTLE', length: 22, accel: 135, drag: 1.17, latDrag: 3.4, turn: 2.5, turnResp: 8, bankMax: 0.7, hull: 240, shield: 120, guns: 2, gunDmg: 5, gunCd: 0.22, missiles: 0, cargo: 12, price: 1200, repair: 0.25 },
+  { key: 'transport', name: 'TRANSPORT', length: 32, accel: 90, drag: 0.98, latDrag: 3.0, turn: 1.6, turnResp: 6, bankMax: 0.55, hull: 380, shield: 160, guns: 2, gunDmg: 6, gunCd: 0.24, missiles: 0, cargo: 30, price: 2600, repair: 0.25 },
+  { key: 'freighter', name: 'FREIGHTER', length: 56, accel: 40, drag: 0.62, latDrag: 2.2, turn: 0.75, turnResp: 3, bankMax: 0.35, hull: 800, shield: 240, guns: 2, gunDmg: 7, gunCd: 0.28, missiles: 0, cargo: 70, price: 4600, repair: 0.25 },
   { key: 'frigate', name: 'FRIGATE', length: 90, accel: 72, drag: 0.8, latDrag: 2.6, turn: 1.0, turnResp: 4, bankMax: 0.42, hull: 900, shield: 480, guns: 0, gunDmg: 0, gunCd: 1, missiles: 0, cargo: 16, price: 7000, repair: 0.33 },
   { key: 'destroyer', name: 'DESTROYER', length: 150, accel: 20.3, drag: 0.35, latDrag: 1.2, turn: 0.5, turnResp: 2.5, bankMax: 0.3, hull: 2240, shield: 1120, guns: 0, gunDmg: 0, gunCd: 1, missiles: 0, cargo: 20, price: 14000, repair: 0.25 },
   { key: 'cruiser', name: 'CRUISER', length: 250, accel: 9.2, drag: 0.22, latDrag: 0.8, turn: 0.3, turnResp: 1.6, bankMax: 0.22, hull: 3300, shield: 1560, guns: 0, gunDmg: 0, gunCd: 1, missiles: 0, cargo: 30, price: 26000, repair: 0.33 },

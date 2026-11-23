@@ -391,7 +391,7 @@ console.log('A fight');
   run(1);
   const [prey] = hid(hostWorld).spawnPirates(1, ox + 400, oy + 220, null, [0]);
   place(prey, ox + 400, oy + 230, Math.PI);
-  prey.hull = 12; prey.shield = 0;
+  prey.hull = 6; prey.shield = 0;  // (12 before the third balance pass halved a nose gun's shot)
   const kills = p.kills, credits = p.credits;
   let own = 0, seen = 0;
   g1.fly = () => ({ fire: true, aimX: prey.x, aimY: prey.y, aimValid: true, steer: 0 });
@@ -412,6 +412,9 @@ console.log('A fight');
   check(g1.world.mirrorShipOf(prey.inst.id) === null, 'the raider is gone from the mirror');
   check(g1.world.local.kills === p.kills && g1.world.local.credits === p.credits, `the guest's HUD has the kill and the credits (${g1.world.local.kills} kill, ${g1.world.local.credits} cr)`);
   check(g2.world.local.kills === 0, 'the other guest\'s does not');
+  // (What the raider dropped is cleared: with lighter guns she died where the guest then flew over her gun crate,
+  // and the salvaged gun broke the port's armory count below.)
+  hostWorld.pickups.length = 0;
 }
 {
   // A pickup: taken by the guest who flies over it.

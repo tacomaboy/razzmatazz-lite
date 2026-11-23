@@ -144,6 +144,11 @@ function fight(sc: Scenario, seed: number): Fight {
   }
   const st: Staged = stageScenario(w, sc, cx + (r() - 0.5) * 200, cy + (r() - 0.5) * 200, players);
   for (const s of [...st.a, ...st.b]) s.heading += (r() - 0.5) * 0.4;
+  // A light-hull test the world flies on both sides is a mirror match but for the roles: side A is a patrol, side B
+  // a pirate, and a pirate below a fifth of her hull turns tail and holds her fire (`think`) for good, so her foe
+  // shot her in the back. Here she fights on as a patrol does (a tagged pirate never runs). With a pilot on side A
+  // she runs, as she would in the game.
+  if (!st.pilots.length && [...st.a, ...st.b].every((s) => s.cls < C_FRIGATE)) for (const s of st.b) s.tag = 'test';
 
   const f: Fight = { len: 0, winner: '-', survivors: 0, hullLeft: 0, shieldLeft: 0, shots: [0, 0], hits: [0, 0], dmgS: [0, 0], dmgH: [0, 0], down: -1 };
   let first = -1, lastKill = -1;
@@ -181,7 +186,6 @@ function fight(sc: Scenario, seed: number): Fight {
       w.control(p, mine ? bot(w, p, foes, bots.get(p)!) : IDLE);
     }
     w.update(DT);
-    if (process.env.TR2 && Math.floor(w.time * 60) % 60 === 0) { const a = st.a[0], b = st.b[0]; console.log((w.time - t0).toFixed(0), Math.round(Math.hypot(a.x - b.x, a.y - b.y)), "offA", wrap(Math.atan2(b.x - a.x, b.y - a.y) - a.heading).toFixed(2), "offB", wrap(Math.atan2(a.x - b.x, a.y - b.y) - b.heading).toFixed(2), "spdA", Math.round(Math.hypot(a.vx, a.vy)), "spdB", Math.round(Math.hypot(b.vx, b.vy)), a.hull | 0, a.shield | 0, b.hull | 0, b.shield | 0, f.shots.join(","), b.fleeing > 0 ? "FLEE" : ""); }
     if (process.env.TRACE && Math.floor(w.time * 60) % 600 === 0) console.log((w.time - t0).toFixed(0), [...st.a, ...st.b].map((s) => `${s.alive ? "" : "X"}${s.hull | 0}/${s.shield | 0} d${Math.round(Math.hypot(s.x - cx, s.y - cy))} t${s.target ? sideOf(st, s.target) : "-"} fl${s.fleeing > 0 ? 1 : 0}${s.fleeFrom ? "F" : ""}`).join("  "), f.shots.join(","), f.hits.join(","));
     const na = alive(0).length, nb = alive(1).length;
     if (na < wasA || nb < wasB) lastKill = w.time;

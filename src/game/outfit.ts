@@ -123,8 +123,8 @@ export interface Fit { weapon: number; tier: number }
  * Damage per shot and seconds between shots for one hardpoint; the bolt is the gun's own.
  */
 export const FIXED = [
-  { dmg: 6, cd: 0.34, speed: 600 },   // laser: quick and light
-  { dmg: 15, cd: 0.78, speed: 520 },  // cannon: slow, heavy shells
+  { dmg: 3, cd: 0.34, speed: 600 },   // laser: quick and light (third balance pass: was 6)
+  { dmg: 7.5, cd: 0.78, speed: 520 },  // cannon: slow, heavy shells (was 15)
   { dmg: 3, cd: 0.8, speed: 520 },    // flak (does not fit a light hardpoint)
   { dmg: 40, cd: 2.4, speed: 400 },   // plasma (does not fit)
   { dmg: 120, cd: 6, speed: 1800 },   // rail (does not fit)
