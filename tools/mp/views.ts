@@ -2,10 +2,10 @@
  * Test: the first-person seats (docs/views-3d.md). `npm run test:views`.
  *
  * - On every hull of every race the helm's eye has nothing of its own ship above the horizon ahead, and
- *   (where the hull is drawn at all) has some of it under the horizon; drawing it leaves the renderer's
+ *   has some of it under the horizon; drawing it leaves the renderer's
  *   near-field settings as it found them, so the other views are untouched.
  * - The interior in real 3D with the head at rest is the painted interior, to the pixel; with the head
- *   moved it is not, and the dash under the frame has not moved with it.
+ *   moved the frame and the dash project from the new eye. The dash sides catch the sun.
  * - A gunner sits in a turret of their own battery: the view stays inside the mount's arc however far
  *   the aim is taken, holds still while the aim is near its middle, and a shot from the muzzle kicks
  *   the barrels. The helm of the same ship stays at the helm.
@@ -16,11 +16,13 @@ import { FrameBuffer } from '../../src/render/framebuffer';
 import { Camera, NEAR_DIST } from '../../src/render/camera';
 import { StackRenderer } from '../../src/render/stack';
 import { addVoxelFile, voxelModelTinted } from '../../src/game/shipModels';
-import { B_PORT, B_STARBOARD, Ship, gunnerOf, type Bolt, type Pilot } from '../../src/game/world';
+import { B_PORT, B_STARBOARD, Ship, gunnerOf, mountReload, type Bolt, type Mount, type Pilot } from '../../src/game/world';
 import { CameraRig, VIEW_FIRST } from '../../src/game/cameraRig';
 import { CLASSES, RACES } from '../../src/game/races';
 import { SeatView, type SeatAim } from '../../src/game/seat';
-import { drawCockpit, type CockpitView } from '../../src/ui/cockpit';
+import { drawCockpit, drawTurretSight, turretSightStatus, type CockpitView } from '../../src/ui/cockpit';
+import { BPM } from '../../src/audio/music';
+import { W_CANNON, W_MISSILE, W_PLASMA } from '../../src/game/weapons';
 
 let failed = 0;
 function check(ok: boolean, what: string): void {
@@ -62,7 +64,7 @@ function look(seat: SeatView, s: Ship): void {
 }
 
 // ---- every hull: the helm's view ahead is clear, and the renderer is left as it was ------------------
-let drawn = 0;
+
 for (let race = 0; race < RACES.length; race++)
   for (let cls = 0; cls < CLASSES.length; cls++) {
     const s = ship(race, cls), name = `${RACES[race].key} ${CLASSES[cls].key}`;
@@ -82,10 +84,8 @@ for (let race = 0; race < RACES.length; race++)
     for (let y = 0; y < H; y++)
       for (let x = Math.round(W * 0.2); x < W * 0.8; x++) if (fb.depth[y * W + x] !== Infinity) { if (y < horizon - 1) above++; else below++; }
     check(above === 0, `${name}: ${above} pixels of her own hull stand above the horizon ahead of the helm`);
-    if (SeatView.ownHull(s)) { check(below > 0, `${name}: none of her own hull shows under the horizon from the helm`); drawn++; }
-    else check(below === 0, `${name}: too small a hull to draw from the helm, yet ${below} pixels of it were`);
+    check(below > 0, `${name}: none of her own hull shows under the horizon from the helm`);
   }
-check(drawn >= 60, `only ${drawn} hulls are drawn from their own helm`);
 
 // ---- the interior: at rest it is the painted one, to the pixel --------------------------------------
 const view = (race: number, cls: number, head?: CockpitView['head']): CockpitView => ({
@@ -93,10 +93,25 @@ const view = (race: number, cls: number, head?: CockpitView['head']): CockpitVie
   target: null, blips: [], range: 3000, map: null, turn: 0, thrust: 0, roll: 0, head,
 });
 const SKY = 0xff201008;
-function interior(race: number, cls: number, head?: CockpitView['head']): Uint32Array {
+// The real nose must show through the window, above the consoles.
+for (let race = 0; race < RACES.length; race++)
+  for (const cls of [0, 1, 2]) {
+    const s = ship(race, cls), seat = new SeatView();
+    seat.update(1 / 60, s, helm, noAim, stacks, []);
+    look(seat, s);
+    fb.beginFrame();
+    fb.color.fill(SKY);
+    seat.drawOwn(stacks, s);
+    const hull = fb.color.slice();
+    drawCockpit(fb, view(race, cls, { x: 0, y: 0, z: 0, fov: seat.eye.fov, sun: 0, bow: false }), 1);
+    const pixels = hull.reduce((n, c, i) => n + Number(c !== SKY && c === fb.color[i]), 0);
+    check(pixels >= 20, `${RACES[race].key} ${CLASSES[cls].key}: only ${pixels} nose pixels are visible through the glass`);
+  }
+
+function interior(race: number, cls: number, head?: CockpitView['head'], speed = 60): Uint32Array {
   fb.beginFrame();
   fb.color.fill(SKY);
-  drawCockpit(fb, view(race, cls, head), 1);
+  drawCockpit(fb, { ...view(race, cls, head), speed }, 1);
   return fb.color.slice();
 }
 for (let race = 0; race < RACES.length; race++)
@@ -113,13 +128,36 @@ for (let race = 0; race < RACES.length; race++)
     let other = 0;
     for (let i = 0; i < painted.length; i++) if (painted[i] !== bare[i] && bare[i] !== SKY) other++;
     check(other < W * 2, `${name}: leaving the painted bow out changed ${other} pixels that are not glass`);
-    // The head to the right: the frame has moved, the dash at the foot of the picture has not.
+    // The head to the right: the window frame and the nearer dash both move against the view.
     const lean = interior(race, cls, { x: 0.1, y: 0, z: 0, fov, sun: 0.5, bow: true });
     let moved = 0, dash = 0;
     for (let i = 0; i < painted.length; i++) if (painted[i] !== lean[i]) { moved++; if (i >= W * Math.round(H * 0.8)) dash++; }
     check(moved > 200, `${name}: with the head moved the window frame did not (${moved} pixels changed)`);
-    check(dash === 0, `${name}: the dash moved with the head (${dash} pixels)`);
+    check(dash > 200, `${name}: the dash did not move against the view (${dash} pixels changed)`);
+    const dim = interior(race, cls, { x: 0.1, y: 0, z: 0, fov, sun: -0.5, bow: true });
+    let sides = 0;
+    for (let i = W * Math.round(H * 0.7); i < dim.length; i++) if (lean[i] !== dim[i]) sides++;
+    check(sides > 0, `${name}: the dash sides did not catch the sun`);
   }
+
+// The changing speed pixels follow their screen when the head translates without changing its distance.
+for (const [cls, ymin, ymax, xmin] of [[0, 0.77, 0.83, 0.56], [6, 0.68, 0.73, 0.57]]) {
+  const head = { x: 0, y: 0, z: 0, fov: cls >= 5 ? 1.2566 : 1.3963, sun: 0.5, bow: false };
+  function speedPixels(x: number): number[] {
+    const stop = interior(0, cls, { ...head, x }, 0), moving = interior(0, cls, { ...head, x });
+    const changes: number[] = [];
+    for (let y = Math.round(H * ymin); y < H * ymax; y++)
+      for (let px = Math.round(W * xmin); px < W * 0.82; px++) {
+        const i = y * W + px;
+        if (stop[i] !== moving[i]) changes.push(i);
+      }
+    return changes;
+  }
+  const rest = speedPixels(0), lean = speedPixels(0.1);
+  const shift = rest[0] - lean[0];
+  check(rest.length > 10 && shift > 4 && shift < W / 8 && rest.length === lean.length && rest.every((i, k) => i - lean[k] === shift),
+    `${CLASSES[cls].key}: the speed readout did not travel with its screen`);
+}
 
 // ---- the gunner's turret ---------------------------------------------------------------------------
 for (const [race, cls] of [[0, 4], [0, 6], [2, 6], [3, 9], [5, 7]] as const) {
@@ -168,6 +206,46 @@ for (const [race, cls] of [[0, 4], [0, 6], [2, 6], [3, 9], [5, 7]] as const) {
     check(stacks.near === NEAR_DIST && stacks.splatMax === 24 && !stacks.inside && stacks.skip === null, `${name}: drawing the turret seat leaves the renderer's near field as it was`);
   }
 }
+
+// Solar Veil uses the changing ghost mask for the hull and gun, without leaking into exterior draws.
+{
+  const s = ship(0, 6), seat = new SeatView();
+  const me = { crewOf: s, battery: B_PORT } as Pilot;
+  s.crew = [me];
+  for (const pilot of [helm, me]) {
+    seat.update(1 / 60, s, pilot, noAim, stacks, []);
+    look(seat, s);
+    const coverage = (phase: number): number => {
+      stacks.ghostPhase = phase;
+      fb.beginFrame();
+      seat.drawOwn(stacks, s);
+      return fb.depth.reduce((n, z) => n + Number(z !== Infinity), 0);
+    };
+    const solid = coverage(0);
+    s.spT = 1;
+    const veiled = coverage(0), pixels = fb.depth.slice();
+    coverage(1);
+    check(veiled > 0 && veiled < solid && pixels.some((z, i) => z !== fb.depth[i]), `${seat.kind}: Solar Veil shimmers`);
+    check(s.inst.ghost === undefined && s.mounts.every((m) => m.inst?.ghost === undefined), `${seat.kind}: the shimmer is local to the seat`);
+    s.spT = 0;
+    check(coverage(0) === solid, `${seat.kind}: the hull is solid again once Solar Veil ends`);
+  }
+}
+
+// The shot grid can advance during cooldown, and each weapon class uses its own cadence.
+const cannon = { cd: 0, weapon: W_CANNON } as Mount;
+const missile = { cd: 0, weapon: W_MISSILE } as Mount;
+const plasma = { cd: 0, weapon: W_PLASMA } as Mount;
+check(turretSightStatus(cannon, 1.25)?.phase === 0.5, 'cannon sight counts into the next half beat');
+check(turretSightStatus(missile, 1.25)?.phase === 0.625, 'missile sight counts into the next even beat');
+check(turretSightStatus(plasma, 1.125)?.phase === 0.5, 'plasma sight counts into the next sixteenth');
+cannon.cd = mountReload(cannon) / 2;
+const loading = turretSightStatus(cannon, 1.5 - cannon.cd * BPM / 120)!;
+check(loading.reload === 0.5 && loading.phase === 0, 'sight skips a firing line before cooldown ends');
+fb.color.fill(0xff000000);
+drawTurretSight(fb, 0xffffffff, 0, 0, 0, loading);
+const barX = W >> 1, barY = (H >> 1) + Math.round(H * 0.055) + 10;
+check(fb.color[barY * W + barX - 2] !== fb.color[barY * W + barX + 2], 'half reload fills only half the bar');
 
 if (failed) { console.log(`${failed} checks failed`); process.exit(1); }
 console.log('OK: the first-person seats sit where they should, at rest the interior is the painted one, and the other views are left alone.');

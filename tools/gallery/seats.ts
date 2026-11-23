@@ -17,16 +17,16 @@ import { SunFx } from '../../src/render/sun';
 import { StackRenderer, makeInstance } from '../../src/render/stack';
 import { drawBeam } from '../../src/render/particles';
 import { addVoxelFile, voxelModelTinted } from '../../src/game/shipModels';
-import { B_PORT, Ship, type Bolt, type Pilot } from '../../src/game/world';
+import { B_PORT, Ship, mountReload, type Bolt, type Pilot } from '../../src/game/world';
 import { CameraRig, VIEW_FIRST, VIEW_ISO, VIEW_THIRD, VIEW_TOP } from '../../src/game/cameraRig';
 import { RACES } from '../../src/game/races';
 import { SECTORS } from '../../src/world/sector';
 import { outlinePass } from '../../src/render/post';
-import { drawCockpit, drawTurretSight, type CockpitView } from '../../src/ui/cockpit';
+import { drawCockpit, drawTurretSight, turretSightStatus, type CockpitView } from '../../src/ui/cockpit';
 import { SeatView, type SeatAim } from '../../src/game/seat';
 import { hex } from '../../src/render/color';
 
-const need = ['helios_fighter', 'helios_cruiser', 'helios_frigate', 'helios_dreadnought', 'vex_cruiser', 'ossar_fighter', 'ossar_freighter', 'ossar_cruiser', 'vex_fighter', 'station_trading'];
+const need = ['helios_fighter', 'helios_shuttle', 'helios_transport', 'helios_cruiser', 'helios_frigate', 'helios_dreadnought', 'vex_cruiser', 'ossar_fighter', 'ossar_freighter', 'ossar_cruiser', 'vex_fighter', 'station_trading'];
 for (const m of need) addVoxelFile(readFileSync(`public/models/${m}.json`, 'utf8'));
 
 const fb = new FrameBuffer();
@@ -67,6 +67,7 @@ interface Scene {
   frames?: number; fire?: boolean;
   /** Draw the old way: no seat, the painted interior alone (for the before picture and the comparison). */
   old?: boolean;
+  cloak?: boolean;
 }
 
 const helm = { crewOf: null, battery: 0 } as unknown as Pilot;
@@ -101,8 +102,12 @@ function render(sc: Scene, W: number, H: number, seat: SeatView, rig: CameraRig,
   sky.begin(cam);
   for (const s of others) { if (stacks.visible(s.inst)) stacks.draw(s.inst); for (const m of s.mounts) if (m.inst && stacks.visible(m.inst)) stacks.draw(m.inst); }
   if (stacks.visible(station)) stacks.draw(station);
-  if (first) seat.drawOwn(stacks, ship);
-  else if (sc.mode !== VIEW_FIRST) { stacks.draw(ship.inst); for (const m of ship.mounts) if (m.inst) stacks.draw(m.inst); }
+  if (first) {
+    ship.spT = sc.cloak ? 1 : 0;
+    stacks.ghostPhase = sc.cloak ? 2 : 0;
+    seat.drawOwn(stacks, ship);
+    ship.spT = 0;
+  } else if (sc.mode !== VIEW_FIRST) { stacks.draw(ship.inst); for (const m of ship.mounts) if (m.inst) stacks.draw(m.inst); }
   outlinePass(fb, cam);
   for (const b of bolts) drawBeam(fb, cam, b.x, b.y, b.z, b.x - b.vx * b.len, b.y - b.vy * b.len, b.z - b.vz * b.len, b.core, b.glow, b.thick);
   if (first) seat.drawShots(fb, cam, ship);
@@ -111,14 +116,19 @@ function render(sc: Scene, W: number, H: number, seat: SeatView, rig: CameraRig,
   sun.drawBody(fb, cam, 1.5);
   sun.drawGlare(fb, cam, 1.5);
   if (sc.mode !== VIEW_FIRST) return;
-  if (first && seat.kind === 'turret') { drawTurretSight(fb, hex(RACES[ship.race].color), sc.u ?? 0, 0, seat.recoil); return; }
+  if (first && seat.kind === 'turret') {
+    const m = seat.mount;
+    if (m) m.cd = sc.fire ? 0.55 * mountReload(m) : 0;
+    drawTurretSight(fb, hex(RACES[ship.race].color), sc.u ?? 0, 0, seat.recoil, turretSightStatus(m, 12.8));
+    return;
+  }
   const c = ship.def;
   const view: CockpitView = {
     race: ship.race, cls: ship.cls, speed: 60, top: 100, hull: c.hull * 0.82, hullMax: c.hull, shield: c.shield * 0.6, shieldMax: c.shield, boost: 0.7, time: 12.3,
     target: { label: 'ROGUE CLUTCH FRIGATE', dist: 840, hull: 0.6, shield: 0.3 }, blips: [], range: 3000, map: null,
     turn: sc.turn ?? 0, thrust: 0, roll: 0,
   };
-  if (first) view.head = { x: seat.hx / seat.reach, y: seat.hy / seat.reach, z: seat.hz / seat.reach, fov: seat.eye.fov, sun: stacks.lx * cam.rx + stacks.ly * cam.ry, bow: !SeatView.ownHull(ship) };
+  if (first) view.head = { x: seat.hx / seat.reach, y: seat.hy / seat.reach, z: seat.hz / seat.reach, fov: seat.eye.fov, sun: stacks.lx * cam.rx + stacks.ly * cam.ry, bow: false };
   drawCockpit(fb, view, 1);
 }
 
@@ -166,11 +176,15 @@ export function seatShots(shots: Shot[]): void {
     { name: 'seat_turret_frigate', what: 'the gunner of a frigate port battery (twin lasers)', ship: frigate, me: gunner(frigate), mode: VIEW_FIRST },
     { name: 'seat_turret_vex', what: 'the gunner of a Vex cruiser port battery', ship: vex, me: gunner(vex), mode: VIEW_FIRST },
     { name: 'seat_turret_dreadnought', what: 'the gunner of a dreadnought port battery (plasma)', ship: dread, me: gunner(dread), mode: VIEW_FIRST },
+    { name: 'seat_shuttle_lean', what: 'the shuttle nose from the helm in a left turn', ship: place(mk(0, 1, 'helios_shuttle', 1), 0, 0, 0), me: helm, mode: VIEW_FIRST, turn: -1 },
+    { name: 'seat_transport_lean', what: 'the transport nose from the helm in a right turn', ship: place(mk(0, 2, 'helios_transport', 1), 0, 0, 0), me: helm, mode: VIEW_FIRST, turn: 1 },
+    { name: 'seat_bridge_cloak', what: 'Solar Veil seen from the bridge', ship: cruiser, me: helm, mode: VIEW_FIRST, cloak: true },
+    { name: 'seat_turret_cloak', what: 'Solar Veil seen from a gunnerâ€™s seat', ship: cruiser, me: gunner(cruiser), mode: VIEW_FIRST, cloak: true },
   ];
   if (process.env.SHEET) {
     // Every race: a cruiser's bridge, a frigate's cockpit and both their port turrets, small, on one sheet each.
     const w = 240, h = 135;
-    for (const [label, cls, key, crew] of [['bridge', 6, 'cruiser', false], ['cockpit', 4, 'frigate', false], ['turret', 6, 'cruiser', true], ['turretf', 4, 'frigate', true], ['bridged', 9, 'dreadnought', false], ['freighter', 3, 'freighter', false]] as const) {
+    for (const [label, cls, key, crew] of [['bridge', 6, 'cruiser', false], ['cockpit', 4, 'frigate', false], ['turret', 6, 'cruiser', true], ['turretf', 4, 'frigate', true], ['bridged', 9, 'dreadnought', false], ['freighter', 3, 'freighter', false], ['fighter', 0, 'fighter', false], ['shuttle', 1, 'shuttle', false], ['transport', 2, 'transport', false]] as const) {
       const sheet = new Uint32Array(w * 3 * h * 3);
       RACES.forEach((r, race) => {
         addVoxelFile(readFileSync(`public/models/${r.key}_${key}.json`, 'utf8'));

@@ -630,6 +630,10 @@ const LIGHT_CD = 1.6, LIGHT_DMG = 1.1, LIGHT_MIS = 3.0, LIGHT_MIS_MIN = 60;
 /** A pilot's light-hull rack: each missile does this share of a missile's 45 (balance on the redesigned fleet). */
 const PILOT_RACK = 0.65;
 const BEAT_GUNS: Partial<Record<number, number>> = { [W_LASER]: 0.5, [W_CANNON]: 0.5, [W_MISSILE]: 2 };
+/** Spacing of the grid lines a player-worked mount may fire on, in beats. */
+export function mountFireBeats(m: Mount): number {
+  return BEAT_GUNS[m.weapon] ?? 0.25;
+}
 /** A light hull's nose cannon fires on every beat (its shells lighter to match: the same damage a second). */
 const FIXED_PACE: Partial<Record<number, number>> = { [W_LASER]: 2, [W_CANNON]: 4 };
 /**

@@ -17,17 +17,21 @@
  */
 import type { FrameBuffer } from '../render/framebuffer';
 import { hex, mix } from '../render/color';
+import { BPM } from '../audio/music';
+import { mountFireBeats, mountReload, type Mount } from '../game/world';
 import { Built, Ctx, DepthLayer, Layer, MARGIN, Style, WindowShape, h32 } from './cockpit/kit';
 import { chamfer, glassTints, paintBase, scatterDetail, shadeAll } from './cockpit/surface';
 import { dashFar, dashGeom, dashLip, dashMid, dashNear } from './cockpit/dash';
 import { deckFar, deckGeom, deckMid, deckNear } from './cockpit/deck';
 import { haze, nose, pillarFaces } from './cockpit/persp';
 import { wallFlair } from './cockpit/races';
-import { buildFrame3d, drawFrame3d, placed, shell, type Frame3d } from './cockpit/frame3d';
+import { buildFrame3d, consoleSides, drawConsolePlane, drawFrame3d, placed, shell, type Frame3d } from './cockpit/frame3d';
 
-/** A lamp or glow that sits on the window frame: in real 3D it rides the frame (where it was painted, and how far off that is). */
-interface Rider { it: { x: number; y: number; layer: number }; x: number; y: number; g: number }
-type Built3 = Built & { frame: Frame3d | null; riders: Rider[] };
+/** A live instrument follows its face, preserving the size of its pixel lettering. */
+interface Rider { it: { x: number; y: number; layer: number }; x: number; y: number; g: number; dx?: number; dy?: number }
+interface Console { base: DepthLayer; sides: Frame3d; nearSides: Frame3d | null }
+type Built3 = Built & { frame: Frame3d | null; console: Console | null; riders: Rider[] };
+const BASE_DEPTH = 0.96, CONSOLE_DEPTH = 0.73, NEAR_DEPTH = 0.56;
 import { drawLive } from './cockpit/live';
 import { BAYER4 } from '../core/math';
 
@@ -108,8 +112,10 @@ function build(race: number, cls: number, W: number, H: number, real = false, bo
 
   // MIDDLE: consoles, binnacle, instruments, crew. NEAR: seat, knees, chair, controls.
   ctx.cur = 1;
-  if (dg) dashMid(ctx, dg);
-  if (kg) deckMid(ctx, kg);
+  let baseSnap: Uint32Array | null = null;
+  const saveBase = real ? () => { baseSnap = L.px.slice(); } : undefined;
+  if (dg) dashMid(ctx, dg, saveBase);
+  if (kg) deckMid(ctx, kg, saveBase);
   const midSnap = L.px.slice();
   ctx.cur = 2;
   if (dg) dashNear(ctx, dg);
@@ -122,9 +128,11 @@ function build(race: number, cls: number, W: number, H: number, real = false, bo
 
   // Split into layers: a pixel belongs to the layer that last painted it; each layer keeps what it covered.
   const far = farSnap.slice(), mid = new Uint32Array(W * H), near = new Uint32Array(W * H);
+  const base = real ? new Uint32Array(W * H) : null;
   for (let i = 0; i < mid.length; i++) {
     if (midSnap[i] !== farSnap[i]) mid[i] = midSnap[i];
     if (nearSnap[i] !== midSnap[i]) near[i] = nearSnap[i];
+    if (base && baseSnap && baseSnap[i] !== farSnap[i]) base[i] = baseSnap[i];
   }
   pillarFaces(ctx, far);
   const hz = hex(0xa0b0c8);
@@ -134,6 +142,7 @@ function build(race: number, cls: number, W: number, H: number, real = false, bo
   haze(far, 0.07, hz);
   haze(mid, 0.04, hz);
   haze(near, 0.2, hex(0x04050a));
+  if (base) { shadeAll(ctx, base, 1.15); haze(base, 0.04, hz); }
 
   // Crisp edges: an ink rim where the frame meets the view, a highlight on top edges.
   const arrs = [far, mid, near], flat = new Uint32Array(W * H), owner = new Uint8Array(W * H);
@@ -156,6 +165,7 @@ function build(race: number, cls: number, W: number, H: number, real = false, bo
 
   // In real 3D the frame between the roof and the foot of the glass leaves the picture.
   let frame: Frame3d | null = null;
+  let console: Console | null = null;
   const riders: Rider[] = [];
   if (real) {
     const lip = dg ? (x: number) => dg.lip(x) - 2 : () => ctx.win.sill;
@@ -169,15 +179,49 @@ function build(race: number, cls: number, W: number, H: number, real = false, bo
         far[i] = 0;
         flat[i] = near[i] || mid[i];
       }
-    // (A lamp or glow that sits on the frame goes where the frame goes.)
-    for (const it of [...lamps, ...glows]) if (gone(Math.round(it.x), Math.round(it.y))) riders.push({ it, x: it.x, y: it.y, g: shell(it.x, it.y, W, ctx.win.roof, lip(Math.round(it.x)), bridge) });
+    // The deck stays behind the console, so there is something behind its sides as the eye leans.
+    if (base && baseSnap) {
+      for (let i = 0; i < mid.length; i++) {
+        if (!mid[i]) base[i] = 0;
+        else if (base[i] && baseSnap[i] === midSnap[i]) {
+          base[i] = mid[i];
+          mid[i] = 0;
+        }
+      }
+      const mainSolid = (x: number, y: number): boolean => {
+        if (kg) return x >= Math.round(W * 0.1) - 2 && x < Math.round(W * 0.9) + 2 && y >= kg.cTop && y < kg.cBot + 4;
+        if (!dg) return false;
+        if (y < dg.binTop) return y > dg.top - H * 0.05 && y < dg.top + 2 && Math.abs(x - W / 2) < W * 0.11 - (dg.top - y) * 0.6;
+        if (x >= W * 0.19 && x <= W * 0.81) return y < dg.binBot;
+        if (x >= W * 0.015 && x < W * 0.185) return y < dg.binTop + (ctx.narrow ? 38 : 34);
+        return x >= W * 0.815 && x < W * 0.985 && y < dg.binTop + Math.round(dg.nw) + 8;
+      };
+      const sideSolid = (x: number, y: number): boolean => {
+        const f = Math.min(x, W - x) / W;
+        return f < 0.3 && y > H * (0.76 - (0.3 - f) * 0.18);
+      };
+      console = {
+        base: depthLayer(base, W, H),
+        sides: consoleSides(mid, W, H, CONSOLE_DEPTH, BASE_DEPTH, ctx.INK, mainSolid),
+        nearSides: bridge ? consoleSides(near, W, H, NEAR_DEPTH, CONSOLE_DEPTH, ctx.INK, sideSolid) : null,
+      };
+    }
+    for (const it of [...lamps, ...glows, ...ctx.widgets]) {
+      const x = it.x, y = it.y;
+      const dx = 'kind' in it && it.kind !== 'throttle' ? Math.round(it.w / 2) : 0;
+      const dy = 'kind' in it && it.kind !== 'throttle' ? Math.round(it.h / 2) : 0;
+      if (it.layer === 1 || it.layer === 2) {
+        const g = it.layer === 1 || ('kind' in it && it.kind === 'throttle') ? CONSOLE_DEPTH : NEAR_DEPTH;
+        riders.push({ it, x: x + dx, y: y + dy, g, dx, dy });
+      } else if (gone(x, y)) riders.push({ it, x, y, g: shell(x, y, W, ctx.win.roof, lip(x), bridge) });
+    }
   }
 
   // Glass: edge tint, glare streak, hairlines (old races), frost (Nadir).
   glassTints(ctx, hex(TINT[race] ?? TINT[0]), st.motif === 'patch' ? 1 : st.motif === 'rivet' ? 0.7 : 0, st.motif === 'slit');
 
   const built = {
-    px: flat, layers: arrs.map((a) => depthLayer(a, W, H)), widgets: ctx.widgets, lamps, glows, tints: ctx.tints, frame, riders,
+    px: flat, layers: arrs.map((a) => depthLayer(a, W, H)), widgets: ctx.widgets, lamps, glows, tints: ctx.tints, frame, console, riders,
   };
   cache.set(key, built);
   return built;
@@ -415,21 +459,50 @@ export interface CockpitView {
   head?: { x: number; y: number; z: number; fov: number; sun: number; bow: boolean };
 }
 
+interface TurretSightStatus { reload: number; phase: number }
+
+/** Show the first firing line the mount can reach once its reload is up. */
+export function turretSightStatus(m: Mount | null, beat: number): TurretSightStatus | undefined {
+  if (!m) return undefined;
+  const cd = Math.max(0, m.cd), spacing = mountFireBeats(m);
+  const reload = Math.max(0, 1 - cd / mountReload(m));
+  const next = Math.ceil((beat + cd * BPM / 60) / spacing) * spacing;
+  const phase = Math.max(0, 1 - (next - beat) / spacing);
+  return { reload, phase };
+}
+
 /**
  * A gunner's sight, over the view from their turret: a thin ring on the view's axis with four ticks (it
  * opens a little as the guns kick), and a dot where the aim is. Blended, so the target shows through.
  */
-export function drawTurretSight(fb: FrameBuffer, color: number, u: number, v: number, recoil: number): void {
+export function drawTurretSight(fb: FrameBuffer, color: number, u: number, v: number, recoil: number, status?: TurretSightStatus): void {
   const W = fb.width, H = fb.height, out = fb.color;
   const cx = W >> 1, cy = H >> 1, r = Math.round(H * (0.055 + 0.012 * recoil));
-  const put = (x: number, y: number, a: number): void => {
+  const put = (x: number, y: number, a: number, c = color): void => {
     x = Math.round(x); y = Math.round(y);
-    if (x >= 0 && y >= 0 && x < W && y < H) out[y * W + x] = mix(out[y * W + x], color, a);
+    if (x >= 0 && y >= 0 && x < W && y < H) out[y * W + x] = mix(out[y * W + x], c, a);
   };
   for (let k = 0; k < 96; k++) { const a = (k / 96) * 6.2832; if (k % 12 > 1) put(cx + Math.cos(a) * r, cy + Math.sin(a) * r, 0.55); }
   for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) for (let t = r + 2; t < r + 7; t++) put(cx + dx * t, cy + dy * t, 0.7);
   const ax = cx + u * W * 0.5, ay = cy + v * H * 0.5;
   put(ax, ay, 0.9); put(ax - 1, ay, 0.5); put(ax + 1, ay, 0.5); put(ax, ay - 1, 0.5); put(ax, ay + 1, 0.5);
+  if (status) {
+    const half = Math.max(6, Math.round(r * 0.65)), y = cy + r + 10, ink = hex(0x091019);
+    const fill = Math.round((2 * half + 1) * status.reload);
+    for (let x = -half; x <= half; x++) {
+      put(cx + x, y, 0.7, ink);
+      put(cx + x, y + 1, 0.55, ink);
+      put(cx + x, y, x + half < fill ? 0.9 : 0.18);
+    }
+    // Four pips count into the next firing line while the bar shows the cooldown itself.
+    for (let i = 0; i < 4; i++) {
+      const x = cx + 4 * i - 7;
+      for (let k = 0; k < 2; k++) {
+        put(x + k, y + 4, 0.7, ink);
+        put(x + k, y + 4, status.phase >= (i + 1) * 0.24 ? 0.9 : 0.2);
+      }
+    }
+  }
 }
 
 const OFF_X = new Int32Array(3), OFF_Y = new Int32Array(3);
@@ -445,7 +518,7 @@ export function drawCockpit(fb: FrameBuffer, v: CockpitView, alpha: number): voi
   const W = fb.width, H = fb.height, out = fb.color;
   const b = build(v.race, v.cls, W, H, !!v.head, v.head ? v.head.bow : true);
   if (b.frame && v.head) drawFrame3d(fb, b.frame, v.head.x, v.head.y, v.head.z, v.head.fov, v.head.sun, alpha);
-  if (alpha < 1) {
+  if (alpha < 1 && !v.head) {
     const px = b.px;
     for (let y = 0; y < H; y++) {
       const row = (y & 3) << 2;
@@ -459,20 +532,46 @@ export function drawCockpit(fb: FrameBuffer, v: CockpitView, alpha: number): voi
   OFF_X[1] = Math.round(turn * 0.7 + roll * 3); OFF_Y[1] = Math.round(thrust * 0.5);
   OFF_X[2] = Math.round(turn * 2.5 + roll * 4.5); OFF_Y[2] = Math.round(thrust * 1.2 + breath);
   const FW = W + MARGIN * 2;
-  for (let l = 0; l < 3; l++) {
+  const console = b.console, head = v.head;
+  if (head && console) {
+    OFF_X[0] = OFF_Y[0] = 0;
+    // Animated bridge crew still clip behind the near furniture.
+    placed(W / 2, H * 0.85, NEAR_DEPTH, W, H, head.x, head.y, head.z, head.fov, PLACE);
+    OFF_X[2] = PLACE.x - Math.round(W / 2);
+    OFF_Y[2] = PLACE.y - Math.round(H * 0.85) + breath;
+  }
+  for (let l = 0; l < (console ? 1 : 3); l++) {
     const px = b.layers[l].px, runs = b.layers[l].runs, ox = OFF_X[l], oy = OFF_Y[l];
     for (let r = 0; r < runs.length; r += 3) {
       const y = runs[r] - MARGIN + oy;
       if (y < 0 || y >= H) continue;
       const d0 = Math.max(0, runs[r + 1] - MARGIN + ox), d1 = Math.min(W, runs[r + 2] - MARGIN + ox);
-      for (let x = d0, src = runs[r] * FW + (d0 - ox + MARGIN), dst = y * W + d0; x < d1; x++) out[dst++] = px[src++];
+      for (let x = d0, src = runs[r] * FW + (d0 - ox + MARGIN), dst = y * W + d0; x < d1; x++, dst++, src++) {
+        if (alpha === 1 || BAYER4[((y & 3) << 2) | (x & 3)] < alpha) out[dst] = px[src];
+      }
     }
   }
-  // The lamps and glows on the frame, to where the frame is seen from the head (the live pass adds its layer's offset back).
-  if (v.head) for (const r of b.riders) {
-    placed(r.x, r.y, r.g, W, H, v.head.x, v.head.y, v.head.z, v.head.fov, PLACE);
-    r.it.x = PLACE.x - OFF_X[r.it.layer];
-    r.it.y = PLACE.y - OFF_Y[r.it.layer];
+  if (head && console) {
+    const { x, y, z, fov, sun } = head;
+    if (x === 0 && y === 0 && z === 0) {
+      drawConsolePlane(fb, console.base, BASE_DEPTH, x, y, z, fov, alpha);
+      drawConsolePlane(fb, b.layers[1], CONSOLE_DEPTH, x, y, z, fov, alpha);
+      drawConsolePlane(fb, b.layers[2], NEAR_DEPTH, x, y, z, fov, alpha, breath);
+    } else {
+      // Put the nearer surfaces down first so hidden deck pixels and console sides do less work.
+      drawConsolePlane(fb, b.layers[2], NEAR_DEPTH, x, y, z, fov, alpha, breath);
+      if (console.nearSides) drawFrame3d(fb, console.nearSides, x, y, z, fov, sun, alpha);
+      drawConsolePlane(fb, b.layers[1], CONSOLE_DEPTH, x, y, z, fov, alpha);
+      drawFrame3d(fb, console.sides, x, y, z, fov, sun, alpha);
+      drawConsolePlane(fb, console.base, BASE_DEPTH, x, y, z, fov, alpha);
+    }
+  }
+  if (alpha < 1) return;
+  // Keep the glyphs at their native pixel size while their centres follow the console face.
+  if (head) for (const r of b.riders) {
+    placed(r.x, r.y, r.g, W, H, head.x, head.y, head.z, head.fov, PLACE);
+    r.it.x = PLACE.x - (r.dx ?? 0) - OFF_X[r.it.layer];
+    r.it.y = PLACE.y - (r.dy ?? 0) - OFF_Y[r.it.layer] + (r.it.layer === 2 ? breath : 0);
   }
   drawLive(fb, v, b, STYLES[v.race] ?? STYLES[0], OFF_X, OFF_Y);
 }

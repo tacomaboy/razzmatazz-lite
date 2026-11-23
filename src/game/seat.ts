@@ -50,6 +50,16 @@ function helmCabin(ship: Ship): number {
   return ship.length >= BRIDGE_LEN ? ship.length * 0.1 : helmReach(ship) * 1.25;
 }
 
+// Stock canopy swatches from the ship liveries. Some are paint in the exterior voxel palette.
+const CANOPY: Readonly<Record<string, number>> = {
+  helios: 0x249cac, nadir: 0xd3a1ff, vex: 0x8be6e3, ossar: 0xb6fff1, morvak: 0x9bffe3,
+  dreyne: 0x59c5cb, ixara: 0xbaf8aa,
+};
+
+function canopyColor(ship: Ship, palette: readonly number[]): number {
+  return ship.texLen < SMALL_HULL_TEXELS ? palette.indexOf(CANOPY[RACES[ship.race].key]) + 1 : 0;
+}
+
 /**
  * The pilot's station along the keel (where cameraRig.seatOffset has it), as low as keeps everything
  * ahead a few degrees under the horizon: the bow and foredeck fill the bottom of the glass and never
@@ -66,7 +76,8 @@ function helmSeat(ship: Ship): HelmSeat {
   const key = `${model.name}:${light ? 0 : 1}:${ship.mounts.length}`;
   const hit = helmSeats.get(key);
   if (hit) return hit;
-  const ys = seatOffset(ship.length).fwd / s;
+  const small = ship.texLen < SMALL_HULL_TEXELS;
+  const ys = seatOffset(ship.length).fwd / s - (small ? 1 : 0);
   const slope = Math.tan((light ? 5 : 3) * DEG), cabin = helmCabin(ship) / s;
   // (Never deeper in the hull than a seat's height under its top at the station.)
   const sink = (light ? 1.1 : 4) / s;
@@ -74,6 +85,7 @@ function helmSeat(ship: Ship): HelmSeat {
   const src = voxelSource(model);
   if (src) {
     const { canvas, pivot } = src, { sx, sy, sz, data } = canvas;
+    const canopy = canopyColor(ship, src.palette);
     // The cabin's glass: within half a light hull's length (an eighth of a capital's, at most the detail's reach) of the station, and not far behind it.
     const R = Math.min(DETAIL_REACH - 4, ship.length * (light ? 0.5 : 0.12)) / s, cy = pivot[1] + ys;
     const glass = [Math.floor(pivot[0] - R), Math.floor(cy - R * 0.3), Math.ceil(pivot[0] + R), Math.ceil(cy + R)];
@@ -86,7 +98,7 @@ function helmSeat(ship: Ship): HelmSeat {
         const inGlass = x >= glass[0] && x < glass[2] && y >= glass[1] && y < glass[3];
         // The top of this column, the cabin's glass not counted.
         let z = sz - 1;
-        for (; z >= 0; z--) { const v = data[(z * sy + y) * sx + x]; if (v && !(inGlass && model.emissive[v - 1])) break; }
+        for (; z >= 0; z--) { const v = data[(z * sy + y) * sx + x]; if (v && !(inGlass && (model.emissive[v - 1] || (v === canopy && ax < sx * 0.16)))) break; }
         if (z < 0) continue;
         const zt = z + 1 - pivot[2];
         if (here && zt > top) top = zt;
@@ -118,6 +130,7 @@ const DETAIL_REACH = 42;
 /** The seat's hull has a plating seam every this many world units. */
 const SEAM = 2;
 /** The finest a hull is rebuilt (world units per texel), the most times finer, and the most cells one build may fill. */
+const SMALL_HULL_TEXELS = 40, SMALL_HULL_DETAIL = 6;
 const DETAIL_TEXEL = 0.28, DETAIL_MAX = 4, DETAIL_CELLS = 4e6;
 
 export class SeatView {
@@ -145,15 +158,6 @@ export class SeatView {
   private hull: StackInstance | null = null;
   private parts: { t: SeatTurret; tub: StackInstance; house: StackInstance; barrels: StackInstance | null } | null = null;
   private tmp = { x: 0, y: 0, z: 0 };
-
-  /**
-   * Whether the ship's own hull is drawn from the helm. A fighter, shuttle or transport is twenty or thirty
-   * voxels long, with four or five of them ahead of the pilot: from the cockpit that is one flat block.
-   * Those keep the interior's painted bow (set out beyond the frame: cockpit/frame3d.ts).
-   */
-  static ownHull(ship: Ship): boolean {
-    return ship.texLen >= 40;
-  }
 
   /** The gunner's own turret aboard `ship`: the first of their battery that turns (a launcher only if that is all there is). */
   static mountOf(ship: Ship, me: Pilot): Mount | null {
@@ -257,17 +261,19 @@ export class SeatView {
     if (src) {
       const { canvas, pivot } = src, B = Math.ceil(DETAIL_REACH / s);
       const cx = pivot[0] + this.ex, cy = pivot[1] + this.ey;
+      const small = this.glass !== null && ship.texLen < SMALL_HULL_TEXELS;
+      // Small craft need finer texels across their short foredeck. The near plane hides the cut under the seat.
       const x0 = Math.max(0, Math.floor(cx - B)), x1 = Math.min(canvas.sx, Math.ceil(cx + B));
-      const y0 = Math.max(0, Math.floor(cy - B)), y1 = Math.min(canvas.sy, Math.ceil(cy + B));
-      let n = clamp(Math.round(s / DETAIL_TEXEL), 1, DETAIL_MAX);
+      const y0 = Math.max(0, Math.floor(small ? cy - 2 : cy - B)), y1 = Math.min(canvas.sy, Math.ceil(cy + B));
+      let n = small ? SMALL_HULL_DETAIL : clamp(Math.round(s / DETAIL_TEXEL), 1, DETAIL_MAX);
       while (n > 1 && (x1 - x0) * (y1 - y0) * canvas.sz * n * n * n > DETAIL_CELLS) n--;
       if (n > 1 && x1 > x0 && y1 > y0) {
         const whole = x0 === 0 && y0 === 0 && x1 === canvas.sx && y1 === canvas.sy;
-        const g = this.glass, em = model.emissive;
-        const gone = g ? (x: number, y: number, _z: number, v: number): boolean => em[v - 1] === 1 && x >= g[0] && x < g[2] && y >= g[1] && y < g[3] : undefined;
+        const g = this.glass, em = model.emissive, canopy = canopyColor(ship, src.palette);
+        const gone = g ? (x: number, y: number, _z: number, v: number): boolean => (em[v - 1] === 1 || (v === canopy && Math.abs(x + 0.5 - pivot[0]) < canvas.sx * 0.16)) && x >= g[0] && x < g[2] && y >= g[1] && y < g[3] : undefined;
         d = {
           model: detailModel(`${key}#seat`, canvas, model, pivot, [x0, y0, 0, x1, y1, canvas.sz], n, gone, Math.max(2, Math.round((SEAM * n) / s))), n,
-          skip: whole ? null : [x0 - pivot[0], y0 - pivot[1], -pivot[2], x1 - pivot[0], y1 - pivot[1], canvas.sz - pivot[2]],
+          skip: whole || small ? null : [x0 - pivot[0], y0 - pivot[1], -pivot[2], x1 - pivot[0], y1 - pivot[1], canvas.sz - pivot[2]],
         };
       }
     }
@@ -283,18 +289,25 @@ export class SeatView {
   drawOwn(stacks: StackRenderer, ship: Ship): void {
     const keep = { near: stacks.near, cap: stacks.splatMax };
     const m = this.mount, ts = m?.inst ? m.inst.scale : 0;
-    if (!m && !SeatView.ownHull(ship)) return;
+    // The crew sees the same shifting dither as other ships, with more of the hull visible for orientation.
+    const ghost = ship.cloaked ? 0.78 : 0;
+    const draw = (inst: StackInstance): void => {
+      const was = inst.ghost;
+      inst.ghost = ghost;
+      stacks.draw(inst);
+      inst.ghost = was;
+    };
     stacks.inside = true;
     stacks.splatMax = 96;
     // Nothing of the hull is drawn nearer than the seat's own frame (the voxels the eye sits among).
-    stacks.near = m ? 0.9 * ts : helmCabin(ship);
+    stacks.near = m ? 0.9 * ts : ship.texLen < SMALL_HULL_TEXELS ? 0.65 * helmCabin(ship) : helmCabin(ship);
     const d = this.detail(ship);
     if (d) {
       const h = (this.hull ??= makeInstance(d.model, ship.inst.id));
       Object.assign(h, ship.inst, { model: d.model, scale: ship.inst.scale / d.n, flash: 0, ghost: 0 });
-      stacks.draw(h);
-      if (d.skip) { stacks.skip = d.skip; stacks.draw(ship.inst); stacks.skip = null; }
-    } else stacks.draw(ship.inst);
+      draw(h);
+      if (d.skip) { stacks.skip = d.skip; draw(ship.inst); stacks.skip = null; }
+    } else draw(ship.inst);
     if (m && m.inst) {
       const spec = WEAPONS[m.weapon];
       const t = seatTurret(spec.turret, RACES[ship.race].color, spec.glow ?? 0x6ff3ff);
@@ -310,7 +323,7 @@ export class SeatView {
           Object.assign(inst, m.inst, { model: inst.model, scale: ts / FINE, flash: 0, ghost: 0 });
           if (inst === p.tub) inst.yaw = ship.heading + m.hp.arc;
           if (inst === p.barrels) { inst.x -= Math.sin(a) * back; inst.y -= Math.cos(a) * back; }
-          stacks.draw(inst);
+          draw(inst);
         }
       }
     }
@@ -318,7 +331,7 @@ export class SeatView {
     stacks.near = NEAR_DIST;
     stacks.splatMax = keep.cap;
     // Her other turrets, as anyone sees them.
-    for (const q of ship.mounts) if (q.inst && q !== m && stacks.visible(q.inst)) stacks.draw(q.inst);
+    for (const q of ship.mounts) if (q.inst && q !== m && stacks.visible(q.inst)) draw(q.inst);
     stacks.near = keep.near;
   }
 

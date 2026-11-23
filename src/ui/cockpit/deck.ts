@@ -48,11 +48,12 @@ export function deckFar(ctx: Ctx, g: DeckGeom): void {
 }
 
 /** Middle layer: the deck, the console row with its stations, crew and chairs, the table. */
-export function deckMid(ctx: Ctx, g: DeckGeom): void {
+export function deckMid(ctx: Ctx, g: DeckGeom, saveBase?: () => void): void {
   const { L, R, W, H, cls, SCREEN } = ctx;
   const { cTop, cBot, crew, slot, r, k } = g;
   const cx = W / 2, lo = mix(R[0], hex(0x000000), 0.35);
   floor(ctx, g.floorTop);
+  saveBase?.();
   // Console row: its lit top surface recedes toward the window, then a faced body and a dark kick plate.
   const x0 = Math.round(W * 0.1), x1 = Math.round(W * 0.9);
   box(ctx, x0, cTop, x1, cBot, 0.06, (_x, y) => (y < cTop + 2 ? R[3] : y < cTop + 4 ? mix(R[2], R[3], 0.4) : mix(R[2], R[1], ((y - cTop) / (cBot - cTop)) * 0.8)), mix(R[2], R[3], 0.5), R[1]);

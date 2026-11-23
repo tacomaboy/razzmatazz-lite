@@ -102,11 +102,12 @@ function surface(ctx: Ctx, g: DashGeom, x: number, y: number): number {
 }
 
 /** Middle layer: binnacle, instruments, wing boxes, consoles and pedestal. */
-export function dashMid(ctx: Ctx, g: DashGeom): void {
+export function dashMid(ctx: Ctx, g: DashGeom, saveBase?: () => void): void {
   const { L, R, W, H, TRIM, GLOW, SCREEN, narrow } = ctx;
   const lo = mix(R[0], hex(0x000000), 0.35), hi = mix(R[1], R[3], 0.3), dark = hex(0x05050a);
   // Consoles and pedestal receding to the vanishing point, below the glare shield.
   L.fill((_x, y) => y >= g.binTop, (x, y) => surface(ctx, g, x, y), g.binTop);
+  saveBase?.();
   const xb0 = Math.round(W * 0.19), xb1 = Math.round(W * 0.81);
   // The binnacle: a dark face under its overhang (it faces the pilot, away from the window).
   L.rect(xb0, g.binTop, xb1, g.binBot, (_x, y) => mix(mix(R[1], R[0], 0.55), R[0], ((y - g.binTop) / (g.binBot - g.binTop)) * 0.6));
