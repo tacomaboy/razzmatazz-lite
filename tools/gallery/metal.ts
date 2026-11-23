@@ -103,14 +103,23 @@ if (!ONLY || ONLY === 'yard') {
   menu.view = 'panel';
   menu.tab = 1;
   menu.sel = 4;
-  for (let i = 0; i < 20; i++) {
-    stacks.time = i / 30;
-    fb.beginFrame();
-    beginUi({ x: -100, y: -100, click: false });
-    menu.draw(fb, world, st, stacks, 1 / 30);
-  }
+  const drawPanel = () => {
+    for (let i = 0; i < 20; i++) {
+      stacks.time = i / 30;
+      fb.beginFrame();
+      beginUi({ x: -100, y: -100, click: false });
+      menu.draw(fb, world, st, stacks, 1 / 30);
+    }
+  };
+  drawPanel();
   savePng('metal', 'yard_panel', fb.color, W, H, 2);
   shots.push({ name: 'yard_panel', what: 'A shipyard counter in a pixel-art space game: hulls for sale, a turntable preview of a gold-plated hull, and PAINT buttons (GOLD, CHROME, STOCK PAINT) with prices.', tags: { race: 'ui', cls: 'yard', view: 'menu', moment: 'still' } });
+  menu.tab = 7;
+  menu.sel = 2;
+  world.local.ship.setUpgrades([1, 2, 0, 3]);
+  drawPanel();
+  savePng('metal', 'upgrades_panel', fb.color, W, H, 2);
+  shots.push({ name: 'upgrades_panel', what: 'A shipyard upgrades counter with four systems, current and next stats, and prices for the next Mk.', tags: { race: 'ui', cls: 'upgrades', view: 'menu', moment: 'still' } });
 }
 saveManifest('metal', shots);
 console.log(`gallery/metal: ${shots.length} pictures`);

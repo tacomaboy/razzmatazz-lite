@@ -2024,16 +2024,16 @@ console.log('Keeping pilots through a lost session');
   p.credits = 60000;
   const stockShield = p.ship.shieldMax, stockTurn = p.ship.def.turn, stockBoost = p.ship.boostMax;
   const cls = buyer.world.local.ship.cls;
-  const systems = [0, 1, 2].map((line) => portDo(buyer, 'upgradeHull', line, 1, cls));
+  const systems = [0, 1, 2, 3].map((line) => portDo(buyer, 'upgradeHull', line, 1, cls));
   const repeat = portDo(buyer, 'upgradeHull', 0, 1, cls);
   check(buyer.world.local.ship.upgrades.every((mk) => mk === 0), 'the guest waits for the host to fit the upgrades');
   run(0.5);
-  check(systems.every((order) => order.r?.ok) && repeat.r?.ok === false && p.credits === 60000 - 3 * upgradePrice(p.ship.cls, 1),
-    'the host fits the three Mk I systems, charges for each once and declines the stale order');
+  check(systems.every((order) => order.r?.ok) && repeat.r?.ok === false && p.credits === 60000 - 4 * upgradePrice(p.ship.cls, 1),
+    'the host fits the four Mk I systems, charges for each once and declines the stale order');
   const other = watcher.world.mirrorShipOf(p.ship.inst.id);
   check(p.ship.shieldMax > stockShield && p.ship.def.turn > stockTurn && p.ship.boostMax > stockBoost
     && [p.ship, buyer.world.local.ship, other].every((s) => s && s.upgrades.every((mk) => mk === 1) && s.shieldMax === p.ship.shieldMax
-      && s.def.accel === p.ship.def.accel && s.def.turn === p.ship.def.turn && s.boostMax === p.ship.boostMax)
+      && s.def.accel === p.ship.def.accel && s.def.turn === p.ship.def.turn && s.def.turnResp === p.ship.def.turnResp && s.boostMax === p.ship.boostMax)
     && buyer.world.local.credits === p.credits, 'the host, the buyer and the other guest all see the upgraded flight stats');
   const hull = portDo(buyer, 'buyShip', hostWorld.stations[YARD].def.yard[0], 2);
   run(0.8);

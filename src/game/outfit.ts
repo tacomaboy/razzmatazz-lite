@@ -51,38 +51,41 @@ export const ARMORY_MAX = 6;
 
 export const MAX_TIER = 3;
 export const TIER_NAMES = ['', 'MK I', 'MK II', 'MK III'];
-export const UPGRADE_NAMES = ['SHIELDS', 'ENGINES', 'BOOST'] as const;
-export type Upgrades = [number, number, number];
+export const UPGRADE_NAMES = ['SHIELDS', 'ENGINES', 'THRUSTERS', 'BOOST'] as const;
+export type Upgrades = [number, number, number, number];
+export type SavedUpgrades = Upgrades | [number, number, number];
 
-/** A stock hull, including one from an older save, has zero in each line. */
+/** Engines used to cover turning as well as thrust. Keep both fittings on older hulls. */
 export function cleanUpgrades(raw: unknown): Upgrades {
-  const level = (i: number): number => Array.isArray(raw) && Number.isInteger(raw[i]) && raw[i] >= 0 && raw[i] <= MAX_TIER ? raw[i] : 0;
-  return [level(0), level(1), level(2)];
+  if (!Array.isArray(raw) || (raw.length !== 3 && raw.length !== 4)) return [0, 0, 0, 0];
+  const level = (i: number): number => Number.isInteger(raw[i]) ? Math.max(0, Math.min(MAX_TIER, raw[i])) : 0;
+  const engines = level(1);
+  return raw.length === 3 ? [level(0), engines, engines, level(2)] : [level(0), engines, level(2), level(3)];
 }
 
 /**
  * The price of fitting the next Mk in one line: a share of the hull's own price, so a big hull's parts
- * cost what a big hull does. All three lines to MK III come to under three hulls' worth: a goal, but
- * one a pilot reaches before saving up for the next class.
+ * cost what a big hull does. All four lines to MK III cost about three hulls' worth.
  */
 export function upgradePrice(cls: number, nextLevel: number): number {
-  return Math.round((CLASSES[cls].price * [0, 0.15, 0.3, 0.5][nextLevel]) / 10) * 10;
+  return Math.round((CLASSES[cls].price * [0, 0.12, 0.23, 0.37][nextLevel]) / 10) * 10;
 }
 
 export const BOOST_PULSE = 0.12;
 
 /**
  * Keep the yard's figures and the ship under thrust on the same stock-hull baseline. Each Mk is worth
- * feeling (MK III: shields +30% and recharging 36% faster, engines +15%, boost tank and refill +45%)
- * without lifting a hull to the next class: a MK III freighter's shield is still half a frigate's.
+ * feeling: at MK III, capacity and recharge rise by 60% for shields and boost, speed and
+ * acceleration by 30%, and turn rate and response by 40%.
  */
-export function upgradeStats(cls: number, [shields, engines, boost]: Upgrades) {
-  const d = CLASSES[cls], drive = 1 + engines * 0.05;
+export function upgradeStats(cls: number, [shields, engines, thrusters, boost]: Upgrades) {
+  const d = CLASSES[cls], drive = 1 + engines * 0.10, steering = 1 + thrusters * (0.4 / MAX_TIER);
   return {
-    shield: Math.round(d.shield * (1 + shields * 0.10)),
-    shieldRegen: Math.min(d.shield * 0.12, 30) * (1 + shields * 0.12),
-    accel: d.accel * drive, speed: topSpeed(d) * drive, turn: d.turn * drive,
-    boostMax: 1 + boost * 0.15, boostPulse: BOOST_PULSE * (1 + boost * 0.15),
+    shield: Math.round(d.shield * (1 + shields * 0.20)),
+    shieldRegen: Math.min(d.shield * 0.12, 30) * (1 + shields * 0.20),
+    accel: d.accel * drive, speed: topSpeed(d) * drive,
+    turn: d.turn * steering, turnResp: d.turnResp * steering,
+    boostMax: 1 + boost * 0.20, boostPulse: BOOST_PULSE * (1 + boost * 0.20),
   };
 }
 /** Damage by tier (only damage scales, as in the original). */

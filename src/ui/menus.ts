@@ -50,10 +50,14 @@ import { STARTERS } from './opening';
 
 const INK = hex(PAL.ink), GOLD = hex(PAL.gold), WHITE = hex(PAL.white), CYAN = hex(PAL.cyan), ALERT = hex(PAL.alert), PANEL = hex(PAL.panel);
 const DIM = hex(0x6b7288), SEL = hex(0x2a3150), HOVER = hex(0x222842), GREEN = hex(0x8fe08a);
-const TABS = ['MARKET', 'SHIPYARD', 'OUTFIT', 'CONTRACTS', 'REPAIR', 'INFO', 'ARMS'];
+const TABS = ['MARKET', 'SHIPYARD', 'OUTFIT', 'CONTRACTS', 'REPAIR', 'INFO', 'ARMS', 'UPGRADES'];
 const TAB_MARKET = 0, TAB_YARD = 1, TAB_OUTFIT = 2, TAB_CONTRACTS = 3, TAB_REPAIR = 4;
-/** The weapons shop (personal gear, gear.ts): last, so the other tabs keep their numbers. */
+/** Keep existing number shortcuts when inserting upgrades beside outfit. */
 const TAB_ARMS = 6;
+const TAB_UPGRADES = 7;
+const BASE_TABS = [0, 1, 2, 3, 4, 5, 6];
+const YARD_TABS = [...BASE_TABS.slice(0, TAB_OUTFIT + 1), TAB_UPGRADES, ...BASE_TABS.slice(TAB_OUTFIT + 1)];
+const tabsAt = (st: Station): number[] => st.def.yard.length ? YARD_TABS : BASE_TABS;
 /** Seconds the base scene takes to dissolve in after docking. */
 const FADE_IN = 0.45;
 /** Seconds a walk through a door takes (the picture dissolves from one place to the other). */
@@ -221,7 +225,6 @@ export class DockMenu {
   tab = 0;
   sel = 0;
   yardRace = 0;
-  yardUpgrades = false;
   /** OUTFIT tab: the hardpoint being fitted (the stock list uses `sel`). */
   hpSel = 0;
   msg = '';
@@ -269,7 +272,6 @@ export class DockMenu {
     this.tab = 0;
     this.sel = 0;
     this.yardRace = 0;
-    this.yardUpgrades = false;
     this.msg = '';
     this.scene = null;
     this.sceneOf = null;
@@ -384,27 +386,23 @@ export class DockMenu {
     }
     if (esc || clicked === 'back') {
       sfx('uiBack');
-      if (this.tab === TAB_YARD && this.yardUpgrades) {
-        this.yardUpgrades = false;
-        this.sel = world.local.ship.cls;
-        return false;
-      }
       // Step back from the counter; the pilot is still in the room.
       if (this.room) this.view = 'room';
       else this.leave();
       return false;
     }
+    const tabs = tabsAt(st);
     const setTab = (t: number) => {
+      if (!tabs.includes(t)) return;
       if (t !== this.tab) sfx('uiTab');
       this.tab = t;
-      this.yardUpgrades = false;
       this.sel = 0;
       // The other desks are a few steps away: the room follows the tab.
-      const r = ([['market', TAB_MARKET], ['shipyard', TAB_YARD], ['contracts', TAB_CONTRACTS], ['repair', TAB_REPAIR], ['armory', TAB_ARMS]] as [RoomId, number][]).find((q) => q[1] === t);
-      if (this.room && r && this.services(st).includes(r[0])) this.room = r[0];
+      const r = (['market', 'shipyard', 'contracts', 'repair', 'armory'] as const).find((q) => ROOM_TAB[q] === (t === TAB_UPGRADES ? TAB_YARD : t));
+      if (this.room && r && this.services(st).includes(r)) this.room = r;
     };
-    if (input.pressed('KeyQ')) setTab((this.tab + TABS.length - 1) % TABS.length);
-    if (input.pressed('KeyE') || input.pressed('Tab')) setTab((this.tab + 1) % TABS.length);
+    if (input.pressed('KeyQ')) setTab(tabs[(tabs.indexOf(this.tab) + tabs.length - 1) % tabs.length]);
+    if (input.pressed('KeyE') || input.pressed('Tab')) setTab(tabs[(tabs.indexOf(this.tab) + 1) % tabs.length]);
     for (let i = 0; i < TABS.length; i++) if (input.pressed(`Digit${i + 1}`)) setTab(i);
     const [kind, arg] = clicked ? clicked.split(':') : ['', ''];
     if (kind === 'tab') setTab(+arg);
@@ -414,13 +412,7 @@ export class DockMenu {
     const right = input.pressed('KeyD') || input.pressed('ArrowRight');
     const enter = input.pressed('Enter') || input.pressed('Space');
     const many = input.down('ShiftLeft') || input.down('ShiftRight') ? 10 : 1;
-    if (this.tab === TAB_YARD && st.def.yard.length && (clicked === 'yardpage' || input.pressed('KeyU'))) {
-      this.yardUpgrades = !this.yardUpgrades;
-      this.sel = this.yardUpgrades ? 0 : world.local.ship.cls;
-      sfx('uiTab');
-      return false;
-    }
-    const rows = this.tab === TAB_MARKET ? GOODS.length : this.tab === TAB_YARD ? (this.yardUpgrades ? UPGRADE_NAMES.length : CLASSES.length) : this.tab === TAB_CONTRACTS ? st.missions.length : this.tab === TAB_OUTFIT ? this.outfitStock(world, st).length + world.local.armory.length : this.tab === TAB_ARMS ? GUNS.length + ARMORS.length + BATTS.length : 0;
+    const rows = this.tab === TAB_MARKET ? GOODS.length : this.tab === TAB_YARD ? CLASSES.length : this.tab === TAB_UPGRADES ? UPGRADE_NAMES.length : this.tab === TAB_CONTRACTS ? st.missions.length : this.tab === TAB_OUTFIT ? this.outfitStock(world, st).length + world.local.armory.length : this.tab === TAB_ARMS ? GUNS.length + ARMORS.length + BATTS.length : 0;
     const selWas = this.sel;
     if (rows > 0) {
       if (up) this.sel = (this.sel + rows - 1) % rows;
@@ -447,14 +439,12 @@ export class DockMenu {
     if (this.tab === TAB_MARKET) {
       if (right || enter || kind === 'buy') go('buy', 'buy', this.sel, many);
       if (left || kind === 'sell') go('sell', 'sell', this.sel, many);
-    } else if (this.tab === TAB_YARD && st.def.yard.length) {
-      if (this.yardUpgrades) {
-        if (kind === 'buy' || enter) {
-          const next = world.local.ship.upgrades[this.sel] + 1;
-          if (next <= MAX_TIER) go('buy', 'upgradeHull', this.sel, next, world.local.ship.cls);
-        }
-        return false;
+    } else if (this.tab === TAB_UPGRADES && st.def.yard.length) {
+      if (kind === 'buy' || enter) {
+        const next = world.local.ship.upgrades[this.sel] + 1;
+        if (next <= MAX_TIER) go('buy', 'upgradeHull', this.sel, next, world.local.ship.cls);
       }
+    } else if (this.tab === TAB_YARD && st.def.yard.length) {
       const n = st.def.yard.length;
       if (left || clicked === 'maker:-1') this.yardRace = (this.yardRace + n - 1) % n;
       if (right || clicked === 'maker:1') this.yardRace = (this.yardRace + 1) % n;
@@ -873,12 +863,12 @@ export class DockMenu {
     if (said) text(fb, `"${said}${said.length < this.say.length ? '' : '"'}`, lx, py + 21, hex(0xe8dcc0));
     // Tabs (clickable).
     let tx = lx + 2;
-    for (let i = 0; i < TABS.length; i++) {
+    for (const i of tabsAt(st)) {
       const w = textWidth(TABS[i]) + 6;
       const hot = region(tx - 2, py + 28, w, 9, `tab:${i}`);
       if (i === this.tab || hot) fillRect(fb, tx - 2, py + 28, w, 9, i === this.tab ? SEL : HOVER);
       drawText(fb, TABS[i], tx + 1, py + 30, i === this.tab ? WHITE : hot ? hex(0xb8c0d8) : DIM);
-      tx += w + 4;
+      tx += w + 2;
     }
     text(fb, 'Q/E', px + pw - 18, py + 30, DIM);
     fillRect(fb, px + 4, py + 38, pw - 8, 1, DIM);
@@ -888,10 +878,11 @@ export class DockMenu {
     else if (this.tab === TAB_CONTRACTS) this.drawContracts(fb, world, st, px, cy, pw);
     else if (this.tab === TAB_REPAIR) this.drawRepair(fb, world, st, px, cy, pw, ph, stacks);
     else if (this.tab === TAB_OUTFIT) this.drawOutfit(fb, world, st, px, cy, pw, ph);
+    else if (this.tab === TAB_UPGRADES) this.drawUpgrades(fb, world.local.ship, world.local.credits, px, cy, pw, ph);
     else if (this.tab === TAB_ARMS) this.drawArms(fb, world, st, px, cy, pw);
     else this.drawInfo(fb, world, st, px, cy, pw);
     // Footer.
-    const foot = this.tab === TAB_MARKET ? 'CLICK OR W/S + D BUY / A SELL  SHIFT X10' : this.tab === TAB_YARD ? (this.yardUpgrades ? 'W/S SYSTEM  ENTER BUY  U HULLS' : 'W/S HULL  A/D MAKER  ENTER BUY  U UPGRADES') : this.tab === TAB_CONTRACTS ? 'CLICK OR W/S + ENTER ACCEPT' : this.tab === TAB_REPAIR ? 'ENTER REPAIR   F REFUEL' : this.tab === TAB_OUTFIT ? 'A/D HARDPOINT  W/S GUN  ENTER FIT  U UPGRADE' : this.tab === TAB_ARMS ? 'CLICK OR W/S + ENTER BUY/EQUIP   F RECHARGE' : '';
+    const foot = this.tab === TAB_MARKET ? 'CLICK OR W/S + D BUY / A SELL  SHIFT X10' : this.tab === TAB_YARD ? 'W/S HULL  A/D MAKER  ENTER BUY' : this.tab === TAB_UPGRADES ? 'W/S SYSTEM  ENTER BUY' : this.tab === TAB_CONTRACTS ? 'CLICK OR W/S + ENTER ACCEPT' : this.tab === TAB_REPAIR ? 'ENTER REPAIR   F REFUEL' : this.tab === TAB_OUTFIT ? 'A/D HARDPOINT  W/S GUN  ENTER FIT  U UPGRADE' : this.tab === TAB_ARMS ? 'CLICK OR W/S + ENTER BUY/EQUIP   F RECHARGE' : '';
     text(fb, foot, px + 6, py + ph - 10, DIM);
     const bl = 'BACK (ESC)';
     button(fb, bl, px + pw - 10 - textWidth(bl), py + ph - 12, 'back', CYAN);
@@ -998,12 +989,6 @@ export class DockMenu {
       return;
     }
     const race = st.def.yard[this.yardRace % st.def.yard.length];
-    const switchLabel = this.yardUpgrades ? 'HULLS (U)' : 'UPGRADES (U)';
-    button(fb, switchLabel, px + pw - textWidth(switchLabel) - 12, y - 2, 'yardpage', CYAN);
-    if (this.yardUpgrades) {
-      this.drawUpgrades(fb, world.local.ship, world.local.credits, px, y, pw, ph);
-      return;
-    }
     // Maker selector: < RACE HULLS >, both arrows clickable.
     const rname = `${RACES[race].name} HULLS`;
     const lw = button(fb, '<', px + 6, y - 2, 'maker:-1', hex(RACES[race].color), st.def.yard.length > 1);
@@ -1061,7 +1046,7 @@ export class DockMenu {
   private drawUpgrades(fb: FrameBuffer, ship: Ship, credits: number, px: number, y: number, pw: number, ph: number): void {
     text(fb, `YOUR ${ship.def.name}`, px + 8, y, GOLD);
     const here = upgradeStats(ship.cls, ship.upgrades);
-    const step = Math.min(34, Math.floor((ph - 69) / 3));
+    const step = Math.min(34, Math.floor((ph - 69) / UPGRADE_NAMES.length));
     for (let i = 0; i < UPGRADE_NAMES.length; i++) {
       const level = ship.upgrades[i], next = level + 1, top = level === MAX_TIER;
       const levels: Upgrades = [...ship.upgrades];
@@ -1073,12 +1058,13 @@ export class DockMenu {
       text(fb, `${UPGRADE_NAMES[i]}   ${mk}${top ? '  (MAX)' : ' > ' + TIER_NAMES[next]}`, px + 8, ry, sel ? WHITE : CYAN);
       const change = (a: number, b: number, digits = 0): string => a.toFixed(digits) + (top ? '' : '>' + b.toFixed(digits));
       const figures = i === 0 ? `CAPACITY ${change(here.shield, after.shield)}  RECHARGE ${change(here.shieldRegen, after.shieldRegen, 1)}/S`
-        : i === 1 ? `TOP SPEED ${change(here.speed, after.speed, 1)}  TURN ${change(here.turn * 180 / Math.PI, after.turn * 180 / Math.PI, 1)} DEG/S`
+        : i === 1 ? `TOP SPEED ${change(here.speed, after.speed, 1)}  ACCEL ${change(here.accel, after.accel, 1)}`
+        : i === 2 ? `TURN ${change(here.turn * 180 / Math.PI, after.turn * 180 / Math.PI, 1)} DEG/S  RESPONSE ${change(here.turnResp, after.turnResp, 1)}`
         : `TANK ${change(here.boostMax * 100, after.boostMax * 100)}  RECHARGE ${change(here.boostPulse * 100, after.boostPulse * 100, 1)}/BEAT`;
       text(fb, figures, px + 8, ry + 9, hex(0xb8c0d8));
       if (!top) {
         const cost = upgradePrice(ship.cls, next), buy = `BUY ${cost} CR`;
-        button(fb, buy, px + pw - textWidth(buy) - 14, ry - 1, `buy:${i}`, credits >= cost ? GOLD : DIM);
+        button(fb, buy, px + pw - textWidth(buy) - 14, ry - 1, `buy:${i}`, GOLD, credits >= cost);
       }
     }
   }
@@ -1310,7 +1296,8 @@ export class DockMenu {
       if (!f) return;
       for (const l of wrap(gunLine(f, h.fixed, world.local.arcOn(this.hpSel, f.weapon)), rw - 4)) { text(fb, l, rx, sy, INFO); sy += 7; }
       const net = gunPrice(f.weapon, f.tier) - (h.fit ? resale(h.fit.weapon, h.fit.tier) : 0);
-      const w = button(fb, `FIT TO ${this.hpSel + 1} - ${net} CR`, rx, sy + 3, `fit:${this.sel}`, GOLD, net <= world.local.credits);
+      const price = `${net < 0 ? '+' : net > 0 ? '-' : ''}${Math.abs(net)} CR`;
+      const w = button(fb, `FIT TO ${this.hpSel + 1} ${price}`, rx, sy + 3, `fit:${this.sel}`, GOLD, net <= world.local.credits);
       button(fb, 'SPARE (G)', rx + w + 4, sy + 3, 'spare', CYAN, spares.length < ARMORY_MAX && gunPrice(f.weapon, f.tier) <= world.local.credits);
     } else {
       const k = this.sel - stock.length, f = spares[k];

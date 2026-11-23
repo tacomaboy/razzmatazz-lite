@@ -170,7 +170,7 @@ export class Ship {
   /** Light hulls: what is fitted in each nose hardpoint (null: empty). Only the pilot's are used; others fire their class guns. */
   fixed: (Fit | null)[] = [];
   alive = true;
-  upgrades: Upgrades = [0, 0, 0];
+  upgrades: Upgrades = [0, 0, 0, 0];
   boostMax = 1;
   boostPulse = BOOST_PULSE;
   private fittedShieldRegen = 0;
@@ -340,12 +340,12 @@ export class Ship {
   }
 
   /** Rebuild from stock so a saved fitting or repeated host update never compounds a bonus. */
-  setUpgrades(levels?: Upgrades): void {
+  setUpgrades(levels: unknown): void {
     const next = cleanUpgrades(levels);
     if (next.every((v, i) => v === this.upgrades[i])) return;
     const stats = upgradeStats(this.cls, next), stock = CLASSES[this.cls];
     this.upgrades = next;
-    this.def = next.some(Boolean) ? { ...stock, shield: stats.shield, accel: stats.accel, turn: stats.turn } : stock;
+    this.def = next.some(Boolean) ? { ...stock, shield: stats.shield, accel: stats.accel, turn: stats.turn, turnResp: stats.turnResp } : stock;
     this.shield = clamp(this.shield + (stats.shield - this.shieldMax), 0, stats.shield);
     this.shieldMax = stats.shield;
     this.fittedShieldRegen = stats.shieldRegen;
