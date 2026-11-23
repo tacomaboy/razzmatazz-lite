@@ -29,7 +29,15 @@ export interface ChangelogEntry {
 export const CHANGELOG: ChangelogEntry[] = [
   {
     date: '2026-11-23',
+    name: 'Gunner seats',
+    fixed: [
+      'A gunner aboard a friend\'s warship can change battery now: A, D or S, or the stick.',
+    ],
+  },
+  {
+    date: '2026-11-23',
     name: 'Controllers',
+    build: 'Bdry91uM',
     added: [
       'The whole game plays on a controller: every screen, the seats, ports, planets, the hive and multiplayer.',
       'Prompts show your pad\'s buttons (Xbox, PlayStation or Nintendo) and switch back when you use the keys.',

@@ -1370,11 +1370,13 @@ async function boot(): Promise<void> {
     if (!held && !world.stopped(me.boarding !== null)) {
       const menuOpen = jump.menu || warp.menu || story.choosing;
       const flying = !me.berthed && !menuOpen && !overlay && !typing;
-      let steer = flying ? (input.down('KeyD') || input.down('ArrowRight') ? 1 : 0) - (input.down('KeyA') || input.down('ArrowLeft') ? 1 : 0) : 0;
-      let thrust = flying ? (input.down('KeyW') || input.down('ArrowUp') ? 1 : 0) - (input.down('KeyS') || input.down('ArrowDown') ? 0.6 : 0) : 0;
       // A click that landed on a menu or the comms panel is not a trigger pull.
       // (A gunner aboard a friend's warship has the aim, the trigger, the missile key and the target pick, not the helm.)
       const gunning = me.crewOf !== null && !menuOpen && !overlay && !typing;
+      // The flight keys: the helm's, or a gunner's battery pick (A port, D starboard, S point defence: World.gunnerControl).
+      const helmKeys = flying || gunning;
+      let steer = helmKeys ? (input.down('KeyD') || input.down('ArrowRight') ? 1 : 0) - (input.down('KeyA') || input.down('ArrowLeft') ? 1 : 0) : 0;
+      let thrust = helmKeys ? (input.down('KeyW') || input.down('ArrowUp') ? 1 : 0) - (input.down('KeyS') || input.down('ArrowDown') ? 0.6 : 0) : 0;
       // Point to fly: a touch stick or a pad's left stick takes the helm from the keys (core/controls.ts).
       const stick = (touchLive ? tf.stick : null) ?? padF.stick;
       // By pad the view decides (OPTIONS > CONTROLLER, AUTO): where the screen turns with the ship (third person, the
@@ -1382,6 +1384,8 @@ async function boot(): Promise<void> {
       const padClassic = !(touchLive && tf.stick) && (pads.settings.flight === 'classic' || (pads.settings.flight === 'auto' && (fpw > 0.5 || rig.mode === VIEW_THIRD)));
       if (flying && stick && padClassic) ({ steer, thrust } = classicStick(stick.x * stick.push, stick.y * stick.push));
       else if (flying && stick) ({ steer, thrust } = pointToFly(noseErr(stick.x, stick.y), stick.push));
+      // A gunner's stick picks the battery as the keys do: to port, to starboard, or pulled back for point defence.
+      else if (gunning && stick) ({ steer, thrust } = classicStick(stick.x * stick.push, stick.y * stick.push));
       if (flying || gunning) padFlight = true;
       const fire = (flying || gunning) && ((input.mouseDown(0) && !hitAt(mx, my)) || input.down('Space') || (touchLive && tf.fire) || padF.fire);
       // Middle mouse (or F) fires missiles at a completed lock; the right button selects a target.

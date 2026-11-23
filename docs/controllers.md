@@ -123,8 +123,8 @@ unlocks sound (Chrome does not: the title may stay silent until a key or click);
 point mappings and of the assist; non-standard pads' axis layouts; IMPORT SAVES and SHARE INVITE (the
 browser wants a real click for a file picker and the clipboard).
 
-Known, not changed: the gunner's battery choice (A / D / S, or the left stick) appears not to reach the world
-while crewing even by keyboard (`flying` is false while crewing in main.ts).
+Fixed after: the gunner's battery choice (A / D / S, or the left stick) never reached the world while crewing,
+even by keyboard (`flying` is false while crewing in main.ts); the flight keys and the stick now pick the battery.
 
 ## Progress
 - [x] core: pad reader v2 (pad choice, non-standard pads, drift, dead zone, sensitivity, bindings, hot-plug events)
