@@ -424,6 +424,9 @@ console.log('A fight');
   each = () => {
     own = Math.max(own, g1.world.bolts.filter((b) => (b as unknown as { owner: Ship }).owner === g1.world.local.ship).length);
     seen = Math.max(seen, g2.world.bolts.filter((b) => (b as unknown as { owner: Ship }).owner.netId === p.ship.inst.id).length);
+    // (Held in front of the guest: with the sturdier starter shuttle she judges the guest too strong and runs,
+    // and this is about whose kill it is, not a dogfight.)
+    if (prey.alive) place(prey, ox + 400, oy + 230, Math.PI);
     if (!prey.alive) g1.fly = () => ({});
   };
   run(4);

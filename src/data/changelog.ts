@@ -28,8 +28,22 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    date: '2026-11-23',
+    name: 'Difficulty',
+    added: [
+      'Difficulty: EASY, NORMAL, HARD or ACE, in OPTIONS and when you start a new game. In a session the host\'s rules.',
+      'A new game picks a race, then any of its hulls from fighter to dreadnought (less money for a bigger hull).',
+    ],
+    changed: [
+      'Pirates fight back: fighters turn and fight, boost and jink, and gangs flank you while one draws your fire.',
+      'A solo frigate is a long, hard fight: you need upgrades to win it. A fighter\'s guns do little to warship hulls.',
+      'The shuttle is sturdier: a hauler that can hold its own against a lone pirate.',
+    ],
+  },
+  {
     date: '2026-11-22',
     name: 'Longer fights',
+    build: 'Be13Mbiq',
     changed: [
       'Fights last longer: hulls and shields are tougher, with a real shields-down stretch (the boarding window).',
       'Your nose guns hit for less and pirates shoot back harder; warships hold range and turn broadside.',
