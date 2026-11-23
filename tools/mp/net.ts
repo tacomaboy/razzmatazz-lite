@@ -392,6 +392,9 @@ console.log('A fight');
   const [prey] = hid(hostWorld).spawnPirates(1, ox + 400, oy + 220, null, [0]);
   place(prey, ox + 400, oy + 230, Math.PI);
   prey.hull = 12; prey.shield = 0;
+  // Her special held back too: the test is whose kill it is, and an aegis lit on a lucky roll of the
+  // world's dice (a shield back mid-fight) would make it a test of the dice instead.
+  prey.spCd = 1e6;
   const kills = p.kills, credits = p.credits;
   let own = 0, seen = 0;
   g1.fly = () => ({ fire: true, aimX: prey.x, aimY: prey.y, aimValid: true, steer: 0 });
@@ -650,7 +653,9 @@ const adaBefore = { credits: 0, cargo: [] as number[] };
   // the host paints the hull, and everyone sees it; an NPC the host dresses in chrome is chrome everywhere.
   const purse = p.credits;
   const gold = portDo(g1, 'paint', FIN_GOLD);
-  const npc = hostWorld.ships.filter((s) => !s.pilot && s.alive && g2.world.mirrorShipOf(s.inst.id)).sort((x, y) => Math.hypot(x.x - p.ship.x, x.y - p.ship.y) - Math.hypot(y.x - p.ship.x, y.y - p.ship.y))[0];
+  // (Nearest both guests: a ship far from one is only told of every FAR_EVERY ticks, over a lossy line, and the check gives it half a second.)
+  const apart = (s: Ship): number => Math.max(Math.hypot(s.x - p.ship.x, s.y - p.ship.y), Math.hypot(s.x - pilotOf(g2).ship.x, s.y - pilotOf(g2).ship.y));
+  const npc = hostWorld.ships.filter((s) => !s.pilot && s.alive && g2.world.mirrorShipOf(s.inst.id)).sort((x, y) => apart(x) - apart(y))[0];
   hostWorld.paintShip(npc, FIN_CHROME);
   const wrong = portDo(g1, 'buyShip', 8, 9);
   run(0.5);
@@ -1258,6 +1263,8 @@ console.log('Crewing a friend\'s warship');
   g2.world.local.dockedEvent = null;
   g2.world.undock(m2());
   run(3);
+  // (A Helios frigate is wider than a pad: she leaves from a berth, a longer run out than a pad's.)
+  for (let i = 0; i < 4 * 60 && p2.dockSeq.phase !== 0; i++) frame();
   // As they were for what follows.
   give(p2, hull2.race, hull2.cls);
   run(1);
