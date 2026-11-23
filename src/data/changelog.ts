@@ -29,7 +29,17 @@ export interface ChangelogEntry {
 export const CHANGELOG: ChangelogEntry[] = [
   {
     date: '2026-11-23',
+    name: 'Fixed to the hull',
+    fixed: [
+      'In first person the cockpit or bridge is fixed to the hull: it banks, rolls and flips with your ship and its bow.',
+      'Space turns round you instead, and aiming follows the rolled view.',
+      'A gunner\'s turret ring stays fixed to the deck while the gun turns.',
+    ],
+  },
+  {
+    date: '2026-11-23',
     name: 'Own cockpits',
+    build: 'nBrJzUXU',
     added: [
       'Every hull has its own cockpit or bridge now, each still in its race\'s style.',
       'Fighters get a gunsight and an arm switch; shuttles and freighters seat a co-pilot beside you.',
