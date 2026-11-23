@@ -9,13 +9,15 @@ The game pivots a ship on the middle of its bounding box, so the hull runs down 
 (the stub reaches as far to starboard as the blade does to port): the difference is in area."""
 from math import cos, pi, sin
 
-from kit import arc, bay, blob, box, exhaust, loft, plug, sweep, vox, wall
+from kit import arc, bay, blob, box, exhaust, loft, nacelle, plug, sweep, vox, wall
 
 HULL = {'spine': 'dark', 'deck': 'hull', 'strake': 'light', 'side': 'light', 'belly': 'dark',
         'nose': 'accent', 'stern': 'dark'}
 BLADE = {'top': 'hull', 'side': 'light', 'belly': 'dark', 'end': 'accent'}
 EDGE = {'top': 'light', 'side': 'accent', 'belly': 'dark', 'end': 'accent'}
 BLACK = {'*': 'dark', 'end': 'accent'}
+# A small hull's drive, read from behind: black with a crimson strake, the fire in black.
+SMALL_DRIVE = {'*': 'dark', 'strake': 'light'}
 
 
 def hull(s, x0, beam, crown, depth, lean, x1=.97):
@@ -71,12 +73,12 @@ def fin(s, x0, x1, z0, h, y=0.0):
 
 
 def fighter(s):
-    hull(s, .16, .07, .06, .04, .05)
+    hull(s, .16, .07, .06, .04, .05, x1=.90)
     blob(s, 'canopy', (.42, .0, .05), (.09, .04, .035), 'glass')
     sickle(s, 'sickle', .50, .50, .30, -8, -158, .15, .08, n=18)
     stub(s, .58, .80, .30, .05, .22, .03)
-    pod(s, .74, .275, .04)
-    exhaust(s, 1.0, 0, 0, .045, .04)
+    pod(s, .72, .275, .055)
+    nacelle(s, 'drive', .66, 0, .005, .07, .055, SMALL_DRIVE, collar='dark')
 
 
 def frigate(s):
@@ -146,23 +148,23 @@ def ram(s, x, r):
 
 def shuttle(s):
     # A cleaver: the fighter's claw with a broader, shorter blade and a stubbier hull.
-    hull(s, .14, .09, .07, .045, .04)
+    hull(s, .14, .09, .07, .045, .04, x1=.90)
     blob(s, 'canopy', (.40, .0, .06), (.10, .05, .04), 'glass')
     sickle(s, 'sickle', .50, .50, .29, -12, -150, .19, .08, n=16)
     stub(s, .58, .80, .29, .06, .20, .03)
-    pod(s, .74, .268, .045)
-    exhaust(s, 1.0, 0, 0, .05, .04)
+    pod(s, .73, .268, .048)
+    nacelle(s, 'drive', .66, 0, .005, .075, .058, SMALL_DRIVE, collar='dark')
 
 
 def transport(s):
     # The sickle round a fat hull, a black barb inside it.
-    hull(s, .10, .075, .06, .04, .03)
+    hull(s, .10, .075, .06, .04, .03, x1=.92)
     blob(s, 'canopy', (.36, .0, .055), (.08, .04, .035), 'glass')
     sickle(s, 'sickle', .50, .47, .30, -8, -158, .10, .042, n=22)
     sickle(s, 'inner hook', .62, .22, .15, -40, -140, .035, .035, BLACK, n=10)
     stub(s, .56, .80, .30, .05, .22, .028)
-    pod(s, .75, .29, .042)
-    exhaust(s, 1.0, 0, 0, .045, .04)
+    pod(s, .75, .29, .045)
+    nacelle(s, 'drive', .74, 0, .005, .055, .045, SMALL_DRIVE, collar='dark')
 
 
 def freighter(s):

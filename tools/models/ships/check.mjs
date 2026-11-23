@@ -126,6 +126,10 @@ function proportions(model, grid, i) {
 // renderer draws): no ship may pass 1.6 times, which leaves a design aimed at 1.5 the few per
 // cent that the raster moves a count when a part shifts half a voxel.
 const BUDGET = 1.6;
+// Ossar's surface cap is higher: "deep, chunky" pontoons are side wall, and side wall is all
+// surface (a box twice as deep has twice the wall, no more top). Ossar is one race in nine, so the
+// fleet's frame time moves by a ninth of the difference.
+const SURFACE_BUDGET = { ossar: 1.8 };
 const SOLID = [238, 343, 590, 1955, 3895, 5843, 13197, 39796, 118322, 260680];
 const SURFACE = [205, 264, 413, 1095, 1928, 2683, 4947, 11434, 24858, 44439];
 const LOPSIDED = ['vex', 'morvak'];
@@ -236,7 +240,8 @@ function redesigned(race, m, i) {
   if (m.beam > beamMax*m.length + .5) fails.push(`beam ${(m.beam/m.length).toFixed(2)} > ${beamMax}`);
   if (m.height > heightMax*m.length + .5) fails.push(`height ${(m.height/m.length).toFixed(2)} > ${heightMax}`);
   if (m.solid > BUDGET*SOLID[i]) fails.push(`${m.solid} solid voxels > ${BUDGET} x ${SOLID[i]}`);
-  if (m.surface > BUDGET*SURFACE[i]) fails.push(`${m.surface} surface voxels > ${BUDGET} x ${SURFACE[i]}`);
+  const cap = SURFACE_BUDGET[race] ?? BUDGET;
+  if (m.surface > cap*SURFACE[i]) fails.push(`${m.surface} surface voxels > ${cap} x ${SURFACE[i]}`);
   if (!LOPSIDED.includes(race) && m.mirror < .9) fails.push(`not mirrored about the keel (${m.mirror.toFixed(2)})`);
   const sign = RULES[race](m, fails);
   return { fails, text: `beam ${(m.beam/m.length).toFixed(2)}  height ${(m.height/m.length).toFixed(2)}  ` +

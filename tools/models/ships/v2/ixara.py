@@ -66,9 +66,9 @@ def fighter(s):
     waist(s, .19, .29, .04)
     segment(s, 'thorax', .26, .50, .125, .07, PLATE, z=.005)
     waist(s, .46, .58, .045)
-    abdomen(s, .54, .97, .105, .065, 3)
-    wing(s, (.36, .09, .045), (.68, .37, .04), .05, .035, .025, n=5)
-    exhaust(s, 1.0, 0, 0, .04, .04, sides=6)
+    abdomen(s, .54, .95, .105, .065, 3)
+    wing(s, (.36, .09, .045), (.60, .38, .04), .05, .035, .025, n=5)
+    exhaust(s, 1.0, 0, 0, .06, .055, sides=6, case='accent')
 
 
 def frigate(s):
@@ -154,7 +154,7 @@ def shuttle(s):
     blob(s, 'wing cover', (.73, .16, .02), (.225, .125, .055), COVER, mirror=True)
     blob(s, 'spot', (.64, .19, .055), (.05, .045, .03), 'accent', mirror=True)
     blob(s, 'spot', (.82, .13, .05), (.04, .035, .03), 'accent', mirror=True)
-    exhaust(s, 1.0, 0, 0, .04, .04, sides=6)
+    exhaust(s, 1.0, 0, 0, .06, .05, sides=6, case='accent')
 
 
 def transport(s):
@@ -169,7 +169,7 @@ def transport(s):
     for x in (.62, .80):
         blob(s, 'cover band', (x, .098, .016), (.025, .06, .05), 'accent', mirror=True)
     legs(s, [(.28, .22, .14), (.40, .50, .13)], .026, .07, .03, lift=.0)
-    exhaust(s, 1.0, 0, 0, .035, .035, sides=6)
+    exhaust(s, 1.0, 0, 0, .05, .045, sides=6, case='accent')
 
 
 def freighter(s):

@@ -3,7 +3,10 @@
 A hull of revolution, fullest forward behind a round bulbous prow and drawn out to a fine tail
 (the reverse of a dart), promenade decks stepping up in tiers, one tall tail fin, gold speed
 lines down the flanks and engine pods carried clear of the hull on pylons."""
-from kit import bay, blob, box, exhaust, loft, plug, slab, vox, wall
+from kit import bay, blob, box, exhaust, loft, nacelle, plug, slab, vox, wall
+
+# The small hulls' drive, read from behind: a burgundy bell banded in gold, gold round the fire.
+BELL = {'deck': 'accent', 'strake': 'light', 'side': 'accent', 'belly': 'dark', 'nose': 'accent'}
 
 CREAM = {'spine': 'light', 'deck': 'hull', 'strake': 'light', 'side': 'hull', 'belly': 'accent',
          'nose': 'light', 'stern': 'dark'}
@@ -55,9 +58,9 @@ def fighter(s):
     # tall fin, and a gold tailplane where a liner carries her outriggers.
     hull(s, 1 - plug(s), .17, .06, .04, full=.32, prow=.5, waist=.5)
     blob(s, 'canopy', (.26, 0, .05), (.11, .07, .035), 'glass')
-    tail_fin(s, .60, .92, .02, .20, t=.035, paint='accent')
-    slab(s, 'tailplane', [(.76, 0), (.83, .12), (.90, .12), (.90, 0)], -.012, .012, 'light', mirror=True)
-    exhaust(s, 1.0, 0, .0, .045, .035)
+    tail_fin(s, .58, .90, .02, .25, t=.045, paint='accent')
+    slab(s, 'tailplane', [(.72, 0), (.79, .13), (.86, .13), (.88, 0)], -.012, .012, 'light', mirror=True)
+    nacelle(s, 'drive', .74, 0, .0, .07, .055, BELL, 'light', collar='light', sides=10)
 
 
 def frigate(s):
@@ -119,19 +122,19 @@ def shuttle(s):
     # A launch: the teardrop with a long glazed cabin and twin fins in a V.
     hull(s, 1 - plug(s), .16, .06, .04, full=.30, prow=.55, waist=.55)
     blob(s, 'cabin', (.30, 0, .045), (.17, .09, .035), 'glass')
-    tail_fin(s, .62, .90, .02, .17, y=.075, t=.03, mirror=True, paint='accent')
-    exhaust(s, 1.0, 0, .0, .045, .035)
+    tail_fin(s, .60, .87, .02, .24, y=.075, t=.035, mirror=True, paint='accent')
+    nacelle(s, 'drive', .74, 0, .0, .07, .055, BELL, 'light', collar='light', sides=10)
 
 
 def transport(s):
     # A small liner: one promenade, one tall fin, a pod on each tip of a gold tailplane.
     hull(s, 1 - plug(s), .125, .055, .04, full=.28, prow=.7, waist=.6)
     tier(s, .18, .60, .08, .04, .075)
-    tail_fin(s, .64, .92, .03, .19, t=.025, paint='accent')
+    tail_fin(s, .62, .90, .03, .26, t=.03, paint='accent')
     slab(s, 'tailplane', [(.72, 0), (.78, .145), (.86, .145), (.88, 0)], -.01, .01, 'light', mirror=True)
-    blob(s, 'pod', (.82, .145, 0), (.09, .035, .03), 'accent', mirror=True)
-    exhaust(s, .93, .145, 0, .025, .022, mirror=True)
-    exhaust(s, 1.0, 0, .0, .04, .032)
+    blob(s, 'pod', (.82, .145, 0), (.10, .035, .035), 'accent', mirror=True)
+    exhaust(s, .94, .145, 0, .028, .026, mirror=True, case='light')
+    nacelle(s, 'drive', .76, 0, .0, .06, .048, BELL, 'light', collar='light', sides=10)
 
 
 def freighter(s):

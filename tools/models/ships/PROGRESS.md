@@ -380,3 +380,57 @@ Changes needed outside the models (not made):
    (shrink kx until it fits) so Vex and Ossar boardings are not twice as long.
 
 REDESIGN DONE (all 90 published, phase 4 checked; the four changes above are the user's to make)
+
+## Weak spots (2026-11-23): small hulls from behind, and a chunkier Ossar
+
+Two things the redesign left: small hulls (fighter, shuttle, transport) scored under 5 from behind
+("muddy blobs"), and Ossar's tuning forks read wiry rather than "deep, chunky".
+
+### Small hulls from behind
+- `kit.py` `nacelle`: a bold drive for a small hull: a short nacelle held full to the stern, one
+  painted band, a three-to-four-voxel outlet in a contrasting collar (its rear face takes the
+  collar's colour). The old outlets were one or two voxels across in a thin tail.
+- Per race (all three small classes unless said):
+  - Helios: an orange sun-drive bell, ivory band, plum collar; the crescent and halo ivory (`PALE`)
+    so they stand apart from the gold spear; the transport's tail ray stands on the bell.
+  - Nadir: a taller engine block with a pale rear frame, a violet engine deck, twin square outlets;
+    radiators one violet panel each (`PANEL`; two-tone slats were noise at 20 voxels); fewer spine bands.
+  - Vex: a black drive nacelle with a crimson strake on the keel, a bigger starboard pod; the hull
+    stops where the drive starts.
+  - Ossar: see below.
+  - Thyren: bigger siphons (the glow was under a voxel across), tails a little wider apart.
+  - Kaelos: a fatter drive prism; shards in two tones (`CLEAR`; six-colour facets speckled).
+  - Morvak: bigger engines, still mismatched.
+  - Dreyne: a burgundy drive bell banded in gold; a taller, thicker fin (twin fins on the launch).
+  - Ixara: a gold-collared sting twice the size; the wasp's wings less swept, clear of the abdomen.
+- Plans and plan overlap are unchanged (mean / highest pair: fighter .45/.63, shuttle .48/.67,
+  transport .45/.64; none over .70).
+
+### Ossar: deep and chunky
+- `pontoon`: chamfers a fifth of the depth, and a narrower deck plate steps up out of the after
+  pontoons, so a side reads as two plated tiers. Pontoons are 1.2-1.5x as deep (dreadnought to frigate)
+  (frigate after pontoon 3.5 -> 5.3 voxels plus a 1.2-voxel deck step), the tool arms a tier lower;
+  gantries, engine block, containers and exhausts deepened to match. Small tugs: deeper bodies and
+  push-arms, a hazard-yellow sill over two square outlets.
+- The destroyer had a laser pair over the open well (her lasers came after the redesign: check.mjs
+  failed her on HEAD): gantries now stand at .40 and .60.
+- **Surface cap raised to 1.8x for Ossar only** (check.mjs `SURFACE_BUDGET`; solid stays 1.6x).
+  Depth is all side wall, and side wall is all surface: at 1.6x the pontoons could not deepen.
+  Ossar's hulls now sit at x1.54-1.79 surface (were 1.45-1.59), solid x1.28-1.60. Ossar is one race
+  in nine: about 1.5% more surface texels across the fleet.
+
+### Judge (local qwen3.8:27b, `--rubric ships`)
+- Baseline judged fresh (copies of the published pictures in `gallery/ships/baseline/judge`,
+  `judge-a.md`) against the new ones (`gallery/ships/judge/judge-small-a.md`) in the same session.
+  Small hulls, overall before -> after: rear three-quarter 4.8 -> 4.9 (fighter 4.9 -> 4.6, shuttle
+  3.8 -> 4.1, transport 5.7 -> 5.9), top 6.0 -> 6.1; pictures with any score under 5: 31 -> 30 of 54.
+  Ossar's small tugs from behind 6.3 -> 8.7. Ossar capitals' baseline 7.1 (14 pictures); their
+  after-run (`gallery/ships/ossar-new/judge`) and second runs of everything are queued in
+  `tools/models/out/tmp/judge3.sh` (another session held the GPU with qwen3-coder).
+- Read honestly: the judge does not see the small-hull change. One picture moves up to 6 points
+  between runs with the ship untouched, so a 27-picture mean moves about half a point by chance.
+  Its notes on rear views ask for bow features (jaws, mandibles, collars) that a 20-pixel ship seen
+  from behind cannot show; it rewards long, simple, two-colour masses (Ossar). Looked at by eye
+  (`gallery/ships/lineup-fighter.png`, `-shuttle`, `-transport`): every small stern now ends in one
+  bold drive shape with a lit outlet, but the shapes are still 20-30 pixels of overlapping parts.
+  A bigger gain needs simpler small plans or a larger rear view in the game, not paint.
