@@ -29,7 +29,19 @@ export interface ChangelogEntry {
 export const CHANGELOG: ChangelogEntry[] = [
   {
     date: '2026-11-22',
+    name: 'In the seat',
+    added: [
+      'First person in real 3D: your ship\x27s own bow under the bridge glass, and window frames with depth.',
+      'Crew a warship\x27s battery in first person and you sit in the turret, barrels swinging to your aim.',
+      'The world keeps the beat: station, gate, engine, HUD, pickup, planet and deck lights pulse with the music.',
+      'Doors, docking clamps, missile locks and gate jumps land on the beat (Options > Display > World Pulse).',
+      'TAKE COMMAND of a ship you capture right from her deck, with a YES / NO check before your old ship goes.',
+    ],
+  },
+  {
+    date: '2026-11-22',
     name: 'Upgrades',
+    build: 'BRrQo8cN',
     added: [
       'An UPGRADES tab at shipyards: SHIELDS, ENGINES, the new THRUSTERS (turning) and BOOST.',
     ],
