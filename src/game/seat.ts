@@ -14,7 +14,7 @@ import { StackRenderer, makeInstance, type StackInstance, type StackModel } from
 import { NEAR_DIST, type Camera } from '../render/camera';
 import { detailModel } from '../render/detail';
 import { BRIDGE_LEN, seatOffset } from './cameraRig';
-import { RACES } from './races';
+import { C_FREIGHTER, RACES } from './races';
 import { EYE_BACK, EYE_UP, FINE, muzzles, seatTurret, type SeatTurret } from './seatTurret';
 import { voxelSource } from './shipModels';
 import { TURRET_SIZE, WEAPONS, W_MISSILE } from './weapons';
@@ -66,8 +66,17 @@ const CANOPY: Readonly<Record<string, number>> = {
   dreyne: 0x59c5cb, ixara: 0xbaf8aa,
 };
 
-function canopyColor(ship: Ship, palette: readonly number[]): number {
-  return ship.texLen < SMALL_HULL_TEXELS ? palette.indexOf(CANOPY[RACES[ship.race].key]) + 1 : 0;
+function cabinCut(ship: Ship, palette: readonly number[], width: number): (x: number, y: number, z: number, v: number) => boolean {
+  const race = RACES[ship.race].key;
+  const wide = ship.cls === C_FREIGHTER && race === 'dreyne';
+  const color = palette.indexOf(CANOPY[race]) + 1;
+  const rim = race === 'morvak' && ship.cls === C_FREIGHTER ? palette.indexOf(0x42bdac) + 1 : 0;
+  return (x, y, z, v) => {
+    // The Dreyne's painted glazing spans the cabin. The Morvak's teal maw rim sits just
+    // outside the windshield; cut only its two rows, leaving the matching teeth and paint.
+    if (v === rim && x >= 8 && x <= 14 && y >= 44 && y <= 45 && z >= 5 && z <= 6) return true;
+    return v === color && (wide || (ship.texLen < SMALL_HULL_TEXELS && Math.abs(x + 0.5 - width / 2) < width * 0.16));
+  };
 }
 
 /**
@@ -76,10 +85,9 @@ function canopyColor(ship: Ship, palette: readonly number[]): number {
  * bow, the foredeck and the turrets on it fill the bottom of the glass, seen from above, and never
  * the view ahead.
  *
- * The glass round the station is the pilot's own canopy or bridge windows: seen from a seat perched
- * over it, it is a great flat glowing slab across the view. So the glowing voxels ahead of and beside
- * the station are read as empty, here and when the hull is rebuilt for the seat: the eye sits down
- * where the glass was, on the hull under it, and looks out along the nose.
+ * The coarse canopy and nearby trim can look like slabs across the windshield. Read them as
+ * empty both when placing the eye and when rebuilding the hull: the eye sits where the glass was
+ * and looks out along the nose.
  */
 function helmSeat(ship: Ship): HelmSeat {
   const model = ship.inst.model, s = ship.inst.scale;
@@ -97,7 +105,7 @@ function helmSeat(ship: Ship): HelmSeat {
   const src = voxelSource(model);
   if (src) {
     const { canvas, pivot } = src, { sx, sy, sz, data } = canvas;
-    const canopy = canopyColor(ship, src.palette);
+    const cut = cabinCut(ship, src.palette, sx);
     // The cabin's glass: within half a light hull's length (an eighth of a capital's, at most the detail's reach) of the station, and not far behind it.
     const R = Math.min(DETAIL_REACH - 4, ship.length * (light ? 0.5 : 0.12)) / s, cy = pivot[1] + ys;
     const glass = [Math.floor(pivot[0] - R), Math.floor(cy - R * 0.3), Math.ceil(pivot[0] + R), Math.ceil(cy + R)];
@@ -110,7 +118,7 @@ function helmSeat(ship: Ship): HelmSeat {
         const inGlass = x >= glass[0] && x < glass[2] && y >= glass[1] && y < glass[3];
         // The top of this column, the cabin's glass not counted.
         let z = sz - 1;
-        for (; z >= 0; z--) { const v = data[(z * sy + y) * sx + x]; if (v && !(inGlass && (model.emissive[v - 1] || (v === canopy && ax < sx * 0.16)))) break; }
+        for (; z >= 0; z--) { const v = data[(z * sy + y) * sx + x]; if (v && !(inGlass && (model.emissive[v - 1] || cut(x, y, z, v)))) break; }
         if (z < 0) continue;
         const zt = z + 1 - pivot[2];
         if (here && zt > top) top = zt;
@@ -281,8 +289,8 @@ export class SeatView {
       while (n > 1 && (x1 - x0) * (y1 - y0) * canvas.sz * n * n * n > DETAIL_CELLS) n--;
       if (n > 1 && x1 > x0 && y1 > y0) {
         const whole = x0 === 0 && y0 === 0 && x1 === canvas.sx && y1 === canvas.sy;
-        const g = this.glass, em = model.emissive, canopy = canopyColor(ship, src.palette);
-        const gone = g ? (x: number, y: number, _z: number, v: number): boolean => (em[v - 1] === 1 || (v === canopy && Math.abs(x + 0.5 - pivot[0]) < canvas.sx * 0.16)) && x >= g[0] && x < g[2] && y >= g[1] && y < g[3] : undefined;
+        const g = this.glass, em = model.emissive, cut = cabinCut(ship, src.palette, canvas.sx);
+        const gone = g ? (x: number, y: number, z: number, v: number): boolean => x >= g[0] && x < g[2] && y >= g[1] && y < g[3] && (em[v - 1] === 1 || cut(x, y, z, v)) : undefined;
         d = {
           model: detailModel(`${key}#seat`, canvas, model, pivot, [x0, y0, 0, x1, y1, canvas.sz], n, gone, Math.max(2, Math.round((SEAM * n) / s))), n,
           skip: whole || small ? null : [x0 - pivot[0], y0 - pivot[1], -pivot[2], x1 - pivot[0], y1 - pivot[1], canvas.sz - pivot[2]],

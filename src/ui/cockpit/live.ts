@@ -579,11 +579,11 @@ function crew(s: Widget): void {
   const idx = s.a, r = s.w, period = 7 + h32(idx, 17) * 5, u = (T + idx * 2.3 + h32(idx, 3) * 9) % period;
   const turn = u < 1.1 ? -1 : u > 3.2 && u < 4.3 ? 1 : 0;
   const x = s.x + turn * (r > 5 ? 2 : 1), y = s.y;
-  const uni = P.uni, hair = mix(P.skin, P.dark, 0.45), torsoY = y + r * 1.4;
+  const uni = mix(P.uni, P.rim, 0.18), hair = mix(P.skin, P.dark, 0.45), torsoY = y + r * 1.4;
   const reachSide = ((T * 0.31 + idx * 0.37) % 1) < 0.3 ? (idx % 2 ? 1 : -1) : 0;
   // Both arms go forward to the console; one lifts to a control now and then.
   for (const d of [-1, 1]) {
-    const up = reachSide === d, hy = y - s.h + (up ? -1 : 4) + r * 0.2, hx = s.x + d * r * (up ? 0.9 : 1.5);
+    const up = reachSide === d, hy = s.h + (up ? -1 : 3), hx = s.x + d * r * (up ? 0.9 : 1.5);
     thick(s.x + d * r * 1.45, torsoY - r * 0.3, hx, hy + 2, 2, uni);
     ln(s.x + d * r * 1.45, torsoY - r * 0.6, hx, hy + 1, mix(uni, P.rim, 0.5));
     put(hx, hy, P.skin); put(hx + d, hy, mix(P.skin, P.glow, 0.3));
