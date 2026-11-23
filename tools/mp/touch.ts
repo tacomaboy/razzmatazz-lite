@@ -275,6 +275,13 @@ check(!early && input.pressed('ArrowDown'), 'and repeats while held, after a pau
 input.endFrame();
 pf = pads.poll([null], 6, true, input);
 check(!pf.active && pf.stick === null, 'no pad: nothing');
+pads.poll([mk([0, 0, 0, 0], [5, 13])], 6.1, false, input, true);
+check(input.pressed('KeyE') && input.pressed('ArrowDown') && !input.pressed('ArrowRight'),
+  'at a port counter, RB advances the tab and the d-pad still selects rows');
+input.endFrame();
+pads.poll([mk([0, 0, 0, 0], [4, 0])], 6.2, false, input, true);
+check(input.pressed('KeyQ') && input.pressed('Enter'), 'LB goes back a tab and A activates the selection');
+input.endFrame();
 
 console.log('screens: phones, foldables, turning');
 check(askToTurn(390, 844), 'a phone held upright asks to be turned');

@@ -44,8 +44,8 @@ import type { BoardEvent, BoardWire } from '../game/boarding';
 import type { PilotSave } from '../game/save';
 import type { BoltWire, DockWire, MissionsWire, OwnWire, PickupWire, PilotWire, PortWire, RockWire, SectorWire, ShipWire } from '../game/world';
 
-/** 16: ship snapshots carry an active maneuver's effect timing, including the kick and jink. */
-export const PROTOCOL = 16;
+/** 17: the pilot wire carries a separate thruster level alongside engines. */
+export const PROTOCOL = 17;
 export const MAX_PILOTS = 4;
 /** Snapshots a second. */
 export const SNAP_HZ = 20;

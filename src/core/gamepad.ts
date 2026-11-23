@@ -91,7 +91,7 @@ export class PadReader {
   private runLatch = false;
 
   /** `flight`: true while the ship is being flown, 'deck' on foot aboard (else the pad works the menus). `t` in seconds. */
-  poll(pads: ArrayLike<PadLike | null> | null, t: number, flight: PadMode, keys: KeySink): PadFrame {
+  poll(pads: ArrayLike<PadLike | null> | null, t: number, flight: PadMode, keys: KeySink, tabs = false): PadFrame {
     const out: PadFrame = { active: false, stick: null, aim: null, fire: false, boost: false, missile: false, special: false, flick: null, call: null, run: false, use: false, key: -1, back: false };
     let pad: PadLike | null = null;
     if (pads) for (let i = 0; i < pads.length; i++) { const p = pads[i]; if (p && p.connected && p.buttons.length >= 16) { pad = p; break; } }
@@ -138,7 +138,9 @@ export class PadReader {
       else if (edge(B.L3)) out.call = { kind: 'kick', dir: 0 };
       this.navDir = '';
     } else {
-      for (const [i, code] of MENU_KEYS) if (edge(i)) keys.tapKey(code);
+      for (const [i, code] of MENU_KEYS) if (edge(i)) {
+        keys.tapKey(tabs && i === B.LB ? 'KeyQ' : tabs && i === B.RB ? 'KeyE' : code);
+      }
       for (const [i, code] of MENU_HOLD) if (now[i]) want.add(code);
       // The left stick steps through a menu, repeating while held.
       const dir = left && left.push > 0.5 ? (Math.abs(left.x) > Math.abs(left.y) ? (left.x > 0 ? 'ArrowRight' : 'ArrowLeft') : left.y > 0 ? 'ArrowDown' : 'ArrowUp') : '';

@@ -30,6 +30,7 @@ import type { BoardingSetup } from '../../src/game/boarding';
 import type { SaveData } from '../../src/game/save';
 import { ELITE_ODDS } from '../../src/game/world';
 import { TIER_DMG, paintPrice, upgradePrice } from '../../src/game/outfit';
+import { cleanPilot } from '../../src/game/keep';
 import { WEAPONS, W_CANNON } from '../../src/game/weapons';
 import { C_FREIGHTER, C_FRIGATE } from '../../src/game/races';
 import { FIN_CHROME, FIN_GOLD, FIN_STOCK } from '../../src/render/metal';
@@ -1196,32 +1197,47 @@ console.log('Hull upgrades:');
   p.credits = upgradePrice(ship.cls, 1) - 1;
   const broke = p.credits;
   const refusal = buy(0, 1);
-  check(!refusal.ok && !!refusal.text && p.credits === broke && same(ship.upgrades, [0, 0, 0]), 'one credit short gets a refusal and keeps the purse and hull untouched');
+  check(!refusal.ok && !!refusal.text && p.credits === broke && same(ship.upgrades, [0, 0, 0, 0]), 'one credit short gets a refusal and keeps the purse and hull untouched');
   p.credits = 1e6;
   check(!yard.portDo(p, 'upgradeHull', [0, 1, C_DESTROYER]).ok && p.credits === 1e6, 'a quote for another hull class cannot charge the pilot');
   for (let level = 1; level <= 3; level++) {
     const price = upgradePrice(ship.cls, level);
     check(price > 0 && (level === 1 || price > upgradePrice(ship.cls, level - 1))
       && upgradePrice(C_DESTROYER, level) > upgradePrice(C_FIGHTER, level), `MK ${level} scales with hull and level`);
-    for (let line = 0; line < 3; line++) {
+    for (let line = 0; line < 4; line++) {
       const purse = p.credits;
       check(buy(line, level).ok && ship.upgrades[line] === level && p.credits === purse - price,
         `system ${line} fits MK ${level} at the quoted price`);
       check(!buy(line, level).ok && p.credits === purse - price, 'a repeated order cannot charge for the following level');
     }
   }
-  check(!buy(1, 4).ok && same(ship.upgrades, [3, 3, 3]), 'MK III is the last fitting');
-  check(ship.shieldMax > stock.shieldMax && ship.boostMax > stock.boostMax && same(stock.upgrades, [0, 0, 0]),
-    'shield and boost capacity rise on the fitted hull alone');
+  check(!buy(1, 4).ok && same(ship.upgrades, [3, 3, 3, 3]), 'MK III is the last fitting');
+  const scales = (a: number, b: number, factor: number) => Math.abs(a - b * factor) < 1e-8;
+  check(ship.shieldMax === Math.round(stock.shieldMax * 1.6) && scales(ship.shieldRegen, stock.shieldRegen, 1.6),
+    'MK III shields have 60% more capacity and recharge');
+  check(scales(ship.def.accel, stock.def.accel, 1.3) && scales(ship.def.accel / ship.def.drag, stock.def.accel / stock.def.drag, 1.3),
+    'MK III engines add 30% acceleration and top speed');
+  check(scales(ship.def.turn, stock.def.turn, 1.4) && scales(ship.def.turnResp, stock.def.turnResp, 1.4),
+    'MK III thrusters add 40% turn rate and response');
+  check(scales(ship.boostMax, stock.boostMax, 1.6) && scales(ship.boostPulse, stock.boostPulse, 1.6),
+    'MK III boost adds 60% tank and refill');
   const saved = JSON.parse(JSON.stringify(yard.saveState())) as SaveData;
   const loaded = new World(models, stacks);
   loaded.loadState(saved);
   const restored = loaded.host.ship;
   check(same(restored.upgrades, ship.upgrades) && restored.shieldMax === ship.shieldMax && restored.boostMax === ship.boostMax
-    && restored.def.accel === ship.def.accel && restored.def.turn === ship.def.turn, 'all three installed systems fly again after a save and load');
+    && restored.def.accel === ship.def.accel && restored.def.turn === ship.def.turn
+    && restored.def.turnResp === ship.def.turnResp, 'all four installed systems fly again after a save and load');
   loaded.buyShip(loaded.host, restored.race, C_FRIGATE);
-  check(loaded.host.ship.cls === C_FRIGATE && same(loaded.host.ship.upgrades, [0, 0, 0]) && !('upgrades' in loaded.saveState()),
-    'trading the hull leaves the new one stock and its save uses the old format');
+  check(loaded.host.ship.cls === C_FRIGATE && same(loaded.host.ship.upgrades, [0, 0, 0, 0]) && !('upgrades' in loaded.saveState()),
+    'trading the hull leaves the new one stock and omits upgrades from its save');
+  loaded.loadState({ ...saved, upgrades: [1, 2, 3] });
+  check(loaded.host.ship.cls === ship.cls && loaded.host.ship.race === ship.race && same(loaded.host.ship.upgrades, [1, 2, 2, 3]),
+    'a legacy save keeps its hull and copies its engine level into thrusters');
+  check(same(cleanPilot({ ...saved, upgrades: [-2, 9, 2] })?.upgrades, [0, 3, 3, 2]),
+    'a legacy guest fitting clamps levels and shares the engine Mk with thrusters');
+  check(same(cleanPilot({ ...saved, upgrades: [9, -2, 1, 9] })?.upgrades, [3, 0, 1, 3]),
+    'a current guest fitting clamps all four levels independently');
   p.docked = null;
   const [x, y] = openSpace(yard);
   put(ship, x, y);
