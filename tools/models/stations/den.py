@@ -105,8 +105,6 @@ def _build(k):
         for sx, sy in ((-1, 0), (1, 0), (0, -1), (0, 1)):
             k.light(sx*36, sy*36, DECK - 2, 'redlight', 3.4)
 
-    # Docking, fitted 2026-11-21 to the half-size den (STATION_SCALE 2.25 at twice the detail): one pad, in
-    # this frame's units (the den is built at .54), taking up to a transport; bigger light hulls
-    # overhang it. The berth stands 3 texels off the flank so a destroyer lies clear alongside.
-    k.pad('pad1', -2.4, -8, DECK, 0)
+    # The landing plane is just above the raised lip so freighters can overhang the deck.
+    k.pad('pad1', -2.4, -8, DECK + 1.7, 0)
     k.berth('berth1', 23.3, 22.4, 50.6, radians(140))

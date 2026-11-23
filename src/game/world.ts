@@ -38,6 +38,7 @@ import {
 } from './races';
 import { voxelEngines, voxelModel, voxelModelFinish, voxelModelTinted, voxelModelWreck, voxelSize } from './shipModels';
 import { FINISH_NAMES, FIN_CHROME, FIN_GOLD, FIN_STOCK } from '../render/metal';
+import { berthAxes, berthClearance, berthGlide, dockColumns, dockPartBounds, type BerthPose, type DockBounds } from './berth';
 import { dockPointsOf, emitParts, makeParts, poseParts, type DockPointDef, type StationPart } from './stationParts';
 import { GOODS, G_CONTRABAND, G_FUEL, G_MINERALS, G_TECH, G_WEAPONS, Market, ST_DEN, ST_MILITARY, ST_MINING, ST_REFINERY, ST_RESEARCH, ST_SENSOR, ST_SHIPYARD, ST_TRADING, generateMissions, type Mission } from './economy';
 import { Story, spawnTag, type Spawn, type StoryHost } from './story';
@@ -720,7 +721,44 @@ const smooth = (k: number): number => k * k * (3 - 2 * k);
 const lerpAngle = (a: number, b: number, k: number): number => a + wrapAngle(b - a) * k;
 
 /** A ship at a docking point, in the world (World.pointPose). */
-export interface DockPose { x: number; y: number; z: number; h: number; cx: number; cy: number; cz: number; ax: number; ay: number; gx: number; gy: number; ex: number; ey: number; eh: number }
+export interface DockPose extends BerthPose { cx: number; cy: number; cz: number; ax: number; ay: number; eh: number; fly: number }
+export { berthGlide } from './berth';
+
+const stationColumns = new WeakMap<StackModel, DockBounds[]>();
+const berthLayouts = new WeakMap<StackInstance, Map<string, ReturnType<typeof berthClearance>>>();
+const stationBounds = new WeakMap<StackInstance, DockBounds[]>();
+
+function dockVoxels(m: StackModel, add: (x: number, y: number, z: number) => void): void {
+  for (let i = 0; i < m.count; i++) add(m.vx[i], m.vy[i], m.vz[i]);
+}
+
+function berthLayout(inst: StackInstance, q: DockPointDef, s: Ship, parts: readonly StationPart[]) {
+  let layouts = berthLayouts.get(inst);
+  if (!layouts) berthLayouts.set(inst, layouts = new Map());
+  const key = `${q.name}:${s.race}:${s.cls}`;
+  let layout = layouts.get(key);
+  if (layout) return layout;
+  let bounds = stationBounds.get(inst);
+  if (!bounds) {
+    let columns = stationColumns.get(inst.model);
+    if (!columns) {
+      columns = dockColumns((add) => dockVoxels(inst.model, add));
+      stationColumns.set(inst.model, columns);
+    }
+    bounds = [...columns];
+    for (const p of parts) {
+      const d = p.def;
+      bounds.push(dockPartBounds(d.at, d.pivot, d.yaw, d.motion, (add) => dockVoxels(p.inst.model, add)));
+    }
+    stationBounds.set(inst, bounds);
+  }
+  const scale = inst.scale;
+  const hh = (voxelSize(modelId(s.race, s.cls))?.[2] ?? 8) * s.scale * 0.5;
+  layout = berthClearance(bounds, q.at, berthAxes(q.at, q.yaw),
+    s.length / (2 * scale), s.beam / (2 * scale), hh / scale, -inst.z / scale, scale);
+  layouts.set(key, layout);
+  return layout;
+}
 
 /**
  * A ship at a docking point (World.pointPose; the gallery too), in the world as the station stands
@@ -729,7 +767,7 @@ export interface DockPose { x: number; y: number; z: number; h: number; cx: numb
  * ey) and her heading out (eh). The gates are up at the flight plane. A pad's ship goes back out the way she came, nose first (she turned round
  * as she settled); a berthed one pulls ahead along the rim.
  */
-export function dockPose(stacks: StackRenderer, inst: StackInstance, q: DockPointDef, s: Ship, out: DockPose): void {
+export function dockPose(stacks: StackRenderer, inst: StackInstance, q: DockPointDef, s: Ship, out: DockPose, parts: readonly StationPart[] = []): void {
   const w = poseTmp;
   const [qx, qy, qz] = q.at;
   stacks.localToWorld(inst, qx, qy, qz, w);
@@ -743,21 +781,27 @@ export function dockPose(stacks: StackRenderer, inst: StackInstance, q: DockPoin
   ax /= l; ay /= l;
   out.cx = px; out.cy = py; out.cz = pz;
   out.h = Math.atan2(fx, fy);
-  out.ax = ax; out.ay = ay;
+  out.ax = ax; out.ay = ay; out.fly = 0;
   if (q.cap) {
-    // Alongside the collar, on the side away from the station: half her beam and a little more out.
-    let ox = -fy, oy = fx;
-    if (ox * (px - inst.x) + oy * (py - inst.y) < 0) { ox = -ox; oy = -oy; }
-    const off = s.rad / 0.72 + 6;
-    out.x = px + ox * off; out.y = py + oy * off; out.z = pz;
+    // Keep the approach parallel to the berthed hull, out past any arms or moving parts.
+    const [, , ox, oy] = berthAxes(q.at, q.yaw);
+    const { rest, lane, run, fly } = berthLayout(inst, q, s, parts);
+    stacks.localToWorld(inst, qx + ox * rest, qy + oy * rest, qz, w);
+    out.x = w.x; out.y = w.y; out.z = w.z;
+    stacks.localToWorld(inst, qx + ox * lane, qy + oy * lane, qz, w);
+    out.bx = w.x; out.by = w.y;
+    out.gx = w.x - fx * run * inst.scale; out.gy = w.y - fy * run * inst.scale;
+    out.ex = w.x + fx * run * inst.scale; out.ey = w.y + fy * run * inst.scale;
+    out.ax = fx; out.ay = fy; out.eh = out.h; out.fly = fly * inst.scale;
+    return;
   } else {
     // On the pad: her keel on the deck plates (whose top face is half a station texel over the point).
     const hh = (voxelSize(modelId(s.race, s.cls))?.[2] ?? 8) * s.scale * 0.5;
     out.x = px; out.y = py; out.z = pz + inst.scale * 0.5 + hh + 1;
   }
-  const run = q.cap ? s.half + 160 : s.half + 80;
+  const run = s.half + 80;
   out.gx = out.x - ax * run; out.gy = out.y - ay * run;
-  const ex = q.cap ? ax : -ax, ey = q.cap ? ay : -ay;
+  const ex = -ax, ey = -ay;
   out.ex = out.x + ex * run; out.ey = out.y + ey * run;
   out.eh = Math.atan2(ex, ey);
 }
@@ -3403,7 +3447,7 @@ export class World implements StoryHost {
 
   /** See dockPose. */
   private pointPose(s: Ship, st: Station, i: number, out: DockPose): void {
-    dockPose(this.stacks, st.inst, this.dockPoints(st)[i], s, out);
+    dockPose(this.stacks, st.inst, this.dockPoints(st)[i], s, out, st.parts);
   }
 
   /** Scratch for where a boarding ship sits (boardTarget). */
@@ -3411,7 +3455,7 @@ export class World implements StoryHost {
   /** Visiting ships: seconds to the next patrol or raider putting in, and the visits' own dice. */
   private visitClock = 8;
   private visitSeed = 0x2545f491;
-  private readonly poseT: DockPose = { x: 0, y: 0, z: 0, h: 0, cx: 0, cy: 0, cz: 0, ax: 0, ay: 0, gx: 0, gy: 0, ex: 0, ey: 0, eh: 0 };
+  private readonly poseT: DockPose = { x: 0, y: 0, z: 0, h: 0, cx: 0, cy: 0, cz: 0, ax: 0, ay: 0, gx: 0, gy: 0, ex: 0, ey: 0, eh: 0, bx: 0, by: 0, fly: 0 };
 
   /** How long the run from where she is to the gate takes (phase 1). */
   private approachTime(s: Ship, d: DockSeq): number {
@@ -3497,21 +3541,31 @@ export class World implements StoryHost {
    */
   private flyDock(p: Ship, d: DockSeq, dt: number): boolean {
     const st = d.st!, P = this.poseT;
-    this.pointPose(p, st, d.pt, P);
+    const point = this.dockPoints(st)[d.pt];
+    dockPose(this.stacks, st.inst, point, p, P, st.parts);
     p.vx = p.vy = 0;
     p.angVel = 0;
+    if (point.cap) p.inst.roll = p.inst.pitch = p.mRoll = p.mPitch = 0;
     d.t = this.mirror ? Math.min(d.dur, d.t + dt) : d.t + dt;
     const k = Math.min(1, d.t / d.dur), e = smooth(k), appH = Math.atan2(P.ax, P.ay);
     if (d.phase === 1) {
       // To the gate, carrying the speed she came with as the autopilot takes over: nose toward the
       // gate, then round onto the line in.
-      const carry = Math.min(d.t, 0.8) * (1 - e);
-      p.x = d.fromX + d.vx * carry + (P.gx - d.fromX) * e;
-      p.y = d.fromY + d.vy * carry + (P.gy - d.fromY) * e;
+      // A tall hull can reach below the flight plane. Climb before crossing the station and
+      // descend over the outer gate, with the nose already lined up.
+      const leg = P.fly > 0 ? clamp((k - 0.2) / 0.6, 0, 1) : k;
+      const travel = smooth(leg);
+      const carry = Math.min(d.t, 0.8) * (1 - travel) * (P.fly > 0 ? Math.sin(Math.PI * leg) : 1);
+      p.x = d.fromX + d.vx * carry + (P.gx - d.fromX) * travel;
+      p.y = d.fromY + d.vy * carry + (P.gy - d.fromY) * travel;
       const far = Math.hypot(P.gx - d.fromX, P.gy - d.fromY) > 40;
       const toward = far ? Math.atan2(P.gx - d.fromX, P.gy - d.fromY) : appH;
-      p.heading = lerpAngle(lerpAngle(d.fromH, toward, Math.min(1, e * 2.5)), appH, smooth(clamp((k - 0.5) / 0.5, 0, 1)));
-      p.z = 0;
+      const turn = P.fly > 0 ? clamp(k / 0.8, 0, 1) : k;
+      p.heading = lerpAngle(lerpAngle(d.fromH, toward, Math.min(1, smooth(turn) * 2.5)), appH, smooth(clamp((turn - 0.5) / 0.5, 0, 1)));
+      p.z = P.fly * smooth(clamp(Math.min(k, 1 - k) / 0.2, 0, 1));
+    } else if (point.cap && (d.phase === 2 || d.phase === -1)) {
+      berthGlide(P, k, d.phase === -1, this.dockT);
+      p.x = this.dockT.x; p.y = this.dockT.y; p.z = this.dockT.z; p.heading = this.dockT.h;
     } else if (d.phase === 2) {
       // Down the line, slowing to a stop on the point; she swings to its facing over the last half.
       const g = 1 - (1 - k) * (1 - k);
@@ -3551,7 +3605,9 @@ export class World implements StoryHost {
     if (d.phase === 1) {
       // The run down the line takes as long as its length asks for.
       this.pointPose(p, d.st!, d.pt, P);
-      const len = Math.hypot(P.x - P.gx, P.y - P.gy, P.z);
+      const len = d.mode === 'berth'
+        ? Math.hypot(P.bx - P.gx, P.by - P.gy, P.z) + Math.hypot(P.x - P.bx, P.y - P.by)
+        : Math.hypot(P.x - P.gx, P.y - P.gy, P.z);
       d.phase = 2; d.t = 0;
       d.dur = d.mode === 'berth' ? clamp(len / 75, 2.5, 5.5) : clamp(len / 70, 1.6, 3.4);
     } else if (d.phase === 2) {
@@ -3595,6 +3651,7 @@ export class World implements StoryHost {
       p.x = P.x; p.y = P.y; p.z = P.z; p.heading = P.h;
       p.vx = p.vy = 0;
       p.angVel = 0;
+      if (d.mode === 'berth') p.inst.roll = p.inst.pitch = p.mRoll = p.mPitch = 0;
       p.inst.x = p.x; p.inst.y = p.y; p.inst.z = p.z; p.inst.yaw = p.heading;
       return;
     }
@@ -3762,6 +3819,7 @@ export class World implements StoryHost {
     this.pointPose(s, st, i, P);
     s.inst.x = s.x = P.x; s.inst.y = s.y = P.y; s.inst.z = s.z = P.z; s.inst.yaw = s.heading = P.h;
     s.vx = s.vy = 0;
+    if (this.dockPoints(st)[i].cap) s.inst.roll = s.inst.pitch = s.mRoll = s.mPitch = 0;
   }
 
   /** Visiting ships: in, a while in port, and out; then back to what they were doing. */

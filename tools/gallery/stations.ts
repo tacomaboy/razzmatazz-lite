@@ -4,7 +4,7 @@
  * where a sector of the game has one, against that sector's own sky (nebula, stars, sun), from the
  * isometric and third-person chase cameras. Each view at three moments (a, b, c), with the
  * station's moving parts posed and its particle emitters running, a freighter docked on one of its
- * pads and a cruiser at one of its berths (its docking points, placed as world.ts dockPose places them).
+ * pads and a wide Vex cruiser at one of its berths, with a closer isometric view of its glide in.
  * `npm run gallery:stations` writes gallery/stations/ (STATIONS_DIR=<dir> reads the models from a
  * staging folder instead of public/models; an argument picks the types whose name contains it).
  */
@@ -19,9 +19,9 @@ import { Particles } from '../../src/render/particles';
 import { StackRenderer, makeInstance, type StackInstance } from '../../src/render/stack';
 import { addVoxelFile, voxelModel, voxelModelTinted, voxelSize } from '../../src/game/shipModels';
 import { addPartsFile, dockPointsOf, emitParts, makeParts, poseParts } from '../../src/game/stationParts';
-import { Ship, dockPose, type DockPose } from '../../src/game/world';
+import { Ship, berthGlide, dockPose, type DockPose } from '../../src/game/world';
 import { CameraRig, type Followed } from '../../src/game/cameraRig';
-import { C_CRUISER, C_FREIGHTER, RACES, R_OSSAR } from '../../src/game/races';
+import { C_CRUISER, C_FREIGHTER, RACES, R_OSSAR, R_VEX } from '../../src/game/races';
 import { SECTORS } from '../../src/world/sector';
 
 const DIR = process.env.STATIONS_DIR ?? 'public/models';
@@ -37,7 +37,7 @@ for (const t of TYPES) {
   if (existsSync(pf)) for (const id of addPartsFile(readFileSync(pf, 'utf8'))) load(`${DIR}/${id}.json`);
 }
 // The ships docked: a freighter (light: a pad) and a cruiser (capital: a berth).
-for (const m of ['ossar_freighter', 'ossar_cruiser']) addVoxelFile(readFileSync(`public/models/${m}.json`, 'utf8'));
+for (const m of ['ossar_freighter', 'vex_cruiser']) addVoxelFile(readFileSync(`public/models/${m}.json`, 'utf8'));
 
 const W = 480, H = 270;
 const fb = new FrameBuffer();
@@ -122,8 +122,8 @@ function aimAt(st: StackInstance, mode: number, pilot: Followed, zoom: number): 
 }
 
 const shots: Shot[] = [];
-/** On approach: isometric (fitted to the frame) and third-person chase (a fixed way past the rim); and close in on a pad. */
-const VIEWS: [number, string][] = [[1, 'iso'], [2, 'third'], [1, 'dock']];
+/** Isometric and chase overviews, plus close views of a pad and berth. */
+const VIEWS: [number, string][] = [[1, 'iso'], [2, 'third'], [1, 'dock'], [0, 'berth']];
 /** The three moments: world clock (s). */
 const MOMENTS: [number, string][] = [[3, 'a'], [7.5, 'b'], [8.3, 'c']];
 let firstPad = true;
@@ -153,36 +153,40 @@ for (const [ti, type] of TYPES.entries()) {
     // Docked: a freighter on a pad and a cruiser at a berth, the ones nearest the camera (lowest on
     // screen: against the camera's up, once it is aimed; before that, toward the pilot's side).
     const pts = dockPointsOf(id) ?? [];
-    const ships = ([[C_FREIGHTER, 'freighter'], [C_CRUISER, 'cruiser']] as const)
-      .map(([cls, m], i) => new Ship(R_OSSAR, cls, 1, voxelModel(`ossar_${m}`)!, 2 + i));
+    const freighter = new Ship(R_OSSAR, C_FREIGHTER, 1, voxelModel('ossar_freighter')!, 2);
+    const cruiser = new Ship(R_VEX, C_CRUISER, 1, voxelModel('vex_cruiser')!, 3);
+    const ships = [freighter, cruiser];
     const docked: StackInstance[] = [];
     let pad: DockPose | null = null;
-    const place = (near: (dx: number, dy: number) => number): void => {
+    const place = (near: (dx: number, dy: number) => number): DockPose | null => {
       docked.length = 0;
       pad = null;
+      let berth: DockPose | null = null;
       for (const ship of ships) {
         let best: DockPose | null = null, bestNear = -Infinity;
         for (const q of pts) {
-          if (q.cap !== ship.length >= 120) continue;
+          if (q.cap !== ship.takesBerth) continue;
           const pose = {} as DockPose;
-          dockPose(stacks, st, q, ship, pose);
+          dockPose(stacks, st, q, ship, pose, parts);
           const n = near(pose.x - st.x, pose.y - st.y);
           if (n > bestNear) { bestNear = n; best = pose; }
         }
         if (!best) continue;
-        if (ship === ships[0]) pad = best;
+        if (ship === cruiser) berth = best;
+        else pad = best;
         Object.assign(ship.inst, { x: best.x, y: best.y, z: best.z, yaw: best.h });
         docked.push(ship.inst);
       }
+      return berth;
     };
-    place((dx, dy) => dx * 0.35 + dy);
     poseParts(parts, st, MOMENTS[0][0], stacks);
+    place((dx, dy) => dx * 0.35 + dy);
     const near = (dx: number, dy: number) => -(dx * cam.ux + dy * cam.uy);
-    if (view === 'dock') {
-      // Close in on the freighter on her pad.
+    let berth: DockPose | null = null;
+    if (view === 'dock' || view === 'berth') {
       aimOn(st.x, st.y, 0, mode, 0.7);
-      place(near);
-      aimOn(ships[0].inst.x, ships[0].inst.y, ships[0].inst.z, mode, 0.7);
+      berth = place(near);
+      if (view === 'dock') aimOn(freighter.inst.x, freighter.inst.y, freighter.inst.z, mode, 0.7);
     } else {
       framing = [...parts.map((p) => p.inst), ...docked];
       const zoom = mode === 2 ? 1 : Math.min(1, Math.max(0.3, (H * 0.8) / (2 * model.radius * scale)));
@@ -195,13 +199,20 @@ for (const [ti, type] of TYPES.entries()) {
     }
     const particles = new Particles(3000);
     let clock = 0;
-    for (const [t, moment] of MOMENTS) {
+    for (const [i, [t, moment]] of MOMENTS.entries()) {
       // Run the station and its emitters up to this moment.
       for (; clock < t - 1e-6; clock += 1 / 30) {
         emitParts(id, st, 1 / 30, particles, stacks);
         particles.update(1 / 30, () => -1e9);
       }
       poseParts(parts, st, t, stacks);
+      if (view === 'berth' && berth) {
+        const glide = { x: 0, y: 0, z: 0, h: 0 };
+        berthGlide(berth, [0.4, 0.7, 1][i], false, glide);
+        Object.assign(cruiser.inst, { x: glide.x, y: glide.y, z: glide.z, yaw: glide.h });
+        // Keep the collar and the whole hull in view while she crosses the gap.
+        aimOn((berth.cx + glide.x) / 2, (berth.cy + glide.y) / 2, (berth.cz + glide.z) / 2, mode, i === 0 ? 0.34 : 0.48);
+      }
       let showGuide = false;
       const render = (): void => {
         fb.beginFrame();
@@ -219,7 +230,7 @@ for (const [ti, type] of TYPES.entries()) {
       savePng('stations', name, fb.color, W, H, 2);
       shots.push({
         name,
-        what: `A ${NAMES[ti]} space station floating in open space (nothing under it; it must not look like it stands on the ground), as the player approaches it in a pixel-art space game; a small freighter is docked on a landing pad on its deck and a long cruiser lies alongside one of its docking collars.`,
+        what: `A ${NAMES[ti]} space station floating in open space in a pixel-art space game. A wide Vex cruiser ${view === 'berth' && moment !== 'c' ? 'glides in to' : 'lies alongside'} one of its docking collars.`,
         tags: { type, view, moment, race: type === 'den' ? 'none' : race.key, sector: def.name },
       });
       if (firstPad && pad && view === 'dock' && moment === 'a') {
