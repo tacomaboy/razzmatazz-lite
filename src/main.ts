@@ -58,6 +58,7 @@ import { drawCockpit, drawTurretSight, turretSightStatus, type CockpitView } fro
 import { SeatView } from './game/seat';
 import { CLASSES, RACES, topSpeed } from './game/races';
 import { loadVoxelModels } from './game/shipModels';
+import { BUG_MODEL_IDS } from './game/bugs';
 import { loadStationParts } from './game/stationParts';
 import { Input } from './core/input';
 import { TouchPad, deckColumn, deckTouch, touchKeys, type TouchButton, type TouchFrame } from './core/touch';
@@ -198,6 +199,8 @@ async function boot(): Promise<void> {
   for (const id of await loadStationParts(STATION_MODEL.filter((s): s is string => !!s))) ids.add(id);
   ids.add('jump_gate');
   ids.add('jump_gate_ring');
+  // The bugs of LUMEN SHARD, a model per wing pose (tools/models/bugs).
+  for (const id of BUG_MODEL_IDS) ids.add(id);
   await loadVoxelModels([...ids], (done, total) => {
     if (bootEl) bootEl.textContent = `RAZZMATAZZ\nLOADING FLEET ${done}/${total}`;
   });
@@ -1463,11 +1466,15 @@ async function boot(): Promise<void> {
       }
       // The sim's practice drone is a hologram.
       if (s === sim?.drone) ghost = 0.55;
+      // A lancer circling up under the high cloud is seen through it, faintly.
+      if (s.fauna && s.z > 70) ghost = Math.max(ghost, 0.5);
       s.inst.ghost = ghost;
       const fx = veil !== 2 ? maneuverFx(s) : null;
       if (fx && stacks.visible(s.inst)) maneuvers.set(s.inst, [s, fx]);
       instances.push(s.inst);
       for (const m of s.mounts) if (m.inst) { m.inst.ghost = ghost; instances.push(m.inst); }
+      // The broodmother's gland sacs, each its own model on her back.
+      if (s.fauna) for (const c of s.fauna.sacs) if (c.alive) { c.inst.ghost = ghost; instances.push(c.inst); }
     }
     // A blink's afterimages.
     for (const g of world.specials.ghosts) instances.push(g.inst);
@@ -1500,6 +1507,8 @@ async function boot(): Promise<void> {
     if (terrain) {
       // On a planet: the ground under everything, and each ship's shadow on it (what reads her height).
       terrain.draw(fb, cam, world.time);
+      // Where bugs fell: splats drying on the ground.
+      for (const q of world.bugs.splats) terrain.splat(fb, cam, q.x, q.y, q.r, world.bugs.fade(q), q.seed);
       for (const s of world.ships) if (s.alive && !s.stowed && !(s.pilot && s.pilot.landed) && world.veiled(s) !== 2) terrain.shadow(fb, cam, s.x, s.y, s.z, Math.max(s.rad, s.length * 0.45));
     } else {
       gfx.planets.draw(fb, cam);

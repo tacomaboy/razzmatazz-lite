@@ -55,11 +55,14 @@ import { Boarding, type BoardWire, type BoardingSetup, type ShipSystem, type Tal
 import { sfx, type SfxName, type SfxOpts } from '../audio/sound';
 import { BPM } from '../audio/music';
 import { DIFFICULTIES, D_NORMAL, cleanDifficulty, type Difficulty } from './difficulty';
+import { ACID_CORE, ACID_GLOW, BUG_KINDS, Bugs, K_ACID, K_BROOD, ROLE_FAUNA, dressBug, type BugState } from './bugs';
 import { PATROL_PASS, WRECK_LOGS, WRECK_NAMES, bearingText, compass, jobPos, rollJobs, surfacePatrol } from './quests';
 
 export { Pilot, type Controls } from './pilot';
 
 export const ROLE_PLAYER = 0, ROLE_MERCHANT = 1, ROLE_PATROL = 2, ROLE_PIRATE = 3, ROLE_BOSS = 4;
+/** A bug (bugs.ts): hostile to every hull, at peace with its own kind, nobody's to talk to or take. */
+export { ROLE_FAUNA };
 
 /** One turret on a warship. */
 export interface Mount {
@@ -286,6 +289,8 @@ export class Ship {
   massive = false;
   /** A pilot's hull: seconds until her fighter wing can launch again (on a mirror, the host's word). */
   wingCd = 0;
+  /** A bug (bugs.ts): its kind, brain and wings. Null for every ship with a crew. */
+  fauna: BugState | null = null;
 
   constructor(public race: number, public cls: number, public role: number, model: StackModel, id: number) {
     this.def = CLASSES[cls];
@@ -576,6 +581,8 @@ export interface Bolt {
   sent?: boolean;
   /** The gunner who fired it from a friend's warship: the hit, the kill and its bounty are theirs, not her owner's. */
   by?: Pilot | null;
+  /** An acid glob (bugs.ts): its whole flight in seconds, which its arc is drawn over. */
+  arc?: number;
 }
 
 export interface Pickup {
@@ -851,8 +858,8 @@ export const PREDICTED_SFX: ReadonlySet<SfxName> = new Set<SfxName>(['boost', 'l
 /** The longest name, label or line a mirror takes from its host (a host could send any length: the feed and the labels would choke). */
 export const LABEL_MAX = 120;
 
-/** A ship: id, race, class, role, pilot id (-1), mother's id (0), hull, hull max, shield, shield max, x, y, heading x100, label; then 1 if she is a swarm drone (2 a fighter of a pilot's wing), her finish (metal.ts), and how much larger than her class she is drawn x100 (a titan). */
-export type ShipWire = [number, number, number, number, number, number, number, number, number, number, number, number, number, string, number?, number?, number?];
+/** A ship: id, race, class, role, pilot id (-1), mother's id (0), hull, hull max, shield, shield max, x, y, heading x100, label; then 1 if she is a swarm drone (2 a fighter of a pilot's wing), her finish (metal.ts), and how much larger than her class she is drawn x100 (a titan); then a bug's kind + 1 (bugs.ts BUG_KINDS). */
+export type ShipWire = [number, number, number, number, number, number, number, number, number, number, number, number, number, string, number?, number?, number?, number?];
 /** A rock: id, x, y, z, vx x10, vy x10, size, model, scale x1000. */
 export type RockWire = number[];
 /** A pickup: id, kind (0 crate, 1 ore, 2 weapon crate, 3 a job's pod), x, y, vx, vy. */
@@ -895,7 +902,7 @@ export interface MirrorInput { seq: number; steer: number; thrust: number; boost
 
 /** Every colour a shot can be, so one travels as a small number. */
 const BOLT_COLORS: number[] = [0];
-for (const c of [...LASER_PLAYER, ...LASER_LAWFUL, ...LASER_PIRATE, ...WEAPONS.flatMap((w) => [w.core, w.glow]).filter((v): v is number => v !== null).map(hex)])
+for (const c of [...LASER_PLAYER, ...LASER_LAWFUL, ...LASER_PIRATE, ACID_CORE, ACID_GLOW, ...WEAPONS.flatMap((w) => [w.core, w.glow]).filter((v): v is number => v !== null).map(hex)])
   if (!BOLT_COLORS.includes(c)) BOLT_COLORS.push(c);
 
 export class World implements StoryHost {
@@ -933,6 +940,8 @@ export class World implements StoryHost {
   tap: WorldTap | null = null;
   /** The race specials: what is in use, tethered, latched or showing (specials.ts). */
   readonly specials: Specials;
+  /** The bugs over a hive world: their brains, acid, splats and spawner (bugs.ts). */
+  readonly bugs: Bugs;
   /** Whether NPC ships use their specials (tests of other things turn them off). */
   npcSpecials = true;
   /** A combat test's throwaway world (scenarios.ts): no traffic, patrols, distress calls or raids, and it is never saved. */
@@ -1014,6 +1023,17 @@ export class World implements StoryHost {
     this.mirror = !!opts.mirror;
     this.multiplayer = !!opts.multiplayer || this.mirror;
     for (let i = 0; i < GN * GN; i++) this.grid.push([]);
+    this.bugs = new Bugs(this, {
+      damage: (s, dmg, x, y, z, attacker, pen) => this.damage(s, dmg, x, y, z, attacker, pen),
+      leech: (s, amount, by) => this.leech(s, amount, by),
+      canHit: (owner, s) => this.canHit(owner, s),
+      hullDist: (s, x, y) => this.hullDist(s, x, y),
+      hear: (pilot, name, o) => this.hear(pilot, name, o),
+      toWorld: (s, lx, ly, lz, out) => this.stacks.localToWorld(s.inst, lx, ly, lz, out),
+      drop: (x, y, vx, vy, good, qty, value) => this.dropPickup(x, y, vx, vy, good, qty, value),
+      debris: (inst, x, y, z, count, vx, vy) => this.debris(inst, x, y, z, count, vx, vy),
+      id: () => this.id(),
+    });
     this.specials = new Specials(this, {
       damage: (s, dmg, x, y, z, attacker, pen) => this.damage(s, dmg, x, y, z, attacker, pen),
       damageRock: (r, dmg, byPilot) => this.damageRock(r, dmg, byPilot),
@@ -1549,6 +1569,7 @@ export class World implements StoryHost {
     this.sectorIndex = i;
     this.sector = this.sectorAt(i);
     this.stations.length = 0;
+    this.bugs.reset();
     // A planet surface (a pseudo-sector): its heightfield, and its cities in place of the stations.
     const sd0 = surfaceDefOf(i);
     this.surface = sd0 ? this.surfaceAt(i) : null;
@@ -2642,6 +2663,8 @@ export class World implements StoryHost {
   hostile(a: Ship, b: Ship): boolean {
     if (a === b || a.mother === b || b.mother === a) return false;
     if (a.captured || b.captured) return false;
+    // (A bug is at war with every hull and at peace with every bug: no standing, no grudge, no law.)
+    if (a.fauna || b.fauna) return !a.fauna || !b.fauna;
     if (a.mother && a.mother === b.mother) return false;
     // A carrier's wing shares its carrier's loyalties.
     if (a.mother) return this.hostile(a.mother, b);
@@ -3863,6 +3886,8 @@ export class World implements StoryHost {
   /** A hostile warship (frigate and up) with her shields down and her bridge still fighting. */
   boardable(pilot: Pilot, s: Ship): boolean {
     if (s.derelict) return s.alive;
+    // (A bug has no airlock and no bridge.)
+    if (s.fauna) return false;
     // In a session a ship a friend is aboard can always be boarded to join them, whoever she is angry
     // with (anger is per pilot) and even once she has struck her colours: their way in is still open.
     // Not once her reactor is breached, though: then everyone aboard is running for the airlock.
@@ -3929,6 +3954,7 @@ export class World implements StoryHost {
   /** A prize a pilot can take the helm of: captured, still whole, her reactor not counting down. */
   commandable(s: Ship, pilot?: Pilot): boolean {
     if (pilot && this.multiplayer && !s.prizeCrew.includes(pilot.id)) return false;
+    if (s.fauna) return false;
     // (Not a titan: a save keeps a hull by her class, and could not keep her size or her battery.)
     return s.alive && !s.pilot && s.captured && !s.derelict && !s.titan && s.overloadT < 0 && !s.raid;
   }
@@ -4293,7 +4319,7 @@ export class World implements StoryHost {
 
   /** Her bridge is ours: she strikes her colours. Prize money, and one raider fewer. */
   private capture(pilot: Pilot, s: Ship, share: Pilot[] = [pilot]): void {
-    if (s.captured) return;
+    if (s.captured || s.fauna) return;
     const raider = s.role >= ROLE_PIRATE;
     s.captured = true;
     s.prizeCrew = share.map((q) => q.id);
@@ -5346,6 +5372,14 @@ export class World implements StoryHost {
       const e = this.placeShip(this.makeShip(R_HELIOS, C_FIGHTER, ROLE_PIRATE), ex, ey, 0);
       e.label = 'COMBINE ESCORT (FIGHTER)';
       e.target = p;
+    } else if (kind === 'swarm' || kind === 'brood') {
+      // Bugs, on a hive world only: a swarm coming for Razz, or the broodmother out of the cloud at the hive's mouth.
+      const hive = this.surface?.def.hive;
+      if (!hive) return false;
+      if (kind === 'swarm') {
+        const [x, y] = at(1300);
+        for (const s of this.bugs.spawnSwarm(Math.round(10 * Math.min(1.4, this.bugs.scale.count)), x, y, false, p).members) s.tag = 'swarm';
+      } else if (!this.bugs.broodUp) this.bugs.spawnBrood(hive.x, hive.y).tag = 'brood';
     } else if (kind === 'vip') {
       // Mara Vann's ship holds off Kestrel Haven until her escort joins her, then runs for Shipyard Delta.
       const from = this.stations.find((q) => q.def.name === 'KESTREL HAVEN'), to = this.stations.find((q) => q.def.name === 'SHIPYARD DELTA');
@@ -5531,6 +5565,7 @@ export class World implements StoryHost {
     this.updateBolts(dt);
     this.updatePickups(dt);
     this.traffic(dt);
+    this.bugs.update(dt);
     // A pilot's ship stays in the world while they wait to respawn.
     for (let i = this.ships.length - 1; i >= 0; i--) if (!this.ships[i].alive && !this.ships[i].pilot) this.ships.splice(i, 1);
     for (let i = this.rocks.length - 1; i >= 0; i--) if (!this.rocks[i].alive) this.rocks.splice(i, 1);
@@ -5890,6 +5925,8 @@ export class World implements StoryHost {
     s.mRoll = xRoll;
     s.mPitch = xPitch;
     inst.flash = Math.max(0, inst.flash - dt * 4);
+    // A bug's wings beat (its model is swapped pose by pose) and the broodmother's sacs ride on her back.
+    if (s.fauna) this.bugs.show(s, dt);
     this.specials.shipFx(s);
     // Cloaked, she leaves no trail to follow.
     if (s.cloaked) return;
@@ -6262,6 +6299,8 @@ export class World implements StoryHost {
   }
 
   private think(s: Ship, dt: number): void {
+    // (A bug thinks like a bug: it never cools off, judges a fight lost, flees, visits or uses a race's special.)
+    if (s.fauna) { this.bugs.think(s, dt); return; }
     s.aiTimer -= dt;
     this.cool(s, dt);
     // What she cannot see she cannot chase.
@@ -6593,6 +6632,8 @@ export class World implements StoryHost {
 
   private canHit(owner: Ship, s: Ship, back: Ship | null = null): boolean {
     if (s === owner || !s.alive) return false;
+    // (A lancer circling high, the broodmother sunk in the cloud: out of reach.)
+    if (s.fauna && !this.bugs.hittable(s)) return false;
     if (s.pilot && ((s.pilot.berthed && !this.latched(s.pilot)) || s.pilot.dodging)) return false;
     // (Nor do a boarded ship's own shots hit the ships latched to her.)
     if (s.pilot && s.pilot.boardSeq.ship === owner && this.latched(s.pilot)) return false;
@@ -6638,6 +6679,8 @@ export class World implements StoryHost {
 
       let dead = b.life <= 0;
       if (dead && b.missile) this.explode(b.x, b.y, b.z, 0.6, null);
+      // (An acid glob that comes down on nothing still splashes where it lands.)
+      if (dead && b.k === K_ACID) this.bugs.splash(b, null);
       if (!dead) {
         this.nearRocks(b.x, b.y, (r) => {
           const dx = b.x - r.x, dy = b.y - r.y;
@@ -6645,6 +6688,7 @@ export class World implements StoryHost {
           this.damageRock(r, b.dmg, b.owner.pilot !== null);
           this.sparks(b.x, b.y, b.z, 5, DUST);
           if (b.missile) this.explode(b.x, b.y, b.z, 0.7, null);
+          if (b.k === K_ACID) this.bugs.splash(b, null);
           dead = true;
           return true;
         });
@@ -6659,6 +6703,7 @@ export class World implements StoryHost {
           this.damage(s, b.dmg, b.x, b.y, b.z, b.owner, b.pen, b.by ?? null);
           dead = true;
           if (b.missile) this.explode(b.x, b.y, b.z, 0.7, null);
+          if (b.k === K_ACID) this.bugs.splash(b, s);
           break;
         }
       }
@@ -6696,6 +6741,8 @@ export class World implements StoryHost {
         else dmg /= D.cap;
       }
     }
+    // The broodmother's hide takes half; her gland sacs are her weak points.
+    if (s.fauna && s.fauna.kind === K_BROOD) dmg = this.bugs.hitBrood(s, dmg, x, y);
     s.inst.flash = s.length >= CAPITAL_LEN ? 0.35 : 1;
     s.shieldDelay = Math.max(s.shieldDelay, 2.5);
     s.hitT = 0;
@@ -6733,6 +6780,8 @@ export class World implements StoryHost {
       s.target = by.ship;
     }
     if (s.target === null && attacker && attacker !== s && !attacker.cloaked && s.role !== ROLE_PLAYER && this.hostile(s, attacker)) s.target = attacker;
+    // (The broodmother cannot be shot through one of her phases.)
+    if (s.fauna) this.bugs.guard(s);
     if (s.hull <= 0 && s.alive) this.kill(s, attacker, gunner);
   }
 
@@ -6783,6 +6832,11 @@ export class World implements StoryHost {
   private kill(s: Ship, killer: Ship | null, gunner: Pilot | null = null): void {
     s.alive = false;
     this.tap?.killed(s);
+    // A bug dies as a bug: chitin and acid, its bounty, no standing, no grudge, no capture (bugs.ts).
+    if (s.fauna) {
+      this.bugs.killed(s, gunner ?? (killer ? killer.pilot ?? (killer.drone || killer.wing ? killer.mother?.pilot ?? null : null) : null));
+      return;
+    }
     // Her gunners are thrown clear in their own ships rather than dying with her.
     this.clearCrew(s, 'thrown');
     const size = clamp(0.7 + s.length / 70, 0.8, 8);
@@ -7040,9 +7094,11 @@ export class World implements StoryHost {
   shipWire(s: Ship): ShipWire {
     const w: ShipWire = [s.inst.id, s.race, s.cls, s.role, s.pilot ? s.pilot.id : -1, s.mother ? s.mother.inst.id : 0, Math.round(s.hull), s.hullMax, Math.round(s.shield), s.shieldMax, Math.round(s.x), Math.round(s.y), Math.round(s.heading * 100), s.label];
     const big = s.titan ? Math.round(s.grown * 100) : 0;
-    if (s.drone || s.wing || s.finish || big) w.push(s.drone ? 1 : s.wing ? 2 : 0);
-    if (s.finish || big) w.push(s.finish);
-    if (big) w.push(big);
+    const bug = s.fauna ? s.fauna.kind + 1 : 0;
+    if (s.drone || s.wing || s.finish || big || bug) w.push(s.drone ? 1 : s.wing ? 2 : 0);
+    if (s.finish || big || bug) w.push(s.finish);
+    if (big || bug) w.push(big);
+    if (bug) w.push(bug);
     return w;
   }
 
@@ -7324,6 +7380,8 @@ export class World implements StoryHost {
     if (w[14] === 2) s.wing = true;
     if (w[15]) this.paintShip(s, w[15]);
     if (w[16]) this.makeTitan(s, w[16] / 100);
+    // A bug: its kind, model and wings (the host says its hull).
+    if (w[17] && BUG_KINDS[w[17] - 1]) dressBug(s, w[17] - 1, 1);
     s.netId = id;
     s.label = String(label).slice(0, LABEL_MAX);
     s.hullMax = hullMax;
@@ -7361,8 +7419,9 @@ export class World implements StoryHost {
     if (destroyed) {
       if (!s.alive) return;
       s.alive = false;
-      this.explode(s.x, s.y, s.z, clamp(0.7 + s.length / 70, 0.8, 8), s);
-      if (s.length >= CAPITAL_LEN) {
+      if (s.fauna) this.bugs.burst(s);
+      else this.explode(s.x, s.y, s.z, clamp(0.7 + s.length / 70, 0.8, 8), s);
+      if (s.length >= CAPITAL_LEN && !s.fauna) {
         const m = s.inst.model;
         for (let k = 0; k < 3 + s.cls; k++) {
           const vi = Math.floor(this.rnd() * m.count);
@@ -7489,6 +7548,7 @@ export class World implements StoryHost {
     this.bolts.push({
       x, y, z, vx, vy, vz, life: life / 100, dmg: 0, pen: 0, thick: thick === 1, len: len / 1000, owner: s,
       core: BOLT_COLORS[ci] ?? 0, glow: BOLT_COLORS[gi] ?? 0, missile, target: this.mShips.get(tid) ?? null, k,
+      arc: k === K_ACID ? life / 100 : undefined,
     });
   }
 
@@ -7781,6 +7841,7 @@ export class World implements StoryHost {
     this.updateWrecks(dt);
     this.updateRocks(dt);
     this.updateBolts(dt);
+    this.bugs.tick(dt);
     for (const p of this.pickups) {
       p.t += dt;
       p.vx *= Math.exp(-0.8 * dt);

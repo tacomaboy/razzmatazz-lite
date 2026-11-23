@@ -502,3 +502,27 @@ any new HUD.
    them is worth it: trade runs city to city, surface-only contracts (deliveries, escorts, patrols over
    the surface), and the planet's main port is one of them. Phase 1 builds the surface flight with these
    cities; LUMEN SHARD (no cities, the bugs) follows in phase 2.
+
+
+## Progress (phase 2: the bug fight)
+
+Phase 2 is done (23 November). What was built:
+- src/game/bugs.ts: BUGS, bugsScale (difficulty x threat x party, hull capped at 1.5x), the brains (skitter boids
+  and bites, spitter range and acid, lancer mark / flare / dive, broodmother phases, sacs, waves, charge), acid
+  globs (Bolt.k 7) and corrosion, kill effects and splats, bounties split among the party, XENO RESIN drops, the
+  ambient spawner over a hive (SurfaceDef.hive), stand-in models (used only if the voxel files are missing).
+- World hooks and guards (hostile, think, canHit, damage, kill, boardable, commandable, capture, shipFx, bolts,
+  loadSector, story spawns 'swarm' / 'brood'); ShipWire kind field, SF_FAUNA snapshot word, PROTOCOL 21;
+  G_RESIN in economy.ts; terrain splats; sfx screech / spit / splat / squish; main.ts loads and draws them.
+
+- Models: tools/models/bugs (parts.py on the ships' kit; skitter, spitter, lancer, broodmother, sac; build.py
+  writes bug_<kind>_<pose>.glb and each bug's shared bounds), voxelize.mjs BUG_LENGTH entries, public/models/bug_*.json.
+- npm run test:bugs; npm run gallery:bugs (pictures in gallery/bugs/). Old tests adjusted for the bugs and the
+  seventh good (test:surface, test:mp pilots, test:net's hold clamp).
+
+Departures from the plan: the broodmother's sacs are their own instances (bugs.ts Sac), not Mounts, so a burst
+one can be taken away and the turret code never has to know about acid; bounties are paid straight to the party
+(split like prize money) rather than as credit pickups; the spitter does not hide in a low cloud (it holds its
+range and strafes); there is no camera shake on her shriek.
+
+Next (phase 3): the hive cave (section 3). The story spawns 'swarm' and 'brood' are ready for phase 4's beats.

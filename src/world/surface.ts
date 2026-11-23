@@ -64,6 +64,11 @@ export interface SurfaceDef {
   descent: { x: number; y: number; heading: number };
   /** Sea level: band 0 is water (ocean and garden worlds) rather than lowland. */
   sea: boolean;
+  /**
+   * A bug world (bugs.ts): where the hive opens (its mouth, which the thickest swarms and the broodmother
+   * guard), or null on a world with no bugs.
+   */
+  hive: { x: number; y: number } | null;
 }
 
 /** City plans per planet: name, type, what it makes, its line. The first is the main port. */
@@ -110,6 +115,8 @@ const PLANS: Record<string, { weather: Weather; cities: CityPlan[] }> = {
 
 /** Surfaces with no cities (the bug planets of phase 2). */
 const WILD: Record<string, Weather> = { 'LUMEN SHARD': 'spores' };
+/** The wild surfaces with a hive (docs/planet-plan.md, decision #2). */
+const HIVES = new Set(['LUMEN SHARD']);
 
 function findPlanet(name: string): { sector: number; index: number; pl: PlanetDef } | null {
   for (const s of SECTORS) {
@@ -149,6 +156,20 @@ function placeCities(seed: number, n: number): { x: number; y: number }[] {
   return Array.from({ length: n }, (_, k) => ({ x: 2000 + k * 4000, y: S / 2 }));
 }
 
+/**
+ * Where a hive opens: 2,800 to 3,600 out from where the party comes down, on a seeded bearing kept off the
+ * one it flies in on (the first minute is the swarms coming to meet it, not the broodmother), and well in
+ * from the storm wall.
+ */
+function hiveSite(seed: number, d: { x: number; y: number; heading: number }): { x: number; y: number } {
+  const rnd = mulberry32(seed + 77);
+  const a = d.heading + (rnd() < 0.5 ? -1 : 1) * (0.7 + rnd() * 0.8), r = 2800 + rnd() * 800, m = 1400;
+  return {
+    x: Math.round(Math.min(SURFACE_SPAN - m, Math.max(m, d.x + Math.sin(a) * r))),
+    y: Math.round(Math.min(SURFACE_SPAN - m, Math.max(m, d.y + Math.cos(a) * r))),
+  };
+}
+
 function buildSurface(name: string): SurfaceDef | null {
   const f = findPlanet(name);
   if (!f) return null;
@@ -178,6 +199,7 @@ function buildSurface(name: string): SurfaceDef | null {
     planet: name, sector: f.sector, planetIndex: f.index, seed: pl.seed * 131 + 17, kind: pl.kind, atmo: pl.atmo,
     span: SURFACE_SPAN, cities, spires, weather: plan?.weather ?? WILD[name] ?? 'clear', descent,
     sea: pl.kind === 'ocean' || pl.kind === 'inhabited',
+    hive: HIVES.has(name) ? hiveSite(pl.seed, descent) : null,
   };
 }
 

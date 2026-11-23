@@ -342,7 +342,24 @@ export class TerrainRenderer {
     let gz = BAND_Z[this.cells[cellOf(x, y)] >> 2];
     // (Once more from where it lands: the ground there may be another band.)
     gz = BAND_Z[this.cells[cellOf(x - kx * (z - gz), y - ky * (z - gz))] >> 2];
-    const sx = x - kx * (z - gz), sy = y - ky * (z - gz);
+    this.decal(fb, cam, x - kx * (z - gz), y - ky * (z - gz), gz, r, -1, 0);
+  }
+
+  /**
+   * A bug's kill splat (bugs.ts): a ragged blot of ichor on the ground where it fell, fading as it
+   * dries (`fade` 1 fresh to 0 gone). Straight down from where it died: it is wet, not a shadow.
+   */
+  splat(fb: FrameBuffer, cam: Camera, x: number, y: number, r: number, fade: number, seed: number): void {
+    if (fade <= 0) return;
+    this.decal(fb, cam, x, y, BAND_Z[this.cells[cellOf(x, y)] >> 2], r, Math.min(1, fade), seed);
+  }
+
+  /**
+   * Darken the ground of one band within `r` of (sx, sy): a shadow (`fade` < 0), or a splat's dark green
+   * ichor at that strength with a ragged rim from `seed`. Each pixel's ground point is rebuilt from its
+   * depth along last frame's rays, so only that band's ground (not a cliff face, not a ship) is touched.
+   */
+  private decal(fb: FrameBuffer, cam: Camera, sx: number, sy: number, gz: number, r: number, fade: number, seed: number): void {
     const dx = sx - cam.tx, dy = sy - cam.ty, dz = gz - cam.tz;
     const zc = dx * cam.fx + dy * cam.fy + dz * cam.fz;
     const w = 1 + cam.k * zc;
@@ -355,6 +372,7 @@ export class TerrainRenderer {
     const y0 = Math.max(0, Math.floor(cy - R)), y1 = Math.min(H - 1, Math.ceil(cy + R));
     const r2 = r * r, color = fb.color, depth = fb.depth, ids = fb.ids;
     const [ox0, oy0, oz0, dx0, dy0, dz0, oxu, oyu, ozu, dxu, dyu, dzu, oxv, oyv, ozv, dxv, dyv, dzv] = this.rays;
+    const wet = fade >= 0, k = wet ? 1 - 0.6 * fade : 0;
     for (let py = y0; py <= y1; py++)
       for (let px = x0; px <= x1; px++) {
         const i = py * W + px, t = depth[i];
@@ -366,9 +384,20 @@ export class TerrainRenderer {
         if (Math.abs(t - tg) > 1 + tg * 1e-3) continue;
         const ex = ox0 + oxu * px + oxv * py + (dx0 + dxu * px + dxv * py) * tg - sx;
         const ey = oy0 + oyu * px + oyv * py + (dy0 + dyu * px + dyv * py) * tg - sy;
-        if (ex * ex + ey * ey > r2) continue;
+        const e2 = ex * ex + ey * ey;
+        if (!wet) {
+          if (e2 > r2) continue;
+          const c = color[i];
+          color[i] = (0xff000000 | ((((c >> 16) & 255) * 0.55) << 16) | ((((c >> 8) & 255) * 0.55) << 8) | ((c & 255) * 0.58)) >>> 0;
+          continue;
+        }
+        // A splat's rim: lobes round it from the seed, so no two blots are the same disc.
+        const a = Math.atan2(ey, ex), rim = r * (0.72 + 0.2 * Math.sin(a * 3 + seed) + 0.12 * Math.sin(a * 7 + seed * 1.7));
+        if (e2 > rim * rim) continue;
         const c = color[i];
-        color[i] = (0xff000000 | ((((c >> 16) & 255) * 0.55) << 16) | ((((c >> 8) & 255) * 0.55) << 8) | ((c & 255) * 0.58)) >>> 0;
+        // (Packed ABGR: blue, green, red from the top byte down.) Darkened, with a little green brought up.
+        const g = Math.min(255, ((c >> 8) & 255) * k + 40 * fade);
+        color[i] = (0xff000000 | ((((c >> 16) & 255) * k * 0.7) << 16) | (g << 8) | ((c & 255) * k * 0.6)) >>> 0;
       }
   }
 

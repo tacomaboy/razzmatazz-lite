@@ -46,7 +46,9 @@ import type { BoltWire, DockWire, MissionsWire, OwnWire, PickupWire, PilotWire, 
 
 /** 19: the sector wire carries the host's difficulty (difficulty.ts; guests see it in OPTIONS, the host's rules); 18: ship state carries prize eligibility and command requests carry confirmation (take command from aboard); 17: a light hull too wide for a pad takes a berth (a mirror decides it again on undock), and a hull's boarding deck is held to 1.4x the plain one, so both sides must build them alike; the pilot wire carries a separate thruster level alongside engines; 16: ship snapshots carry an active maneuver's effect timing, including the kick and jink; 15: a boarder's own place on the deck comes in hundredths (it was tenths); 14: a pilot's key (sent with 'pv', offered in the hello) is needed to have a benched pilot back; 13: the sector wire carries the descent (desc), and sectors past 99 are surfaces. */
 // 20: hosts and guests reconstruct the same hull-specific berth glide and phase timing.
-export const PROTOCOL = 20;
+// 21: the bugs (bugs.ts): a ship record can carry a bug's kind, a snapshot a bug's state word (SF_FAUNA), and a
+// bolt can be an acid glob (k 7); XENO RESIN is a seventh good in markets and holds.
+export const PROTOCOL = 21;
 export const MAX_PILOTS = 4;
 /** Snapshots a second. */
 export const SNAP_HZ = 20;
@@ -90,7 +92,8 @@ export function unpackControls(m: ControlMsg, out: Controls): void {
 /**
  * One ship in a snapshot: [id, x*4, y*4, heading*100, flags], then hull and shield if SF_HP, then
  * the roll and pitch (x100) if SF_ATT, height (x4) if SF_DOCK_Z, and the maneuver code (signed
- * for direction), elapsed, duration and accent (ms) if SF_MANEUVER.
+ * for direction), elapsed, duration and accent (ms) if SF_MANEUVER, and last a bug's state word if SF_FAUNA
+ * (bugs.ts bugWord: the broodmother's live sacs, a telegraph, dive or sinking, her phase).
  */
 export type ShipRec = number[];
 export const SF_ALIVE = 1, SF_BOOST = 2, SF_CAPTURED = 4;
@@ -106,6 +109,7 @@ export const SF_FINISH = 12;
 /** A visiting ship's height (x4) while she docks, sits in port or lifts off: after the hull and attitude fields (bit 14: the finish has 12 and 13). */
 export const SF_DOCK_Z = 16384;
 export const SF_MANEUVER = 32768;
+export const SF_FAUNA = 65536;
 
 /**
  * The guest's own ship in a snapshot: [ack, held ms, x*100, y*100, vx*10, vy*10, heading*10000,

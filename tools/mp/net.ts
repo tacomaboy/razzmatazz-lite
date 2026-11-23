@@ -1992,8 +1992,9 @@ console.log('Keeping pilots through a lost session');
   run(0.5);
 
   // An offered pilot is checked before it is trusted.
-  const bad = cleanPilot({ ...kept.pilot, credits: -5, cargo: [999, 'x', 2, 2, 2, 2, 2], armory: [{ weapon: 99, tier: 1 }, { weapon: 2, tier: 9 }, { weapon: 0, tier: 1 }], missions: [{ kind: 'nope' }, 7] });
-  check(bad !== null && bad.credits === 0 && bad.cargo.length === 6 && bad.cargo[0] <= 50 && bad.cargo[1] === 0 && bad.armory?.length === 1 && bad.missions.length === 0,
+  const bad = cleanPilot({ ...kept.pilot, credits: -5, cargo: [999, 'x', 2, 2, 2, 2, 2, 2], armory: [{ weapon: 99, tier: 1 }, { weapon: 2, tier: 9 }, { weapon: 0, tier: 1 }], missions: [{ kind: 'nope' }, 7] });
+  // (Seven goods since XENO RESIN: the hold keeps seven slots, no more.)
+  check(bad !== null && bad.credits === 0 && bad.cargo.length === 7 && bad.cargo[0] <= 50 && bad.cargo[1] === 0 && bad.armory?.length === 1 && bad.missions.length === 0,
     'an offered pilot is clamped: purse, hold, unknown guns and broken jobs');
   check(cleanPilot({ ...kept.pilot, race: 99 }) === null && cleanPilot('junk') === null, 'and one of no known hull is refused');
   // Jobs are rebuilt field by field: the survey with no points and the hunt for a hull that is no hull go,
