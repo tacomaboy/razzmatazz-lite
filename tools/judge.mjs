@@ -11,7 +11,7 @@
  *   node tools/judge.mjs --dir gallery/ships/judge --rubric ships --pairs race --pairs-only -top   # ships: see SHIPS below
  *
  * Options: --model <name> (default qwen3.8:27b, which can see images), --limit <n>,
- * --only <text> (file names containing it), --host <url> (default: the usage dashboard
+ * --only <text> (file names containing it; a comma list matches any part), --host <url> (default: the usage dashboard
  * on :4700 if it answers, else Ollama on :11434), --max-pairs <n> (default 40),
  * --parallel <n> (Gemini only: pictures in flight at once, default 4),
  * --rubric ships (score ship sprites instead of places; pairs are compared on their greyscale
@@ -72,7 +72,8 @@ function loadShots() {
   let shots;
   if (existsSync(mf)) shots = JSON.parse(readFileSync(mf, 'utf8'));
   else shots = readdirSync(dir).filter((f) => f.endsWith('.png')).map((f) => ({ name: f.slice(0, -4), what: opt('what', 'A screenshot from the game'), tags: {} }));
-  if (only) shots = shots.filter((s) => s.name.includes(only));
+  // (A comma list matches any of its parts: --only fighter-,ossar_ judges both sets.)
+  if (only) shots = shots.filter((s) => only.split(',').some((o) => s.name.includes(o)));
   if (limit > 0) shots = shots.slice(0, limit);
   return shots.filter((s) => existsSync(join(dir, `${s.name}.png`)));
 }

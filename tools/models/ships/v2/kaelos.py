@@ -9,6 +9,8 @@ from kit import bay, bipyramid, exhaust, plug, rod, shard, sweep, vox
 
 ICE = ('light', 'hull', 'accent', 'hull', 'light', 'dark')
 DEEP = ('hull', 'accent', 'dark', 'accent', 'hull', 'dark')
+# Small hulls' shards in two tones: at 20-30 voxels the six-colour facets speckled into a blur.
+CLEAR = ('light', 'hull')
 
 
 def ray(s, c, angle, length, r, lift=0.0, start=0.0, paint=ICE, tip=.45, name='shard'):
@@ -44,12 +46,12 @@ def satellite(s, c, r, h, to):
 def fighter(s):
     c = (.47, 0, 0)
     bipyramid(s, 'core', c, .10, .12)
-    ray(s, c, 0, .47, .062, tip=.6)
-    ray(s, c, 62, .31, .050, tip=.5)
-    ray(s, c, 124, .27, .045, tip=.5)
-    spire(s, (.56, 0, 0), .08, .17, .045)
-    spire(s, c, .04, -.12, .042)
-    drive(s, .50, 0, .058)
+    ray(s, c, 0, .47, .062, tip=.6, paint=CLEAR)
+    ray(s, c, 62, .31, .050, tip=.5, paint=CLEAR)
+    ray(s, c, 124, .27, .045, tip=.5, paint=CLEAR)
+    spire(s, (.56, 0, 0), .08, .17, .045, CLEAR)
+    spire(s, c, .04, -.12, .042, CLEAR)
+    drive(s, .53, 0, .085)
 
 
 def frigate(s):
@@ -115,12 +117,12 @@ def shuttle(s):
     # A cross: a fat core, the bow shard, stubby side shards and two raked aft.
     c = (.50, 0, 0)
     bipyramid(s, 'core', c, .13, .13)
-    ray(s, c, 0, .50, .07, tip=.6)
-    ray(s, c, 80, .24, .06, tip=.5)
-    ray(s, c, 138, .30, .045, tip=.5)
-    spire(s, (.58, 0, 0), .06, .15, .045)
-    spire(s, c, .03, -.11, .04)
-    drive(s, .54, 0, .06)
+    ray(s, c, 0, .50, .07, tip=.6, paint=CLEAR)
+    ray(s, c, 80, .24, .06, tip=.5, paint=CLEAR)
+    ray(s, c, 138, .30, .045, tip=.5, paint=CLEAR)
+    spire(s, (.58, 0, 0), .06, .15, .045, CLEAR)
+    spire(s, c, .03, -.11, .04, CLEAR)
+    drive(s, .60, 0, .088)
 
 
 def transport(s):
@@ -128,12 +130,12 @@ def transport(s):
     c = (.50, 0, 0)
     bar(s, .44, .86, .058)
     bipyramid(s, 'core', c, .105, .115)
-    ray(s, c, 0, .50, .06, tip=.55)
-    ray(s, c, 58, .30, .042, tip=.5)
-    ray(s, (.68, 0, 0), 118, .25, .036, tip=.5)
-    spire(s, (.62, 0, 0), .06, .14, .036)
-    spire(s, c, .03, -.10, .034)
-    drive(s, .72, 0, .05)
+    ray(s, c, 0, .50, .06, tip=.55, paint=CLEAR)
+    ray(s, c, 58, .30, .042, tip=.5, paint=CLEAR)
+    ray(s, (.68, 0, 0), 118, .25, .036, tip=.5, paint=CLEAR)
+    spire(s, (.62, 0, 0), .06, .14, .036, CLEAR)
+    spire(s, c, .03, -.10, .034, CLEAR)
+    drive(s, .72, 0, .07)
 
 
 def freighter(s):

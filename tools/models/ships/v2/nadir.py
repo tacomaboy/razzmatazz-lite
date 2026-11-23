@@ -8,6 +8,10 @@ from kit import banded, bay, blob, box, exhaust, plug, rod, sweep, truss, vox
 SKIN = {'top': 'hull', 'side': 'hull', 'belly': 'light', 'end': 'light'}
 BLOCK = {'top': 'light', 'side': 'hull', 'belly': 'dark', 'end': 'dark'}
 SLATS = ('accent', 'dark')
+# A small hull's radiator, one violet panel: two-tone slats at this size read as noise.
+PANEL = {'top': 'accent', 'side': 'dark', 'belly': 'dark', 'end': 'dark'}
+# The small hulls' engine block, read from behind: a pale frame round twin square outlets.
+REAR = {'top': 'light', 'side': 'hull', 'belly': 'dark', 'end': 'light'}
 
 
 def collar(s, r, x1):
@@ -67,11 +71,12 @@ def fighter(s):
     # (A pair of sphere tanks yoked behind the cabin: without them the plan is a bare cross.)
     rod(s, 'docking collar', (0, 0, 0), (.10, 0, 0), .085, {'*': 'accent', 'top': 'accent', 'end': 'dark'})
     cabin(s, .23, .11, .0)
-    banded(s, 'spine', .30, .82, -.045, .045, -.04, .04, ('dark', 'light'), 5)
+    banded(s, 'spine', .30, .82, -.045, .045, -.04, .04, ('dark', 'light'), 3)
     blob(s, 'tank', (.47, .11, 0), .056, {'top': 'light', 'side': 'hull', 'belly': 'dark'}, mirror=True)
-    banded(s, 'radiator', .64, .78, .04, .27, -.025, .025, SLATS, 2, mirror=True)
-    box(s, 'engine block', .81, .96, -.11, .11, -.04, .04, BLOCK, chamfer=.03)
-    exhaust(s, 1.0, 0, 0, .10, .04)
+    box(s, 'radiator', .64, .78, .04, .27, -.025, .025, PANEL, mirror=True)
+    box(s, 'engine block', .81, .96, -.12, .12, -.06, .06, REAR, chamfer=.035)
+    box(s, 'engine deck', .82, .93, -.06, .06, .06, .10, 'accent', chamfer=.02)
+    exhaust(s, 1.0, .058, 0, .05, .045, mirror=True, sides=4, depth=.04)
 
 
 def frigate(s):
@@ -138,11 +143,12 @@ def shuttle(s):
     rod(s, 'docking collar', (0, 0, 0), (.10, 0, 0), .092, {'*': 'accent', 'top': 'accent', 'end': 'dark'})
     cabin(s, .22, .108, .0)
     banded(s, 'spine', .30, .84, -.04, .04, -.04, .04, ('dark', 'light'), 5)
-    module(s, .42, .66, 0, 0, .092, mirror=False)
+    module(s, .43, .66, 0, 0, .086, mirror=False)
     rod(s, 'drum windows', (.51, 0, 0), (.57, 0, 0), .099, 'glass')
-    banded(s, 'radiator', .70, .80, .04, .31, -.02, .02, SLATS, 2, mirror=True)
-    box(s, 'engine block', .82, .96, -.10, .10, -.04, .04, BLOCK, chamfer=.03)
-    exhaust(s, 1.0, 0, 0, .09, .04)
+    box(s, 'radiator', .70, .80, .04, .31, -.02, .02, PANEL, mirror=True)
+    box(s, 'engine block', .83, .96, -.10, .10, -.05, .05, REAR, chamfer=.035)
+    box(s, 'engine deck', .83, .93, -.055, .055, .055, .095, 'accent', chamfer=.02)
+    exhaust(s, 1.0, .056, 0, .048, .042, mirror=True, sides=4, depth=.036)
 
 
 def transport(s):
@@ -152,9 +158,10 @@ def transport(s):
     banded(s, 'spine', .26, .86, -.032, .032, -.032, .032, ('dark', 'light'), 7)
     module(s, .36, .62, .09, 0, .05)
     box(s, 'clamp', .47, .51, -.09, .09, -.016, .016, 'dark')
-    banded(s, 'radiator', .69, .80, .03, .27, -.02, .02, SLATS, 3, mirror=True)
-    box(s, 'engine block', .84, .965, -.09, .09, -.045, .045, BLOCK, chamfer=.025)
-    exhaust(s, 1.0, .052, 0, .04, .036, mirror=True)
+    box(s, 'radiator', .69, .80, .03, .27, -.02, .02, PANEL, mirror=True)
+    box(s, 'engine block', .84, .965, -.095, .095, -.05, .05, REAR, chamfer=.03)
+    box(s, 'engine deck', .845, .94, -.05, .05, .05, .08, 'accent', chamfer=.015)
+    exhaust(s, 1.0, .05, 0, .04, .036, mirror=True, sides=4, depth=.03)
 
 
 def freighter(s):

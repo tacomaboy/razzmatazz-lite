@@ -419,6 +419,22 @@ def exhaust(s, x1, y, z, ry, rz, mirror=False, sides=8, case='dark', depth=None)
         mesh(s, 'exhaust', rings, lambda j, k: role, role, role, mirror)
 
 
+def nacelle(s, name, x0, y, z, ry, rz, paint='hull', band=None, collar='dark', sides=8,
+            style='round', mirror=False, glow=.78):
+    """A bold drive section for a small hull (fighter to transport), read from behind: a short
+    nacelle swelling from x0 to full size by 40% of its length, held full to the stern, one band
+    of `band` round it, and a glowing outlet filling most of its rear face. At 20-30 voxels a
+    one-voxel outlet in a thin tail is lost; this one is three or four voxels across."""
+    x1 = 1 - plug(s)
+    a = x0 + (x1-x0)*.4
+    if isinstance(paint, dict) and 'stern' not in paint:
+        paint = {**paint, 'stern': collar}      # the rear face frames the fire in the collar's colour
+    p = bands(paint, (x1-(x1-x0)*.32, x1-(x1-x0)*.14, band)) if band else paint
+    loft(s, name, x0, x1, [(x0, ry*.5), (a, ry), (x1, ry)], [(x0, z+rz*.4), (a, z+rz), (x1, z+rz)],
+         [(x0, z-rz*.5), (a, z-rz), (x1, z-rz)], p, style, y=y, mirror=mirror)
+    exhaust(s, 1.0, y, z, ry*glow, rz*glow, mirror=mirror, sides=sides, case=collar)
+
+
 def bay(s, x0, x1, y0, y1, z, sill='glass', mirror=False, inboard=False):
     """A launch bay seen from above: a dark mouth let into a deck whose top is at z (it stands a
     little proud, so the voxelizer keeps it), with a lit sill along its outboard (or inboard)

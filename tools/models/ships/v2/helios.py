@@ -5,10 +5,16 @@ cockpit, a sun disc on the spine. Capitals close the crescent into a halo round 
 section, joined to the nave by buttress rays, with pinnacles along the spine and a spire."""
 from math import cos, pi, sin
 
-from kit import bands, bay, blob, box, exhaust, loft, plug, ring, slab, sweep, vox, wall
+from kit import bands, bay, blob, box, exhaust, loft, nacelle, plug, ring, slab, sweep, vox, wall
+
+# The sun drive of the small hulls: a round orange bell in an ivory band, plum round the fire
+# (pale fire in a gold bell washed out to one blob).
+BELL = {'deck': 'accent', 'strake': 'hull', 'side': 'accent', 'belly': 'dark', 'nose': 'hull'}
 
 NAVE = {'spine': 'light', 'deck': 'hull', 'strake': 'accent', 'side': 'hull', 'belly': 'dark'}
 HALO = {'top': 'hull', 'side': 'light', 'belly': 'dark', 'end': 'accent'}
+# A small hull's crescent in ivory, so it stands apart from the gold spear inside it.
+PALE = {'top': 'light', 'side': 'hull', 'belly': 'dark', 'end': 'accent'}
 RAY = {'top': 'accent', 'side': 'accent', 'belly': 'dark', 'end': 'light'}
 
 
@@ -47,10 +53,10 @@ def fighter(s):
     nave(s, .93, .065, .06, .035, peak=.5)
     blob(s, 'canopy', (.30, 0, .055), (.10, .042, .04), 'glass')
     # The crescent: widest dead astern, horns sweeping forward past the cockpit.
-    ring(s, 'crescent', (.46, 0, .0), .33, .31, [(0, .055), (.5, .115), (1, .055)], .05, HALO,
+    ring(s, 'crescent', (.46, 0, .0), .33, .31, [(0, .055), (.5, .115), (1, .055)], .05, PALE,
          a0=-140, a1=140, n=22)
-    sun_disc(s, .58, .055, .07)
-    exhaust(s, 1.0, 0, .01, .05, .045)
+    sun_disc(s, .55, .065, .075)
+    nacelle(s, 'sun drive', .66, 0, .025, .10, .07, BELL, 'light', collar='dark', sides=10)
 
 
 def frigate(s):
@@ -139,22 +145,22 @@ def shuttle(s):
     # A pilgrim boat: a fuller nave, and the crescent closed into a small halo round the stern.
     nave(s, .93, .085, .07, .04, peak=.45)
     blob(s, 'canopy', (.27, 0, .062), (.12, .05, .04), 'glass')
-    ring(s, 'halo', (.60, 0, 0), .31, .31, .10, .05, HALO, n=20)
-    sun_disc(s, .62, .062, .075)
-    exhaust(s, 1.0, 0, .01, .055, .045)
+    ring(s, 'halo', (.60, 0, 0), .31, .31, .10, .05, PALE, n=20)
+    sun_disc(s, .58, .062, .07)
+    nacelle(s, 'sun drive', .71, 0, .025, .09, .066, BELL, 'light', collar='dark', sides=10)
 
 
 def transport(s):
     # The fighter's crescent on a longer nave, a reliquary drum under each wing.
     nave(s, .95, .07, .06, .04, peak=.5)
     blob(s, 'canopy', (.25, 0, .05), (.09, .04, .035), 'glass')
-    ring(s, 'crescent', (.52, 0, 0), .32, .30, [(0, .045), (.5, .085), (1, .045)], .034, HALO, a0=-140, a1=140, n=28)
+    ring(s, 'crescent', (.52, 0, 0), .32, .30, [(0, .045), (.5, .085), (1, .045)], .034, PALE, a0=-140, a1=140, n=28)
     for sign in (-1, 1):
         loft(s, 'reliquary', .54, .82, [(.54, .02), (.60, .04), (.82, .036)], .034, -.03,
              bands(DRIVE, (.60, .66, 'accent')), 'round', y=sign*.125)
     sun_disc(s, .60, .052, .06)
-    wall(s, 'tail ray', [(.74, .03), (.94, .03), (.96, .13), (.88, .13)], -.015, .015, RAY)
-    exhaust(s, 1.0, 0, .008, .045, .04)
+    nacelle(s, 'sun drive', .74, 0, .02, .075, .055, BELL, 'light', collar='dark', sides=10)
+    wall(s, 'tail ray', [(.72, .05), (.88, .05), (.90, .13), (.82, .13)], -.015, .015, RAY)
 
 
 def freighter(s):

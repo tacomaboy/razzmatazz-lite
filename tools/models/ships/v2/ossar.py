@@ -13,12 +13,20 @@ DECK = {'top': 'light', 'side': 'hull', 'belly': 'dark', 'end': 'hull'}
 HAZARD = ('accent', 'dark')
 
 
-def pontoon(s, x0, x1, y0, y1, z0, z1, bands=3):
-    """One pontoon (mirrored): hazard bands at the pushing end, a stepped deck plate on top."""
-    c = vox(s, 1.1)
+def pontoon(s, x0, x1, y0, y1, z0, z1, bands=3, deck=True):
+    """One pontoon (mirrored): a deep hull, every long edge chamfered hard, hazard bands at the
+    pushing end, and a narrower deck plate (from x = deck, if a number) stepping up out of its
+    top, so the side
+    reads as two plated tiers, not one thin bar."""
+    c = max(vox(s, 1.1), (z1-z0)*.2)
     d = min(.1, vox(s, 2)*bands)
-    banded(s, 'pontoon bow', x0, x0+d, y0, y1, z0, z1, HAZARD, bands, mirror=True)
+    banded(s, 'pontoon bow', x0, x0+d, y0, y1, z0, z1, HAZARD, bands, mirror=True, chamfer=c*.6)
     box(s, 'pontoon', x0+d, x1, y0, y1, z0, z1, STEEL, chamfer=c, mirror=True)
+    if deck:
+        w, h = (y1-y0)*.2, max(vox(s, 1.3), (z1-z0)*.22)
+        a = deck if deck is not True else x0+d+vox(s, 2)
+        box(s, 'pontoon deck', a, x1-vox(s, 1), y0+w, y1-w, z1-vox(s, .5), z1+h, DECK,
+            chamfer=h*.45, mirror=True)
 
 
 def claw(s, x0, x1, y0, y1, z0, z1):
@@ -64,59 +72,59 @@ def containers(s, x0, x1, y, z0, z1, n, rows=('light', 'accent', 'hull')):
 def fighter(s):
     # A tug: a short wide body, two push-arms, a fat cab.
     # (Heights are picked off the voxel grid's layer boundaries: a 20-voxel hull has no layers to spare.)
-    box(s, 'body', .57, .92, -.20, .20, -.04, .024, STEEL, chamfer=.02)
-    banded(s, 'push arm tip', 0, .11, .11, .20, -.04, .018, HAZARD, 1, mirror=True)
-    box(s, 'push arm', .10, .59, .11, .20, -.04, .018, STEEL, mirror=True)
-    box(s, 'cab', .60, .78, -.09, .09, .02, .098, {'top': 'accent', 'side': 'light', 'end': 'light'}, chamfer=.02)
-    box(s, 'cab glass', .57, .66, -.06, .06, .035, .08, 'glass')
-    exhaust(s, 1.0, .11, -.008, .06, .022, mirror=True)
+    # (Deep and chamfered: from behind she is a heavy block with a hazard-yellow sill over two fires.)
+    box(s, 'body', .66, .92, -.195, .195, -.06, .03, STEEL, chamfer=.03)
+    banded(s, 'push arm tip', 0, .11, .12, .195, -.045, .02, HAZARD, 1, mirror=True)
+    box(s, 'push arm', .10, .67, .12, .195, -.045, .02, STEEL, chamfer=.02, mirror=True)
+    box(s, 'cab', .66, .80, -.075, .075, .03, .11, {'top': 'accent', 'side': 'light', 'end': 'light'}, chamfer=.025)
+    box(s, 'cab glass', .635, .70, -.05, .05, .05, .095, 'glass')
+    banded(s, 'stern sill', .86, .92, -.195, .195, -.01, .06, HAZARD, 1)
+    exhaust(s, 1.0, .11, -.02, .065, .038, mirror=True, sides=4, depth=.08)
 
 
 def frigate(s):
     # A tuning fork: slim tool arms forward of two heavy pontoon hulls, a hazard band on each
     # shoulder where they step out. (All of one thin width, the frame read as a ladder.)
-    y0 = .125
-    pontoon(s, .075, .50, y0, .170, -.022, .014)
-    pontoon(s, .46, .85, y0-.008, .192, -.028, .020, bands=2)
-    claw(s, 0, .085, y0-.012, .182, -.02, .008)
-    # The decks step up toward the stern.
-    box(s, 'pontoon deck', .58, .85, y0+.004, .180, .020, .034, DECK, chamfer=vox(s, .5), mirror=True)
-    gantry(s, .155, .015, y0+.01, -.004, .026)
-    gantry(s, .45, .012, y0+.01, .004, .032, cab=False)
-    containers(s, .64, .85, .058, -.016, .020, 2)
-    crane(s, .34, y0+.024, .014, .085, .11, mirror=False)
+    # Deep pontoons: the tool arms are a tier lower than the after hulls, which carry a deck plate.
+    y0 = .12
+    pontoon(s, .075, .50, y0+.006, .17, -.034, .010, deck=False)
+    pontoon(s, .46, .85, y0, .19, -.048, .022, bands=2)
+    claw(s, 0, .085, y0-.006, .182, -.030, .008)
+    gantry(s, .155, .017, y0+.01, -.014, .022)
+    gantry(s, .45, .014, y0+.01, -.010, .030, cab=False)
+    containers(s, .64, .84, .05, -.026, .018, 2)
+    crane(s, .34, y0+.026, .012, .09, .11, mirror=False)
     # The engine block joins the pontoons; the bridge stands on it.
-    box(s, 'engine block', .855, .975, -.176, .176, -.032, .026, STEEL, chamfer=vox(s, 1.5))
-    box(s, 'bridge', .855, .93, -.07, .07, .026, .058, DECK, chamfer=vox(s, 1))
-    box(s, 'bridge glass', .847, .88, -.045, .045, .036, .050, 'glass')
-    banded(s, 'stern band', .955, .975, -.176, .176, -.014, .028, HAZARD, 1)
-    exhaust(s, 1.0, .11, -.004, .036, .022, mirror=True)
-    exhaust(s, 1.0, 0, -.004, .026, .020)
+    box(s, 'engine block', .86, .975, -.19, .19, -.046, .028, STEEL, chamfer=vox(s, 2))
+    box(s, 'bridge', .855, .93, -.07, .07, .030, .062, DECK, chamfer=vox(s, 1))
+    box(s, 'bridge glass', .847, .88, -.045, .045, .040, .054, 'glass')
+    banded(s, 'stern band', .955, .975, -.19, .19, -.008, .032, HAZARD, 1)
+    exhaust(s, 1.0, .12, -.012, .042, .028, mirror=True)
+    exhaust(s, 1.0, 0, -.012, .030, .024)
 
 
 def cruiser(s):
     # A floating yard frame: the frigate's fork, longer, with a third gantry and a cutting disc.
-    y0 = .128
-    pontoon(s, .07, .52, y0, .166, -.017, .009, bands=4)
-    pontoon(s, .49, .88, y0-.008, .186, -.024, .016, bands=3)
-    claw(s, 0, .08, y0-.01, .178, -.016, .008)
-    box(s, 'pontoon deck', .74, .88, y0+.002, .176, .016, .026, DECK, chamfer=vox(s, .6), mirror=True)
+    y0 = .125
+    pontoon(s, .07, .52, y0+.004, .168, -.028, .008, bands=4, deck=False)
+    pontoon(s, .49, .88, y0, .188, -.038, .018, bands=3)
+    claw(s, 0, .08, y0-.004, .178, -.024, .006)
     # (Gantries stand where the broadside turrets mount: the well gives them no other deck.)
-    gantry(s, .125, .012, y0+.01, -.004, .020)
-    gantry(s, .35, .010, y0+.01, .004, .022, cab=False)
-    gantry(s, .49, .011, y0+.01, .004, .026)
-    containers(s, .645, .87, .066, -.014, .016, 2)
-    crane(s, .26, y0+.019, .009, .07, .10)
+    gantry(s, .125, .014, y0+.01, -.012, .018)
+    gantry(s, .35, .012, y0+.01, -.008, .020, cab=False)
+    gantry(s, .49, .013, y0+.01, -.008, .026)
+    containers(s, .66, .87, .054, -.022, .014, 2)
+    crane(s, .26, y0+.022, .008, .075, .10)
     # A cutting disc on an arm between the bows, off the first gantry.
     box(s, 'tool arm', .045, .125, -.012, .012, -.006, .010, 'dark')
     disc(s, .045, 0, .002, .042)
-    box(s, 'engine block', .875, .978, -.186, .186, -.026, .020, STEEL, chamfer=vox(s, 2))
-    box(s, 'bridge', .882, .945, -.075, .075, .020, .042, DECK, chamfer=vox(s, 1.2))
-    box(s, 'bridge top', .895, .932, -.04, .04, .042, .052, STEEL, chamfer=vox(s, 1))
-    box(s, 'bridge glass', .875, .90, -.055, .055, .026, .038, 'glass')
-    banded(s, 'stern band', .962, .978, -.186, .186, -.012, .022, HAZARD, 1)
-    exhaust(s, 1.0, .125, -.003, .034, .018, mirror=True)
-    exhaust(s, 1.0, .035, -.003, .024, .017, mirror=True)
+    box(s, 'engine block', .875, .978, -.188, .188, -.040, .024, STEEL, chamfer=vox(s, 2.5))
+    box(s, 'bridge', .882, .945, -.075, .075, .024, .046, DECK, chamfer=vox(s, 1.2))
+    box(s, 'bridge top', .895, .932, -.04, .04, .046, .056, STEEL, chamfer=vox(s, 1))
+    box(s, 'bridge glass', .875, .90, -.055, .055, .030, .042, 'glass')
+    banded(s, 'stern band', .962, .978, -.188, .188, -.010, .028, HAZARD, 1)
+    exhaust(s, 1.0, .125, -.008, .038, .024, mirror=True)
+    exhaust(s, 1.0, .035, -.008, .026, .022, mirror=True)
 
 
 def block(s, x0, w, z0, z1, tiers=2):
@@ -167,84 +175,88 @@ def sponsons(s, xs, y_in, y_out, z0, z1, w=.016):
 
 def shuttle(s):
     # A crew bus: two stubby pontoons, a yellow cabin slung between them, the cab on the block.
-    box(s, 'body', .68, .92, -.20, .20, -.03, .024, STEEL, chamfer=.02)
-    banded(s, 'pontoon tip', 0, .10, .13, .20, -.03, .018, HAZARD, 1, mirror=True)
-    box(s, 'pontoon', .09, .70, .13, .20, -.03, .018, STEEL, mirror=True)
+    box(s, 'body', .68, .92, -.20, .20, -.06, .03, STEEL, chamfer=.03)
+    banded(s, 'pontoon tip', 0, .10, .13, .20, -.055, .025, HAZARD, 1, mirror=True)
+    box(s, 'pontoon', .09, .70, .13, .20, -.055, .025, STEEL, chamfer=.02, mirror=True)
     box(s, 'crew cabin', .40, .58, -.07, .07, -.025, .03, {'top': 'accent', 'side': 'light', 'end': 'glass'}, chamfer=.02)
     box(s, 'cabin tie', .45, .53, -.13, .13, -.012, .012, 'dark')
-    box(s, 'cab', .72, .86, -.08, .08, .02, .09, {'top': 'light', 'side': 'light', 'end': 'light'}, chamfer=.02)
-    box(s, 'cab glass', .69, .76, -.055, .055, .035, .075, 'glass')
-    exhaust(s, 1.0, .12, -.008, .06, .022, mirror=True)
+    box(s, 'cab', .70, .84, -.08, .08, .03, .105, {'top': 'light', 'side': 'light', 'end': 'light'}, chamfer=.02)
+    box(s, 'cab glass', .675, .74, -.055, .055, .045, .09, 'glass')
+    banded(s, 'stern sill', .86, .92, -.195, .195, -.01, .06, HAZARD, 1)
+    exhaust(s, 1.0, .12, -.02, .062, .038, mirror=True, sides=4, depth=.08)
 
 
 def transport(s):
     # A lighter: a longer U with two containers carried in the well.
-    banded(s, 'pontoon tip', 0, .08, .14, .20, -.03, .012, HAZARD, 1, mirror=True)
-    box(s, 'pontoon', .07, .86, .14, .20, -.03, .012, STEEL, mirror=True)
-    containers(s, .42, .76, .07, -.02, .024, 2, rows=('accent', 'light'))
+    banded(s, 'pontoon tip', 0, .08, .145, .205, -.042, .022, HAZARD, 1, mirror=True)
+    box(s, 'pontoon', .07, .86, .145, .205, -.042, .022, STEEL, chamfer=.015, mirror=True)
+    containers(s, .46, .75, .065, -.02, .025, 2, rows=('accent', 'light'))
     for x in (.50, .67):
         box(s, 'tie', x-.015, x+.015, -.15, .15, -.01, .01, 'dark')
-    box(s, 'engine block', .84, .95, -.20, .20, -.032, .02, STEEL, chamfer=.02)
-    box(s, 'cab', .86, .94, -.07, .07, .02, .075, DECK, chamfer=.02)
-    box(s, 'cab glass', .84, .88, -.05, .05, .03, .06, 'glass')
-    exhaust(s, 1.0, .12, -.006, .055, .022, mirror=True)
+    box(s, 'engine block', .84, 1-plug(s), -.205, .205, -.05, .025, STEEL, chamfer=.02)
+    box(s, 'cab', .835, .92, -.075, .075, .03, .09, DECK, chamfer=.02)
+    box(s, 'cab glass', .82, .86, -.05, .05, .04, .075, 'glass')
+    banded(s, 'stern sill', .905, 1-plug(s), -.205, .205, -.01, .045, HAZARD, 1)
+    exhaust(s, 1.0, .12, -.016, .06, .032, mirror=True, sides=4)
 
 
 def freighter(s):
     # A container hauler: five boxes down the well, the forward bay open, a crane to work them.
-    y0 = .13
-    pontoon(s, .0, .86, y0, .176, -.022, .012, bands=2)
-    gantry(s, .14, .014, y0+.01, -.004, .024)
-    containers(s, .30, .84, .07, -.016, .022, 4)
-    gantry(s, .56, .010, y0+.01, 0, .030, cab=False)
-    crane(s, .30, y0+.023, .012, .09, .11)
-    block(s, .86, .176, -.026, .018, tiers=1)
-    exhaust(s, 1.0, .11, -.006, .04, .024, mirror=True)
+    y0 = .128
+    pontoon(s, .0, .86, y0+.004, .178, -.038, .016, bands=2, deck=.36)
+    gantry(s, .14, .016, y0+.01, -.012, .024)
+    containers(s, .32, .84, .058, -.024, .018, 4)
+    gantry(s, .56, .012, y0+.01, -.008, .030, cab=False)
+    crane(s, .30, y0+.026, .016, .09, .11)
+    block(s, .86, .18, -.040, .022, tiers=1)
+    exhaust(s, 1.0, .11, -.010, .044, .028, mirror=True)
 
 
 def destroyer(s):
     # The fork, with a drill between its bows and a gantry for every gun.
-    y0 = .125
-    pontoon(s, .075, .50, y0, .168, -.020, .012)
-    pontoon(s, .46, .86, y0-.008, .190, -.026, .018, bands=2)
-    claw(s, 0, .085, y0-.012, .180, -.018, .008)
-    gantry(s, .125, .014, y0+.01, -.004, .024)
+    y0 = .12
+    pontoon(s, .075, .50, y0+.006, .17, -.032, .010, deck=False)
+    pontoon(s, .46, .86, y0, .19, -.046, .020, bands=2)
+    claw(s, 0, .085, y0-.004, .180, -.028, .008)
+    gantry(s, .125, .016, y0+.01, -.012, .022)
     box(s, 'tool arm', .06, .125, -.012, .012, -.006, .010, 'dark')
     sweep(s, 'drill', [(.085, 0, .002), (.06, 0, .002), (.005, 0, .002)], [.016, .03, vox(s, .4)], ('accent', 'dark'), 8)
-    gantry(s, .375, .011, y0+.01, .004, .028)
-    containers(s, .64, .85, .06, -.014, .018, 2)
-    crane(s, .28, y0+.02, .012, .085, .11)
-    block(s, .86, .176, -.030, .022)
-    exhaust(s, 1.0, .115, -.005, .036, .022, mirror=True)
-    exhaust(s, 1.0, 0, -.005, .028, .020)
+    # (Her lasers stand at .4 and .6 of her length: a gantry at each.)
+    gantry(s, .40, .014, y0+.01, -.008, .028)
+    gantry(s, .60, .012, y0+.01, -.008, .026, cab=False)
+    containers(s, .66, .85, .05, -.024, .018, 2)
+    crane(s, .28, y0+.026, .010, .085, .11)
+    block(s, .86, .19, -.046, .026)
+    exhaust(s, 1.0, .115, -.010, .040, .028, mirror=True)
+    exhaust(s, 1.0, 0, -.010, .030, .024)
 
 
 def battlecruiser(s):
     # A breaker: the cutting disc, a plasma cutter along each pontoon, gun sponsons, a gantry, a crane.
     y0 = .13
-    pontoon(s, .07, .52, .124, .160, -.017, .009, bands=4)
-    pontoon(s, .49, .885, .118, .182, -.026, .016, bands=3)
-    claw(s, 0, .08, .114, .172, -.016, .008)
-    bow_tool(s, .045, .042, .10, y0, -.006, .018)
-    cutters(s, .16, .47, .150, .010, .007)
-    sponsons(s, (.325, .475), .066, .13, -.008, .010)
-    sponsons(s, (.625,), .066, .13, -.008, .016)
-    gantry(s, .40, .009, y0, .004, .022)
-    containers(s, .69, .875, .058, -.014, .016, 2)
-    crane(s, .24, .136, .010, .065, .09)
-    block(s, .88, .180, -.028, .020, tiers=2)
-    exhaust(s, 1.0, .135, -.006, .034, .020, mirror=True)
-    exhaust(s, 1.0, .045, -.006, .026, .019, mirror=True)
+    pontoon(s, .07, .52, .124, .162, -.026, .008, bands=4, deck=False)
+    pontoon(s, .49, .885, .118, .184, -.040, .016, bands=3)
+    claw(s, 0, .08, .116, .172, -.022, .006)
+    bow_tool(s, .045, .042, .10, y0, -.010, .018)
+    cutters(s, .16, .47, .150, .008, .007)
+    sponsons(s, (.325, .475), .066, .13, -.012, .010)
+    sponsons(s, (.625,), .066, .13, -.012, .016)
+    gantry(s, .40, .011, y0, -.006, .022)
+    containers(s, .69, .875, .052, -.022, .016, 2)
+    crane(s, .24, .138, .008, .065, .09)
+    block(s, .88, .184, -.040, .022, tiers=2)
+    exhaust(s, 1.0, .135, -.010, .036, .024, mirror=True)
+    exhaust(s, 1.0, .045, -.010, .028, .022, mirror=True)
 
 
 def carrier(s):
     # A dry dock: the after half of the well is floored with a flight deck, bays along both sides.
     y0 = .13
-    pontoon(s, .06, .50, .124, .158, -.017, .009, bands=4)
-    pontoon(s, .47, .89, .120, .178, -.024, .014, bands=3)
-    claw(s, 0, .07, .114, .170, -.016, .008)
-    gantry(s, .12, .009, y0, -.004, .018)
-    sponsons(s, (.30, .45), .066, .13, -.008, .010)
+    pontoon(s, .06, .50, .124, .160, -.024, .008, bands=4, deck=False)
+    pontoon(s, .47, .89, .120, .180, -.036, .014, bands=3)
+    claw(s, 0, .07, .116, .170, -.020, .006)
+    gantry(s, .12, .011, y0, -.008, .018)
+    sponsons(s, (.30, .45), .066, .13, -.010, .010)
     box(s, 'flight deck', .56, .89, -y0, y0, -.014, -.006, {'top': 'light', 'side': 'dark', 'belly': 'dark', 'end': 'dark'})
     banded(s, 'runway', .61, .88, -.010, .010, -.008, -.003, HAZARD, 8)
     for i in range(3):
@@ -252,23 +264,23 @@ def carrier(s):
         bay(s, x, x+.06, .045, .112, -.006, mirror=True)
 
     crane(s, .36, .136, .010, .06, .08)
-    block(s, .885, .176, -.026, .018, tiers=2)
-    exhaust(s, 1.0, .135, -.006, .032, .019, mirror=True)
-    exhaust(s, 1.0, .045, -.006, .024, .018, mirror=True)
+    block(s, .885, .18, -.036, .020, tiers=2)
+    exhaust(s, 1.0, .135, -.009, .034, .022, mirror=True)
+    exhaust(s, 1.0, .045, -.009, .026, .020, mirror=True)
 
 
 def dreadnought(s):
     # The floating shipyard: gun sponsons down both pontoons, a hull on the slip, cutters, a crane.
     y0 = .128
-    pontoon(s, .065, .50, .120, .160, -.020, .010, bands=5)
-    pontoon(s, .47, .895, .114, .184, -.030, .018, bands=4)
-    claw(s, 0, .075, .114, .172, -.016, .008)
-    bow_tool(s, .045, .040, .105, y0, -.006, .016, w=.008)
+    pontoon(s, .065, .50, .120, .162, -.026, .010, bands=5, deck=False)
+    pontoon(s, .47, .895, .114, .186, -.040, .018, bands=4)
+    claw(s, 0, .075, .116, .172, -.022, .008)
+    bow_tool(s, .045, .040, .105, y0, -.010, .016, w=.008)
     cutters(s, .15, .40, .150, .010, .007)
-    sponsons(s, (.275, .375), .068, .13, -.006, .010, w=.011)
-    sponsons(s, (.61, .725), .068, .13, -.006, .018, w=.011)
-    gantry(s, .50, .007, y0, -.002, .022, cab=False)
-    gantry(s, .43, .007, y0, -.002, .020)
+    sponsons(s, (.275, .375), .068, .13, -.010, .010, w=.011)
+    sponsons(s, (.61, .725), .068, .13, -.010, .018, w=.011)
+    gantry(s, .50, .009, y0, -.006, .022, cab=False)
+    gantry(s, .43, .009, y0, -.006, .020)
 
     # A hull on the slip: a keel and ribs between two gantries.
     box(s, 'slip keel', .40, .59, -.006, .006, -.012, .004, 'dark')
@@ -278,9 +290,9 @@ def dreadnought(s):
         box(s, 'slip rib', x, x+.008, -.05*k, .05*k, -.010, .010*k, 'light' if i % 2 else 'accent')
     containers(s, .80, .885, .066, -.016, .018, 1)
     crane(s, .22, .136, .010, .055, .08)
-    block(s, .89, .180, -.030, .022, tiers=3)
-    exhaust(s, 1.0, .135, -.006, .034, .020, mirror=True)
-    exhaust(s, 1.0, .045, -.006, .026, .019, mirror=True)
+    block(s, .89, .186, -.040, .024, tiers=3)
+    exhaust(s, 1.0, .135, -.010, .036, .024, mirror=True)
+    exhaust(s, 1.0, .045, -.010, .028, .022, mirror=True)
 
 ALL = dict(fighter=fighter, shuttle=shuttle, transport=transport, freighter=freighter, frigate=frigate,
            destroyer=destroyer, cruiser=cruiser, battlecruiser=battlecruiser, carrier=carrier,
