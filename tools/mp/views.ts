@@ -16,8 +16,9 @@ import { FrameBuffer } from '../../src/render/framebuffer';
 import { Camera, NEAR_DIST } from '../../src/render/camera';
 import { StackCanvas, StackModel, StackRenderer, makeInstance } from '../../src/render/stack';
 import { addVoxelFile, voxelModelTinted } from '../../src/game/shipModels';
-import { B_PORT, B_STARBOARD, Ship, gunnerOf, mountReload, type Bolt, type Mount, type Pilot } from '../../src/game/world';
-import { CameraRig, VIEW_FIRST } from '../../src/game/cameraRig';
+import { B_PORT, B_STARBOARD, Ship, World, gunnerOf, mountReload, type Bolt, type Mount, type Pilot } from '../../src/game/world';
+import { buildModels } from '../../src/game/models';
+import { CameraRig, VIEW_FIRST, VIEW_ISO, VIEW_THIRD, VIEW_TOP } from '../../src/game/cameraRig';
 import { CLASSES, RACES } from '../../src/game/races';
 import { SeatView, type SeatAim } from '../../src/game/seat';
 import { drawCockpit, drawTurretSight, turretSightStatus, type CockpitView } from '../../src/ui/cockpit';
@@ -281,6 +282,49 @@ check(fb.color[barY * W + barX - 2] !== fb.color[barY * W + barX + 2], 'half rel
     });
     check(matches, 'Wide stack clipping preserves the centre crop of the ' + plane + ' plane');
   }
+}
+
+// Fly each drive with the silent transport, including a player taking back camera control.
+for (const drive of ['jump', 'warp', 'override'] as const) {
+  const world = new World(buildModels(), stacks, { multiplayer: true });
+  const pilot = world.host, s = pilot.ship;
+  pilot.docked = null;
+  pilot.fuel = pilot.fuelMax;
+  const rig = new CameraRig(s);
+  const prior = drive === 'jump' ? VIEW_ISO : VIEW_THIRD;
+  rig.setMode(prior);
+  rig.zoomBy(0.7);
+  rig.free = true;
+  rig.rotate(1);
+  rig.drag(70, 30);
+  const step = 1 / 60;
+  for (let i = 0; i < 180; i++) rig.update(step, s, H);
+  const zoom = rig.zoomTarget;
+  if (drive === 'jump') world.startJump(pilot, world.gate.links[0]);
+  else world.startWarp(pilot, { label: 'TEST', x: s.x + 2800, y: s.y, stop: 200, kind: 'objective' });
+  let sawSeat = false, sawBar = false, changed = false;
+  let previous = 0;
+  for (let i = 0; i < 720; i++) {
+    const phase = drive === 'jump' ? world.jump.phase : pilot.warp.phase;
+    rig.followDrive(phase > 0);
+    rig.update(step, s, H);
+    if (!phase) break;
+    if (rig.mode === VIEW_FIRST && rig.progress > 0.9) sawSeat = true;
+    if (previous !== phase && phase === (drive === 'jump' ? 2 : 4))
+      sawBar = world.driveBeat % 4 < step * BPM / 60 + 1e-8;
+    if (drive === 'override' && sawSeat && !changed) {
+      rig.setMode(VIEW_TOP);
+      changed = true;
+    }
+    previous = phase;
+    world.update(step);
+  }
+  check(sawSeat && sawBar, `${drive}: the camera reaches the seat and the transition catches a bar`);
+  check((drive === 'jump' ? world.jump.phase : pilot.warp.phase) === 0, `${drive}: the drive completes`);
+  check(rig.mode === (drive === 'override' ? VIEW_TOP : prior), `${drive}: the rig lands on the player's view`);
+  check(rig.zoomTarget === zoom && rig.free && rig.rotSteps === 1, `${drive}: the player's zoom and orbit survive`);
+  for (let i = 0; i < 180; i++) rig.update(step, s, H);
+  check(rig.progress > 0.99, `${drive}: the camera eases back out of the seat`);
 }
 
 if (failed) { console.log(`${failed} checks failed`); process.exit(1); }

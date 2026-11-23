@@ -183,6 +183,7 @@ export class HostSession implements WorldTap {
   private tick = 0;
   private pilotsSig = '';
   private worldSig = '';
+  private jumpPhase = 0;
   /** What the guests were last told of each pilot's docking, and of each ship's label and systems. */
   private docks = new Map<number, string>();
   private flight = new WeakMap<Pilot, number>();
@@ -313,7 +314,10 @@ export class HostSession implements WorldTap {
     if (!this.allowed(g, kind)) return;
     if (!Array.isArray(m)) {
       const p = m as Ping | null;
-      if (p && p.t === 'ping' && typeof p.c === 'number') g.link.send({ ...answerPing(p, this.opts.now()), e: this.opts.epoch() }, false);
+      if (p && p.t === 'ping' && typeof p.c === 'number') {
+        const now = this.opts.now();
+        g.link.send({ ...answerPing(p, now), e: this.opts.epoch() ?? now - this.world.driveBeat * BEAT_MS }, false);
+      }
       return;
     }
     if (m[0] === 'c') {
@@ -720,7 +724,8 @@ export class HostSession implements WorldTap {
       for (const id of this.knownRocks.keys()) if (!rocks.has(id)) { this.knownRocks.delete(id); all(['r-', id]); }
     }
     // The world's news and each pilot's own state, four times a second, when they have changed.
-    if (t % 5 === 0) {
+    if (t % 5 === 0 || w.jump.phase !== this.jumpPhase) {
+      this.jumpPhase = w.jump.phase;
       const sw = w.sectorWire();
       const sig = JSON.stringify({ ...sw, t: 0, yaws: 0, wrecks: 0 });
       if (sig !== this.worldSig) { this.worldSig = sig; all(['W', { ...sw, yaws: [], wrecks: [] }]); }
@@ -751,6 +756,7 @@ export class HostSession implements WorldTap {
 
   private snapshot(g: Guest, pilot: Pilot, now: number): SnapshotMsg {
     const w = this.world, me = pilot.ship, t = this.tick;
+    const crewWarp = pilot.crewOf?.pilot?.warp;
     const auto = !me.alive || pilot.berthed || w.jumping(pilot) || (pilot.warp.phase > 0 && pilot.warp.phase < 4);
     const own: OwnRec = [
       g.ack, Math.round(g.held * 1000), Math.round(me.x * 100), Math.round(me.y * 100), Math.round(me.vx * 10), Math.round(me.vy * 10),
@@ -761,6 +767,7 @@ export class HostSession implements WorldTap {
       Math.ceil(me.spCd * 10), Math.ceil(me.spT * 10), me.spCharge < 0 ? -1 : Math.round(me.spCharge * 100),
       Math.ceil(me.wingCd * 10),
     ];
+    if (crewWarp) own.push(crewWarp.phase, Math.round(crewWarp.t * 100), Math.round(crewWarp.dur * 100));
     const ships: ShipRec[] = [];
     const yaws: number[][] = [];
     // Aboard a boarded ship the guest is not looking at space: it is told of it a quarter as often, and of the deck instead.
@@ -1071,7 +1078,7 @@ export class GuestSession {
     // The deck of the ship the pilot is aboard.
     if (Array.isArray(deck)) me.boarding?.mirrorSnap(deck, at);
     // The local pilot's ship: the host's word, and our own controls since flown again on top of it.
-    const [ack, held, x, y, vx, vy, h, av, boost, f, hull, shield, wp, wt, wd, scd, sst, sch, wcd] = own;
+    const [ack, held, x, y, vx, vy, h, av, boost, f, hull, shield, wp, wt, wd, scd, sst, sch, wcd, cp, ct, cd] = own;
     const auto = (f & OF_AUTO) !== 0, alive = (f & OF_ALIVE) !== 0;
     // (Shot down, she blows up when that event's moment comes; here she only comes back.)
     if (alive && !mine.alive && !this.later.some((l) => l.e[0] === 'x' && l.e[1] === mine.netId)) { mine.alive = true; mine.inst.scale = mine.scale; }
@@ -1088,6 +1095,8 @@ export class GuestSession {
       me.warp.dur = wd / 100;
       me.warp.target ??= { label: 'WARP', x: mine.x, y: mine.y, stop: 0, kind: 'objective' };
     }
+    const crewWarp = me.crewOf?.pilot?.warp;
+    if (crewWarp && cp !== undefined) Object.assign(crewWarp, { phase: cp, t: ct / 100, dur: cd / 100 });
     while (this.pending.length && this.pending[0].seq < ack) this.pending.shift();
     const inputs: MirrorInput[] = [];
     for (const p of this.pending) {

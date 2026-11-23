@@ -15,7 +15,7 @@ import { Camera } from '../../src/render/camera';
 import { Backdrop } from '../../src/render/backdrop';
 import { SunFx } from '../../src/render/sun';
 import { StackRenderer, makeInstance } from '../../src/render/stack';
-import { drawBeam } from '../../src/render/particles';
+import { drawBeam, projectPoint } from '../../src/render/particles';
 import { addVoxelFile, voxelModelTinted } from '../../src/game/shipModels';
 import { B_PORT, Ship, mountReload, type Bolt, type Pilot } from '../../src/game/world';
 import { CameraRig, VIEW_FIRST, VIEW_ISO, VIEW_THIRD, VIEW_TOP } from '../../src/game/cameraRig';
@@ -77,7 +77,10 @@ function gunner(ship: Ship): Pilot {
 }
 
 const bolts: Bolt[] = [];
-function render(sc: Scene, W: number, H: number, seat: SeatView, rig: CameraRig, step: boolean): void {
+type WarpOverlay = (fb: FrameBuffer, view: {
+  hx: number; hy: number; ax: number; ay: number; cx: number; cy: number; foreground: ReadonlySet<number>;
+}) => void;
+function render(sc: Scene, W: number, H: number, seat: SeatView, rig: CameraRig, step: boolean, overlay?: WarpOverlay): void {
   const { ship, me } = sc;
   const first = sc.mode === VIEW_FIRST && !sc.old;
   const aim: SeatAim = { x: 0, y: 0, valid: false, u: sc.u ?? 0, v: 0 };
@@ -115,6 +118,16 @@ function render(sc: Scene, W: number, H: number, seat: SeatView, rig: CameraRig,
   sky.drawStars(fb, cam, 1.5);
   sun.drawBody(fb, cam, 1.5);
   sun.drawGlare(fb, cam, 1.5);
+  if (overlay) {
+    // Match flight's old projected origins and its new first-person vanishing point.
+    const v = { sx: 0, sy: 0, zc: 0, scale: 0 };
+    const hull = projectPoint(cam, ship.x, ship.y, ship.z, v);
+    const hx = hull ? v.sx : W / 2, hy = hull ? v.sy : H / 2;
+    const ahead = projectPoint(cam, ship.x + Math.sin(ship.heading) * 30000, ship.y + Math.cos(ship.heading) * 30000, ship.z, v);
+    const foreground = new Set([ship.inst.id]);
+    for (const mount of ship.mounts) if (mount.inst) foreground.add(mount.inst.id);
+    overlay(fb, { hx, hy, ax: ahead ? v.sx : hx, ay: ahead ? v.sy : hy, cx: cam.cx, cy: cam.cy, foreground });
+  }
   if (sc.mode !== VIEW_FIRST) return;
   if (first && seat.kind === 'turret') {
     const m = seat.mount;
@@ -133,7 +146,7 @@ function render(sc: Scene, W: number, H: number, seat: SeatView, rig: CameraRig,
 }
 
 /** Run a scene to its last frame. */
-function run(sc: Scene, W: number, H: number): { seat: SeatView; rig: CameraRig } {
+function run(sc: Scene, W: number, H: number, overlay?: WarpOverlay): { seat: SeatView; rig: CameraRig } {
   fb.resize(W, H);
   const seat = new SeatView(), rig = new CameraRig(sc.ship);
   rig.setMode(sc.mode);
@@ -151,8 +164,16 @@ function run(sc: Scene, W: number, H: number): { seat: SeatView; rig: CameraRig 
     render(sc, W, H, seat, rig, true);
   }
   for (let i = 0; i < 200 && rig.blending; i++) render(sc, W, H, seat, rig, false);
-  render(sc, W, H, seat, rig, false);
+  render(sc, W, H, seat, rig, false, overlay);
   return { seat, rig };
+}
+
+export function warpSeat(kind: 'cockpit' | 'bridge' | 'turret', overlay: WarpOverlay): FrameBuffer {
+  const ship = kind === 'cockpit' ? mk(0, 0, 'helios_fighter', 1) : mk(0, 6, 'helios_cruiser', 1);
+  place(ship, 0, 0, 0);
+  const me = kind === 'turret' ? gunner(ship) : helm;
+  run({ name: '', what: '', ship, me, mode: VIEW_FIRST }, 480, 270, overlay);
+  return fb;
 }
 
 export function seatShots(shots: Shot[]): void {
