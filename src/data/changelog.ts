@@ -29,7 +29,17 @@ export interface ChangelogEntry {
 export const CHANGELOG: ChangelogEntry[] = [
   {
     date: '2026-11-23',
+    name: 'Warp',
+    changed: [
+      'Gate jumps and the warp drive go to first person: streaks past the canopy, then the tunnel and the white-out.',
+      'The warp keeps the beat: streaks pulse, rings launch and the last flash lands on it.',
+      'After you arrive the camera goes back to the view you had, unless you changed it on the way.',
+    ],
+  },
+  {
+    date: '2026-11-23',
     name: 'The hive',
+    build: 'V3BLj0Yl',
     added: [
       'Land at the hive mouth on LUMEN SHARD and go in on foot: dark caves lit by your lamp and glowing growths.',
       'Shoot through resin membranes, burn egg clutches before they hatch, and fight crawlers, spitters and guardians.',
