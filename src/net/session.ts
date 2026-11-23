@@ -51,6 +51,7 @@ import { PORT_VERBS, type PortResult, type PortVerb } from '../game/port';
 import type { Controls } from '../game/pilot';
 import type { ManeuverKind } from '../game/maneuvers';
 import { bugWord } from '../game/bugs';
+import { starterCredits } from '../game/races';
 import { sfx, type SfxName } from '../audio/sound';
 import { wrapAngle } from '../core/math';
 import { FIN_CHROME } from '../render/metal';
@@ -99,7 +100,7 @@ export interface HostOptions {
   now(): number;
   /** When beat 0 of the host's music sounded on that clock (null: no music is running). */
   epoch(): number | null;
-  /** The light hulls a guest may start in (the opening's starter ships); the first is the default. */
+  /** The hulls a new guest may start in (every race's every class, race by race); the second is the default. */
   hulls: { race: number; cls: number }[];
   /** How long a link may go without saying hello (ms; HELLO_MS unless a test says otherwise). */
   helloMs?: number;
@@ -366,7 +367,10 @@ export class HostSession implements WorldTap {
     try {
       if (kept) w.welcome(name, kept.pilot, kept.at);
       // Someone who has flown in this session before (or in the save it was loaded from) gets their pilot back.
-      g.pilot = w.rejoin(name) ?? w.addPilot({ name, race: hull.race, cls: hull.cls });
+      const back = w.rejoin(name);
+      g.pilot = back ?? w.addPilot({ name, race: hull.race, cls: hull.cls });
+      // (New to the session, in any hull of any race: a bigger hull, a thinner purse, as a new game gives.)
+      if (!back && !kept) g.pilot.credits = starterCredits(hull.cls);
       // Their key in this session (sent with their pilot to keep: diffOwn), to have them back by.
       if (minted) keys.set(name, makeKey());
     } catch (e) {

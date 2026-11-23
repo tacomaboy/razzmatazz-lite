@@ -180,8 +180,15 @@ export class GameMenu {
   /** The session as main.ts reports it. */
   lobby: LobbyState = { role: null, code: '', pilots: [], status: '', busy: false };
   /** The starter ships a pilot may pick for a session (their names), and the one picked. */
+  /** A new pilot's race and hull class on the HOST and JOIN pages (any of the race's hulls, as a new game offers). */
+  races: string[] = [];
+  raceSel = 0;
   hulls: string[] = [];
   hullSel = 0;
+  /** The race and hull chosen, as one index into the session's hull list (race by race, class by class). */
+  hullChoice(): number {
+    return this.races.length ? this.raceSel * this.hulls.length + this.hullSel : this.hullSel;
+  }
   /** The CHANGELOG page. */
   private log = new ChangelogView();
   /** In a session (the pause menu then offers leaving it rather than saving and loading). */
@@ -430,7 +437,9 @@ export class GameMenu {
   }
 
   private hullItem(): Item[] {
-    return this.hulls.length ? [{ id: 'hull', label: 'SHIP', value: this.hulls[this.hullSel] ?? this.hulls[0] }] : [];
+    if (!this.hulls.length) return [];
+    const ship: Item = { id: 'hull', label: 'SHIP', value: this.hulls[this.hullSel] ?? this.hulls[0] };
+    return this.races.length ? [{ id: 'race', label: 'RACE', value: this.races[this.raceSel] ?? this.races[0] }, ship] : [ship];
   }
 
   private codeField(): string {
@@ -525,12 +534,13 @@ export class GameMenu {
       return null;
     }
     // Options change with A/D, or a click on the left or right half of the row.
-    if (it && it.id === 'hull') {
+    if (it && (it.id === 'hull' || it.id === 'race')) {
       let d = left ? -1 : right ? 1 : 0;
       if (clickedItem >= 0) { const r = this.rects[clickedItem]; d = mx < (r.split ?? r.x + r.w / 2) ? -1 : 1; }
       // Enter moves on down the form, as it does from the fields above.
       else if (choose) { move(1); return null; }
-      if (d) { this.hullSel = (this.hullSel + d + this.hulls.length) % this.hulls.length; sfx('uiTab'); }
+      if (d && it.id === 'race') { this.raceSel = (this.raceSel + d + this.races.length) % this.races.length; sfx('uiTab'); }
+      else if (d) { this.hullSel = (this.hullSel + d + this.hulls.length) % this.hulls.length; sfx('uiTab'); }
       return null;
     }
     if (SETTING_PAGES.includes(this.page) && it && it.value !== undefined) {
@@ -596,15 +606,15 @@ export class GameMenu {
       case 'mp': this.go('mp'); return null;
       case 'host': this.go('host'); return null;
       case 'join': this.lobby.status = ''; this.go('join'); return null;
-      case 'host-new': if (latestSession()) { this.go('hostnew'); return null; } return { type: 'host', name: this.nameText.trim(), hull: this.hullSel };
-      case 'host-new-yes': return { type: 'host', name: this.nameText.trim(), hull: this.hullSel };
-      case 'host-continue': { const l = latestSession(); return l ? { type: 'host', name: this.nameText.trim(), hull: this.hullSel, load: l.slot } : null; }
-      case 'continue-host': return wasHosting() ? { type: 'host', name: this.nameText.trim(), hull: this.hullSel, load: 'auto' } : null;
+      case 'host-new': if (latestSession()) { this.go('hostnew'); return null; } return { type: 'host', name: this.nameText.trim(), hull: this.hullChoice() };
+      case 'host-new-yes': return { type: 'host', name: this.nameText.trim(), hull: this.hullChoice() };
+      case 'host-continue': { const l = latestSession(); return l ? { type: 'host', name: this.nameText.trim(), hull: this.hullChoice(), load: l.slot } : null; }
+      case 'continue-host': return wasHosting() ? { type: 'host', name: this.nameText.trim(), hull: this.hullChoice(), load: 'auto' } : null;
       case 'export': return { type: 'export' };
       case 'import': return { type: 'import' };
       case 'feedback': return { type: 'feedback' };
       case 'host-load': this.go('hostload'); return null;
-      case 'connect': return { type: 'join', code: this.codeText, name: this.nameText.trim(), hull: this.hullSel };
+      case 'connect': return { type: 'join', code: this.codeText, name: this.nameText.trim(), hull: this.hullChoice() };
       case 'launch': return { type: 'launch' };
       case 'leave': this.go('main'); return { type: 'leave' };
       case 'share': return { type: 'share' };
@@ -613,7 +623,7 @@ export class GameMenu {
     if (it.id.startsWith('slot:')) {
       const slot = it.id.slice(5) as SlotId;
       if (this.page === 'load') return { type: 'load', slot };
-      if (this.page === 'hostload') return { type: 'host', name: this.nameText.trim(), hull: this.hullSel, load: slot as SessionSlot };
+      if (this.page === 'hostload') return { type: 'host', name: this.nameText.trim(), hull: this.hullChoice(), load: slot as SessionSlot };
       this.flash = `${this.session === 'host' ? 'SESSION SAVED' : 'SAVED'} TO ${slot === 'auto' ? 'AUTOSAVE' : `SLOT ${slot}`}`;
       this.flashT = 1.6;
       return { type: 'save', slot };

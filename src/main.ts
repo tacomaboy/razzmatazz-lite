@@ -56,7 +56,7 @@ import { TIER_NAMES, arcOf, type Fit } from './game/outfit';
 import { CameraRig, VIEW_FIRST, VIEW_NAMES, VIEW_THIRD } from './game/cameraRig';
 import { drawCockpit, drawTurretSight, turretSightStatus, type CockpitView } from './ui/cockpit';
 import { SeatView } from './game/seat';
-import { CLASSES, RACES, topSpeed } from './game/races';
+import { CLASSES, RACES, starterCredits, topSpeed } from './game/races';
 import { loadVoxelModels } from './game/shipModels';
 import { BUG_MODEL_IDS } from './game/bugs';
 import { loadStationParts } from './game/stationParts';
@@ -384,7 +384,9 @@ async function boot(): Promise<void> {
   /** A guest's own pilot as the host last sent it, and the name it is kept under (game/keep.ts). */
   let guestKeep: { name: string; s: StoredPilot; code: string; key: string } | null = null;
   const keepGuest = (): void => { if (guestKeep) writePilot(guestKeep.name, guestKeep.s, guestKeep.code, guestKeep.key); };
-  const hullName = (i: number): string => `${RACES[STARTERS[i].race].name} ${CLASSES[STARTERS[i].cls].name}`;
+  // A session's new pilots start in any hull of any race, as a new single-player game does (the old three
+  // starters only, before): race by race, class by class, so the menu's RACE and SHIP rows make one index.
+  const HULL_CHOICES = RACES.flatMap((_, race) => CLASSES.map((__, cls) => ({ race, cls })));
   /** Every new or loaded world autosaves when the pilot docks or arrives in a sector. */
   const adopt = (w: typeof world): void => {
     world = w;
@@ -486,8 +488,10 @@ async function boot(): Promise<void> {
     const w = new World(models, stacks, { multiplayer: true });
     if (saved) w.loadSession(saved);
     else {
-      const st = STARTERS[hull] ?? STARTERS[1];
+      const st = HULL_CHOICES[hull] ?? HULL_CHOICES[1];
       w.chooseStarter(w.host, st.race, st.cls);
+      // (A bigger hull, a thinner purse, as in a new single-player game.)
+      w.host.credits = starterCredits(st.cls);
       w.difficulty = cleanDifficulty(prefs.difficulty);
     }
     w.host.name = name || saved?.hostName || 'HOST';
@@ -502,7 +506,7 @@ async function boot(): Promise<void> {
       asideAuto(load, saved);
       // (The code asked for may have been in use: the session has another.)
       titleMenu.lobby.code = h.code;
-      const s = new HostSession(w, h, { now: () => performance.now(), epoch: () => music.epochMs(), hulls: STARTERS });
+      const s = new HostSession(w, h, { now: () => performance.now(), epoch: () => music.epochMs(), hulls: HULL_CHOICES });
       hostS = s;
       // A saved session is written back at once (under its code as it now is): a reload in the lobby still finds it.
       if (saved) keepSession(s);
@@ -717,7 +721,9 @@ async function boot(): Promise<void> {
       launchNow = true;
     }
   }
-  titleMenu.hulls = STARTERS.map((_, i) => hullName(i));
+  titleMenu.races = RACES.map((r) => r.name);
+  titleMenu.hulls = CLASSES.map((c) => c.name);
+  titleMenu.raceSel = 0;
   titleMenu.hullSel = 1;
   // An invite link (?join=CODE, from SHARE INVITE): JOIN GAME opens with the code filled in.
   const invited = normaliseCode(new URLSearchParams(location.search).get('join') ?? '');
