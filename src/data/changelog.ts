@@ -29,7 +29,19 @@ export interface ChangelogEntry {
 export const CHANGELOG: ChangelogEntry[] = [
   {
     date: '2026-11-23',
+    name: 'Own cockpits',
+    added: [
+      'Every hull has its own cockpit or bridge now, each still in its race\'s style.',
+      'Fighters get a gunsight and an arm switch; shuttles and freighters seat a co-pilot beside you.',
+      'Transports watch the hold on a camera; freighters fly from tall glass with eyebrow windows.',
+      'Destroyers fight from a narrow attack bridge, battlecruisers from armoured slits round a gunnery station.',
+      'Carriers look down from a high well with launch boards; dreadnoughts command from two tiers round a plot table.',
+    ],
+  },
+  {
+    date: '2026-11-23',
     name: 'Bridge crew',
+    build: 'CJ3NPUz6',
     fixed: [
       'Bridge crews show at their stations, heads and shoulders above the consoles.',
       'Morvak and Dreyne freighters no longer show a glowing strip of their own hull across the view.',
