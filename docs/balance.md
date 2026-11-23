@@ -14,34 +14,92 @@ Side A is listed first in each name (lawful, or the pilots); side B are raiders.
 
 | test | length | A / B / draw | winner left | accuracy A / B | to shields | shields down | dps A / B |
 |---|---|---|---|---|---|---|---|
-| **PLAYER FIGHTER V PIRATE FIGHTER** (before) | 1s (1s-2s) | 100% / 0% / 0% | 1.0 at 100% hull, 98% shield | 60% / 3% | 36% | 0s | 49 / 0 |
-| **PLAYER FIGHTER V PIRATE FIGHTER** (after) | 16s (15s-23s) | 100% / 0% / 0% | 1.0 at 96% hull, 86% shield | 73% / 57% | 53% | 10s | 20 / 7 |
-| **FIGHTER V SHUTTLE** (before) | 297s (297s-297s) | 8% / 0% / 92% | 1.0 at 100% hull, 100% shield | 89% / 87% | 94% | 150s | 1 / 1 |
-| **FIGHTER V SHUTTLE** (after) | 20s (19s-22s) | 100% / 0% / 0% | 1.0 at 100% hull, 95% shield | 77% / 71% | 53% | 14s | 13 / 1 |
-| **FIGHTER V FIGHTER** (before) | 12s (6s-34s) | 100% / 0% / 0% | 1.0 at 38% hull, 42% shield | 80% / 68% | 51% | 11s | 5 / 4 |
-| **FIGHTER V FIGHTER** (after) | 33s (30s-35s) | 58% / 42% / 0% | 1.0 at 22% hull, 4% shield | 79% / 81% | 57% | 22s | 14 / 14 |
-| **PLAYER SHUTTLE V PIRATE FIGHTER** (before) | 2s (2s-3s) | 100% / 0% / 0% | 1.0 at 73% hull, 16% shield | 74% / 57% | 45% | 1s | 27 / 16 |
-| **PLAYER SHUTTLE V PIRATE FIGHTER** (after) | 43s (31s-45s) | 92% / 8% / 0% | 1.0 at 67% hull, 89% shield | 69% / 45% | 52% | 21s | 9 / 5 |
-| **2 FIGHTERS V FRIGATE** (before) | 34s (29s-39s) | 0% / 100% / 0% | 1.0 at 99% hull, 89% shield | 99% / 83% | 73% | 23s | 4 / 6 |
-| **2 FIGHTERS V FRIGATE** (after) | 86s (66s-216s) | 67% / 25% / 8% | 1.3 at 49% hull, 88% shield | 99% / 94% | 65% | 35s | 17 / 5 |
-| **3 FIGHTERS V FRIGATE** (before) | 45s (38s-47s) | 0% / 100% / 0% | 1.0 at 88% hull, 60% shield | 99% / 91% | 70% | 25s | 6 / 7 |
-| **3 FIGHTERS V FRIGATE** (after) | 35s (34s-37s) | 100% / 0% / 0% | 3.0 at 80% hull, 64% shield | 97% / 93% | 45% | 22s | 40 / 13 |
-| **PLAYER FIGHTER V 2 PIRATES** (before) | 2s (2s-2s) | 0% / 100% / 0% | 1.0 at 98% hull, 64% shield | 53% / 64% | 39% | 0s | 40 / 35 |
-| **PLAYER FIGHTER V 2 PIRATES** (after) | 32s (16s-37s) | 50% / 50% / 0% | 1.3 at 65% hull, 82% shield | 75% / 62% | 49% | 11s | 17 / 15 |
-| **3 PLAYER FIGHTERS V FRIGATE** (before) | 4s (4s-4s) | 100% / 0% / 0% | 3.0 at 91% hull, 66% shield | 78% / 57% | 37% | 1s | 104 / 9 |
-| **3 PLAYER FIGHTERS V FRIGATE** (after) | 21s (19s-22s) | 100% / 0% / 0% | 3.0 at 96% hull, 72% shield | 99% / 94% | 42% | 12s | 66 / 11 |
-| **FRIGATE V DESTROYER** (before) | 60s (49s-62s) | 17% / 83% / 0% | 1.0 at 32% hull, 11% shield | 99% / 95% | 50% | 46s | 12 / 12 |
-| **FRIGATE V DESTROYER** (after) | 92s (85s-99s) | 0% / 100% / 0% | 1.0 at 96% hull, 26% shield | 99% / 99% | 66% | 67s | 11 / 20 |
-| **2 FRIGATES V DESTROYER** (before) | 35s (33s-35s) | 100% / 0% / 0% | 2.0 at 72% hull, 56% shield | 99% / 92% | 47% | 23s | 25 / 16 |
-| **2 FRIGATES V DESTROYER** (after) | 152s (145s-183s) | 83% / 17% / 0% | 1.4 at 20% hull, 83% shield | 98% / 99% | 48% | 98s | 20 / 24 |
-| **3 FRIGATES V CRUISER** (before) | 48s (46s-55s) | 100% / 0% / 0% | 2.1 at 33% hull, 27% shield | 100% / 99% | 41% | 32s | 32 / 28 |
-| **3 FRIGATES V CRUISER** (after) | 153s (145s-165s) | 100% / 0% / 0% | 2.5 at 34% hull, 100% shield | 100% / 99% | 49% | 103s | 31 / 35 |
-| **CRUISER V BATTLECRUISER** (before) | 82s (69s-86s) | 8% / 92% / 0% | 1.0 at 33% hull, 4% shield | 100% / 99% | 43% | 50s | 30 / 25 |
-| **CRUISER V BATTLECRUISER** (after) | 205s (164s-256s) | 8% / 92% / 0% | 1.0 at 49% hull, 8% shield | 99% / 100% | 48% | 124s | 29 / 30 |
-| **PLAYER CRUISER V PIRATE GANG** (before) | 50s (43s-55s) | 100% / 0% / 0% | 1.0 at 42% hull, 1% shield | 92% / 99% | 41% | 4s | 24 / 24 |
-| **PLAYER CRUISER V PIRATE GANG** (after) | 144s (129s-166s) | 100% / 0% / 0% | 1.0 at 22% hull, 35% shield | 71% / 99% | 39% | 13s | 28 / 28 |
-| **PLAYER DREADNOUGHT V TITAN** (before) | 130s (119s-250s) | 0% / 100% / 0% | 2.4 at 98% hull, 81% shield | 67% / 87% | 49% | 3s | 26 / 43 |
-| **PLAYER DREADNOUGHT V TITAN** (after) | 257s (167s-508s) | 0% / 100% / 0% | 2.3 at 83% hull, 68% shield | 80% / 95% | 49% | 8s | 47 / 61 |
+| **PLAYER FIGHTER V PIRATE FIGHTER** (before) | 16s (15s-23s) | 100% / 0% / 0% | 1.0 at 96% hull, 86% shield | 73% / 57% | 53% | 10s | 20 / 7 |
+| **PLAYER FIGHTER V PIRATE FIGHTER** (after) | 21s (18s-26s) | 50% / 50% / 0% | 1.0 at 34% hull, 8% shield | 83% / 68% | 41% | 13s | 15 / 15 |
+| **FIGHTER V SHUTTLE** (before) | 20s (19s-22s) | 100% / 0% / 0% | 1.0 at 100% hull, 95% shield | 77% / 71% | 53% | 14s | 13 / 1 |
+| **FIGHTER V SHUTTLE** (after) | 17s (12s-19s) | 100% / 0% / 0% | 1.0 at 100% hull, 86% shield | 57% / 80% | 52% | 15s | 15 / 3 |
+| **FIGHTER V FIGHTER** (before) | 33s (30s-35s) | 58% / 42% / 0% | 1.0 at 22% hull, 4% shield | 79% / 81% | 57% | 22s | 14 / 14 |
+| **FIGHTER V FIGHTER** (after) | 26s (18s-34s) | 42% / 58% / 0% | 1.0 at 19% hull, 2% shield | 74% / 79% | 52% | 23s | 15 / 15 |
+| **PLAYER SHUTTLE V PIRATE FIGHTER** (before) | 43s (31s-45s) | 92% / 8% / 0% | 1.0 at 67% hull, 89% shield | 69% / 45% | 52% | 21s | 9 / 5 |
+| **PLAYER SHUTTLE V PIRATE FIGHTER** (after) | 15s (13s-17s) | 0% / 100% / 0% | 1.0 at 81% hull, 6% shield | 85% / 66% | 52% | 9s | 11 / 15 |
+| **2 FIGHTERS V FRIGATE** (before) | 86s (66s-216s) | 67% / 25% / 8% | 1.3 at 49% hull, 88% shield | 99% / 94% | 65% | 35s | 17 / 5 |
+| **2 FIGHTERS V FRIGATE** (after) | 27s (25s-30s) | 100% / 0% / 0% | 2.0 at 95% hull, 76% shield | 99% / 92% | 41% | 15s | 49 / 7 |
+| **3 FIGHTERS V FRIGATE** (before) | 35s (34s-37s) | 100% / 0% / 0% | 3.0 at 80% hull, 64% shield | 97% / 93% | 45% | 22s | 40 / 13 |
+| **3 FIGHTERS V FRIGATE** (after) | 21s (19s-21s) | 100% / 0% / 0% | 3.0 at 98% hull, 88% shield | 99% / 89% | 40% | 10s | 68 / 7 |
+| **PLAYER FIGHTER V 2 PIRATES** (before) | 32s (16s-37s) | 50% / 50% / 0% | 1.3 at 65% hull, 82% shield | 75% / 62% | 49% | 11s | 17 / 15 |
+| **PLAYER FIGHTER V 2 PIRATES** (after) | 10s (8s-11s) | 0% / 100% / 0% | 2.0 at 94% hull, 58% shield | 81% / 63% | 48% | 4s | 15 / 38 |
+| **3 PLAYER FIGHTERS V FRIGATE** (before) | 21s (19s-22s) | 100% / 0% / 0% | 3.0 at 96% hull, 72% shield | 99% / 94% | 42% | 12s | 66 / 11 |
+| **3 PLAYER FIGHTERS V FRIGATE** (after) | 56s (52s-58s) | 100% / 0% / 0% | 3.0 at 84% hull, 97% shield | 99% / 89% | 44% | 42s | 25 / 8 |
+| **FRIGATE V DESTROYER** (before) | 92s (85s-99s) | 0% / 100% / 0% | 1.0 at 96% hull, 26% shield | 99% / 99% | 66% | 67s | 11 / 20 |
+| **FRIGATE V DESTROYER** (after) | 95s (92s-97s) | 0% / 100% / 0% | 1.0 at 95% hull, 23% shield | 100% / 99% | 66% | 70s | 11 / 20 |
+| **2 FRIGATES V DESTROYER** (before) | 152s (145s-183s) | 83% / 17% / 0% | 1.4 at 20% hull, 83% shield | 98% / 99% | 48% | 98s | 20 / 24 |
+| **2 FRIGATES V DESTROYER** (after) | 153s (141s-254s) | 67% / 33% / 0% | 1.3 at 25% hull, 67% shield | 98% / 99% | 48% | 96s | 16 / 19 |
+| **3 FRIGATES V CRUISER** (before) | 153s (145s-165s) | 100% / 0% / 0% | 2.5 at 34% hull, 100% shield | 100% / 99% | 49% | 103s | 31 / 35 |
+| **3 FRIGATES V CRUISER** (after) | 148s (144s-154s) | 92% / 8% / 0% | 2.7 at 36% hull, 92% shield | 100% / 99% | 49% | 96s | 29 / 32 |
+| **CRUISER V BATTLECRUISER** (before) | 205s (164s-256s) | 8% / 92% / 0% | 1.0 at 49% hull, 8% shield | 99% / 100% | 48% | 124s | 29 / 30 |
+| **CRUISER V BATTLECRUISER** (after) | 189s (164s-223s) | 0% / 100% / 0% | 1.0 at 55% hull, 0% shield | 99% / 99% | 48% | 120s | 29 / 31 |
+| **PLAYER CRUISER V PIRATE GANG** (before) | 144s (129s-166s) | 100% / 0% / 0% | 1.0 at 22% hull, 35% shield | 71% / 99% | 39% | 13s | 28 / 28 |
+| **PLAYER CRUISER V PIRATE GANG** (after) | 124s (107s-129s) | 83% / 17% / 0% | 1.6 at 21% hull, 31% shield | 81% / 100% | 37% | 24s | 31 / 39 |
+| **PLAYER FIGHTER V FRIGATE** | 129s (105s-214s) | 0% / 100% / 0% | 1.0 at 90% hull, 85% shield | 99% / 80% | 83% | 113s | 7 / 6 |
+| **UPGRADED FIGHTER V FRIGATE** | 114s (78s-159s) | 50% / 50% / 0% | 1.0 at 53% hull, 92% shield | 99% / 90% | 62% | 84s | 12 / 6 |
+| **UPGRADED FIGHTER V PIRATE FIGHTER** | 14s (11s-16s) | 100% / 0% / 0% | 1.0 at 91% hull, 32% shield | 73% / 59% | 56% | 9s | 25 / 15 |
+| **UPGRADED FIGHTER V ASHGRAVE** | 38s (26s-43s) | 0% / 100% / 0% | 1.0 at 100% hull, 99% shield | 100% / 49% | 78% | 20s | 11 / 17 |
+| **UPGRADED DREADNOUGHT V ASHGRAVE** | 118s (115s-123s) | 100% / 0% / 0% | 1.0 at 93% hull, 39% shield | 99% / 99% | 48% | 76s | 115 / 55 |
+| **3 UPGRADED CRUISERS V ASHGRAVE** | 62s (61s-62s) | 100% / 0% / 0% | 3.0 at 90% hull, 62% shield | 98% / 97% | 41% | 34s | 218 / 72 |
+| **PLAYER DREADNOUGHT V TITAN** (before) | 257s (167s-508s) | 0% / 100% / 0% | 2.3 at 83% hull, 68% shield | 80% / 95% | 49% | 8s | 47 / 61 |
+| **PLAYER DREADNOUGHT V TITAN** (after) | 343s (228s-368s) | 0% / 100% / 0% | 2.2 at 81% hull, 81% shield | 81% / 96% | 48% | 6s | 51 / 64 |
+
+## Difficulty: the duels at every level
+
+The difficulty pass's tests at each level (difficulty.ts), 12 seeds each. The main table above is at NORMAL.
+
+### EASY
+
+| test | length | A / B / draw | winner left | accuracy A / B | to shields | shields down | dps A / B |
+|---|---|---|---|---|---|---|---|
+| **PLAYER FIGHTER V PIRATE FIGHTER** | 23s (21s-23s) | 100% / 0% / 0% | 1.0 at 95% hull, 78% shield | 60% / 61% | 50% | 16s | 16 / 5 |
+| **PLAYER FIGHTER V FRIGATE** | 181s (110s-204s) | 0% / 100% / 0% | 1.0 at 87% hull, 74% shield | 99% / 80% | 83% | 141s | 7 / 5 |
+| **UPGRADED FIGHTER V FRIGATE** | 143s (101s-178s) | 50% / 50% / 0% | 1.0 at 24% hull, 65% shield | 99% / 88% | 63% | 116s | 13 / 5 |
+| **UPGRADED FIGHTER V PIRATE FIGHTER** | 15s (14s-16s) | 100% / 0% / 0% | 1.0 at 100% hull, 96% shield | 59% / 52% | 46% | 10s | 24 / 4 |
+| **UPGRADED FIGHTER V ASHGRAVE** | 45s (36s-61s) | 0% / 100% / 0% | 1.0 at 100% hull, 98% shield | 100% / 52% | 81% | 25s | 13 / 15 |
+| **UPGRADED DREADNOUGHT V ASHGRAVE** | 102s (98s-104s) | 100% / 0% / 0% | 1.0 at 95% hull, 62% shield | 99% / 98% | 43% | 65s | 135 / 42 |
+| **3 UPGRADED CRUISERS V ASHGRAVE** | 55s (53s-55s) | 100% / 0% / 0% | 3.0 at 96% hull, 75% shield | 98% / 96% | 39% | 28s | 248 / 52 |
+
+### NORMAL
+
+| test | length | A / B / draw | winner left | accuracy A / B | to shields | shields down | dps A / B |
+|---|---|---|---|---|---|---|---|
+| **PLAYER FIGHTER V PIRATE FIGHTER** | 21s (18s-26s) | 50% / 50% / 0% | 1.0 at 34% hull, 8% shield | 83% / 68% | 41% | 13s | 15 / 15 |
+| **PLAYER FIGHTER V FRIGATE** | 129s (105s-214s) | 0% / 100% / 0% | 1.0 at 90% hull, 85% shield | 99% / 80% | 83% | 113s | 7 / 6 |
+| **UPGRADED FIGHTER V FRIGATE** | 114s (78s-159s) | 50% / 50% / 0% | 1.0 at 53% hull, 92% shield | 99% / 90% | 62% | 84s | 12 / 6 |
+| **UPGRADED FIGHTER V PIRATE FIGHTER** | 14s (11s-16s) | 100% / 0% / 0% | 1.0 at 91% hull, 32% shield | 73% / 59% | 56% | 9s | 25 / 15 |
+| **UPGRADED FIGHTER V ASHGRAVE** | 38s (26s-43s) | 0% / 100% / 0% | 1.0 at 100% hull, 99% shield | 100% / 49% | 78% | 20s | 11 / 17 |
+| **UPGRADED DREADNOUGHT V ASHGRAVE** | 118s (115s-123s) | 100% / 0% / 0% | 1.0 at 93% hull, 39% shield | 99% / 99% | 48% | 76s | 115 / 55 |
+| **3 UPGRADED CRUISERS V ASHGRAVE** | 62s (61s-62s) | 100% / 0% / 0% | 3.0 at 90% hull, 62% shield | 98% / 97% | 41% | 34s | 218 / 72 |
+
+### HARD
+
+| test | length | A / B / draw | winner left | accuracy A / B | to shields | shields down | dps A / B |
+|---|---|---|---|---|---|---|---|
+| **PLAYER FIGHTER V PIRATE FIGHTER** | 19s (15s-20s) | 42% / 58% / 0% | 1.0 at 44% hull, 9% shield | 80% / 66% | 43% | 12s | 16 / 17 |
+| **PLAYER FIGHTER V FRIGATE** | 138s (100s-171s) | 0% / 100% / 0% | 1.0 at 95% hull, 69% shield | 100% / 74% | 85% | 95s | 7 / 6 |
+| **UPGRADED FIGHTER V FRIGATE** | 97s (73s-115s) | 8% / 92% / 0% | 1.0 at 55% hull, 60% shield | 99% / 90% | 64% | 50s | 11 / 7 |
+| **UPGRADED FIGHTER V PIRATE FIGHTER** | 15s (14s-17s) | 100% / 0% / 0% | 1.0 at 92% hull, 26% shield | 70% / 60% | 58% | 9s | 23 / 15 |
+| **UPGRADED FIGHTER V ASHGRAVE** | 30s (24s-54s) | 0% / 100% / 0% | 1.0 at 100% hull, 98% shield | 100% / 45% | 78% | 17s | 11 / 18 |
+| **UPGRADED DREADNOUGHT V ASHGRAVE** | 139s (129s-143s) | 100% / 0% / 0% | 1.0 at 91% hull, 18% shield | 99% / 99% | 52% | 91s | 99 / 62 |
+| **3 UPGRADED CRUISERS V ASHGRAVE** | 69s (68s-70s) | 100% / 0% / 0% | 3.0 at 80% hull, 49% shield | 98% / 96% | 42% | 39s | 195 / 97 |
+
+### ACE
+
+| test | length | A / B / draw | winner left | accuracy A / B | to shields | shields down | dps A / B |
+|---|---|---|---|---|---|---|---|
+| **PLAYER FIGHTER V PIRATE FIGHTER** | 16s (14s-19s) | 8% / 92% / 0% | 1.0 at 55% hull, 0% shield | 85% / 67% | 45% | 10s | 13 / 21 |
+| **PLAYER FIGHTER V FRIGATE** | 96s (66s-116s) | 0% / 100% / 0% | 1.0 at 98% hull, 87% shield | 99% / 70% | 82% | 72s | 6 / 8 |
+| **UPGRADED FIGHTER V FRIGATE** | 119s (84s-139s) | 17% / 83% / 0% | 1.0 at 65% hull, 64% shield | 99% / 84% | 73% | 82s | 11 / 9 |
+| **UPGRADED FIGHTER V PIRATE FIGHTER** | 15s (12s-18s) | 92% / 8% / 0% | 1.0 at 69% hull, 17% shield | 78% / 62% | 53% | 9s | 23 / 19 |
+| **UPGRADED FIGHTER V ASHGRAVE** | 35s (20s-53s) | 0% / 100% / 0% | 1.0 at 100% hull, 99% shield | 100% / 40% | 76% | 22s | 7 / 20 |
+| **UPGRADED DREADNOUGHT V ASHGRAVE** | 157s (153s-162s) | 100% / 0% / 0% | 1.0 at 75% hull, 2% shield | 98% / 98% | 50% | 106s | 87 / 76 |
+| **3 UPGRADED CRUISERS V ASHGRAVE** | 78s (76s-85s) | 100% / 0% / 0% | 3.0 at 76% hull, 49% shield | 99% / 95% | 42% | 45s | 170 / 119 |
 
 ## What changed in the balance pass, and why
 
@@ -139,3 +197,87 @@ nose guns, placed a quarter of a hull's width either side, sat further out.
 
 Play any test in the game: add `?scenario=<key>` to the URL (for example `?scenario=fighter-duel`). It is a
 throwaway world, never saved; the pilot flies side A's first ship.
+
+## Fifth pass: difficulty, and an AI that fights back
+
+The user, after playing the fourth pass: ship battles were still too easy. "It should be pretty dang hard, but
+possible, for me to take a frigate solo. But I would need to have upgrades." The targets, on NORMAL:
+
+| test | target | measured (tuning, 32 seeds) |
+|---|---|---|
+| stock fighter (Mk I guns, no upgrades) v pirate fighter | 15-25 s, player wins 60-70% | about 21 s, 70% |
+| stock fighter v frigate | player almost never wins (under 10%) | 0% |
+| upgraded fighter (Mk III guns; shields III, engines II, thrusters III, boost II) v frigate | 2-3 min, player wins 30-40% | about 2 min, 35-40% |
+| a lone (upgraded) fighter v the Ashgrave | cannot win | 0% |
+| an upgraded dreadnought, or three upgraded cruisers, v the Ashgrave | can win | 100% |
+
+The tables above are the full run: in the main table, (before) is the fourth pass as it is live and (after) this pass
+at NORMAL; then the difficulty pass's tests at each level.
+
+- **The AI** (src/game/world.ts `think`): a nose-gunned hull no longer makes a pass and runs out to three times her
+  standoff (she had a pilot in her arc on under 1 frame in 10, so dealt ~7 dps whatever her guns). She holds her nose
+  on her foe's lead (how much she leads is the difficulty's), eases off inside a few hundred units to turn inside him
+  rather than overshoot, holds the range and trades fire with her nose on, opens out a couple of hundred units at a
+  burn when the two would circle nose to tail, burns to close, jinks out of his arc when he sits on her tail, and
+  breaks off (`breakAt`) to get her shields back when hurt. A gang splits up (`team`): the first in draws him, the
+  others swing round to his flank and tail first (`gangSlot`). She now has a pilot in her arc about 3 frames in 10.
+  Warships hold range and turn broadside as before; their turrets lag a quick target on EASY.
+- **The player bot** (tools/balance/sim.ts `bot`), a decent player: against a fighter it turns with her, holds range
+  with its nose on her, uses a fast 180 when overshot, a flip or a roll when she sits on its tail, flares when a seeker
+  closes, boost to close, missiles on a lock. Against a warship it closes at a burn, holds a couple of hundred units off
+  nose-on edging round her, flips back when it passes her, pulls out of her reach when its own shields are gone and
+  comes back when they are up, but presses on through her shields-down window (unless its hull is low). It never uses
+  its race special. A good human with specials and better judgement should do a little better than these numbers.
+- **Damage on the pilots' side** (world.ts `damage`, difficulty.ts): NPC on NPC is untouched, so the world's own wars
+  and the capital-ship tests stand. Against the pilots: `dmg` scales what NPC light hulls deal them, `wdmg` what NPC
+  warships deal their light hulls, `taken` what pilots deal NPC light hulls, `armour` what gets through an NPC
+  warship's shields to her hull from a pilot's light hull (fighter guns scratch a frigate: her shields go down at the
+  usual rate, which is the window, but her hull takes a quarter on NORMAL), and `cap` warship on warship (1 on
+  NORMAL). Armour is what makes the frigate a 2-3 minute fight rather than 50 s once the bot learned to stay on her.
+
+### Difficulty
+
+Picked on a new game's last page and in OPTIONS > DIFFICULTY (any time); saved with the game (NORMAL is not
+written, so a save keeps the fields it always had); a new game starts at the last one picked. In a session the
+host's rules: the sector wire carries it (PROTOCOL 19), a guest sees it in OPTIONS, locked. The player's own ship and
+numbers never change. Every level flies the same AI; the level sets how well:
+
+| | EASY | NORMAL | HARD | ACE |
+|---|---|---|---|---|
+| nose-gun scatter (rad) / firing arc | 0.12 / 0.22 | 0.08 / 0.30 | 0.05 / 0.34 | 0.035 / 0.36 |
+| turret lag (1: the game's own lead) | 1.6 | 1 | 0.8 | 0.6 |
+| lead / steering / rethink every | none / 1.6 / 1.2x | 0.6 / 2.4 / 0.75x | 0.9 / 3 / 0.5x | full / 3.4 / 0.35x |
+| breaks off below (hull, shields down) | 60% | 35% | 30% | 25% |
+| gangs flank / boost / jink off a tail | no / yes / never | yes / yes / some | yes / yes / often | yes / yes / always |
+| reload / missile reload | 1.15 / 1.3 | 1 / 1 | 0.9 / 0.85 | 0.8 / 0.75 |
+| dmg / wdmg / taken / armour / cap | 1.3 / 0.85 / 1.25 / 0.3 / 0.85 | 1.65 / 0.92 / 1.2 / 0.25 / 1 | 1.85 / 1.1 / 1.1 / 0.22 / 1.15 | 1.9 / 1.4 / 1 / 0.2 / 1.3 |
+
+ACE earns its place as the level where an upgraded fighter v a frigate is a long shot (about 10%) and a stock fighter
+loses most duels: for players who have the game down. Tuning targets met at 32 seeds: EASY upgraded v frigate 56%,
+HARD 19% (duel 44%), ACE 9% (duel 3%). Sixteen seeds swing a win rate by 10-20 points: read the tables with that in
+mind. `DOVR='{"dmg":1.5}' DIFF=1 SCEN=player-duel npm run balance` overrides a level's fields to try a change.
+
+### New tests (scenarios.ts)
+
+- `player-frigate` PLAYER FIGHTER V FRIGATE, `ace-frigate` UPGRADED FIGHTER V FRIGATE, `ace-duel` UPGRADED FIGHTER V
+  PIRATE FIGHTER, `fighter-ashgrave`, `dread-ashgrave`, `party-ashgrave` (the story's last boss, `World.placeAshgrave`).
+  `up: true` on a pilot fits Mk III guns and the upgrades above (`upgrade` in scenarios.ts).
+
+### Not met, and side effects
+
+- **PLAYER SHUTTLE V PIRATE FIGHTER** went from 92% to the pilot to 0%, and **PLAYER FIGHTER V 2 PIRATES** from 50%
+  (32 s) to 0% (10 s). A pirate fighter that fights back outguns a stock shuttle, and two that flank kill a stock
+  fighter fast. That is the brief's "pretty dang hard", but the shuttle is the opening's default hull: a new player
+  on NORMAL should upgrade (or pick a fighter) before taking on pirates, or play EASY. If it is too much, NORMAL's
+  `dmg` (1.65) is the knob: at 1.35 the stock fighter wins about 90% of duels.
+- NPC fighters that stay on a frigate kill her much faster: 2 FIGHTERS V FRIGATE 86 s to 27 s, COOP FRIGATE 21 s to
+  56 s (three pilots fighting through her armour). Warship-v-warship tests are as before.
+- The full run is 12 seeds a test: ace-frigate read 50% there and 41% at 32 seeds; the HARD and ACE duels likewise
+  swing 10-20 points. The tuning numbers above are the steadier ones.
+
+
+### Overnight: the starter shuttle (2026-11-23)
+The fifth pass left a stock shuttle losing every duel to a pirate fighter on NORMAL (0%, 15 s), and a new game
+starts in one. Its hull and shields went from 140/70 to 300/150 (its repair rate from 0.43 to 0.2, so a full repair
+costs what it did). `SEEDS=24 SCEN=shuttle-pirate`: 67% to the shuttle, 45 s. It stays slower than a fighter and
+carries no missiles: a hauler that can hold its own, not a dogfighter.

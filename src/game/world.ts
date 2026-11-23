@@ -1376,7 +1376,8 @@ export class World implements StoryHost {
       wreckLoot: [...this.wreckLoot.entries()],
       wreckFound: [...this.wreckFound],
       chapter: this.story.label,
-      difficulty: this.difficulty,
+      // (Written only when it is not NORMAL: a save keeps the fields it always had.)
+      difficulty: this.difficulty !== D_NORMAL ? this.difficulty : undefined,
     };
   }
 
@@ -2699,6 +2700,9 @@ export class World implements StoryHost {
    * The opening plays the whole course. Port cabinets can start and finish at a lesson boundary.
    */
   startSim(race: number, cls: number, flags: string[], log: string[], lesson: Lesson = 'all'): void {
+    // A warship starter: the cabinet flies her race's fighter (its lessons are a light hull's); the real game begins in her.
+    const real = cls >= C_FRIGATE ? { race, cls } : null;
+    if (real) cls = C_FIGHTER;
     const host = this.host;
     this.chooseStarter(host, race, cls);
     this.story.begin(flags, log);
@@ -2722,6 +2726,7 @@ export class World implements StoryHost {
     // The sim's warship: swapped in for Razz's hull for the warship lessons (this world is thrown away after).
     const hull = (r: number, c: number): void => this.setPilotShip(host, r, c);
     this.tutorial = new Tutorial(this, { race, cls }, flags, log, checkpoint, { drone, target, hull }, lesson);
+    this.tutorial.real = real;
   }
 
   // ------------------------------------------------------------------------------------------
@@ -6617,10 +6622,17 @@ export class World implements StoryHost {
       return;
     }
     // The difficulty: how hard the world hits a pilot's side, and how much it takes from one (NPC on NPC is as it is).
+    // A warship's armour: what gets through her shields from a light hull's guns is cut down. Warship on warship
+    // is scaled by `cap` (1 on NORMAL: the capital-ship balance stands).
+    let armour = 1;
     if (attacker && attacker !== s) {
-      const mine = this.pilotSide(s), theirs = this.pilotSide(attacker);
-      if (mine && !theirs) dmg *= this.diff.dmg;
-      else if (theirs && !mine) dmg *= this.diff.taken;
+      const D = this.diff, mine = this.pilotSide(s), theirs = this.pilotSide(attacker);
+      if (mine && !theirs) dmg *= s.mounts.length ? D.cap : attacker.mounts.length ? D.wdmg : D.dmg;
+      else if (theirs && !mine) {
+        if (!s.mounts.length) dmg *= D.taken;
+        else if (!attacker.mounts.length) armour = D.armour;
+        else dmg /= D.cap;
+      }
     }
     s.inst.flash = s.length >= CAPITAL_LEN ? 0.35 : 1;
     s.shieldDelay = Math.max(s.shieldDelay, 2.5);
@@ -6643,7 +6655,7 @@ export class World implements StoryHost {
         }
       }
     }
-    rest += dmg * pen;
+    rest = (rest + dmg * pen) * armour;
     sfx(hadShield && rest <= 0 ? 'shieldHit' : 'hullHit', { x: s.x, y: s.y, size: s.length });
     s.hull -= rest;
     // With a boarding party aboard she cannot be shot out from under them: she holds together until they are off (or the reactor goes).
@@ -7126,6 +7138,7 @@ export class World implements StoryHost {
     if (w.i !== this.sectorIndex) this.loadSector(w.i, false);
     this.time = w.t;
     this.wave = w.wave;
+    this.difficulty = cleanDifficulty(w.diff);
     w.yaws.forEach((y, i) => { if (this.stations[i]) this.stations[i].inst.yaw = y; });
     w.wrecks.forEach((h, i) => { if (this.wrecks[i]) this.wrecks[i].heading = h; });
     this.wreckFound = new Set(w.found);

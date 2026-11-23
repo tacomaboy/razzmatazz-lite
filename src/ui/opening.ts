@@ -11,8 +11,10 @@
  *      on the call set flags the story remembers (warm, cold or doubtful about Corwin; trusting or
  *      suspicious of Telk).
  *   4. Razz pulls on a jacket, picks up the case and heads for the flight deck.
- *   5. Which ship Razz flies: three light hulls on turntables (a scrapper fighter, the all-round
- *      shuttle, a hauling transport), with honest numbers.
+ *   5. Razz's race (nine, each with its look, colour and line), then a hull of that race of any class,
+ *      fighter to dreadnought, on a turntable with honest numbers and the money left (races.ts
+ *      `starterCredits`), then the difficulty (difficulty.ts). The old three (a scrapper fighter, the all-round
+ *      shuttle, a hauling transport) keep their words and story flags (`starterOf`).
  *
  * Drawn into the game's framebuffer at the port rooms' scale (people about fifty pixels tall),
  * the cabin in one-point perspective. Enter or a click moves things on, Esc (or SKIP) jumps
@@ -28,7 +30,8 @@ import { drawText, fillRect, textWidth } from './font';
 import { border, region, text, wrap } from './menus';
 import { CONTACT_LOOKS, Portrait, PH, PW } from './portraits';
 import { CONTACTS } from '../game/story';
-import { CLASSES, RACES, modelId, topSpeed } from '../game/races';
+import { CLASSES, C_FRIGATE, RACES, modelId, starterCredits, topSpeed } from '../game/races';
+import { DIFFICULTY_BLURBS, DIFFICULTY_NAMES, D_NORMAL } from '../game/difficulty';
 import { voxelModel } from '../game/shipModels';
 import { INK, bayer, disc, glow, line, poly, put, rect, type Surf } from './scenes/kit';
 import { RAZZ, RazzPen, drawCase, drawRazz, razzLook, setRazzLook, razzTone, setRazzTone, RAZZ_TONES, RAZZ_TONE_NAMES, type RazzArm, type RazzLookId } from './scenes/razz';
@@ -72,6 +75,30 @@ export const STARTERS: Starter[] = [
   { race: 0, cls: 1, role: 'THE ALL-ROUNDER', blurb: 'A HELIOS COURIER SHUTTLE ON HER THIRD OWNER. NIMBLE, DECENTLY ARMED, A FAIR HOLD. A BIT OF EVERYTHING.', flag: 'ship_shuttle' },
   { race: 3, cls: 2, role: 'THE HAULER', blurb: 'A SECOND-HAND OSSAR TRANSPORT BUILT LIKE A VAULT. SLOW TO TURN, BUT TOUGH, AND SHE CARRIES THIRTY.', flag: 'ship_transport' },
 ];
+
+/** The opening's last pages pick a race, then any hull of it (fighter to dreadnought): what each class is, in a line. */
+const CLASS_ROLES = ['THE SCRAPPER', 'THE ALL-ROUNDER', 'THE HAULER', 'THE TRADER', 'THE ESCORT', 'THE HUNTER', 'THE FLAGSHIP', 'THE LINE SHIP', 'THE HANGAR', 'THE LAST WORD'];
+const CLASS_LINES = [
+  'QUICK AND MEAN, WITH MISSILES, BUT SHE HOLDS ALMOST NOTHING.',
+  'NIMBLE, DECENTLY ARMED, A FAIR HOLD. A BIT OF EVERYTHING.',
+  'SLOW TO TURN, BUT TOUGH, AND SHE CARRIES THIRTY.',
+  'A BIG HOLD AND A THICK HIDE. A TRADER, NOT A FIGHTER.',
+  'THE SMALLEST WARSHIP: TURRETS, A CREW, AND A DECK TO BOARD. SLOW TO TURN.',
+  'A WARSHIP WITH REAL BATTERIES. PIRATES THINK TWICE.',
+  'A CAPITAL SHIP. HEAVY BATTERIES, A BIG CREW, AND A BIG BILL AT EVERY DOCK.',
+  'A SHIP OF THE LINE. SHE HOLDS HER OWN AGAINST ALMOST ANYTHING.',
+  'A FLOATING HANGAR: HER WING FIGHTS FOR HER.',
+  'THE BIGGEST THING IN THE SKY. EVERY CREDIT CORWIN LEFT WENT INTO HER.',
+];
+
+/** Razz's hull of this race and class: one of the three old starters, if it is one (their words and flags), or the class's. */
+export function starterOf(race: number, cls: number): Starter {
+  const old = STARTERS.find((s) => s.race === race && s.cls === cls);
+  if (old) return old;
+  // (The story's flags: a fighter is a fighter; a hauler not the Ossar "brick"; any warship, one.)
+  const flag = cls >= C_FRIGATE ? 'ship_warship' : cls === 2 ? 'ship_hauler' : `ship_${CLASSES[cls].key}`;
+  return { race, cls, role: CLASS_ROLES[cls] ?? CLASSES[cls].name, blurb: CLASS_LINES[cls] ?? '', flag };
+}
 
 type Phase = 'look' | 'sleep' | 'ring' | 'grumble' | 'wake' | 'answer' | 'connect' | 'call' | 'hangup' | 'think' | 'leave' | 'fade' | 'ship' | 'done';
 /** Seconds the timed phases take (the talking ones wait for the player). */
@@ -118,9 +145,17 @@ export class Opening {
   /** What Razz said on the call (flags for the story) and the journal's record of it. */
   readonly flags: string[] = [];
   readonly log: string[] = [];
-  /** The hull picked on the last page. */
-  shipSel = 1;
-  get ship(): Starter { return STARTERS[this.shipSel]; }
+  /**
+   * The last pages: Razz's race, then a hull of that race (any class, fighter to dreadnought), then how hard the
+   * world fights (difficulty.ts; changeable later in OPTIONS). The default is the old all-rounder, a Helios shuttle.
+   */
+  step: 'race' | 'hull' | 'diff' = 'race';
+  raceSel = 0;
+  clsSel = 1;
+  difficulty: number;
+  get ship(): Starter { return starterOf(this.raceSel, this.clsSel); }
+
+  constructor(difficulty = D_NORMAL) { this.difficulty = difficulty; }
 
   // Talking.
   private queue: Item[] = [];
@@ -263,10 +298,47 @@ export class Opening {
     this.razz = new Portrait({ ...CONTACT_LOOKS.razz });
   }
 
+  /** One of the three old starters (the gallery's): its race and hull, on the hull page. */
   pickShip(i: number): void {
-    if (i < 0 || i >= STARTERS.length || i === this.shipSel) return;
-    this.shipSel = i;
+    const s = STARTERS[i];
+    if (!s) return;
+    this.raceSel = s.race;
+    this.clsSel = s.cls;
+    this.step = 'hull';
     sfx('uiMove');
+  }
+
+  pickRace(i: number): void {
+    if (i < 0 || i >= RACES.length || i === this.raceSel) return;
+    this.raceSel = i;
+    sfx('uiMove');
+  }
+
+  pickClass(i: number): void {
+    if (i < 0 || i >= CLASSES.length || i === this.clsSel) return;
+    this.clsSel = i;
+    sfx('uiMove');
+  }
+
+  pickDifficulty(i: number): void {
+    if (i < 0 || i >= DIFFICULTY_NAMES.length || i === this.difficulty) return;
+    this.difficulty = i;
+    sfx('uiMove');
+  }
+
+  /** On to the next page (from the last, launch). */
+  forward(): void {
+    if (this.phase !== 'ship') return;
+    if (this.step === 'diff') { this.launch(); return; }
+    this.step = this.step === 'race' ? 'hull' : 'diff';
+    sfx('uiSelect');
+  }
+
+  /** Back a page (none before the race). */
+  back(): void {
+    if (this.phase !== 'ship' || this.step === 'race') return;
+    this.step = this.step === 'diff' ? 'hull' : 'race';
+    sfx('uiBack');
   }
 
   launch(): void {
@@ -296,14 +368,20 @@ export class Opening {
       return;
     }
     if (this.phase === 'ship') {
-      if (input.pressed('KeyA') || input.pressed('ArrowLeft') || input.pressed('KeyW') || input.pressed('ArrowUp')) this.pickShip((this.shipSel + 2) % 3);
-      if (input.pressed('KeyD') || input.pressed('ArrowRight') || input.pressed('KeyS') || input.pressed('ArrowDown')) this.pickShip((this.shipSel + 1) % 3);
-      for (let i = 0; i < 3; i++) if (input.pressed(`Digit${i + 1}`)) this.pickShip(i);
-      if (clicked && clicked.startsWith('op:ship:')) {
+      // Up and down (or left and right) through the page's list, 1-9 straight to one; Enter on, Esc back.
+      const n = this.step === 'race' ? RACES.length : this.step === 'hull' ? CLASSES.length : DIFFICULTY_NAMES.length;
+      const cur = this.step === 'race' ? this.raceSel : this.step === 'hull' ? this.clsSel : this.difficulty;
+      const pick = (i: number): void => { if (this.step === 'race') this.pickRace(i); else if (this.step === 'hull') this.pickClass(i); else this.pickDifficulty(i); };
+      if (input.pressed('KeyA') || input.pressed('ArrowLeft') || input.pressed('KeyW') || input.pressed('ArrowUp')) pick((cur + n - 1) % n);
+      if (input.pressed('KeyD') || input.pressed('ArrowRight') || input.pressed('KeyS') || input.pressed('ArrowDown')) pick((cur + 1) % n);
+      for (let i = 0; i < Math.min(9, n); i++) if (input.pressed(`Digit${i + 1}`)) pick(i);
+      if (this.step === 'hull' && input.pressed('Digit0')) pick(9);
+      if (clicked && clicked.startsWith('op:pick:')) {
         const i = +clicked.slice(8);
-        if (i === this.shipSel) this.launch(); else this.pickShip(i);
+        if (i === cur) this.forward(); else pick(i);
       }
-      if (ok || clicked === 'op:launch') this.launch();
+      if (ok || clicked === 'op:launch' || clicked === 'op:next') this.forward();
+      else if (input.pressed('Escape') || input.pressed('Backspace') || clicked === 'op:back') this.back();
       return;
     }
     if (input.pressed('Escape') || clicked === 'op:skip') { this.skip(); return; }
@@ -934,67 +1012,113 @@ export class Opening {
   // ---- the ship ------------------------------------------------------------------------------------
 
   private drawShips(fb: FrameBuffer, stacks: StackRenderer | null): void {
-    const W = this.W, H = this.H, t = this.t;
+    const W = this.W, H = this.H, t = this.t, step = this.step;
     // A dark deck, a grid, stars through the canopy.
     this.backdrop(fb);
-    const head = "RAZZ'S SHIP";
-    text(fb, head, (W - textWidth(head)) >> 1, 8, GOLD);
-    const sub = 'WHICH HULL HAS RAZZ BEEN SCRAPING BY IN? ANY SHIPYARD WILL TRADE IT IN LATER.';
+    const race = RACES[this.raceSel], c = CLASSES[this.clsSel];
+    const head = step === 'race' ? "RAZZ'S PEOPLE" : step === 'hull' ? "RAZZ'S SHIP" : 'HOW HARD A WORLD?';
+    text(fb, head, (W - textWidth(head)) >> 1, 6, GOLD);
+    const sub = step === 'race' ? 'WHO ARE RAZZ AND CORWIN? THE RACE SETS THE LOOK OF YOUR SHIPS AND YOUR SPECIAL.'
+      : step === 'hull' ? `WHICH ${race.name} HULL? ANY CLASS, FIGHTER TO DREADNOUGHT. THE BIGGER, THE LESS MONEY LEFT.`
+      : 'HOW WELL THE PIRATES FLY AND FIGHT. YOUR OWN SHIP IS THE SAME EITHER WAY. CHANGE IT ANY TIME IN OPTIONS.';
     const subs = wrap(sub, W - 20);
-    subs.forEach((l, i) => text(fb, l, (W - textWidth(l)) >> 1, 17 + i * 7, DIM));
-    const gap = 6;
-    const cw = Math.min(150, Math.floor((W - 12 - gap * 2) / 3));
-    const x0 = (W - (cw * 3 + gap * 2)) >> 1;
-    const cy = 20 + subs.length * 7, ch = H - cy - 26;
-    const defs = STARTERS.map((s) => CLASSES[s.cls]);
-    const maxOf = (f: (c: typeof defs[number]) => number) => Math.max(...defs.map(f));
-    STARTERS.forEach((st, i) => {
-      const c = CLASSES[st.cls];
-      const x = x0 + i * (cw + gap), sel = i === this.shipSel;
-      const hot = region(x, cy, cw, ch, `op:ship:${i}`);
-      fillRect(fb, x, cy, cw, ch, sel ? H_(0x161c34) : hot ? H_(0x121628) : H_(0x0e1120));
-      border(fb, x, cy, cw, ch, sel ? GOLD : hot ? H_(0x9aa4c8) : H_(0x3a4060));
-      text(fb, `${i + 1}  ${st.role}`, x + 5, cy + 4, sel ? GOLD : WHITE);
-      const name = `${RACES[st.race].name} ${c.name}`;
-      text(fb, name, x + 5, cy + 11, H_(RACES[st.race].color));
-      // The hull on a turntable.
-      const bx = x + 4, by = cy + 19, bw = cw - 8, bh = Math.min(84, Math.max(36, Math.floor(ch * 0.38) - Math.max(0, 230 - ch)));
+    subs.forEach((l, i) => text(fb, l, (W - textWidth(l)) >> 1, 15 + i * 7, DIM));
+    // The steps, the one on lit.
+    const steps = ['1 RACE', '2 SHIP', '3 DIFFICULTY'], on = step === 'race' ? 0 : step === 'hull' ? 1 : 2;
+    const sw = steps.reduce((a, s) => a + textWidth(s), 0) + 24;
+    let sx = (W - sw) >> 1;
+    steps.forEach((s, i) => { text(fb, s, sx, 16 + subs.length * 7, i === on ? WHITE : i < on ? GOLD : H_(0x3a4060)); sx += textWidth(s) + 12; });
+    const top = 26 + subs.length * 7, bottom = H - 22;
+    // The list on the left.
+    const names = step === 'race' ? RACES.map((r) => r.name) : step === 'hull' ? CLASSES.map((k) => k.name) : DIFFICULTY_NAMES;
+    const cur = step === 'race' ? this.raceSel : step === 'hull' ? this.clsSel : this.difficulty;
+    const lw = Math.min(118, Math.floor(W * 0.28)), lx = 8;
+    const rh = Math.max(9, Math.min(step === 'diff' ? 30 : 14, Math.floor((bottom - top) / names.length)));
+    names.forEach((nm, i) => {
+      const y = top + i * rh, sel = i === cur;
+      const hot = region(lx, y, lw, rh - 1, `op:pick:${i}`);
+      fillRect(fb, lx, y, lw, rh - 1, sel ? H_(0x161c34) : hot ? H_(0x121628) : H_(0x0e1120));
+      border(fb, lx, y, lw, rh - 1, sel ? GOLD : hot ? H_(0x9aa4c8) : H_(0x2a3050));
+      const key = i < 9 ? `${i + 1}` : '0';
+      const col = step === 'race' ? H_(RACES[i].color) : sel ? GOLD : WHITE;
+      text(fb, `${key}  ${nm}`, lx + 4, y + ((rh - 6) >> 1), col);
+    });
+    // The panel on the right.
+    const px = lx + lw + 6, pw = W - px - 8, py = top, ph = bottom - top;
+    fillRect(fb, px, py, pw, ph, H_(0x0e1120));
+    border(fb, px, py, pw, ph, H_(0x3a4060));
+    let y = py + 4;
+    const line = (s: string, col: number, maxY = py + ph - 6): void => {
+      for (const l of wrap(s, pw - 10)) { if (y > maxY) return; text(fb, l, px + 5, y, col); y += 7; }
+    };
+    if (step === 'diff') {
+      const blurbs = DIFFICULTY_BLURBS;
+      text(fb, DIFFICULTY_NAMES[cur], px + 5, y, GOLD); y += 10;
+      line(blurbs[cur], H_(0xc8d0e8));
+      y += 6;
+      line(`RAZZ: ${race.name} ${c.name}, ${starterCredits(this.clsSel)} CREDITS.`, DIM);
+      y += 4;
+      line('NORMAL IS THE GAME AS MEANT: A LONE FIGHTER WILL NOT TAKE A FRIGATE UNTIL SHE IS WELL UPGRADED.', DIM);
+    } else {
+      // The hull on a turntable: the race's shuttle on the race page, the picked class on the ship page.
+      const cls = step === 'race' ? 1 : this.clsSel;
+      const bh = Math.max(40, Math.min(110, Math.floor(ph * 0.46)));
+      const bx = px + 4, by = y, bw = pw - 8;
       fillRect(fb, bx, by, bw, bh, H_(0x080a14));
       border(fb, bx, by, bw, bh, H_(0x2a3050));
-      if (stacks) this.turntable(fb, stacks, modelId(st.race, st.cls), bx, by, bw, bh, sel);
-      let y = by + bh + 4;
-      // Honest numbers, with a bar against the best of the three.
-      const stat = (k: string, v: number, max: number, shown: string) => {
-        text(fb, k, x + 5, y, DIM);
-        text(fb, shown, x + cw - 5 - textWidth(shown), y, WHITE);
-        fillRect(fb, x + 5, y + 6, cw - 10, 2, H_(0x1e2440));
-        fillRect(fb, x + 5, y + 6, Math.round((cw - 10) * (v / max)), 2, sel ? GOLD : H_(0x6a7aa8));
-        y += 11;
-      };
-      stat('SPEED', topSpeed(c), maxOf(topSpeed), `${Math.round(topSpeed(c))}`);
-      stat('TURN', c.turn, maxOf((d) => d.turn), `${Math.round((c.turn * 180) / Math.PI)}/S`);
-      stat('HULL', c.hull, maxOf((d) => d.hull), `${c.hull}`);
-      stat('SHIELDS', c.shield, maxOf((d) => d.shield), `${c.shield}`);
-      stat('HOLD', c.cargo, maxOf((d) => d.cargo), `${c.cargo}`);
-      text(fb, 'GUNS', x + 5, y, DIM);
-      const g = `${c.guns} LASERS${c.missiles ? ' + MISSILES' : ''}`;
-      text(fb, g, x + cw - 5 - textWidth(g), y, WHITE);
-      y += 10;
-      for (const l of wrap(st.blurb, cw - 10)) {
-        if (y > cy + ch - 8) break;
-        text(fb, l, x + 5, y, sel ? H_(0xc8d0e8) : H_(0x8a92b0));
-        y += 7;
+      if (stacks) this.turntable(fb, stacks, modelId(this.raceSel, cls), bx, by, bw, bh, true);
+      y = by + bh + 4;
+      if (step === 'race') {
+        text(fb, race.name, px + 5, y, H_(race.color)); y += 9;
+        line(race.tagline.toUpperCase(), H_(0xc8d0e8));
+        y += 3;
+        line(race.factions.map((f) => f.name.toUpperCase()).join(' - '), DIM);
+      } else {
+        const st = this.ship;
+        text(fb, `${race.name} ${c.name}`, px + 5, y, H_(race.color));
+        text(fb, st.role, px + pw - 5 - textWidth(st.role), y, GOLD);
+        y += 9;
+        // Honest numbers, with a bar against the best there is (by square root: a dreadnought dwarfs a fighter).
+        const half = (pw - 16) >> 1;
+        const stat = (k: string, v: number, max: number, shown: string, col: number): void => {
+          const x = px + 5 + col * (half + 6);
+          text(fb, k, x, y, DIM);
+          text(fb, shown, x + half - textWidth(shown), y, WHITE);
+          fillRect(fb, x, y + 6, half, 2, H_(0x1e2440));
+          fillRect(fb, x, y + 6, Math.max(1, Math.round(half * Math.sqrt(v / max))), 2, GOLD);
+        };
+        const most = (f: (d: typeof c) => number): number => Math.max(...CLASSES.map(f));
+        stat('SPEED', topSpeed(c), most(topSpeed), `${Math.round(topSpeed(c))}`, 0);
+        stat('TURN', c.turn, most((d) => d.turn), `${Math.round((c.turn * 180) / Math.PI)}/S`, 1);
+        y += 10;
+        stat('HULL', c.hull, most((d) => d.hull), `${c.hull}`, 0);
+        stat('SHIELDS', c.shield, most((d) => d.shield), `${c.shield}`, 1);
+        y += 10;
+        stat('HOLD', c.cargo, most((d) => d.cargo), `${c.cargo}`, 0);
+        const money = `${starterCredits(this.clsSel)} CR`;
+        text(fb, 'MONEY', px + 5 + half + 6, y, DIM);
+        text(fb, money, px + pw - 5 - textWidth(money), y, WHITE);
+        y += 10;
+        line(this.clsSel >= C_FRIGATE ? 'TURRETED BATTERIES AND A CREW.' : `${c.guns} LASERS${c.missiles ? ' + MISSILES' : ''}.`, DIM);
+        line(st.blurb, H_(0xc8d0e8));
       }
-    });
-    // Launch.
-    const hint = 'A/D OR 1-3 CHOOSE   ENTER LAUNCH';
-    text(fb, hint, x0, H - 15, DIM);
-    const lb = `LAUNCH IN THE ${CLASSES[this.ship.cls].name}`;
-    const lw = textWidth(lb) + 10, lx = x0 + cw * 3 + gap * 2 - lw, ly = H - 18;
-    const hot = region(lx, ly, lw, 12, 'op:launch');
-    fillRect(fb, lx, ly, lw, 12, hot ? H_(0x5a4a1a) : H_(0x2a2410));
-    border(fb, lx, ly, lw, 12, GOLD);
-    text(fb, lb, lx + 5, ly + 3, hot || Math.floor(t * 2) % 2 === 0 ? WHITE : GOLD);
+    }
+    // Back, and on (or launch).
+    const hint = step === 'race' ? 'W/S CHOOSE   ENTER NEXT' : step === 'hull' ? 'W/S CHOOSE   ENTER NEXT   ESC BACK' : 'W/S CHOOSE   ENTER LAUNCH   ESC BACK';
+    text(fb, hint, lx, H - 15, DIM);
+    const lb = step === 'diff' ? `LAUNCH IN THE ${c.name}` : 'NEXT >';
+    const lbw = textWidth(lb) + 10, lbx = W - 8 - lbw, ly = H - 18;
+    const hot = region(lbx, ly, lbw, 12, step === 'diff' ? 'op:launch' : 'op:next');
+    fillRect(fb, lbx, ly, lbw, 12, hot ? H_(0x5a4a1a) : H_(0x2a2410));
+    border(fb, lbx, ly, lbw, 12, GOLD);
+    text(fb, lb, lbx + 5, ly + 3, hot || Math.floor(t * 2) % 2 === 0 ? WHITE : GOLD);
+    if (step !== 'race') {
+      const bb = '< BACK', bbw = textWidth(bb) + 10, bbx = lbx - bbw - 6;
+      const bhot = region(bbx, ly, bbw, 12, 'op:back');
+      fillRect(fb, bbx, ly, bbw, 12, bhot ? H_(0x222842) : H_(0x121628));
+      border(fb, bbx, ly, bbw, 12, H_(0x6a7aa8));
+      text(fb, bb, bbx + 5, ly + 3, WHITE);
+    }
   }
 
   /** The first page: Razz in each look, standing about, with the comms portrait in the corner. */

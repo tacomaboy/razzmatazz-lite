@@ -95,9 +95,86 @@ nose guns, placed a quarter of a hull's width either side, sat further out.
 Play any test in the game: add `?scenario=<key>` to the URL (for example `?scenario=fighter-duel`). It is a
 throwaway world, never saved; the pilot flies side A's first ship.
 
-## Progress (difficulty / AI / new-game job; working notes, trimmed when done)
+## Fifth pass: difficulty, and an AI that fights back
 
-Plan: (1) World.difficulty (0 EASY .. 3) + `DIFF` table in world.ts; (2) light-hull AI turns and fights in `think`;
-(3) sim: difficulty arg, upgraded pilots in scenarios, better bot; (4) balance; (5) options + save + net;
-(6) opening: race page then class page (any class) then difficulty; starter money per class; (7) tests, notes.
-- [ ] 1  [ ] 2  [ ] 3  [ ] 4  [ ] 5  [ ] 6  [ ] 7
+The user, after playing the fourth pass: ship battles were still too easy. "It should be pretty dang hard, but
+possible, for me to take a frigate solo. But I would need to have upgrades." The targets, on NORMAL:
+
+| test | target | measured (tuning, 32 seeds) |
+|---|---|---|
+| stock fighter (Mk I guns, no upgrades) v pirate fighter | 15-25 s, player wins 60-70% | about 21 s, 70% |
+| stock fighter v frigate | player almost never wins (under 10%) | 0% |
+| upgraded fighter (Mk III guns; shields III, engines II, thrusters III, boost II) v frigate | 2-3 min, player wins 30-40% | about 2 min, 35-40% |
+| a lone (upgraded) fighter v the Ashgrave | cannot win | 0% |
+| an upgraded dreadnought, or three upgraded cruisers, v the Ashgrave | can win | 100% |
+
+The tables above are the full run: in the main table, (before) is the fourth pass as it is live and (after) this pass
+at NORMAL; then the difficulty pass's tests at each level.
+
+- **The AI** (src/game/world.ts `think`): a nose-gunned hull no longer makes a pass and runs out to three times her
+  standoff (she had a pilot in her arc on under 1 frame in 10, so dealt ~7 dps whatever her guns). She holds her nose
+  on her foe's lead (how much she leads is the difficulty's), eases off inside a few hundred units to turn inside him
+  rather than overshoot, holds the range and trades fire with her nose on, opens out a couple of hundred units at a
+  burn when the two would circle nose to tail, burns to close, jinks out of his arc when he sits on her tail, and
+  breaks off (`breakAt`) to get her shields back when hurt. A gang splits up (`team`): the first in draws him, the
+  others swing round to his flank and tail first (`gangSlot`). She now has a pilot in her arc about 3 frames in 10.
+  Warships hold range and turn broadside as before; their turrets lag a quick target on EASY.
+- **The player bot** (tools/balance/sim.ts `bot`), a decent player: against a fighter it turns with her, holds range
+  with its nose on her, uses a fast 180 when overshot, a flip or a roll when she sits on its tail, flares when a seeker
+  closes, boost to close, missiles on a lock. Against a warship it closes at a burn, holds a couple of hundred units off
+  nose-on edging round her, flips back when it passes her, pulls out of her reach when its own shields are gone and
+  comes back when they are up, but presses on through her shields-down window (unless its hull is low). It never uses
+  its race special. A good human with specials and better judgement should do a little better than these numbers.
+- **Damage on the pilots' side** (world.ts `damage`, difficulty.ts): NPC on NPC is untouched, so the world's own wars
+  and the capital-ship tests stand. Against the pilots: `dmg` scales what NPC light hulls deal them, `wdmg` what NPC
+  warships deal their light hulls, `taken` what pilots deal NPC light hulls, `armour` what gets through an NPC
+  warship's shields to her hull from a pilot's light hull (fighter guns scratch a frigate: her shields go down at the
+  usual rate, which is the window, but her hull takes a quarter on NORMAL), and `cap` warship on warship (1 on
+  NORMAL). Armour is what makes the frigate a 2-3 minute fight rather than 50 s once the bot learned to stay on her.
+
+### Difficulty
+
+Picked on a new game's last page and in OPTIONS > DIFFICULTY (any time); saved with the game (NORMAL is not
+written, so a save keeps the fields it always had); a new game starts at the last one picked. In a session the
+host's rules: the sector wire carries it (PROTOCOL 19), a guest sees it in OPTIONS, locked. The player's own ship and
+numbers never change. Every level flies the same AI; the level sets how well:
+
+| | EASY | NORMAL | HARD | ACE |
+|---|---|---|---|---|
+| nose-gun scatter (rad) / firing arc | 0.12 / 0.22 | 0.08 / 0.30 | 0.05 / 0.34 | 0.035 / 0.36 |
+| turret lag (1: the game's own lead) | 1.6 | 1 | 0.8 | 0.6 |
+| lead / steering / rethink every | none / 1.6 / 1.2x | 0.6 / 2.4 / 0.75x | 0.9 / 3 / 0.5x | full / 3.4 / 0.35x |
+| breaks off below (hull, shields down) | 60% | 35% | 30% | 25% |
+| gangs flank / boost / jink off a tail | no / yes / never | yes / yes / some | yes / yes / often | yes / yes / always |
+| reload / missile reload | 1.15 / 1.3 | 1 / 1 | 0.9 / 0.85 | 0.8 / 0.75 |
+| dmg / wdmg / taken / armour / cap | 1.3 / 0.85 / 1.25 / 0.3 / 0.85 | 1.65 / 0.92 / 1.2 / 0.25 / 1 | 1.85 / 1.1 / 1.1 / 0.22 / 1.15 | 1.9 / 1.4 / 1 / 0.2 / 1.3 |
+
+ACE earns its place as the level where an upgraded fighter v a frigate is a long shot (about 10%) and a stock fighter
+loses most duels: for players who have the game down. Tuning targets met at 32 seeds: EASY upgraded v frigate 56%,
+HARD 19% (duel 44%), ACE 9% (duel 3%). Sixteen seeds swing a win rate by 10-20 points: read the tables with that in
+mind. `DOVR='{"dmg":1.5}' DIFF=1 SCEN=player-duel npm run balance` overrides a level's fields to try a change.
+
+### New tests (scenarios.ts)
+
+- `player-frigate` PLAYER FIGHTER V FRIGATE, `ace-frigate` UPGRADED FIGHTER V FRIGATE, `ace-duel` UPGRADED FIGHTER V
+  PIRATE FIGHTER, `fighter-ashgrave`, `dread-ashgrave`, `party-ashgrave` (the story's last boss, `World.placeAshgrave`).
+  `up: true` on a pilot fits Mk III guns and the upgrades above (`upgrade` in scenarios.ts).
+
+### Not met, and side effects
+
+- **PLAYER SHUTTLE V PIRATE FIGHTER** went from 92% to the pilot to 0%, and **PLAYER FIGHTER V 2 PIRATES** from 50%
+  (32 s) to 0% (10 s). A pirate fighter that fights back outguns a stock shuttle, and two that flank kill a stock
+  fighter fast. That is the brief's "pretty dang hard", but the shuttle is the opening's default hull: a new player
+  on NORMAL should upgrade (or pick a fighter) before taking on pirates, or play EASY. If it is too much, NORMAL's
+  `dmg` (1.65) is the knob: at 1.35 the stock fighter wins about 90% of duels.
+- NPC fighters that stay on a frigate kill her much faster: 2 FIGHTERS V FRIGATE 86 s to 27 s, COOP FRIGATE 21 s to
+  56 s (three pilots fighting through her armour). Warship-v-warship tests are as before.
+- The full run is 12 seeds a test: ace-frigate read 50% there and 41% at 32 seeds; the HARD and ACE duels likewise
+  swing 10-20 points. The tuning numbers above are the steadier ones.
+
+
+### Overnight: the starter shuttle (2026-11-23)
+The fifth pass left a stock shuttle losing every duel to a pirate fighter on NORMAL (0%, 15 s), and a new game
+starts in one. Its hull and shields went from 140/70 to 300/150 (its repair rate from 0.43 to 0.2, so a full repair
+costs what it did). `SEEDS=24 SCEN=shuttle-pirate`: 67% to the shuttle, 45 s. It stays slower than a fighter and
+carries no missiles: a hauler that can hold its own, not a dogfighter.

@@ -24,6 +24,7 @@
  * menu, and on the title (whose column has no room for another row) a smaller entry in the bottom-left
  * corner that the keys and a pad still reach, after FEEDBACK.
  */
+import { DIFFICULTY_BLURBS, DIFFICULTY_NAMES } from '../game/difficulty';
 import type { Input } from '../core/input';
 import type { MusicPos } from '../audio/music';
 import { sfx } from '../audio/sound';
@@ -84,6 +85,11 @@ export interface MenuOptions {
   musicStep(d: number): void;
   /** MUSICAL WEAPONS: shots pitched to the chord and accented with the bar, or the plain sounds (on the same beat either way). */
   musical(): boolean;
+  /** DIFFICULTY: how hard the world fights (difficulty.ts). In a game, that game's (saved with it); on the title, the one a new
+   * game starts at. A guest sees the host's and cannot change it (locked). */
+  difficulty(inGame: boolean): number;
+  difficultyStep(d: number, inGame: boolean): void;
+  difficultyLocked(inGame: boolean): boolean;
   musicalToggle(): void;
   sharp(): boolean;
   sharpToggle(): void;
@@ -109,11 +115,11 @@ export interface MenuOptions {
   razzToneStep(d: number): void;
 }
 
-type Page = 'main' | 'load' | 'save' | 'options' | 'sound' | 'display' | 'input' | 'razz' | 'saves' | 'credits' | 'quit' | 'new' | 'mp' | 'host' | 'hostload' | 'hostnew' | 'join' | 'lobby' | 'changelog';
+type Page = 'main' | 'load' | 'save' | 'options' | 'game' | 'sound' | 'display' | 'input' | 'razz' | 'saves' | 'credits' | 'quit' | 'new' | 'mp' | 'host' | 'hostload' | 'hostnew' | 'join' | 'lobby' | 'changelog';
 /** The pages under OPTIONS (back from them goes to OPTIONS), and their titles. */
-const OPTION_PAGES: Partial<Record<Page, string>> = { sound: 'SOUND', display: 'DISPLAY', input: 'CONTROLS', razz: 'RAZZ', saves: 'SAVES', credits: 'CREDITS' };
+const OPTION_PAGES: Partial<Record<Page, string>> = { game: 'DIFFICULTY', sound: 'SOUND', display: 'DISPLAY', input: 'CONTROLS', razz: 'RAZZ', saves: 'SAVES', credits: 'CREDITS' };
 /** The pages whose rows are settings changed with A/D (or a tap on either side). */
-const SETTING_PAGES: Page[] = ['sound', 'display', 'input', 'razz'];
+const SETTING_PAGES: Page[] = ['game', 'sound', 'display', 'input', 'razz'];
 
 /** A saved session in one line: when, where the party was, who was in it. */
 function sessionLine(d: SessionSave): string {
@@ -302,6 +308,7 @@ export class GameMenu {
       }
       // Options in a few short pages, so no page is a crowd: SOUND, DISPLAY, CONTROLS, SAVES.
       case 'options': return [
+        { id: 'opt:game', label: 'DIFFICULTY', value: DIFFICULTY_NAMES[this.opts.difficulty(this.mode === 'pause')] },
         { id: 'opt:sound', label: 'SOUND' },
         { id: 'opt:display', label: 'DISPLAY' },
         { id: 'opt:input', label: 'CONTROLS' },
@@ -309,6 +316,11 @@ export class GameMenu {
         { id: 'opt:saves', label: 'SAVES' },
         { id: 'feedback', label: 'FEEDBACK' },
         { id: 'credits', label: 'CREDITS' },
+        { id: 'back', label: 'BACK' },
+      ];
+      case 'game': return [
+        { id: 'difficulty', label: 'DIFFICULTY', value: DIFFICULTY_NAMES[this.opts.difficulty(this.mode === 'pause')], off: this.opts.difficultyLocked(this.mode === 'pause'),
+          detail: this.opts.difficultyLocked(this.mode === 'pause') ? 'THE HOST SETS IT FOR THE SESSION' : DIFFICULTY_BLURBS[this.opts.difficulty(this.mode === 'pause')] },
         { id: 'back', label: 'BACK' },
       ];
       case 'sound': return [
@@ -500,6 +512,7 @@ export class GameMenu {
       if (d) {
         if (it.id === 'sfx') this.opts.sfxStep(d * 0.1);
         else if (it.id === 'music') this.opts.musicStep(d * 0.1);
+        else if (it.id === 'difficulty') { if (!it.off) this.opts.difficultyStep(d, this.mode === 'pause'); }
         else if (it.id === 'musical') this.opts.musicalToggle();
         else if (it.id === 'sharp') this.opts.sharpToggle();
         else if (it.id === 'outlines') this.opts.outlinesToggle();
@@ -530,6 +543,7 @@ export class GameMenu {
       case 'load': this.go('load'); return null;
       case 'save': this.go('save'); return null;
       case 'options': this.go('options'); return null;
+      case 'opt:game': this.go('game'); return null;
       case 'opt:sound': this.go('sound'); return null;
       case 'opt:display': this.go('display'); return null;
       case 'opt:input': this.go('input'); return null;

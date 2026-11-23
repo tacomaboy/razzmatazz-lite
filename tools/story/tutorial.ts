@@ -16,14 +16,15 @@ import { buildModels } from '../../src/game/models';
 import { World, type Controls, type Ship } from '../../src/game/world';
 import { PROMPTS, STEPS, WARSHIP_FROM, beginReal, promptMode, type PromptMode, type Tutorial } from '../../src/game/tutorial';
 import { CONTACTS, BEAT } from '../../src/game/story';
-import { CLASSES, C_DESTROYER, C_FREIGHTER, C_FRIGATE } from '../../src/game/races';
+import { CLASSES, C_DESTROYER, C_DREADNOUGHT, C_FIGHTER, C_FREIGHTER, C_FRIGATE, RACES, STARTER_CREDITS, starterCredits } from '../../src/game/races';
+import { DIFFICULTIES, DIFFICULTY_NAMES, D_ACE, D_EASY, D_HARD, D_NORMAL, cleanDifficulty } from '../../src/game/difficulty';
 import { W_MISSILE } from '../../src/game/weapons';
 import { FOOT_REST, type Boarding, type FootCommand, type FootDevice } from '../../src/game/boarding';
 import { deckTouch, type TouchFrame } from '../../src/core/touch';
 import { PadReader, deckPad, type PadLike } from '../../src/core/gamepad';
 import { T_FLOOR, TILE } from '../../src/game/boardingDeck';
 import { Arcade } from '../../src/ui/arcade';
-import { STARTERS } from '../../src/ui/opening';
+import { STARTERS, starterOf } from '../../src/ui/opening';
 import { GameMenu } from '../../src/ui/gameMenu';
 import { DockMenu, beginUi, hitAt } from '../../src/ui/menus';
 import { drawSimHud, handleSimClick } from '../../src/ui/simHud';
@@ -590,6 +591,58 @@ console.log('Saves:');
   check(labels()[1] === 'LEAVE THE SIMULATOR', 'and offers it, under RESUME, in the sim');
 }
 
+
+// ---- any starting hull, fighter to dreadnought (the opening picks a race, then any class) -----------
+console.log('Any starting hull:');
+{
+  for (let cls = 0; cls < CLASSES.length; cls++) {
+    const race = cls % RACES.length, st = starterOf(race, cls);
+    const w = new World(models, stacks);
+    w.startSim(race, cls, [...FLAGS, st.flag], LOG);
+    const sim = tut(w);
+    const war = cls >= C_FRIGATE;
+    check(sim.ship.cls === (war ? C_FIGHTER : cls) && sim.ship.race === race && w.local.ship.cls === sim.ship.cls && (sim.real?.cls ?? cls) === cls,
+      `${RACES[race].name} ${CLASSES[cls].name}: the sim flies ${war ? "her race's fighter" : 'her'}, and keeps her for the real game`);
+    const real = realWorld(sim.real ?? sim.ship), r = real.local;
+    check(r.ship.race === race && r.ship.cls === cls && r.ship.hull === r.ship.hullMax && r.credits === starterCredits(cls) && real.story.id === 'call' && real.story.talking,
+      `  the real game: in her, with ${starterCredits(cls)} CR, and Mara's call`);
+    const back = new World(models, stacks);
+    back.loadState(JSON.parse(JSON.stringify(real.saveState())) as SaveData);
+    check(back.local.ship.cls === cls && back.local.ship.race === race && back.local.credits === r.credits, '  saved and loaded, the same');
+  }
+  check(STARTER_CREDITS.every((c, i) => i === 0 || c <= STARTER_CREDITS[i - 1]) && starterCredits(C_DREADNOUGHT) < starterCredits(C_FIGHTER) / 10, 'the bigger the hull, the less money: a dreadnought starts nearly broke');
+  check(starterOf(6, 0) === STARTERS[0] && starterOf(0, 1) === STARTERS[1] && starterOf(3, 2) === STARTERS[2] && starterOf(0, 2).flag === 'ship_hauler' && starterOf(1, 7).flag === 'ship_warship',
+    "the three old starters keep their words and the story's flags; any other hauler is not the Ossar brick");
+  // A warship starter flies the whole sim (in her race's fighter, then the sim's destroyer) and starts the game in her.
+  const st = { race: 3, cls: C_DREADNOUGHT };
+  const w = new World(models, stacks);
+  w.startSim(st.race, st.cls, FLAGS, LOG);
+  const fly = { race: st.race, cls: C_FIGHTER };
+  flyLightHull(w, fly);
+  flyWarship(w, fly, 'middle');
+  playBoarding(w);
+  check(['ACE', 'HOTSHOT', 'ROOKIE'].includes(tut(w).rank) && tut(w).real?.cls === C_DREADNOUGHT, `a dreadnought starter finishes the sim (${tut(w).rank}) with her dreadnought waiting`);
+}
+
+// ---- difficulty: saved with the game -------------------------------------------------------------
+console.log('Difficulty:');
+{
+  const w = realWorld(STARTERS[1]);
+  check(w.difficulty === D_NORMAL && !('difficulty' in JSON.parse(JSON.stringify(w.saveState()))), 'a new game is NORMAL, and a NORMAL save keeps the fields it always had');
+  for (let d = 0; d < DIFFICULTIES.length; d++) {
+    w.difficulty = d;
+    const l = new World(models, stacks);
+    l.loadState(JSON.parse(JSON.stringify(w.saveState())) as SaveData);
+    check(l.difficulty === d, `saved at ${DIFFICULTY_NAMES[d]}, it loads at ${DIFFICULTY_NAMES[d]}`);
+  }
+  const old = new World(models, stacks);
+  old.loadState({ ...JSON.parse(JSON.stringify(w.saveState())), difficulty: undefined } as SaveData);
+  const junk = new World(models, stacks);
+  junk.loadState({ ...JSON.parse(JSON.stringify(w.saveState())), difficulty: 17 } as SaveData);
+  check(old.difficulty === D_NORMAL && junk.difficulty === D_NORMAL, 'an older save (or a bad value) loads at NORMAL');
+  check(cleanDifficulty(D_EASY) === D_EASY && DIFFICULTIES[D_EASY].dmg < DIFFICULTIES[D_NORMAL].dmg && DIFFICULTIES[D_NORMAL].dmg < DIFFICULTIES[D_HARD].dmg && DIFFICULTIES[D_HARD].wdmg < DIFFICULTIES[D_ACE].wdmg,
+    'each level hits harder than the one before');
+}
 // ---- prompts follow the controls last used ---------------------------------------------------------
 console.log('Prompts:');
 {

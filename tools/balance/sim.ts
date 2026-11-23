@@ -17,6 +17,7 @@ import { World, type Controls, type Pilot, type Ship } from '../../src/game/worl
 import { SCENARIOS, openSpace, sideOf, stageScenario, type Scenario, type Staged } from '../../src/game/scenarios';
 import { mulberry32 } from '../../src/core/noise';
 import { C_FRIGATE } from '../../src/game/races';
+import { DIFFICULTIES, DIFFICULTY_NAMES } from '../../src/game/difficulty';
 
 class NodeImageData { data: Uint8ClampedArray; constructor(public width: number, public height: number) { this.data = new Uint8ClampedArray(width * height * 4); } }
 (globalThis as unknown as { ImageData: unknown }).ImageData = NodeImageData;
@@ -26,6 +27,12 @@ const SEEDS = Number(process.env.SEEDS ?? 12);
 /** The difficulty the world fights at (difficulty.ts: 0 EASY, 1 NORMAL, 2 HARD, 3 ACE). */
 const DIFF = Number(process.env.DIFF ?? 1);
 const ONLY = process.env.SCEN ?? '';
+/** Tuning: DOVR='{"dmg":1.5}' overrides fields of the difficulty under test. */
+if (process.env.DOVR) Object.assign(DIFFICULTIES[DIFF], JSON.parse(process.env.DOVR));
+/** The difficulty the fights now being run are at (the main table: DIFF; then each level, for the Difficulty tables). */
+let diffNow = DIFF;
+/** The difficulty pass's tests, run at every level for the docs' Difficulty tables. */
+const DIFF_TESTS = ['player-duel', 'ace-duel', 'player-frigate', 'ace-frigate', 'fighter-ashgrave', 'dread-ashgrave', 'party-ashgrave'];
 const SAVE_BEFORE = process.argv.includes('--before');
 const BEFORE_FILE = 'tools/balance/before.json';
 const DT = 1 / 60;
@@ -92,18 +99,22 @@ function bot(w: World, pilot: Pilot, foes: Ship[], b: BotState): Controls {
     const closing = -((t.vx - p.vx) * dx + (t.vy - p.vy) * dy) / Math.max(1, d);
     if (vsWar) {
       const reach = 1000;
-      if (!b.out && p.shield <= p.shieldMax * 0.12) b.out = true;
-      if (b.out && p.shield >= p.shieldMax * 0.95) b.out = false;
+      // Out when her own shields are gone, unless the warship's are down too (that is the window: press it,
+      // short of her hull running low); back in when they are up again.
+      if (!b.out && p.shield <= p.shieldMax * 0.1 && (t.shield > 0 || p.hull < p.hullMax * 0.45)) b.out = true;
+      if (b.out && p.shield >= p.shieldMax * 0.9) b.out = false;
       if (b.out) {
         desired = gap < reach ? toT + Math.PI + side * 0.35 : toT + side * Math.PI / 2;
         thrust = gap < reach ? 1 : 0.4;
         c.boost = gap < reach;
-      } else if (b.pass || gap < 120) {
-        // Past her and out a little, then round again.
-        b.pass = gap < 420;
+      } else if (b.pass || gap < 60) {
+        // Too close: past her and out a little, then round again (a fast 180 once clear).
+        b.pass = gap < 200;
         desired = toT + side * 1.7;
       } else {
-        thrust = closing > (gap - 120) * 0.9 ? 0.3 : 1;
+        // In her reach: hold a couple of hundred units off with the nose on her, edging round her (a moving target).
+        if (gap < 300) { thrust = closing > 20 ? -0.5 : closing < -20 ? 0.6 : 0.1; desired += side * 0.12; }
+        else thrust = closing > (gap - 200) * 0.9 ? 0.2 : 1;
         c.boost = gap > 700 && Math.abs(wrap(toAim - p.heading)) < 0.4;
       }
     } else {
@@ -121,7 +132,7 @@ function bot(w: World, pilot: Pilot, foes: Ship[], b: BotState): Controls {
       const tail = foes.find((o) => o.alive && !o.mounts.length && Math.hypot(o.x - p.x, o.y - p.y) < 350
         && Math.abs(wrap(Math.atan2(p.x - o.x, p.y - o.y) - o.heading)) < 0.3 && Math.abs(wrap(Math.atan2(o.x - p.x, o.y - p.y) - p.heading)) > 2.2);
       // Overshot her (she is behind, close): a fast 180 brings the nose straight round onto her.
-      const behind = !vsWar && gap < 420 && Math.abs(wrap(toT - p.heading)) > 2.0;
+      const behind = (vsWar ? !b.out && gap > 120 && gap < 400 : gap < 420) && Math.abs(wrap(toT - p.heading)) > 2.0;
       if (seeker && pilot.flareCool <= 0 && p.boost >= 0.2) { w.startManeuver(pilot, 'jink', side); b.manT = 1; }
       else if (behind && p.boost >= 0.2) { w.startManeuver(pilot, 'flip', side); b.manT = 1.2; }
       else if (tail && p.boost >= 0.2) { w.startManeuver(pilot, 'flip', side); b.manT = 1.5; }
@@ -153,7 +164,7 @@ function fight(sc: Scenario, seed: number): Fight {
   talk(w);
   const h = w as unknown as Any;
   w.combatTest = true;
-  w.difficulty = DIFF;
+  w.difficulty = diffNow;
   h.rnd = mulberry32(seed * 104729 + 3);
   // Light hulls fight without their race specials: the player bot never uses its own, and with them on, a duel
   // measured Helios's Solar Veil (a hurt Helios cloaks and her foe loses her) more than the numbers being tuned:
@@ -282,6 +293,22 @@ for (const sc of SCENARIOS) {
     + `   [${((Date.now() - t) / 1000).toFixed(0)}s]`);
 }
 
+// The Difficulty tables: the difficulty pass's tests at every level (the main table above is at DIFF, NORMAL by default).
+const diffRows: Row[][] = [];
+if (!ONLY && !process.env.NODIFF) {
+  for (let d = 0; d < DIFFICULTIES.length; d++) {
+    diffNow = d;
+    console.log(`-- ${DIFFICULTY_NAMES[d]}`);
+    diffRows.push(SCENARIOS.filter((sc) => DIFF_TESTS.includes(sc.key)).map((sc) => {
+      const fs: Fight[] = [];
+      for (let k = 0; k < SEEDS; k++) fs.push(fight(sc, k + 1));
+      const row = summarize(sc, fs);
+      console.log(`${sc.key.padEnd(24)} ${sec(row.len).padStart(5)}  A ${pc(row.winA).padStart(5)}  B ${pc(row.winB).padStart(5)}`);
+      return row;
+    }));
+  }
+  diffNow = DIFF;
+}
 if (SAVE_BEFORE) writeFileSync(BEFORE_FILE, JSON.stringify(rows, null, 1));
 const before: Row[] = existsSync(BEFORE_FILE) ? JSON.parse(readFileSync(BEFORE_FILE, 'utf8')) : [];
 if (!ONLY) {
@@ -308,6 +335,21 @@ if (!ONLY) {
       return SAVE_BEFORE || !b ? [`| **${r.name}** ${line(r)}`] : [`| **${r.name}** (before) ${line(b)}`, `| **${r.name}** (after) ${line(r)}`];
     }),
     '',
+    // The Difficulty tables (the hand-written Difficulty section in notes.md says what each level does).
+    ...(diffRows.length ? [
+      '## Difficulty: the duels at every level',
+      '',
+      `The difficulty pass's tests at each level (difficulty.ts), ${SEEDS} seeds each. The main table above is at ${DIFFICULTY_NAMES[DIFF]}.`,
+      '',
+      ...diffRows.flatMap((rs, d) => [
+        `### ${DIFFICULTY_NAMES[d]}`,
+        '',
+        '| test | length | A / B / draw | winner left | accuracy A / B | to shields | shields down | dps A / B |',
+        '|---|---|---|---|---|---|---|---|',
+        ...rs.map((r) => `| **${r.name}** ${line(r)}`),
+        '',
+      ]),
+    ] : []),
     // The hand-written part: what the pass changed, and why.
     ...(existsSync('tools/balance/notes.md') ? [readFileSync('tools/balance/notes.md', 'utf8').replace(/\r\n/g, '\n')] : []),
   ].join('\n');
