@@ -307,6 +307,8 @@ export interface StackInstance {
   yaw: number;
   /** Bank around the nose axis (positive = right side down). */
   roll: number;
+  /** Turn within the model plane, e.g. a turret on a banked hull. */
+  localYaw?: number;
   /** Nose up. */
   pitch: number;
   /** World units per texel. */
@@ -413,6 +415,14 @@ export class StackRenderer {
     this.m00 = cb * ch; this.m10 = -cb * sh; this.m20 = -sb;
     this.m01 = sa * sb * ch + ca * sh; this.m11 = -sa * sb * sh + ca * ch; this.m21 = sa * cb;
     this.m02 = ca * sb * ch - sa * sh; this.m12 = -ca * sb * sh - sa * ch; this.m22 = ca * cb;
+    if (inst.localYaw) {
+      // Rotate the right and nose axes about the already tilted up axis.
+      const c = Math.cos(inst.localYaw), s = Math.sin(inst.localYaw);
+      const x = this.m00, y = this.m10, z = this.m20;
+      this.m00 = x * c - this.m01 * s; this.m01 = x * s + this.m01 * c;
+      this.m10 = y * c - this.m11 * s; this.m11 = y * s + this.m11 * c;
+      this.m20 = z * c - this.m21 * s; this.m21 = z * s + this.m21 * c;
+    }
   }
 
   /** Model-space point -> world (for muzzles, engine sockets, debris). */
