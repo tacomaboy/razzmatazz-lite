@@ -29,7 +29,29 @@ export interface ChangelogEntry {
 export const CHANGELOG: ChangelogEntry[] = [
   {
     date: '2026-11-22',
+    name: 'Light show',
+    added: [
+      'Maneuvers light up on the beat: glowing ribbons on a barrel roll, a shockwave on the 180.',
+      'A retro blast on the reverse kick, and afterimages and hot sparks on the jink.',
+    ],
+    changed: [
+      'Depth of field is gentler (60% less blur when zoomed in).',
+    ],
+  },
+  {
+    date: '2026-11-22',
+    name: 'New fleet',
+    build: 'DxlCjM8U',
+    changed: [
+      'Every race\'s ships are rebuilt in a shape of their own: all 90 hulls, fighter to dreadnought.',
+      'Helios sun rings, Nadir truss ladders, Vex sickles, Ossar tool frames, Thyren mantas and Kaelos crystal stars.',
+      'Morvak scrap clumps, Dreyne art-deco liners and Ixara insects.',
+    ],
+  },
+  {
+    date: '2026-11-22',
     name: 'Boarding views',
+    build: 'BLw2O-Xn',
     added: [
       'Two views aboard a boarded ship: TOP-DOWN and ISOMETRIC (keys 1 and 2, or C to swap; VIEW on touch; Y on a pad).',
     ],

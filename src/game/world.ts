@@ -47,7 +47,7 @@ import { SPECIALS, Specials, makeDrone, specialOf, type SpecialDef } from './spe
 import { ARMORY_MAX, FIXED, MAX_TIER, SIZE_NAMES, TIER_DMG, arcOf, fits, gunName, gunPrice, mountSize, paintPrice, resale, stockAt, type Fit } from './outfit';
 import { BOOST_PULSE, TIER_NAMES, UPGRADE_NAMES, cleanUpgrades, shieldRegenOf, upgradePrice, upgradeStats, type Upgrades } from './outfit';
 import { cleanGear, isDefault, rechargeGear, sellsArms, shopGear, type Gear } from './gear';
-import { PILOT_COLORS, Pilot, SCAN_TIME, noseArcFor, type Controls } from './pilot';
+import { PILOT_COLORS, Pilot, SCAN_TIME, noseArcFor, type Controls, type Maneuver } from './pilot';
 import { SAVE_VERSION, loadedHull, type ArcadeScores, type PilotSave, type SaveData, type SessionPilot, type SessionSave } from './save';
 import type { PortActions, PortResult, PortVerb } from './port';
 import { Boarding, type BoardWire, type BoardingSetup, type ShipSystem, type Tally } from './boarding';
@@ -152,6 +152,8 @@ export class Ship {
   /** Roll and pitch an evasive maneuver added to the model last frame (taken off again before the bank eases). */
   mRoll = 0;
   mPitch = 0;
+  /** The maneuver shown at a remote ship's interpolated position. */
+  remoteManeuver: Pick<Maneuver, 'kind' | 't' | 'dur' | 'dir' | 'accent'> | null = null;
   throttle = 0;
   hull: number;
   hullMax: number;
@@ -3789,7 +3791,12 @@ export class World implements StoryHost {
     // Heavier light hulls are slower and push less hard.
     const heavy = [1, 1.1, 1.25, 1.6][p.cls] ?? 1.6;
     if (kind === 'flip') dir = p.angVel < -0.05 ? -1 : 1;
-    pilot.maneuver = { kind, t: 0, dur: MANEUVER_DUR[kind] * heavy, dir, h0: p.heading, v0x: p.vx, v0y: p.vy };
+    const dur = MANEUVER_DUR[kind] * heavy;
+    // Keep the dodge immediate. Snap its lighting accent forward to the next sixteenth.
+    const cue = kind === 'flip' ? dur * 0.47 : kind === 'roll' ? dur * 0.25 : 0;
+    const line = Math.ceil((this.beatNow + cue * BEAT_HZ) * 4);
+    const accent = (line / 4 - this.beatNow) / BEAT_HZ;
+    pilot.maneuver = { kind, t: 0, dur, accent, dir, h0: p.heading, v0x: p.vx, v0y: p.vy };
     const fx = Math.sin(p.heading), fy = Math.cos(p.heading), rx = Math.cos(p.heading), ry = -Math.sin(p.heading);
     if (kind === 'roll') { p.vx += rx * dir * (340 / Math.sqrt(heavy)); p.vy += ry * dir * (340 / Math.sqrt(heavy)); }
     if (kind === 'kick') { p.vx -= fx * (270 / Math.sqrt(heavy)); p.vy -= fy * (270 / Math.sqrt(heavy)); }
@@ -3797,20 +3804,14 @@ export class World implements StoryHost {
       pilot.flareCool = 4.5;
       this.dropFlares(p);
     }
-    this.hear(pilot, 'boost');
+    this.hear(pilot, 'boost', { at: this.lineTime(line, 4) });
     this.tell(pilot, MANEUVER_NAME[kind], hex(0x9ad8ff));
     return true;
   }
 
-  /** Flares: bright decoys thrown out astern; each missile locked on the ship may lose its track. */
+  /** The renderer shows the flares on every peer; only the host decides which seekers lose track. */
   private dropFlares(p: Ship): void {
-    const fx = Math.sin(p.heading), fy = Math.cos(p.heading);
-    for (let i = 0; i < 14; i++) {
-      const side = i % 2 ? 1 : -1, a = (this.rnd() - 0.5) * 0.9, sp = 90 + this.rnd() * 140;
-      const vx = -fx * sp + Math.cos(p.heading) * side * (60 + this.rnd() * 80) + a * 40;
-      const vy = -fy * sp - Math.sin(p.heading) * side * (60 + this.rnd() * 80) + a * 40;
-      this.particles.spawn(p.x, p.y, p.z, p.vx * 0.3 + vx, p.vy * 0.3 + vy, (this.rnd() - 0.3) * 30, 1.1 + this.rnd() * 0.6, 2.6, FIRE, 0, 1.2);
-    }
+    if (this.mirror) return;
     let fooled = 0;
     for (const b of this.bolts) if (b.missile && b.target === p && this.rnd() < 0.8) { b.target = null; fooled++; }
     if (fooled && p.pilot) this.tell(p.pilot, `${fooled} MISSILE${fooled > 1 ? 'S' : ''} DECOYED`, C.cyan);

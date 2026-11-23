@@ -15,6 +15,7 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { FrameBuffer } from '../../src/render/framebuffer';
 import { Camera } from '../../src/render/camera';
+import { drawManeuverEcho, drawManeuverFx, maneuverFx } from '../../src/render/maneuverFx';
 import { StackRenderer } from '../../src/render/stack';
 import { addVoxelFile } from '../../src/game/shipModels';
 import { buildModels } from '../../src/game/models';
@@ -270,6 +271,41 @@ check(w.startManeuver(a, 'kick', 0) && a.maneuver?.kind === 'kick' && b.maneuver
 check(a.ship.boost < 1 && b.ship.boost < 1, 'each paid from their own boost meter');
 run(w, 120);
 check(a.maneuver === null && b.maneuver === null, 'both finish');
+{
+  const cam = new Camera(), image = new FrameBuffer();
+  image.resize(320, 180);
+  const renderer = new StackRenderer(image, cam);
+  const flight = new World(models, renderer, { multiplayer: true });
+  flight.loadSector(0, false);
+  quiet(flight);
+  flight.chooseStarter(flight.host, R_HELIOS, C_FIGHTER);
+  const ship = flight.host.ship;
+  ship.heading = 0;
+  ship.vy = 95;
+  ship.boost = ship.boostMax;
+  run(flight, 1);
+  flight.beginFrame();
+  check(flight.startManeuver(flight.host, 'jink', 1), 'a fighter starts a jink');
+  const start = { ...ship.inst };
+  maneuverFx(ship);
+  for (let i = 0; i < 12; i++) { run(flight, 1); maneuverFx(ship); }
+  const fx = maneuverFx(ship);
+  const first = fx?.poses[0].inst;
+  check(first?.x === start.x && first.y === start.y && first.x !== ship.inst.x,
+    'jink records the actual old pose as the fighter weaves away');
+  if (fx) {
+    cam.set({ tx: ship.inst.x, ty: ship.inst.y, tz: ship.inst.z, yaw: 0.48, pitch: 0.88, fov: 0, zoom: 60 / ship.length });
+    cam.update(image.width, image.height);
+    image.beginFrame();
+    renderer.draw(ship.inst);
+    const color = image.color.slice(), depth = image.depth.slice(), ids = image.ids.slice();
+    drawManeuverEcho(renderer, ship, fx);
+    check(image.color.some((c, i) => ids[i] === 0 && c !== color[i]), 'jink echoes appear behind the fighter');
+    drawManeuverFx(image, cam, ship, fx, renderer);
+    check(image.depth.every((d, i) => d === depth[i] && image.ids[i] === ids[i]),
+      'jink echoes and sparks leave depth and object IDs available to the scene');
+  }
+}
 const [mark] = hid(w).spawnPirates(1, a.ship.x, a.ship.y + 300, null, [0]);
 put(mark, a.ship.x, a.ship.y + 300);
 w.selectAt(a, mark.x, mark.y);

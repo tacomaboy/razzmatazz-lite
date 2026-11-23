@@ -159,6 +159,22 @@ judge('her guns (lasers and cannons)', ship.filter((h) => h.name === 'laser' || 
 check(beams.length === 0 || beams.every((h) => h.o.beam === true), 'her laser turrets\' pulses are marked as beams');
 judge('her launchers', ship.filter((h) => h.name === 'missile'), (t) => onLine(t, 2), 1);
 
+// The dodge starts immediately while its accent waits for the grid.
+for (const kind of ['roll', 'flip', 'kick', 'jink'] as const) {
+  const stunt = makeWorld();
+  frameT += 0.037;
+  stunt.beginFrame();
+  heard.length = 0;
+  const beat = stunt.beatClock!()!;
+  const started = stunt.startManeuver(stunt.host, kind, 1);
+  const m = stunt.host.maneuver;
+  const cue = heard.find((h) => h.name === 'boost');
+  check(started && m?.t === 0, `${kind} starts without waiting for the music`);
+  check(!!m && m.accent >= 0 && m.accent < m.dur && cue?.at !== undefined &&
+    Math.abs(cue.at - (T0 + beat * SPB + m.accent)) < 1e-9 &&
+    onLine(cue.at, 0.25) && cue.at >= cue.asked, `${kind} light and sound share a sixteenth-note accent`);
+}
+
 // ---- the audit: the same light-hull burst on the old window (one frame, no slack for the audio clock) --------
 console.log('Audit: the old look-ahead window (one frame, no slack):');
 ahead = (fa) => fa;

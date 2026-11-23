@@ -285,6 +285,15 @@ const GLINT_EVERY = 4.5, GLINT_RUN = 0.9;
 /** What a ghost's colours are paled toward. */
 const GHOST_TINT = hex(0xcfeaff);
 
+/** Brief light on the hull, optionally concentrated in a band across its width. */
+export interface StackLight {
+  color: number;
+  flash: number;
+  band?: number;
+  sweep?: number;
+  echo?: number;
+}
+
 /** Per-frame lighting / stats shared by all draws. */
 export const stackStats = { instances: 0, splats: 0 };
 
@@ -303,6 +312,9 @@ export class StackRenderer {
   ghostPhase = 0;
   /** The world clock (s): metal hulls' glints sweep by it, so everyone sees them alike with nothing sent. */
   time = 0;
+
+  private echoMarks = new Uint32Array(0);
+  private echoStamp = 0;
 
   // Rotation matrix columns of the current instance (world space).
   private m00 = 1; private m10 = 0; private m20 = 0;
@@ -372,7 +384,7 @@ export class StackRenderer {
     return c.cx + c.zoom * x1 + 2 >= 0 && c.cx + c.zoom * x0 - 2 <= c.W && c.cy - c.zoom * y0 + 2 >= 0 && c.cy - c.zoom * y1 - 2 <= c.H;
   }
 
-  draw(inst: StackInstance): void {
+  draw(inst: StackInstance, light?: StackLight): void {
     const model = inst.model;
     const cam = this.cam, fb = this.fb;
     const W = fb.width, H = fb.height;
@@ -430,6 +442,17 @@ export class StackRenderer {
     const id = inst.id;
     const bright = inst.bright * this.light;
     const flash = inst.flash;
+    const echo = light?.echo ?? 0;
+    const echoColor = light && echo > 0 ? mix(light.color, 0xffffffff, 0.45) : 0;
+    if (echo > 0) {
+      if (this.echoMarks.length !== depth.length) this.echoMarks = new Uint32Array(depth.length);
+      // Each copy blends once per pixel, regardless of how many voxels overlap.
+      this.echoStamp = (this.echoStamp + 1) >>> 0;
+      if (this.echoStamp === 0) { this.echoMarks.fill(0); this.echoStamp = 1; }
+    }
+    const sweep = light?.sweep ?? 0;
+    const sweepAt = light?.band ?? 0;
+    const hullTint = light && !echo ? mix(light.color, 0xffffffff, 0.48) : 0;
     const ghost = inst.ghost ?? 0, gx = (this.ghostPhase * 5) & 3, gy = (this.ghostPhase * 3) & 3;
     const sparse = ghost < 0.25, gseed = Math.imul(this.ghostPhase + 1, 83492791);
     // Polished metal: where along the hull the sweeping band of light is (off it most of the time),
@@ -502,9 +525,23 @@ export class StackRenderer {
         if (level > SHADE_LEVELS - 1) level = SHADE_LEVELS - 1;
         c = shades[col[i] * SHADE_LEVELS + level];
       }
+      if (light && !echo) {
+        const stripe = Math.max(0, 1 - Math.abs(mx * invR - sweepAt) * 4);
+        c = mix(c, hullTint, light.flash + sweep * stripe);
+      }
       if (flash > 0 && (flash > 0.55 || ((i + (sx | 0)) & 1) === 0)) c = 0xffffffff;
 
       splats++;
+      if (echo > 0) {
+        for (let y = y0; y < y1; y++)
+          for (let x = x0; x < x1; x++) {
+            const idx = y * W + x;
+            if (ids[idx] === id || zc >= depth[idx] || this.echoMarks[idx] === this.echoStamp) continue;
+            this.echoMarks[idx] = this.echoStamp;
+            color[idx] = mix(color[idx], echoColor, echo);
+          }
+        continue;
+      }
       if (ghost > 0) {
         // A ghost: some of its pixels only, paled; the sky shows between them, and no id means no outline.
         const gc = mix(c, GHOST_TINT, 0.55);

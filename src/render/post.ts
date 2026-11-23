@@ -48,8 +48,11 @@ let tr = new Int32Array(0), tg = new Int32Array(0), tb = new Int32Array(0);
  */
 export function dofStrength(closeness: number): number {
   const t = Math.min(1, Math.max(0, (closeness - 1.3) / 1.7));
-  return t * t * (3 - 2 * t);
+  return DOF_AMOUNT * t * t * (3 - 2 * t);
 }
+
+/** How strong the depth of field is at its fullest (1 was the first tuning; the user asked for 60% less). */
+const DOF_AMOUNT = 0.4;
 
 /** Open sky blurs at most this much (of 255): the stars soften but stay stars. */
 const SKY_MAX = 150;
