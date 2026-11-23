@@ -1676,13 +1676,18 @@ console.log('Boarding together');
     const li = sp.lockers.findIndex((l) => Math.hypot(l.x - sp.hatch.x, l.y - sp.hatch.y) > 36);
     if (li >= 0) {
       R3.lockers[li].credits = 120;
-      stand(p2, standBy(raid3, sp.lockers[li].x, sp.lockers[li].y));
+      const lk = sp.lockers[li];
+      const at = standBy(raid3, lk.x, lk.y);
+      // Let snapshots from before the test teleport drain. A correction toward the old position
+      // can push the mirror across a wall, where later corrections cannot bring it back.
+      look = () => stand(p2, at);
+      stand(p2, at);
       run(0.5);
-      g2.foot = (b) => botFrame(b, spots(b).lockers[li], fno, false);
+      look = null;
+      g2.foot = (b) => ({ ...FOOT_REST, use: b.promptKind === 3 && b.promptIdx === li && fno % 6 === 0 });
       const open = until(() => R3.lockers[li].open, 6);
       // (They walk over what spilled: the credits nearest the locker and in sight of it, not some fallen crewman's
       // across the deck, nor a pile just the other side of a thin wall.)
-      const lk = sp.lockers[li];
       g2.foot = (b) => {
         let pk: { x: number; y: number } | null = null, bd = Infinity;
         for (const q of (b as any).pickups) if (q.kind === 0 && !q.taken && (b as any).los(lk.x, lk.y, q.x, q.y)) { const d = Math.hypot(q.x - lk.x, q.y - lk.y); if (d < bd) { bd = d; pk = q; } }

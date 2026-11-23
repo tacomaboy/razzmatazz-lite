@@ -6,6 +6,7 @@
  *   npm run test:gear
  */
 import { Boarding, FOOT_REST, type Avatar, type FootCommand } from '../../src/game/boarding';
+import { TILE } from '../../src/game/boardingDeck';
 import { ARMORS, BATTS, CELL_PICKUP, GUNS, SUIT_DRAW, cleanGear, defaultGear, isDefault, rechargeGear, sellsArms, shopGear, type Gear } from '../../src/game/gear';
 import { buildModels } from '../../src/game/models';
 import { C_FRIGATE, R_HELIOS } from '../../src/game/races';
@@ -13,6 +14,7 @@ import { ROLE_PIRATE, World } from '../../src/game/world';
 import { Camera } from '../../src/render/camera';
 import { FrameBuffer } from '../../src/render/framebuffer';
 import { StackRenderer } from '../../src/render/stack';
+import { spots } from './boardbot';
 
 let failures = 0;
 const check = (ok: boolean, msg: string): void => { if (!ok) { failures++; console.error(`FAIL: ${msg}`); } else console.log(`  ok  ${msg}`); };
@@ -25,6 +27,8 @@ type In = {
   footSpeed(av: Avatar): number; pickups: { kind: number; value: number; x: number; y: number; taken: boolean }[];
   addPickup(kind: number, value: number, x: number, y: number): void; blife: Float32Array; bgun: Int8Array;
   lastError: number; captured: boolean; bridgeHeld: boolean;
+  deck: { W: number; H: number }; promptKind: number;
+  solidInset(cell: number): number; findUse(): void;
 };
 const inside = (b: Boarding): In => b as unknown as In;
 const solo = (gear?: Gear): Boarding => new Boarding({ ...SETUP, gear });
@@ -213,6 +217,21 @@ console.log('Taking her:');
   i.hackDone(i.me, -1);
   b.result.loot = 0;
   check(w.canTakeCommandAboard(p, s), 'the prize offers her helm while the pilot is still aboard');
+  const { hatch, console: bridge } = spots(b);
+  b.commandOffered = true;
+  i.me.x = hatch.x; i.me.y = hatch.y;
+  b.frame(1 / 60, FOOT_REST);
+  check(i.promptKind === 1, 'at the hatch the airlock keeps the use key after capture');
+  // Find an empty spot to exercise the banner away from the bridge console.
+  b.commandOffered = false;
+  for (let cell = 0; cell < i.deck.W * i.deck.H; cell++) {
+    if (i.solidInset(cell) >= 0) continue;
+    i.me.x = (cell % i.deck.W + 0.5) * TILE;
+    i.me.y = (Math.floor(cell / i.deck.W) + 0.5) * TILE;
+    i.findUse();
+    if (i.promptKind === 0 && Math.hypot(i.me.x - bridge.x, i.me.y - bridge.y) > TILE * 2) break;
+  }
+  check(i.promptKind === 0, 'the boarder stands away from other uses');
   b.commandOffered = true;
   b.frame(1 / 60, { ...FOOT_REST, use: true });
   check(b.commandRequested && p.ship === old && p.boarding === b, 'using the capture choice asks for confirmation while staying aboard');
