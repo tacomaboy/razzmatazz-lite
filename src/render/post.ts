@@ -13,6 +13,8 @@ export function outlinePass(fb: FrameBuffer, cam: Camera): void {
   const W = fb.width, H = fb.height;
   const color = fb.color, depth = fb.depth, ids = fb.ids;
   const k = cam.k, zoom = cam.zoom;
+  // An orthographic view has the same scale at every depth.
+  if (k === 0 && zoom < 0.75) return;
   for (let y = 1; y < H - 1; y++) {
     let idx = y * W + 1;
     for (let x = 1; x < W - 1; x++, idx++) {

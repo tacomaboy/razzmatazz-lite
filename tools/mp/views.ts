@@ -14,7 +14,7 @@ import { readFileSync } from 'node:fs';
 import '../gallery/common';
 import { FrameBuffer } from '../../src/render/framebuffer';
 import { Camera, NEAR_DIST } from '../../src/render/camera';
-import { StackRenderer } from '../../src/render/stack';
+import { StackCanvas, StackModel, StackRenderer, makeInstance } from '../../src/render/stack';
 import { addVoxelFile, voxelModelTinted } from '../../src/game/shipModels';
 import { B_PORT, B_STARBOARD, Ship, gunnerOf, mountReload, type Bolt, type Mount, type Pilot } from '../../src/game/world';
 import { CameraRig, VIEW_FIRST } from '../../src/game/cameraRig';
@@ -246,6 +246,42 @@ fb.color.fill(0xff000000);
 drawTurretSight(fb, 0xffffffff, 0, 0, 0, loading);
 const barX = W >> 1, barY = (H >> 1) + Math.round(H * 0.055) + 10;
 check(fb.color[barY * W + barX - 2] !== fb.color[barY * W + barX + 2], 'half reload fills only half the bar');
+
+// An edge-clipped wide shot should match the centre crop of the same uncut draw.
+{
+  const canvas = new StackCanvas(97, 95, 5);
+  canvas.fill((x, y, z) => (x + y + z) % 3 === 0 ? 1 : 0);
+  const model = new StackModel('clip-fixture', canvas, { colors: [0x306072, 0xf3ab40] });
+  const hull = makeInstance(model, 3), near = makeInstance(model, 4);
+  Object.assign(hull, { x: 26.25, y: -12.5, yaw: 0.7, roll: 0.14 });
+  Object.assign(near, { x: 24, y: -18, z: 8, yaw: -0.18, ghost: 0.45 });
+  const draw = (w: number, h: number) => {
+    const buffer = new FrameBuffer(), camera = new Camera();
+    buffer.resize(w, h);
+    buffer.beginFrame();
+    buffer.color.fill(SKY);
+    camera.zoom = 0.33; // The stride is three, so runs rarely end on a stride boundary.
+    camera.pitch = 0.67;
+    camera.yaw = 0.42;
+    camera.update(w, h);
+    const renderer = new StackRenderer(buffer, camera);
+    renderer.draw(hull);
+    renderer.draw(near);
+    hull.id++;
+    renderer.draw(hull, { color: 0xff73d7ff, flash: 0, echo: 0.41 });
+    hull.id--;
+    return buffer;
+  };
+  const large = draw(160, 120), small = draw(32, 24);
+  for (const plane of ['color', 'depth', 'ids'] as const) {
+    const matches = small[plane].every((value, i) => {
+      const y = Math.floor(i / small.width) + (large.height - small.height) / 2;
+      const x = i % small.width + (large.width - small.width) / 2;
+      return value === large[plane][y * large.width + x];
+    });
+    check(matches, 'Wide stack clipping preserves the centre crop of the ' + plane + ' plane');
+  }
+}
 
 if (failed) { console.log(`${failed} checks failed`); process.exit(1); }
 console.log('OK: the first-person seats sit where they should, at rest the interior is the painted one, and the other views are left alone.');

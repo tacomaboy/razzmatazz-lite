@@ -126,6 +126,7 @@ function pointInPoly(x: number, y: number, pts: number[]): boolean {
 
 /** Exposed-face bits. */
 const F_PX = 1, F_NX = 2, F_PY = 4, F_NY = 8, F_PZ = 16, F_NZ = 32;
+const CLIP_BLOCK = 128;
 
 export interface ModelOptions {
   /** Base colors as 0xRRGGBB. */
@@ -145,6 +146,7 @@ export class StackModel {
   readonly pulseShades: Uint32Array | null;
   pulseLevel = -1;
   readonly count: number;
+  readonly clipBounds: Float32Array;
   readonly vx: Float32Array;
   readonly vy: Float32Array;
   readonly vz: Float32Array;
@@ -237,6 +239,19 @@ export class StackModel {
       if (this.vz[i] > hMax) hMax = this.vz[i];
     }
     this.radius = Math.sqrt(r2) + 1;
+    // Large stacks often hang off a screen edge. Bounds for runs of texels let
+    // the orthographic draw skip those runs without sampling fewer texels.
+    this.clipBounds = new Float32Array(n >= 4096 ? Math.ceil(n / CLIP_BLOCK) * 6 : 0);
+    for (let i = 0, b = 0; b < this.clipBounds.length; i += CLIP_BLOCK, b += 6) {
+      let x0 = this.vx[i], x1 = x0, y0 = this.vy[i], y1 = y0, z0 = this.vz[i], z1 = z0;
+      const end = Math.min(i + CLIP_BLOCK, n);
+      for (let j = i + 1; j < end; j++) {
+        x0 = Math.min(x0, this.vx[j]); x1 = Math.max(x1, this.vx[j]);
+        y0 = Math.min(y0, this.vy[j]); y1 = Math.max(y1, this.vy[j]);
+        z0 = Math.min(z0, this.vz[j]); z1 = Math.max(z1, this.vz[j]);
+      }
+      this.clipBounds.set([x0, y0, z0, x1, y1, z1], b);
+    }
     this.height = hMax + 0.5;
 
     const emissive = new Uint8Array(opts.colors.length);
@@ -532,24 +547,53 @@ export class StackRenderer {
     // Skipped texels leave gaps along the scan order: widen the kept splats to close them.
     const grow = stride > 1 ? 0.5 + 0.5 * stride : 1;
 
-    for (let i = 0; i < count; i += stride) {
+    const ortho = k === 0;
+    const hw0 = Math.min(halfW * grow, cap), hh0 = Math.min(halfH * grow, cap);
+    const bounds = model.clipBounds;
+    const reach = model.radius * Math.abs(s) * zoom + Math.max(hw0, hh0) + 1;
+    const centerX = ccx + zoom * ox, centerY = ccy - zoom * oy;
+    const clip = ortho && zoom > 0 && bounds.length > 0 &&
+      (centerX < reach || centerX > W - reach || centerY < reach || centerY > H - reach);
+    const bx0 = ax < 0 ? 3 : 0, bx1 = bx < 0 ? 4 : 1, bx2 = cxv < 0 ? 5 : 2;
+    const by0 = ay < 0 ? 3 : 0, by1 = by < 0 ? 4 : 1, by2 = cyv < 0 ? 5 : 2;
+    const bx3 = 3 - bx0, bx4 = 5 - bx1, bx5 = 7 - bx2;
+    const by3 = 3 - by0, by4 = 5 - by1, by5 = 7 - by2;
+    let until = clip ? 0 : count;
+    texels: for (let i = 0; i < count; i += stride) {
+      if (i >= until) {
+        const b = Math.floor(i / CLIP_BLOCK) * 6;
+        until = (b / 6 + 1) * CLIP_BLOCK;
+        const left = ccx + zoom * (ox + bounds[b + bx0] * ax + bounds[b + bx1] * bx + bounds[b + bx2] * cxv);
+        const right = ccx + zoom * (ox + bounds[b + bx3] * ax + bounds[b + bx4] * bx + bounds[b + bx5] * cxv);
+        const bottom = ccy - zoom * (oy + bounds[b + by0] * ay + bounds[b + by1] * by + bounds[b + by2] * cyv);
+        const top = ccy - zoom * (oy + bounds[b + by3] * ay + bounds[b + by4] * by + bounds[b + by5] * cyv);
+        // Leave a pixel of slack for rounding and the one-pixel minimum splat.
+        if (right + hw0 < -1 || left - hw0 > W + 1 || bottom + hh0 < -1 || top - hh0 > H + 1) {
+          // Keep the same stride phase as a draw that visited the whole model.
+          i += (Math.ceil((until - i) / stride) - 1) * stride;
+          continue;
+        }
+      }
+      if (!inside && (faces[i] & vis) === 0) continue;
       const mx = vx[i], my = vy[i], mz = vz[i];
       if (inside) {
         // (Half a texel of slack: the normals are estimates.)
         if (nx[i] * (eyx - mx) + ny[i] * (eyy - my) + nz[i] * (eyz - mz) < -0.5) continue;
         if (skip !== null && mx > skip[0] && mx < skip[3] && my > skip[1] && my < skip[4] && mz > skip[2] && mz < skip[5]) continue;
-      } else if ((faces[i] & vis) === 0) continue;
+      }
       const zc = oz + mx * az + my * bz + mz * czv;
-      const w = 1 + k * zc;
-      if (w < nearW) continue;
-      const iw = 1 / w;
+      let iw = 1;
+      if (!ortho) {
+        const w = 1 + k * zc;
+        if (w < nearW) continue;
+        iw = 1 / w;
+      }
       const xc = ox + mx * ax + my * bx + mz * cxv;
       const yc = oy + mx * ay + my * by + mz * cyv;
       const sx = ccx + zoom * xc * iw;
       const sy = ccy - zoom * yc * iw;
-      let hw = halfW * iw * grow, hh = halfH * iw * grow;
-      if (hw > cap) hw = cap;
-      if (hh > cap) hh = cap;
+      const hw = ortho ? hw0 : Math.min(halfW * iw * grow, cap);
+      const hh = ortho ? hh0 : Math.min(halfH * iw * grow, cap);
       let x0 = Math.floor(sx - hw + 0.5), x1 = Math.floor(sx + hw + 0.5);
       let y0 = Math.floor(sy - hh + 0.5), y1 = Math.floor(sy + hh + 0.5);
       if (x1 <= x0) x1 = x0 + 1;
@@ -559,6 +603,35 @@ export class StackRenderer {
       if (y0 < 0) y0 = 0;
       if (x1 > W) x1 = W;
       if (y1 > H) y1 = H;
+
+      splats++;
+      if (echo > 0) {
+        for (let y = y0; y < y1; y++)
+          for (let x = x0; x < x1; x++) {
+            const idx = y * W + x;
+            if (ids[idx] === id || zc >= depth[idx] || this.echoMarks[idx] === this.echoStamp) continue;
+            this.echoMarks[idx] = this.echoStamp;
+            color[idx] = mix(color[idx], echoColor, echo);
+          }
+        continue;
+      }
+
+      // Find the first pixel that can take this splat before shading the texel.
+      // Continue writing from there so depth tests for hidden pixels aren't repeated.
+      let row = y0 * W;
+      let first = row + x0;
+      if (!(zc < depth[first])) {
+        for (;;) {
+          first++;
+          if (first === row + x1) {
+            y0++;
+            if (y0 === y1) continue texels;
+            row += W;
+            first = row + x0;
+          }
+          if (zc < depth[first]) break;
+        }
+      }
 
       // Lighting: lambert on the texel normal, ambient occlusion, quantized to ramp levels.
       let ndl = nx[i] * lmx + ny[i] * lmy + nz[i] * lmz;
@@ -594,17 +667,6 @@ export class StackRenderer {
       }
       if (flash > 0 && (flash > 0.55 || ((i + (sx | 0)) & 1) === 0)) c = 0xffffffff;
 
-      splats++;
-      if (echo > 0) {
-        for (let y = y0; y < y1; y++)
-          for (let x = x0; x < x1; x++) {
-            const idx = y * W + x;
-            if (ids[idx] === id || zc >= depth[idx] || this.echoMarks[idx] === this.echoStamp) continue;
-            this.echoMarks[idx] = this.echoStamp;
-            color[idx] = mix(color[idx], echoColor, echo);
-          }
-        continue;
-      }
       if (ghost > 0) {
         // A ghost: some of its pixels only, paled; the sky shows between them, and no id means no outline.
         const gc = mix(c, GHOST_TINT, 0.55);
@@ -617,9 +679,12 @@ export class StackRenderer {
           }
         continue;
       }
-      for (let y = y0; y < y1; y++) {
-        let idx = y * W + x0;
-        const end = y * W + x1;
+      depth[first] = zc;
+      color[first] = c;
+      ids[first] = id;
+      let idx = first + 1;
+      for (; y0 < y1; y0++, row += W, idx = row + x0) {
+        const end = row + x1;
         for (; idx < end; idx++) {
           if (zc < depth[idx]) {
             depth[idx] = zc;

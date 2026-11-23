@@ -10,6 +10,7 @@
     "dev": "vite",
     "dev:lan": "vite --host",
     "build": "tsc --noEmit && vite build",
+    "bench": "rolldown tools/models/ships/frametime.ts --file .gallery/shiptime.mjs --platform node && node .gallery/shiptime.mjs",
     "typecheck": "tsc --noEmit",
     "preview": "vite preview",
     "gallery:dof": "rolldown tools/gallery/dof.ts --file .gallery/dof.mjs --platform node && node .gallery/dof.mjs",
