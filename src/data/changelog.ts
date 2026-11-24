@@ -29,7 +29,17 @@ export interface ChangelogEntry {
 export const CHANGELOG: ChangelogEntry[] = [
   {
     date: '2026-11-24',
+    name: 'Convoys',
+    added: [
+      'Escorts warp with you: CONVOY TO in the map jumps you both to her destination on the client\'s drive.',
+      'Convoy jumps cost you no fuel and set no cooldown.',
+      'Raiders now interdict a convoy partway along its jump: fight them off, then jump on.',
+    ],
+  },
+  {
+    date: '2026-11-24',
     name: 'Fair fights',
+    build: 'B2Ra1GxS',
     added: [
       'Story fights are no longer lost to one death: shot down, you recover at the last dock and can try again.',
       'Before a decisive fight you are told what is at stake, and it waits until you answer READY.',
