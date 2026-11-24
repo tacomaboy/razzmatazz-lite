@@ -550,7 +550,7 @@ console.log('the title by pad alone');
 }
 
 console.log('multiplayer');
-check(PROTOCOL === 24, 'the protocol is still 24 (nothing pad-only goes over the wire)');
+check(PROTOCOL === 25, 'the protocol is still 25 (nothing pad-only goes over the wire; 25 is the trench run)');
 
 if (failures) { console.error(`${failures} FAILED`); process.exit(1); }
 console.log('OK: pads play the game, by their own buttons.');

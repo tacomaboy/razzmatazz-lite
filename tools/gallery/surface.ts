@@ -82,6 +82,8 @@ let firstCity = true;
 for (let k = 0; k < SURFACES.length; k++) {
   const sd = SURFACES[k];
   const idx = SURFACE_BASE + k;
+  // (The Seam on the Spindle is no planet: gallery:trench pictures it.)
+  if (sd.trench) continue;
   w.loadSector(idx, false);
   stacks.setSun(...sectorDef(idx).sun.travel);
   // A few seconds of traffic so the sky has shuttles in it.

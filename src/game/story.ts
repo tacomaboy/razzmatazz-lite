@@ -22,7 +22,8 @@
  */
 
 /** ('hive': go down into a planet's hive on foot and carry out what is sealed in its heart; the world reports 'uncovered'.) */
-export type Trigger = 'talk' | 'station' | 'pirates' | 'planet' | 'boss' | 'escort' | 'hive';
+/** ('trench': fly the Seam on the Spindle and hit the Bellows while it is open (game/trench.ts); the world reports 'vent' or 'woke'.) */
+export type Trigger = 'talk' | 'station' | 'pirates' | 'planet' | 'boss' | 'escort' | 'hive' | 'trench';
 /** Who a beat sends in once its contact has finished talking. */
 /** ('swarm' and 'brood': bugs over a hive world, bugs.ts; they come only once Razz is down on its surface.) */
 export type Spawn = 'tail' | 'enforcers' | 'boss' | 'hauler' | 'vip' | 'swarm' | 'brood';
@@ -483,7 +484,7 @@ export const BEATS: Beat[] = [
       { text: 'ON MY WAY.', reply: ["I'll hold off the station until you're on my wing."] },
       { text: 'WHY SHIPYARD DELTA?', reply: ['Armour, guns, and an Ossar foreman who once owed Corwin his whole yard.'] },
     ],
-    next: 'ashgrave', fail: 'ashgrave',
+    next: 'trench_run', fail: 'trench_run',
     log: 'GOT MARA SAFELY TO SHIPYARD DELTA.', logFail: "MARA'S SHIP WAS SHOT OUT FROM UNDER HER. SHE MADE IT TO A POD.",
   },
   {
@@ -499,7 +500,7 @@ export const BEATS: Beat[] = [
       { text: "I'M SORRY, MARA.", reply: ["Don't be sorry. Be ready."] },
       { text: "HE WON'T OPEN IT.", reply: ["He will. It'll take him hours, though, and hours are something."] },
     ],
-    next: 'ashgrave',
+    next: 'trench_run',
   },
   {
     id: 'mara_cuts', chapter: 5, chapterTitle: CH5, title: 'BAD COMPANY', contact: 'mara', stage: 9,
@@ -543,13 +544,38 @@ export const BEATS: Beat[] = [
       { text: "I'LL STOP HIM.", reply: ["Thank you. I'll tell her. Whatever happens."], set: ['redeemed'], log: 'TURNED ON HALVARN.' },
       { text: "WHAT'S IN IT FOR ME?", reply: ["Whatever is left of the Ashgrave, I suppose. And Halvarn's head, if that's your taste."], log: 'WENT AFTER THE ASHGRAVE FOR THE SALVAGE.' },
     ],
-    next: 'ashgrave',
+    next: 'trench_run',
+  },
+  {
+    // The way in (docs/trench-plan.md): every road to the Ashgrave runs down the Seam first.
+    id: 'trench_run', chapter: 5, chapterTitle: CH5, title: 'THE SEAM', contact: 'locke', stage: 10, sector: 0,
+    objective: 'Fly the Seam on the Spindle at Graxis and hit the Bellows while it is open.', trigger: 'trench', target: 'THE SPINDLE',
+    failOnDeath: true, failText: 'THE CACHE WOKE',
+    lines: [
+      "Razz, it's Sena Locke. Corwin's cache isn't a vault at Graxis. It's a door in something far older.",
+      'A pre-collapse hull lies in the ring, longer than the ring is wide. We call it the Spindle.',
+      { if: 'hunted:fail|sold_out', say: 'Halvarn has docked the Ashgrave inside it with the shard, and the Spindle has raised its ward round him.' },
+      { if: '!hunted:fail&!sold_out', say: "Halvarn has docked the Ashgrave inside it. He's cutting in without the shard, and its ward is up round him." },
+      'The ward breathes through one vent, the Bellows, at the end of the Seam: a cut down the hull. It opens once a bar.',
+      'Fly the Seam, put a shot through the Bellows while it is open, and the ward falls. Then he has to come out.',
+      { if: 'redeemed', say: "I told Mara you'd stop him. Don't make a liar of me." },
+      { if: 'hive:proof', say: "Corwin flew the Seam once. His recorder kept every turn of it. It's in your nav now." },
+      { if: 'mara_run:fail', say: 'Mara is watching from a borrowed pod. She says fly it the way Corwin would have.' },
+    ],
+    choices: [
+      { text: 'HOW WIDE IS THE SEAM?', reply: ['Wide enough to have built the Ashgrave in. Not wide enough to turn round in.'] },
+      { text: 'AND IF I MISS?', reply: ['Come round and try again. You have until the cache wakes: about fifty bars, by my count.'] },
+      { text: 'ON MY WAY.', reply: ['Go down onto the hull over Graxis. The Seam starts where you land.'] },
+    ],
+    next: 'ashgrave', fail: 'end_escape',
+    log: "PUT A SHOT THROUGH THE BELLOWS. THE SPINDLE'S WARD FELL.", logFail: "HALVARN OPENED THE CACHE BEHIND THE SPINDLE'S WARD.",
   },
   {
     id: 'ashgrave', chapter: 5, chapterTitle: CH5, title: 'ASHGRAVE', contact: 'halvarn', stage: 10,
     objective: "Destroy Halvarn's flagship, the Ashgrave, or board her and take her.", trigger: 'boss', spawn: 'boss',
     failOnDeath: true, failText: 'THE ASHGRAVE GOT AWAY',
     lines: [
+      { if: 'trench_run:ok', say: 'You put out my ward, Razz. Fine. The Ashgrave was never built to hide.' },
       { if: '!sold_out', say: "Enough. I've run out of people to send, so I've come myself." },
       { if: 'sold_out', say: "Still alive? You are persistent. I'll grant Corwin's family that much." },
       'The Ashgrave will finish this. Personally.',
@@ -628,8 +654,10 @@ export const BEATS: Beat[] = [
     epilogue: 'HALVARN GOT AWAY WITH THE SHARD, AND THE COMBINE WILL OPEN THE CACHE. FOR NOW.',
     proof: 'BUT HIS KILL ORDER IS PUBLIC, AND THE WHOLE REACH KNOWS WHAT THE CACHE COST CORWIN VANN.',
     lines: [
-      'Razz? Thank the stars. Your beacon came up on my array an hour ago.',
-      'The Ashgrave jumped out with the shard. Halvarn will open the cache, and the Combine will own what is in it.',
+      { if: '!trench:woke', say: 'Razz? Thank the stars. Your beacon came up on my array an hour ago.' },
+      { if: 'trench:woke', say: "Razz? You're clear of the Spindle. Good. I watched its ward flare from here." },
+      { if: '!trench_run:fail', say: 'The Ashgrave jumped out with the shard. Halvarn will open the cache, and the Combine will own what is in it.' },
+      { if: 'trench_run:fail', say: 'Halvarn opened the cache inside the Spindle and took the Ashgrave out past its ward. The Combine owns it now.' },
       { if: '!sold_out', say: 'Mara is already planning. She says Corwin played a long game, and so can we.' },
       { if: 'sold_out', say: "Mara won't say your name. But she asked if you were alive. That's something." },
       { if: 'hive:proof', say: "But the kill order is on every feed. Halvarn is rich now, and hunted, and he knows it." },
@@ -944,9 +972,16 @@ export class Story {
    * hive on LUMEN SHARD ('uncovered'). Once out, it is aboard for good: the 'hive' beat resolves (now, or
    * on reaching it), and chapter 5 knows what it says. Dying in the hive is no event at all: a retry.
    */
-  onEvent(e: 'arrived' | 'lost' | 'abandoned' | 'died' | 'uncovered'): void {
+  onEvent(e: 'arrived' | 'lost' | 'abandoned' | 'died' | 'uncovered' | 'vent' | 'woke'): void {
     const b = this.current;
     if (!b) return;
+    // The Seam (game/trench.ts): the Bellows was hit while it was open, or the cache woke first.
+    if (e === 'vent' || e === 'woke') {
+      if (b.trigger !== 'trench') return;
+      if (e === 'vent') this.resolve('ok');
+      else { this.flags.add('trench:woke'); this.fail(b.failText ?? 'THE CACHE WOKE'); }
+      return;
+    }
     if (e === 'uncovered') {
       if (this.flags.has('recorder')) return;
       // The order with it is proof however it was found. (On the detour, update() settles its beat; off it,

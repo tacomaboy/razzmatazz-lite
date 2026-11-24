@@ -25,6 +25,8 @@ import { hex, mix, shade } from './color';
 import { backgroundK } from './backdrop';
 import { worldBeat } from './worldBeat';
 import type { PlanetDef } from '../world/sector';
+import { spindleAmong } from '../world/spindle';
+import { SpindleArt } from './spindle';
 
 const LAT = 64;
 const VAL = 32;
@@ -80,6 +82,8 @@ export class PlanetRenderer {
   private ly: number;
   private lz: number;
   stats = 0;
+  /** The Spindle lying in GRAXIS's ring (render/spindle.ts), in ORIGIN REACH only. */
+  readonly spindle: SpindleArt | null = null;
 
   constructor(defs: PlanetDef[], sun: [number, number, number]) {
     const l = Math.hypot(sun[0], sun[1], sun[2]);
@@ -87,6 +91,8 @@ export class PlanetRenderer {
     this.ly = -sun[1] / l;
     this.lz = -sun[2] / l;
     for (const d of defs) if (d.kind !== 'blackhole') this.planets.push(this.build(d));
+    const sf = spindleAmong(defs);
+    if (sf) this.spindle = new SpindleArt(sf, this.lx, this.ly, this.lz);
   }
 
   private build(def: PlanetDef): Planet {
@@ -313,6 +319,8 @@ export class PlanetRenderer {
       .map((p) => ({ p, d: Math.hypot(p.def.x - ex, p.def.y - ey, p.def.z - ez) }))
       .sort((u, v) => v.d - u.d);
     for (const o of order) this.drawPlanet(fb, cam, o.p, kb, ex, ey, ez);
+    // (Depth-tested against the gas giant and its ring, so it lies in the ring.)
+    this.spindle?.draw(fb, cam, kb, ex, ey, ez, PlanetRenderer.BG_DEPTH);
   }
 
   private drawPlanet(fb: FrameBuffer, cam: Camera, p: Planet, kb: number, ex: number, ey: number, ez: number): void {

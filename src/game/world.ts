@@ -22,7 +22,9 @@
  * in-sector warp drive (the original's WarpSystem) crosses the large sectors.
  */
 import { ROCK_SCALE, SECTOR, SECTORS, STATION_MODEL, Sector, type PlanetDef, type StationDef } from '../world/sector';
-import { BAND_Z, CITY_BAND, Surface, parentSector, sectorDef, sectorName, surfaceDefOf, surfaceIndexOf, type CityDef } from '../world/surface';
+import { BAND_Z, CITY_BAND, Surface, TRENCH_SURFACE, isTrench, parentSector, sectorDef, sectorName, surfaceDefOf, surfaceIndexOf, type CityDef } from '../world/surface';
+import { TRENCH_X, TR_RUN, Trench, WELL_Y, type TrenchWire } from './trench';
+import { overSpindle, spindleFrame } from '../world/spindle';
 import { TOWER_SCALE, cityScenery, towerModel, towerPoints } from './cityModels';
 import { LAYOUTS, TURRET_SIZE, WEAPONS, W_CANNON, W_FLAK, W_LASER, W_MISSILE, W_RAIL, mountPoints, titanLayout, turretFor, type Hardpoint, type WeaponSpec } from './weapons';
 import { MASSIVE_KEY, MASSIVE_WRECKS, TITAN, TITAN_NAMES, WING, massiveWreckSpot, titanLawful, titanRoll, wingSize } from './titans';
@@ -875,7 +877,9 @@ export type PickupWire = number[];
 /** A shot: owner's id, what fired it (Bolt.k), x, y, z, vx, vy, vz, life x100, streak x1000, thick, core and glow (BOLT_COLORS), target's id, and the id + 1 of the gunner who fired it from a friend's warship (0: her own pilot, or nobody). */
 export type BoltWire = number[];
 /** The sector as it stands: which, the world's clock and wave, how the stations and wrecks are turned, wrecks on sensors, the gate jump. */
-export interface SectorWire { i: number; t: number; wave: number; yaws: number[]; wrecks: number[]; found: string[]; jump: [number, number]; desc?: [number, number]; diff?: number }
+export interface SectorWire { i: number; t: number; wave: number; yaws: number[]; wrecks: number[]; found: string[]; jump: [number, number]; desc?: [number, number]; diff?: number; tr?: TrenchWire }
+/** The id the Spindle's rim guns' shots carry as their owner (trench.ts): the same on every machine. */
+export const TRENCH_GUN_ID = 2000000001;
 /**
  * A pilot: id, name, colour, their ship's id, the id of the friend's warship they crew (0: none) and
  * their place among her gunners; then their boarding as it stands: the phase (BoardSeq), the ship
@@ -948,6 +952,8 @@ export class World implements StoryHost {
   tap: WorldTap | null = null;
   /** The race specials: what is in use, tethered, latched or showing (specials.ts). */
   readonly specials: Specials;
+  /** The Seam on the Spindle's hull, while the party flies it (game/trench.ts, docs/trench-plan.md). */
+  readonly trench: Trench;
   /** The bugs over a hive world: their brains, acid, splats and spawner (bugs.ts). */
   readonly bugs: Bugs;
   /** Whether NPC ships use their specials (tests of other things turn them off). */
@@ -1054,6 +1060,15 @@ export class World implements StoryHost {
       drop: (x, y, vx, vy, good, qty, value) => this.dropPickup(x, y, vx, vy, good, qty, value),
       debris: (inst, x, y, z, count, vx, vy) => this.debris(inst, x, y, z, count, vx, vy),
       id: () => this.id(),
+    });
+    this.trench = new Trench(this, {
+      damage: (s, dmg, x, y, z, attacker, pen) => this.damage(s, dmg, x, y, z, attacker, pen),
+      hear: (pilot, name, o) => this.hear(pilot, name, o),
+      sparks: (x, y, z, n, kind) => this.sparks(x, y, z, n, kind === 'dust' ? DUST : SPARK),
+      explode: (x, y, z, size) => this.explode(x, y, z, size, null),
+      beat: () => this.beatNow,
+      gunner: () => this.gunnerShip(),
+      climb: () => { if (this.surface && this.descent.phase === 0) { this.say('THE SPINDLE THROWS YOU CLEAR', C.cyan); this.startClimb(); } },
     });
     this.specials = new Specials(this, {
       damage: (s, dmg, x, y, z, attacker, pen) => this.damage(s, dmg, x, y, z, attacker, pen),
@@ -1746,6 +1761,9 @@ export class World implements StoryHost {
         this.say(followers.some((s) => s.tag === 'boss') ? 'THE ASHGRAVE FOLLOWED YOU THROUGH THE GATE' : 'HOSTILES FOLLOWED YOU THROUGH THE GATE', C.red);
       this.maybeTitan();
     }
+    // The Seam starts its run as the party comes down into it (a guest is told the host's: mirrorTrench).
+    if (isTrench(i)) { if (!this.mirror) this.trench.begin(this.difficulty); }
+    else this.trench.end();
   }
 
   /**
@@ -1947,7 +1965,8 @@ export class World implements StoryHost {
         p.x = s.fromX + fx * 120 * e; p.y = s.fromY + fy * 120 * e; p.z = 0;
         pitch = -0.3 * e;
       } else if (d.phase === 2) {
-        this.flyDive(p, s.fromX, s.fromY, s.fromX + fx * 700, s.fromY + fy * 700, -650, s.course, k, true, 0.5);
+        // (No re-entry flame diving onto the Spindle: it has no air.)
+        this.flyDive(p, s.fromX, s.fromY, s.fromX + fx * 700, s.fromY + fy * 700, -650, s.course, k, !isTrench(d.dest), 0.5);
         pitch = this.dive.pitch; size = this.dive.size;
       } else if (d.phase === 3) {
         // Out of the cloud deck: down from above it, levelling off.
@@ -2180,6 +2199,7 @@ export class World implements StoryHost {
     const p = pilot.ship;
     if (this.tutorial) return 'SIMULATOR: WARP DRIVE OFFLINE';
     // Down on a planet the air is too thick to fold: city to city is flown.
+    if (this.trench.active) return 'NO ROOM TO WARP IN THE SEAM';
     if (this.surface) return 'TOO MUCH AIR - NO WARP ON A PLANET';
     if (Math.hypot(t.x - p.x, t.y - p.y) < t.stop + p.half + 700) return `ALREADY AT ${t.label}`;
     if (pilot.warpCool > 0) return `WARP DRIVE COOLING - ${Math.ceil(pilot.warpCool)}S`;
@@ -5629,6 +5649,8 @@ export class World implements StoryHost {
       f.hullMax = f.hull = Math.round(f.hullMax * 1.8);
       f.shieldMax = f.shield = Math.round(f.shieldMax * 1.8);
     } else {
+      // (Not while the party is still in the Seam: the Ashgrave comes out once the Spindle has thrown them clear.)
+      if (this.trench.active) return false;
       const [x, y] = at(3600);
       const s = this.placeAshgrave(x, y, 0);
       s.target = p;
@@ -5690,11 +5712,68 @@ export class World implements StoryHost {
     return this.host.credits;
   }
 
+  /**
+   * Whether the Spindle takes visitors: while the story's beat is the Seam, or in a world without a story
+   * (a session's sandbox) where it is always there to fly. (The flight sim's page and the console drop a
+   * pilot straight in: practiceTrench.)
+   */
+  /** Whether the Spindle's ward is up (drawn as a shimmer over the hull in space): until the Bellows is hit. */
+  spindleWardUp(): boolean {
+    return !this.trench.wardDown && !this.story.flags.has('trench_run:ok');
+  }
+
+  spindleWanted(): boolean {
+    if (this.tutorial) return false;
+    return !this.story.active || this.story.current?.trigger === 'trench';
+  }
+
+  /**
+   * Into the Seam at once, without the descent (the flight sim's page, the console's `razz.trench()`): the
+   * party at its mouth, the run started. A practice run settles no story unless the story is at the Seam.
+   */
+  practiceTrench(): void {
+    if (this.mirror) return;
+    this.descent.phase = 0;
+    this.loadSector(TRENCH_SURFACE, false);
+    const sd = surfaceDefOf(TRENCH_SURFACE)!;
+    this.pilots.forEach((q, k) => {
+      const p = q.ship, row = Math.ceil(k / 2), side = k === 0 ? 0 : (k % 2 ? 1 : -1) * row * 90;
+      p.alive = true;
+      p.x = sd.descent.x + side; p.y = sd.descent.y - row * 120;
+      p.heading = 0; p.vx = 0; p.vy = 60; p.angVel = 0; p.z = 0;
+      p.inst.scale = p.scale;
+    });
+    this.trench.practice = this.story.current?.trigger !== 'trench';
+  }
+
+  /** The Spindle's rim guns' shots belong to this (never in the world's list, so nothing can hit it). */
+  private trenchGun: Ship | null = null;
+  private gunnerShip(): Ship {
+    if (!this.trenchGun) {
+      const g = this.makeShip(R_HELIOS, C_FIGHTER, ROLE_PIRATE);
+      g.inst.id = TRENCH_GUN_ID;
+      g.label = "THE SPINDLE'S RIM GUNS";
+      g.alive = true;
+      this.trenchGun = g;
+    }
+    return this.trenchGun;
+  }
+
   /** Where the current objective points (for the HUD waypoint), or null. */
   objectivePos(): { x: number; y: number; label: string } | null {
     if (this.tutorial) return this.tutorial.target();
+    // In the Seam: down it to the Bellows.
+    if (this.trench.active && this.trench.phase === TR_RUN) return { x: TRENCH_X, y: WELL_Y, label: 'THE BELLOWS' };
     const b = this.story.current;
     if (!b) return null;
+    if (b.trigger === 'trench') {
+      // The Spindle, lying in GRAXIS's ring (from any other sector, by the gate home).
+      if (this.sectorIndex === 0) {
+        const f = spindleFrame();
+        return f ? { x: f.cx, y: f.cy, label: 'THE SPINDLE (GRAXIS RING)' } : null;
+      }
+      return this.surface ? null : { x: this.gate.x, y: this.gate.y, label: 'GATE TO ORIGIN REACH' };
+    }
     if (b.sector !== undefined && b.target) {
       const here = this.sectorIndex, sd = surfaceDefOf(here);
       if (sd) {
@@ -5823,6 +5902,8 @@ export class World implements StoryHost {
     }
     this.updateRocks(dt);
     this.updateBolts(dt);
+    // The Seam (game/trench.ts): its walls and barriers, the rim guns, the fighters, the Bellows, the clock.
+    this.trench.update(dt);
     this.updatePickups(dt);
     this.traffic(dt);
     this.bugs.update(dt);
@@ -5862,7 +5943,9 @@ export class World implements StoryHost {
       pilot.descendPrompt = -1;
       pilot.climbPrompt = false;
       if (!pilot.berthed && !this.jumping(pilot) && pilot.warp.phase === 0 && !this.tutorial) {
-        if (this.surface) {
+        if (this.surface && this.trench.active) {
+          // (No way out of the Seam mid-run: the Spindle throws the party clear when the run is over.)
+        } else if (this.surface) {
           // (Nobody climbs while a friend is down in the hive: the party goes up together.)
           pilot.climbPrompt = !this.ships.some((s) => s.alive && s !== p && !s.pilot && this.hostile(s, p) && Math.hypot(s.x - p.x, s.y - p.y) < 900) && !this.pilots.some((q) => q.hiveSeq.phase !== 0);
           const into = pilot.edgeTouching && p.speed > 15;
@@ -5874,6 +5957,8 @@ export class World implements StoryHost {
             const k = surfaceIndexOf(this.sectorIndex, pl.name);
             if (k >= 0) pilot.descendPrompt = k;
           }
+          // Over the Spindle's hull in GRAXIS's ring, while the Seam is wanted: down onto it.
+          if (this.spindleWanted() && this.sectorIndex === 0 && p.speed <= 90 && overSpindle(p.x, p.y)) pilot.descendPrompt = TRENCH_SURFACE;
         }
       }
       // Over the clearing at a hive's mouth, slow, with no bug within 600: Enter lands there (docs/planet-plan.md 3.1).
@@ -6378,6 +6463,8 @@ export class World implements StoryHost {
   private traffic(dt: number): void {
     // The flight sim's range stays empty: no merchants, patrols, distress calls or raids.
     if (this.tutorial || this.combatTest) return;
+    // (Nothing flies the Seam but the party and the Combine's interceptors: trench.ts sends those.)
+    if (this.trench.active) return;
     let merchants = 0, pirates = 0;
     for (const s of this.ships) {
       if (s.role === ROLE_MERCHANT && !s.escortOf) merchants++;
@@ -7398,6 +7485,7 @@ export class World implements StoryHost {
       jump: [this.jump.phase, this.jump.dest],
       desc: [this.descent.phase, this.descent.dest],
       diff: this.difficulty,
+      tr: this.trench.wire(),
     };
   }
 
@@ -7534,6 +7622,7 @@ export class World implements StoryHost {
     this.jump.t = 0;
     this.jump.menu = false;
     this.mirrorDescent(w.desc);
+    this.trench.mirror(w.tr, isTrench(w.i));
     this.ships.length = 0;
     this.mShips.clear();
     this.rocks.length = 0;
@@ -7573,6 +7662,7 @@ export class World implements StoryHost {
     }
     this.jump.dest = w.jump[1];
     this.mirrorDescent(w.desc);
+    this.trench.mirror(w.tr, isTrench(this.sectorIndex));
   }
 
   /** The host's descent or climb: a new phase starts here too, from where each ship is (the pose is flown locally). */
@@ -7788,7 +7878,9 @@ export class World implements StoryHost {
    */
   mirrorBolt(w: BoltWire, at: number | undefined): void {
     const [oid, k, x, y, z, vx, vy, vz, life, len, thick, ci, gi, tid, by] = w;
-    const s = this.mShips.get(oid);
+    // (The Spindle's rim guns are no ship in the list: their shots carry the phantom gunner's id.)
+    const s = this.mShips.get(oid) ?? (oid === TRENCH_GUN_ID ? this.gunnerShip() : undefined);
+    if (s && oid === TRENCH_GUN_ID) { s.x = x; s.y = y; }
     // (A gunner's shot from the local pilot's own warship is not one the mirror fired.)
     // (Nor is one its prism ward turned back.)
     if (!s || (s === this.local.ship && !by && k !== 6)) return;
@@ -8116,6 +8208,8 @@ export class World implements StoryHost {
     this.updateRocks(dt);
     this.updateBolts(dt);
     this.bugs.tick(dt);
+    // The Seam: the walls hold the local ship as the host's do, and the guns turn and the count is said here too.
+    if (this.trench.active) { this.trench.containOwn(own, dt); this.trench.update(dt); }
     for (const p of this.pickups) {
       p.t += dt;
       p.vx *= Math.exp(-0.8 * dt);
