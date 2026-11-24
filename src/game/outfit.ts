@@ -71,6 +71,13 @@ export function upgradePrice(cls: number, nextLevel: number): number {
   return Math.round((CLASSES[cls].price * [0, 0.12, 0.23, 0.37][nextLevel]) / 10) * 10;
 }
 
+/** What a hull's fitted systems fetch when it changes hands (traded in, or left for a prize): half what their Mks cost, as a gun's resale. */
+export function upgradeResale(cls: number, levels: readonly number[]): number {
+  let paid = 0;
+  for (const level of levels) for (let k = 1; k <= level; k++) paid += upgradePrice(cls, k);
+  return Math.round(paid / 2);
+}
+
 export const BOOST_PULSE = 0.12;
 
 /**

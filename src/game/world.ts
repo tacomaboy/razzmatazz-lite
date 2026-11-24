@@ -4092,7 +4092,8 @@ export class World implements StoryHost {
       }
     }
     const oldName = `${RACES[p.race].name} ${p.def.name}`, oldFuel = pilot.fuel;
-    let paid = Math.round(p.def.price * 0.6);
+    // (As hullSale: the hull at trade-in and its systems at half; the guns go to the armory while it has room.)
+    let paid = Math.round(p.def.price * 0.6) + pilot.systemsResale();
     for (const h of pilot.hardpoints()) {
       if (!h.fit) continue;
       if (pilot.armory.length < ARMORY_MAX) pilot.armory.push(h.fit);

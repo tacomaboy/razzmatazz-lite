@@ -1056,6 +1056,9 @@ export class DockMenu {
     stat('LENGTH/SPEED', `${c.length}/${Math.round(topSpeed(c))}`);
     stat('CARGO', `${c.cargo}`);
     stat('TRADE-IN', `${world.local.tradeIn()}`);
+    // (The systems fitted to the hull flown now are paid back at half, as its guns are.)
+    const systems = world.local.systemsResale();
+    if (systems > 0) stat('  OF IT SYSTEMS', `${systems}`);
     button(fb, owned ? 'OWNED' : 'BUY HULL', bx, sy + 1, 'buyship', GOLD, !owned && c.price - world.local.tradeIn() <= world.local.credits);
     if (!owned) text(fb, 'SYSTEMS START STOCK', bx + 40, sy + 3, GOLD);
     // The paint shop, for the hull the pilot flies now: GOLD, CHROME, or back to stock.

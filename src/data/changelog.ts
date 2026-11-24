@@ -28,8 +28,17 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    date: '2026-11-24',
+    name: 'Trade-ins',
+    changed: [
+      'Trading in a hull, or leaving it for a prize, now pays back half of what its systems upgrades cost, as guns do.',
+      'The shipyard shows how much of its trade-in offer is your systems.',
+    ],
+  },
+  {
     date: '2026-11-23',
     name: 'Code review',
+    build: 'DqXogEhM',
     fixed: [
       'A boost held as the docking autopilot took over no longer drains the meter in port.',
       'Shot down mid-stunt, the new ship no longer carries the stunt on.',

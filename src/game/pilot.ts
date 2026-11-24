@@ -9,7 +9,7 @@
  */
 import { clamp } from '../core/math';
 import { GOODS, type Mission } from './economy';
-import { ARMORY_MAX, SZ_LIGHT, arcOf, noseArc, resale, type Fit } from './outfit';
+import { ARMORY_MAX, SZ_LIGHT, arcOf, noseArc, resale, upgradeResale, type Fit } from './outfit';
 import { RACES, R_HELIOS } from './races';
 import type { ManeuverKind } from './maneuvers';
 import type { Boarding } from './boarding';
@@ -290,14 +290,19 @@ export class Pilot {
     return this.hardpoints().map((h) => h.fit);
   }
 
-  /** Current hull's trade-in value: the hull at sixty per cent, and whatever guns are fitted to it at half their price. */
+  /** Current hull's trade-in value: the hull at sixty per cent, and whatever guns and systems are fitted to it at half their price. */
   tradeIn(): number {
-    return Math.round(this.ship.def.price * 0.6) + this.hardpoints().reduce((a, h) => a + (h.fit ? resale(h.fit.weapon, h.fit.tier) : 0), 0);
+    return Math.round(this.ship.def.price * 0.6) + this.systemsResale() + this.hardpoints().reduce((a, h) => a + (h.fit ? resale(h.fit.weapon, h.fit.tier) : 0), 0);
   }
 
-  /** What the pilot's own hull fetches when they move to a prize: the hull at trade-in, and the guns the armory has no room for. */
+  /** The part of a trade-in that is the hull's fitted systems (shields, engines, thrusters, boost): half what their Mks cost. */
+  systemsResale(): number {
+    return upgradeResale(this.ship.cls, this.ship.upgrades);
+  }
+
+  /** What the pilot's own hull fetches when they move to a prize: the hull at trade-in, its systems at half, and the guns the armory has no room for. */
   hullSale(): number {
-    let room = ARMORY_MAX - this.armory.length, paid = Math.round(this.ship.def.price * 0.6);
+    let room = ARMORY_MAX - this.armory.length, paid = Math.round(this.ship.def.price * 0.6) + this.systemsResale();
     for (const h of this.hardpoints()) if (h.fit) { if (room > 0) room--; else paid += resale(h.fit.weapon, h.fit.tier); }
     return paid;
   }

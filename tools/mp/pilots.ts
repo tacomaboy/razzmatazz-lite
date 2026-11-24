@@ -29,7 +29,7 @@ import { generateDeck } from '../../src/game/boardingDeck';
 import type { BoardingSetup } from '../../src/game/boarding';
 import { LEGACY_HULL, type SaveData } from '../../src/game/save';
 import { ELITE_ODDS } from '../../src/game/world';
-import { TIER_DMG, paintPrice, upgradePrice } from '../../src/game/outfit';
+import { TIER_DMG, paintPrice, upgradePrice, upgradeResale } from '../../src/game/outfit';
 import { cleanPilot } from '../../src/game/keep';
 import { WEAPONS, W_CANNON } from '../../src/game/weapons';
 import { CLASSES, C_FREIGHTER, C_FRIGATE } from '../../src/game/races';
@@ -1280,7 +1280,16 @@ console.log('Hull upgrades:');
   check(same(restored.upgrades, ship.upgrades) && restored.shieldMax === ship.shieldMax && restored.boostMax === ship.boostMax
     && restored.def.accel === ship.def.accel && restored.def.turn === ship.def.turn
     && restored.def.turnResp === ship.def.turnResp, 'all four installed systems fly again after a save and load');
-  loaded.buyShip(loaded.host, restored.race, C_FRIGATE);
+  // The systems are paid back at half on a trade-in, as guns are, and the shipyard counts them in its offer.
+  {
+    const lp = loaded.host, spent = [1, 2, 3].reduce((t, k) => t + upgradePrice(restored.cls, k), 0) * 4;
+    const back = upgradeResale(restored.cls, restored.upgrades), offer = lp.tradeIn(), purse = lp.credits;
+    check(back === Math.round(spent / 2) && lp.systemsResale() === back && offer >= Math.round(restored.def.price * 0.6) + back,
+      `four MK III systems (${spent} CR) count ${back} CR towards the trade-in, half what they cost`);
+    check(lp.hullSale() >= Math.round(restored.def.price * 0.6) + back, 'and towards what the hull fetches when its pilot takes command of a prize');
+    loaded.buyShip(lp, restored.race, C_FRIGATE);
+    check(lp.credits === purse - (CLASSES[C_FRIGATE].price - offer), 'the new hull costs its price less that whole offer');
+  }
   check(loaded.host.ship.cls === C_FRIGATE && same(loaded.host.ship.upgrades, [0, 0, 0, 0]) && !('upgrades' in loaded.saveState()),
     'trading the hull leaves the new one stock and omits upgrades from its save');
   loaded.loadState({ ...saved, upgrades: [1, 2, 3] });
