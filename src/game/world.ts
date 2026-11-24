@@ -44,7 +44,7 @@ import { FINISH_NAMES, FIN_CHROME, FIN_GOLD, FIN_STOCK } from '../render/metal';
 import { berthAxes, berthClearance, berthGlide, dockColumns, dockPartBounds, type BerthPose, type DockBounds } from './berth';
 import { dockPointsOf, emitParts, makeParts, poseParts, type DockPointDef, type StationPart } from './stationParts';
 import { GOODS, G_CONTRABAND, G_FUEL, G_MINERALS, G_TECH, G_WEAPONS, Market, ST_DEN, ST_MILITARY, ST_MINING, ST_REFINERY, ST_RESEARCH, ST_SENSOR, ST_SHIPYARD, ST_TRADING, generateMissions, type Mission } from './economy';
-import { ALLIES, Story, spawnTag, type Spawn, type StoryHost } from './story';
+import { ALLIES, INTERLUDE_PAY, Story, spawnTag, type Spawn, type StoryHost } from './story';
 import { Tutorial, type Lesson } from './tutorial';
 import { MANEUVER_COST, MANEUVER_DUR, MANEUVER_NAME, type ManeuverKind } from './maneuvers';
 import { SPECIALS, Specials, makeDrone, specialOf, type SpecialDef } from './specials';
@@ -3392,6 +3392,7 @@ export class World implements StoryHost {
       }
       st.missionClock = this.time;
     }
+    this.interludeOffers(st);
     // Deliveries due here (short ones are told what they lack: it can be bought at the counter, and then counts at once).
     this.deliverDue(pilot, st, true);
     // Side jobs that end here: the black box or the cargo pods handed over.
@@ -5589,6 +5590,8 @@ export class World implements StoryHost {
     const pilot = this.ownerOf(m);
     if (!pilot) return;
     pilot.credits += m.reward;
+    // (An interlude between chapters counts the jobs Razz finishes.)
+    if (pilot === this.host) this.story.noteJob();
     const race = m.race ?? this.stations[m.giver]?.def.race;
     if (race !== undefined) this.adjustStanding(pilot, race, m.standing, '');
     this.hear(pilot, 'missionDone');
@@ -5930,6 +5933,31 @@ export class World implements StoryHost {
 
   funds(): number {
     return this.host.credits;
+  }
+
+  /** What an interlude's goals read (story.ts Goal): the hull flown, its system upgrade levels, the hull whole. */
+  storyKit(): { cls: number; upgrades: number; repaired: boolean } {
+    const p = this.host.ship;
+    return { cls: p.cls, upgrades: p.upgrades.reduce((a, b) => a + b, 0), repaired: p.hull >= p.hullMax };
+  }
+
+  /**
+   * In an interlude between chapters, the contract board leans toward the story: one delivery and one bounty
+   * (the existing kinds, as generated) are put up by the next contact's people, and pay half again. Only
+   * offers not yet taken; a board is marked once per interlude (its words name who put them up).
+   */
+  private interludeOffers(st: Station): void {
+    const d = this.story.interlude;
+    if (!d || this.multiplayer) return;
+    const tag = `${d.offer.who}: `;
+    if (st.missions.some((m) => m.title.startsWith(tag))) return;
+    for (const kind of ['deliver', 'bounty'] as const) {
+      const m = st.missions.find((q) => q.kind === kind && !q.brief);
+      if (!m) continue;
+      m.reward = Math.round((m.reward * INTERLUDE_PAY) / 10) * 10;
+      m.title = tag + m.title;
+      m.brief = kind === 'deliver' ? d.offer.deliver : d.offer.bounty;
+    }
   }
 
   /** Whether the Spindle's ward is up (drawn as a shimmer over the hull in space): until the Bellows is hit. */

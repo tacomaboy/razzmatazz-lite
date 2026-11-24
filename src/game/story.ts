@@ -19,6 +19,10 @@
  * After a contact has spoken, Razz can answer with one of a few replies. Each draws its own
  * response; some carry consequences (credits paid or received, standing, flags that later lines
  * remember) and some change the route.
+ *
+ * Between chapters the story pauses (INTERLUDES, docs/pacing.md): the last contact says why there is
+ * time, the journal lists what would help (credits, a job, a better hull, upgrades, repairs), and the
+ * next contact calls when Razz chooses, when the goals are met, or (asking) after a long while.
  */
 import { SPREAD } from '../world/sector';
 
@@ -991,6 +995,222 @@ export const BEATS: Beat[] = [
 /** Every beat by id. */
 export const BEAT: Record<string, Beat> = Object.fromEntries(BEATS.map((b) => [b.id, b]));
 export const START = 'call';
+
+// ---- Interludes: the story pauses between chapters (docs/pacing.md) -------------------------------
+
+/**
+ * Something to do while the story waits. 'earn': credits earned since the pause began; 'contract': contracts
+ * and side jobs finished since then; 'hull': fly a hull of this class or bigger (races.ts CLASSES: 4 frigate,
+ * 5 destroyer); 'upgrade': system upgrade levels fitted to the ship flown now; 'repair': the hull at 100%.
+ * None is required: they are what the next chapter will ask of Razz.
+ */
+export interface Goal { kind: 'earn' | 'contract' | 'hull' | 'upgrade' | 'repair'; n: number; text: string }
+
+/**
+ * A pause before a beat (keyed by the beat it waits before). The last beat's contact says why there is time
+ * (`close`); the next beat's contact calls when Razz is ready: when Razz chooses to go on (`call`), once the
+ * goals are met (`busy`), or after a long while, asking (`check`: READY / NOT YET). Never a gate.
+ */
+export interface InterludeDef {
+  /** Taken only when this holds (on the flags as the last beat ended). */
+  if?: Cond;
+  /** Who will call. */
+  contact: string;
+  /** The journal: why there is time. */
+  why: string;
+  /** Said by the last beat's contact as it ends. */
+  close: Line[];
+  goals: Goal[];
+  /** Seconds until the contact checks in (and again after NOT YET). */
+  checkIn: number;
+  busy: Line[];
+  call: Line[];
+  check: Line[];
+  goReply: Line[];
+  waitReply: Line[];
+  /** What the ports in the sector offer meanwhile: whose run it is, and the contract board's words for it. */
+  offer: { who: string; deliver: string; bounty: string; bar: string };
+}
+
+const GOAL_REPAIR: Goal = { kind: 'repair', n: 1, text: 'REPAIR YOUR HULL TO 100%' };
+const GOAL_FRIGATE: Goal = { kind: 'hull', n: 4, text: 'FLY A FRIGATE OR BIGGER (SHIPYARD)' };
+const GOAL_DESTROYER: Goal = { kind: 'hull', n: 5, text: 'FLY A DESTROYER OR BIGGER (SHIPYARD)' };
+const earn = (n: number): Goal => ({ kind: 'earn', n, text: `EARN ${n} CR` });
+const jobs = (n: number): Goal => ({ kind: 'contract', n, text: n === 1 ? 'FINISH A CONTRACT OR SIDE JOB' : `FINISH ${n} CONTRACTS OR SIDE JOBS` });
+const kit = (n: number): Goal => ({ kind: 'upgrade', n, text: n === 1 ? 'FIT A SYSTEM UPGRADE (UPGRADES)' : `FIT ${n} LEVELS OF SYSTEM UPGRADES (UPGRADES)` });
+
+export const INTERLUDES: Record<string, InterludeDef> = {
+  // Chapter 1 to 2: Deacon watches before he talks.
+  deacon_price: {
+    contact: 'deacon', checkIn: 240,
+    why: 'DEACON WANTS TO BE SURE NOBODY FOLLOWED YOU BEFORE HE TALKS. A FEW DAYS OF HONEST COURIER WORK WILL SETTLE HIM.',
+    close: [
+      "Deacon's people saw you dock. He won't talk to anyone fresh off an estate call until he's sure nobody followed you.",
+      "Give him a few days. Work like the courier you are, earn a little, keep your head down. He'll call you.",
+    ],
+    goals: [earn(600), jobs(1)],
+    busy: ["Heard you've been busy. Hauling, paying your way, nobody on your tail. Alright. We can talk."],
+    call: ["You're keen, I'll give you that. Nobody followed you that I can see. Alright."],
+    check: ["It's Deacon. I've watched you long enough. Want to talk now, or keep working a while?"],
+    goReply: ['Good. Listen close.'], waitReply: ["Suit yourself. I'm not going anywhere. Call when you're ready."],
+    offer: {
+      who: 'DEACON', deliver: "A FRIEND OF DEACON'S NEEDS THIS MOVED, QUIET AND QUICK. PAYS OVER THE RATE.",
+      bounty: "RAIDERS HAVE BEEN SNIFFING ROUND TRADINGPOST ALPHA. DEACON'S FRIENDS PAY OVER THE BOUNTY TO SEE THEM GONE.",
+      bar: "LOOKING FOR WORK? THE CONTRACT BOARD HAS A RUN FROM DEACON'S PEOPLE. THEY PAY OVER THE RATE.",
+    },
+  },
+  // Chapter 2 to 3 (the front door): Reyes's office is slow.
+  reyes: {
+    contact: 'reyes', checkIn: 360,
+    why: "THE NAVY MOVES AT THE SPEED OF PAPERWORK: REYES WILL SEE YOU WHEN THE REQUEST CLEARS. MEANWHILE THE HEAT FROM THE TAIL DIES DOWN, AND REYES READS RECORDS.",
+    close: [
+      "You made Korrex. Your request is on Reyes's desk now, and the Navy moves at the speed of paperwork. Days, kid.",
+      'Let the heat from that tail die down. Fly some honest work: Reyes reads records.',
+    ],
+    goals: [earn(1000), jobs(1), GOAL_REPAIR],
+    busy: ['This is Commander Reyes. Your record crossed my desk. Clean contracts, debts paid. Unusual, for one of Vann\'s. Come in.'],
+    call: ["This is Commander Reyes. My office tells me you've been asking after me. Very well."],
+    check: ['Commander Reyes. Your request has cleared. Shall we talk now, or do you have business elsewhere?'],
+    goReply: ["Then let's begin."], waitReply: ["I'll keep the file open. Not forever."],
+    offer: {
+      who: 'KORREX NAVY', deliver: 'THE NAVY QUARTERMASTER AT KORREX NEEDS THIS MOVED. IT LOOKS GOOD ON A RECORD, AND PAYS OVER THE RATE.',
+      bounty: 'THE KORREX PATROL IS STRETCHED THIN. A BOUNTY FLOWN FOR THEM IS NOTED, AND PAID OVER THE RATE.',
+      bar: 'THE NAVY IS POSTING WORK ON THE CONTRACT BOARD. IF YOU WANT A CLEAN RECORD, THAT IS WHERE YOU GET ONE.',
+    },
+  },
+  // Chapter 2 to 3 (the back door): Tallow never sees anyone the week they were shot at.
+  broker: {
+    contact: 'tallow', checkIn: 360,
+    why: 'MOTHER TALLOW NEVER SEES ANYONE THE SAME WEEK THEY WERE SHOT AT. LET THE HEAT DIE DOWN, AND EARN: HER PRICES ARE NOT CHEAP.',
+    close: [
+      "One last thing before I go dark. Tallow doesn't see anyone the same week they've been shot at. Bad for business.",
+      "Let the heat die down and earn some coin, kid. Her prices aren't cheap. She'll send for you.",
+    ],
+    goals: [earn(1200), jobs(1), GOAL_REPAIR],
+    busy: ["My little birds say you've been busy, dear, and paying your way. Come in, come in."],
+    call: ['Impatient, dear? Good. Impatience pays my rent.'],
+    check: ["Mother Tallow, dear. The heat's off you. Shall we do business, or are you still counting your coin?"],
+    goReply: ['Lovely.'], waitReply: ['Take your time, dear. My prices only go up.'],
+    offer: {
+      who: 'TALLOW', deliver: "ONE OF MOTHER TALLOW'S BUYERS WANTS THIS DELIVERED. NO QUESTIONS, A LITTLE EXTRA.",
+      bounty: "RAIDERS ARE CUTTING INTO TALLOW'S TRADE. SHE PAYS OVER THE BOUNTY TO SEE THEM GONE.",
+      bar: "MOTHER TALLOW HAS WORK ON THE CONTRACT BOARD. SHE PAYS OVER THE RATE, AND REMEMBERS WHO TOOK IT.",
+    },
+  },
+  // Chapter 3 to 4: Locke needs days to decode the manifest.
+  archivist: {
+    contact: 'locke', checkIn: 420,
+    why: "THE MANIFEST IS ON ITS WAY TO AN ARCHIVIST WHO CAN READ IT. DECODING TAKES DAYS. CHAPTER 4 IS A RACE: A REAL WARSHIP WILL HELP.",
+    close: [
+      { if: 'reyes:ok', say: "The file is only a fragment. I've sent a copy to an archivist who can read it. That will take days." },
+      { if: 'broker:ok', say: "The file's only a fragment, dear. I've passed word to an archivist who can read it, for a fee. It'll take days." },
+      'Whatever is in it, people have died for it. Get yourself a ship that can take a hit before it is read.',
+    ],
+    goals: [earn(2000), jobs(1), GOAL_FRIGATE],
+    busy: ["Razz? I hear you've been busy, and that you're flying something with teeth now. Good. You may want it."],
+    call: ["Razz? I'm not done with the fragment, but I'm done enough."],
+    check: ["The fragment is decoded, mostly. Do you want to hear it now?"],
+    goReply: ['Then listen.'], waitReply: ['Of course. It has waited this long.'],
+    offer: {
+      who: 'HELIX', deliver: 'THE LAB AT RESEARCH STATION HELIX NEEDS SUPPLIES. THE RESEARCH GRANT PAYS OVER THE RATE.',
+      bounty: 'RAIDERS HAVE BEEN SHADOWING SURVEY SHIPS. THE LAB AT HELIX PAYS OVER THE BOUNTY TO SEE THEM GONE.',
+      bar: 'THE LAB AT HELIX IS POSTING WORK ON THE CONTRACT BOARD. GRANT MONEY: IT PAYS OVER THE RATE.',
+    },
+  },
+  // Chapter 4 to 5: the Combine regroups after Graxis.
+  offer: {
+    contact: 'halvarn', checkIn: 480,
+    why: 'THE BRIGHTLINE COMBINE LOST FACE AT GRAXIS. THEY WILL REGROUP BEFORE THEY COME AT YOU, AND THEY WILL COME. THE FIGHTS AHEAD RECOMMEND A DESTROYER.',
+    close: [
+      'The Combine lost face at Graxis. They will regroup before they come at you again, and they will come.',
+      'Use the time. A better hull, better shields. When they call, I want you able to say no.',
+    ],
+    goals: [earn(2500), jobs(1), kit(1), GOAL_REPAIR],
+    busy: ['This channel is not one you gave out, Razz. Indulge me a moment.'],
+    call: ['Ah. You have been expecting me, I think.'],
+    check: ['A patient man would wait longer, Razz. I am not one. Shall we talk?'],
+    goReply: ['Good.'], waitReply: ['A few more days, then. The price only goes down.'],
+    offer: {
+      who: "MARA'S FRIENDS", deliver: "MARA'S FRIENDS ON THE LANES NEED THIS MOVED BEFORE THE COMBINE NOTICES. THEY PAY WELL.",
+      bounty: "COMBINE-PAID RAIDERS ARE TESTING THE LANES. MARA'S FRIENDS PAY OVER THE BOUNTY TO SEE THEM GONE.",
+      bar: "FRIENDS OF MARA VANN ARE POSTING WORK ON THE CONTRACT BOARD. GOOD PAY, AND IT KEEPS THE COMBINE HONEST.",
+    },
+  },
+  // Chapter 5, before the Ashgrave arc: Locke works out how to reach Halvarn behind the Spindle's ward.
+  trench_run: {
+    // (Not after ONE LAST CALL: the cache opens within the hour, and Razz is already late.)
+    if: '!sold_out',
+    contact: 'locke', checkIn: 480,
+    why: "HALVARN HAS GONE TO GROUND AT GRAXIS BEHIND SOMETHING LOCKE CALLS A WARD. LOCKE NEEDS DAYS TO WORK OUT A WAY IN. THEN IT IS THE ASHGRAVE: A DESTROYER AND UPGRADES ARE RECOMMENDED.",
+    close: [
+      "Halvarn's gone to ground at Graxis, behind something Locke calls a ward. Locke needs a few days to work out how we get at him.",
+      "His cutters will take as long. Use the time, Razz: a destroyer, upgrades, a sound hull. When Locke calls, it'll be the Ashgrave.",
+    ],
+    goals: [GOAL_DESTROYER, kit(2), GOAL_REPAIR],
+    busy: ["Razz, it's Locke. Mara says you've been at the shipyards. Good. I've found the way in, and I'd rather you went in armed."],
+    call: ["Razz, it's Locke. You're ready early. Good. I've found the way in."],
+    check: ['Locke here. I know how to reach him. Do you want to go now, or do you need longer?'],
+    goReply: ["Then here's how."], waitReply: ["I'll keep watching Graxis. His cutters are slow."],
+    offer: {
+      who: 'SHIPYARD DELTA', deliver: 'THE OSSAR AT SHIPYARD DELTA OWED CORWIN. THEY PAY OVER THE RATE FOR THIS RUN.',
+      bounty: 'COMBINE OUTRIDERS ARE PROBING THE LANES ROUND GRAXIS. THE OSSAR PAY OVER THE BOUNTY TO SEE THEM GONE.',
+      bar: 'THE OSSAR AT SHIPYARD DELTA ARE POSTING WORK ON THE CONTRACT BOARD. THEY PAY WELL. THEY REMEMBER CORWIN.',
+    },
+  },
+  // After THE LONG GAME: Locke keeps the array listening (this was a minute's wait).
+  long_call: {
+    contact: 'locke', checkIn: 120,
+    why: 'HALVARN GOT AWAY. DR LOCKE KEEPS THE ARRAY LISTENING FOR THE ASHGRAVE, AND WILL CALL WHEN IT HEARS SOMETHING.',
+    close: ["If the array hears him, you'll be the first I call. Until then, live, Razz. And get a better ship. Just in case."],
+    goals: [earn(2000), jobs(1)],
+    busy: ["Locke again. I hear you've been busy. Good, because so has the array."],
+    call: ['Good timing. I was about to call you.'],
+    check: ["Locke here. The array's picked something up. Do you want to hear it now, or is it a bad time?"],
+    goReply: ['Alright.'], waitReply: ["It'll keep a while. Call when you can."],
+    offer: {
+      who: 'HELIX', deliver: 'THE LAB AT RESEARCH STATION HELIX NEEDS SUPPLIES FOR THE ARRAY. GRANT MONEY: OVER THE RATE.',
+      bounty: 'RAIDERS ARE NESTING NEAR THE LANES. THE LAB AT HELIX PAYS OVER THE BOUNTY TO KEEP THEM CLEAR.',
+      bar: 'THE LAB AT HELIX IS POSTING WORK ON THE CONTRACT BOARD. IT PAYS OVER THE RATE.',
+    },
+  },
+  // Chapter 6, before the reckoning: the Maw takes days to reach unseen, and the Ashgrave is refitting.
+  reckoning: {
+    contact: 'locke', checkIn: 480,
+    why: "THE ASHGRAVE IS REFITTING IN THE MAW, AND GETTING THERE UNSEEN TAKES DAYS TO ARRANGE. DR LOCKE WILL CALL WHEN THE WAY IS OPEN. THE RECKONING RECOMMENDS A DESTROYER OR BETTER WITH MK III UPGRADES.",
+    close: [
+      "Getting into the Maw unseen takes days to arrange, and he isn't finished refitting. Neither should you be.",
+      "The Maw is no place for a light hull, Razz. Arm, repair, and I'll call when the way is open.",
+    ],
+    goals: [GOAL_DESTROYER, kit(4), GOAL_REPAIR],
+    busy: ["Razz, it's Locke. I hear you've been arming. Good: the way into the Maw is open. And someone wants a word."],
+    call: ["Razz, it's Locke. The way into the Maw is open. And someone is on the channel for you."],
+    check: ['Locke here. The way into the Maw is open. Do you want to go now, or do you need longer?'],
+    goReply: ['Then I am patching him through.'], waitReply: ["It'll stay open a while. Call when you're ready."],
+    offer: {
+      who: 'DEEPHOLD', deliver: 'THE FUEL DOCKS AT DEEPHOLD WANT THIS MOVED BEFORE THE COMBINE COMES BACK FOR IT. GOOD PAY.',
+      bounty: 'COMBINE PICKETS ARE WATCHING THE LANES TOWARD THE MAW. CLEAR THEM, AND THE FENCES PAY OVER THE BOUNTY.',
+      bar: 'THERE IS WORK ON THE CONTRACT BOARD FROM PEOPLE WHO WANT THE COMBINE GONE FROM THE MAW. IT PAYS WELL.',
+    },
+  },
+};
+/** Seconds into an interlude before its contact will call because the goals are met (never at once). */
+export const INTERLUDE_MIN = 20;
+/** What a contract fitted to an interlude pays, times the board's rate. */
+export const INTERLUDE_PAY = 1.5;
+
+/** The pause in progress, as saved. */
+export interface InterludeSave {
+  /** Who said why (the last beat's contact). */
+  by: string;
+  /** Seconds since it began; seconds at which the contact checks in next. */
+  t: number;
+  next: number;
+  /** Credits earned and jobs finished since it began. */
+  earned: number;
+  jobs: number;
+  /** Razz said NOT YET: from then on only the check-ins call (not the goals). */
+  hush?: boolean;
+}
 /** The original twelve-beat line, for saves made before the story branched. */
 export const LEGACY = ['call', 'deacon_meet', 'deacon_price', 'tail', 'manifest_lead', 'reyes', 'archivist', 'graxis_run', 'offer', 'hunted', 'ashgrave', 'end_legacy'];
 const STAGE_CHAPTER = [1, 1, 2, 2, 2, 3, 4, 4, 5, 5, 5, 5];
@@ -1016,9 +1236,11 @@ export function storyPay(b: Beat): number {
   return STORY_PAY * b.chapter;
 }
 
-/** THE LONG GAME's way on: the beat it picks up at, and seconds after the ending (or after loading it) it takes. */
+/**
+ * THE LONG GAME's way on: the beat it picks up at (after an interlude: INTERLUDES.long_call), and how soon Locke
+ * checks in after loading a save that ended there before interludes existed.
+ */
 export const RECKONING = 'long_call';
-export const LONG_GAME_AFTER = 60;
 export const LONG_GAME_LOADED = 20;
 
 /** Seconds as M:SS. */
@@ -1048,6 +1270,8 @@ export interface StoryHost {
   storyClock?(): boolean;
   /** Credits on hand: a reply that costs money is offered only when Razz can pay. */
   funds?(): number;
+  /** What an interlude's goals read: the class of hull flown, system upgrade levels fitted, the hull at 100%. */
+  storyKit?(): { cls: number; upgrades: number; repaired: boolean };
 }
 
 /** The story in a saved game. */
@@ -1062,6 +1286,8 @@ export interface StorySave {
   ending: string;
   /** Replies whose credits and standing have been paid out ('beat:reply'), so a replayed beat never pays twice. */
   paid?: string[];
+  /** An interlude before beat `id` (its flags and record are as they stand, not as a beat began). */
+  interlude?: InterludeSave;
 }
 
 export class Story {
@@ -1117,8 +1343,14 @@ export class Story {
   private logNext: string | null = null;
   /** Whether Razz was in flight last frame (launching while a decisive beat waits brings the question back). */
   private wasFlying = true;
-  /** Seconds since the story ended (THE LONG GAME picks up again after a while: LONG_GAME_AFTER). */
-  private endedT = 0;
+  /** An interlude: the story waits before beat `id` (INTERLUDES), with what Razz has done meanwhile. */
+  private il: InterludeSave | null = null;
+  /** What an interlude has on the channel: why there is time ('close'), the contact's call, or the check-in. */
+  private ilPhase: 'wait' | 'close' | 'call' | 'check' = 'wait';
+  /** What the check-in's answer does, once its reply has been heard. */
+  private ilAct: 'ready' | 'wait' | null = null;
+  /** Credits on hand last frame (-1: not read yet): what an interlude counts as earned. */
+  private lastFunds = -1;
 
   /** False in a world that has no story (a multiplayer sandbox): no beat, no contact, nothing to wait for. */
   active = true;
@@ -1134,8 +1366,60 @@ export class Story {
     this.pendingSpawn = null;
   }
 
+  /** The beat under way (null at an ending, in an interlude, or with no story). */
   get current(): Beat | null {
-    return this.complete || !this.active ? null : BEAT[this.id] ?? null;
+    return this.complete || !this.active || this.il ? null : BEAT[this.id] ?? null;
+  }
+
+  /** The interlude the story is in (it waits before beat `id`), or null. */
+  get interlude(): InterludeDef | null {
+    return this.active && this.il ? INTERLUDES[this.id] ?? null : null;
+  }
+
+  /** Who is on the channel (or would be): the beat's contact; in an interlude, who says why, or who calls. */
+  get speaker(): string {
+    if (this.il) return this.ilPhase === 'close' ? this.il.by : INTERLUDES[this.id]?.contact ?? '';
+    return this.current?.contact ?? '';
+  }
+
+  /** An interlude's goals, live: what each asks, whether it is done, and how far along ('420/600', or ''). */
+  get goals(): { text: string; done: boolean; progress: string }[] {
+    const d = this.interlude, il = this.il;
+    if (!d || !il) return [];
+    const k = this.host.storyKit?.();
+    const of = (have: number, n: number) => ({ done: have >= n, progress: `${Math.min(Math.floor(have), n)}/${n}` });
+    return d.goals.map((g) => {
+      const r = g.kind === 'earn' ? of(il.earned, g.n) : g.kind === 'contract' ? of(il.jobs, g.n) : g.kind === 'upgrade' ? of(k?.upgrades ?? 0, g.n)
+        : g.kind === 'hull' ? { done: (k?.cls ?? 0) >= g.n, progress: '' } : { done: !!k?.repaired, progress: '' };
+      return { text: g.text, ...r };
+    });
+  }
+
+  /** Every goal of the interlude is met. */
+  get goalsMet(): boolean {
+    const g = this.goals;
+    return g.length > 0 && g.every((x) => x.done);
+  }
+
+  /** A contract or side job was finished (an interlude counts them). */
+  noteJob(): void {
+    if (this.il) this.il.jobs++;
+  }
+
+  /**
+   * Razz chooses to go on (the journal's CONTINUE THE STORY): the contact calls now, and the next beat follows.
+   * False if there is no interlude, or a call is already on the channel.
+   */
+  continueStory(): boolean {
+    const d = this.interlude;
+    if (!d || (this.line >= 0 && this.ilPhase !== 'close')) return false;
+    this.ring(d.call, 'call');
+    return true;
+  }
+
+  /** End the interlude at once and begin the beat it waits before (the tests and the debug console). */
+  skipInterlude(): void {
+    if (this.il) this.leave();
   }
 
   get talking(): boolean {
@@ -1212,7 +1496,7 @@ export class Story {
 
   /** For the save slot list: "CH 2 OLD DEBTS", or the ending. */
   get label(): string {
-    const b = this.current;
+    const b = this.current ?? (this.il && !this.complete ? BEAT[this.id] ?? null : null);
     return b ? `CH ${b.chapter} ${b.chapterTitle}` : `THE INHERITANCE - ${this.endingTitle || 'COMPLETE'}`;
   }
 
@@ -1227,6 +1511,7 @@ export class Story {
 
   /** A fresh story from its first beat. */
   start(): void {
+    this.il = null;
     this.flags.clear();
     this.log.length = 0;
     this.paid.clear();
@@ -1326,6 +1611,7 @@ export class Story {
 
   /** Player pressed the talk key: finish the typewriter, or move to the next line. */
   advance(): void {
+    if (this.il) { this.advanceInterlude(); return; }
     const b = this.current;
     if (!b || this.line < 0 || this.mode === 'choice') return;
     const text = this.script[this.line];
@@ -1382,6 +1668,7 @@ export class Story {
 
   /** Razz answers; returns the choice so the world can apply its credits and standing. */
   choose(i: number): Choice | null {
+    if (this.il) return this.chooseInterlude(i);
     const b = this.current;
     const c = this.offered[i];
     if (!b || this.mode !== 'choice' || !c) return null;
@@ -1482,8 +1769,9 @@ export class Story {
   update(dt: number): void {
     if (!this.active) return;
     this.flash = Math.max(0, this.flash - dt);
-    // THE LONG GAME is an ending; after a while, Halvarn's trail is picked up again (the reckoning arc).
-    if (this.complete) { this.longGame(dt); return; }
+    // Between chapters (and after THE LONG GAME): the story waits for Razz.
+    if (this.il) { this.updateInterlude(dt); return; }
+    if (this.complete) return;
     // (A decisive beat is under way only once Razz has said READY.)
     if (this.line < 0 && this.ready) {
       this.live = true;
@@ -1518,22 +1806,134 @@ export class Story {
   }
 
   /**
-   * THE LONG GAME ended with Halvarn away with the shard. It is an ending, but not the last word: a while
-   * later (also a while after loading a save that ended there) Mara calls, and the reckoning arc begins.
+   * Begin an interlude before beat `next` (if it has one, and its condition holds): `by` (the last beat's
+   * contact) says why there is time, unless `quiet`. THE LONG GAME has one too: the story stays ended until
+   * Razz goes on, and then the reckoning arc begins. False: no interlude here.
    */
-  private longGame(dt: number): void {
-    if (this.ending !== 'end_escape' || !BEAT[RECKONING]) return;
-    this.endedT += dt;
-    if (this.endedT < LONG_GAME_AFTER) return;
-    this.complete = false;
-    this.ending = '';
-    this.flags.add('long_game');
-    this.enter(RECKONING);
+  private pause(next: string, by: string, quiet = false): boolean {
+    const d = INTERLUDES[next];
+    if (!d || !BEAT[next] || !this.test(d.if)) return false;
+    this.id = next;
+    this.il = { by, t: 0, next: d.checkIn, earned: 0, jobs: 0 };
+    this.lastFunds = this.host.funds?.() ?? -1;
+    this.kills = 0;
+    this.timer = -1;
+    this.live = false;
+    this.go = null;
+    this.pendingSpawn = null;
+    this.ready = true;
+    this.retries = 0;
+    this.asking = false;
+    this.act = null;
+    this.askIn = -1;
+    this.logNext = null;
+    this.ilAct = null;
+    this.script = quiet ? [] : this.resolveLines(d.close);
+    this.mode = 'lines';
+    this.said = '';
+    this.offered = [];
+    this.chars = 0;
+    this.line = this.script.length ? 0 : -1;
+    this.ilPhase = this.line >= 0 ? 'close' : 'wait';
+    if (this.line >= 0) this.serial++;
+    return true;
   }
 
-  /** Skip THE LONG GAME's wait (the tests and the debug console). */
+  /** The interlude is over: the beat it waited before begins (after THE LONG GAME: chapter 6). */
+  private leave(): void {
+    this.il = null;
+    this.ilPhase = 'wait';
+    this.ilAct = null;
+    if (this.complete) {
+      this.complete = false;
+      this.ending = '';
+      this.flags.add('long_game');
+    }
+    this.enter(this.id);
+  }
+
+  /** The interlude's contact comes on the channel: a call that goes on to the next beat, or the check-in. */
+  private ring(ls: Line[], phase: 'call' | 'check'): void {
+    this.script = this.resolveLines(ls);
+    if (!this.script.length) this.script = ['...'];
+    this.ilPhase = phase;
+    this.mode = 'lines';
+    this.said = '';
+    this.offered = [];
+    this.line = 0;
+    this.chars = 0;
+    this.serial++;
+  }
+
+  private advanceInterlude(): void {
+    const d = INTERLUDES[this.id];
+    if (!this.il || !d || this.line < 0 || this.mode === 'choice') return;
+    const text = this.script[this.line];
+    if (this.chars < text.length) { this.chars = text.length; return; }
+    if (this.line + 1 < this.script.length) {
+      this.line++;
+      this.chars = 0;
+      this.serial++;
+      return;
+    }
+    // The answer to the check-in has been heard: go on, or wait (after NOT YET, only check-ins call).
+    if (this.mode === 'reply') {
+      const a = this.ilAct;
+      this.ilAct = null;
+      if (a === 'ready') { this.leave(); return; }
+      this.hangUp();
+      this.ilPhase = 'wait';
+      this.il.hush = true;
+      this.il.next = this.il.t + d.checkIn;
+      return;
+    }
+    if (this.ilPhase === 'check') {
+      this.offered = [{ text: 'READY.', reply: d.goReply, act: 'ready' }, { text: 'NOT YET.', reply: d.waitReply, act: 'wait' }];
+      this.mode = 'choice';
+      this.choiceSel = 0;
+      return;
+    }
+    if (this.ilPhase === 'call') { this.leave(); return; }
+    this.hangUp();
+    this.ilPhase = 'wait';
+  }
+
+  private chooseInterlude(i: number): Choice | null {
+    const c = this.offered[i];
+    if (this.mode !== 'choice' || !c) return null;
+    this.ilAct = c.act === 'ready' ? 'ready' : 'wait';
+    this.mode = 'reply';
+    this.said = c.text;
+    this.script = this.resolveLines(c.reply);
+    if (!this.script.length) this.script = ['...'];
+    this.line = 0;
+    this.chars = 0;
+    this.serial++;
+    return c;
+  }
+
+  /**
+   * An interlude's time: credits earned are counted (any rise in what Razz holds), and once Razz is in flight
+   * the contact calls: because the goals are met (never at once, and not after NOT YET), or to check in.
+   */
+  private updateInterlude(dt: number): void {
+    const il = this.il!, d = INTERLUDES[this.id];
+    if (!d) { this.leave(); return; }
+    if (this.line >= 0) this.chars = Math.min(this.script[this.line].length, this.chars + dt * 55);
+    const f = this.host.funds?.();
+    if (f !== undefined && Number.isFinite(f)) {
+      if (this.lastFunds >= 0 && f > this.lastFunds) il.earned += f - this.lastFunds;
+      this.lastFunds = f;
+    }
+    il.t += dt;
+    if (this.line >= 0 || this.host.storyFlying?.() === false) return;
+    if (!il.hush && il.t >= INTERLUDE_MIN && this.goalsMet) this.ring(d.busy, 'call');
+    else if (il.t >= il.next) this.ring(d.check, 'check');
+  }
+
+  /** Skip THE LONG GAME's interlude (the tests and the debug console). */
   pickUpLongGame(): void {
-    if (this.complete && this.ending === 'end_escape') this.longGame(LONG_GAME_AFTER);
+    if (this.complete && this.ending === 'end_escape' && this.il) this.leave();
   }
 
   /** Settle the current beat as if its mission had gone this way (the route tests and the debug console). */
@@ -1579,14 +1979,24 @@ export class Story {
       this.mode = 'lines';
       this.timer = -1;
       this.pendingSpawn = null;
-      this.endedT = 0;
+      // THE LONG GAME is an ending, but not the last word: an interlude, and then chapter 6.
+      if (b.id === 'end_escape') this.pause(RECKONING, b.contact);
       return;
     }
+    // A chapter's break: the story waits (an interlude sits only between beats, never inside one).
+    if (this.pause(next, b.contact)) return;
     this.enter(next);
   }
 
   /** The story for a saved game: as the current beat began (loading replays it), with its clock as it is now. */
   snapshot(): StorySave {
+    // An interlude keeps the flags and record as they stand (no beat to replay), and what was done meanwhile.
+    if (this.il) {
+      return {
+        id: this.id, flags: [...this.flags].filter((f) => !f.startsWith('hull:')), timer: -1, log: [...this.log],
+        complete: this.complete, ending: this.ending, paid: [...this.paid], interlude: { ...this.il },
+      };
+    }
     const done = this.complete;
     return {
       id: this.id, flags: done ? [...this.flags].filter((f) => !f.startsWith('hull:')) : this.entryFlags.slice(), timer: this.timer,
@@ -1600,6 +2010,9 @@ export class Story {
    * only its place on the original twelve-beat line.
    */
   resume(save: StorySave | null, legacyBeat = 0, legacyComplete = false): void {
+    this.il = null;
+    this.ilPhase = 'wait';
+    this.lastFunds = -1;
     this.flags.clear();
     this.log.length = 0;
     this.paid.clear();
@@ -1608,6 +2021,18 @@ export class Story {
       for (const f of save.flags ?? []) this.flags.add(f);
       for (const k of save.paid ?? []) this.paid.add(k);
       this.log.push(...(save.log ?? []));
+      // In an interlude: it goes on where it was (its goals and progress), the channel quiet.
+      const il = save.interlude;
+      if (il && INTERLUDES[save.id] && (!save.complete || save.ending === 'end_escape')) {
+        this.complete = !!save.complete;
+        this.ending = this.complete ? save.ending : '';
+        if (this.pause(save.id, CONTACTS[il.by] ? il.by : INTERLUDES[save.id].contact, true) && this.il) {
+          const n = (v: unknown, d = 0) => (typeof v === 'number' && Number.isFinite(v) ? Math.max(0, v) : d);
+          Object.assign(this.il, { t: n(il.t), next: n(il.next, INTERLUDES[save.id].checkIn), earned: n(il.earned), jobs: Math.floor(n(il.jobs)), hush: !!il.hush });
+          this.lastFunds = -1;
+          return;
+        }
+      }
       if (save.complete) {
         this.complete = true;
         this.ending = BEAT[save.ending]?.ending ? save.ending : 'end_legacy';
@@ -1615,8 +2040,12 @@ export class Story {
         this.line = -1;
         this.timer = -1;
         this.pendingSpawn = null;
-        // (A save that ended in THE LONG GAME picks the trail up a short while after it loads.)
-        this.endedT = LONG_GAME_AFTER - LONG_GAME_LOADED;
+        // (A save that ended in THE LONG GAME, from before interludes: Locke checks in a short while after it loads.)
+        const q = this.ending === 'end_escape' && this.pause(RECKONING, 'locke', true) ? this.il as InterludeSave | null : null;
+        if (q) {
+          q.t = Math.max(0, q.next - LONG_GAME_LOADED);
+          this.lastFunds = -1;
+        }
         return;
       }
       this.complete = false;

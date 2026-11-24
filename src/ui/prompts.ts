@@ -28,6 +28,8 @@ export function setMenuExtras(e: Record<number, string>): void {
   for (const k in e) extras[e[k]] = +k;
 }
 export function padPrompts(): boolean { return device === 'pad'; }
+/** The last device used was a touch screen (hints name the on-screen buttons, not keys). */
+export function touchPrompts(): boolean { return device === 'touch'; }
 
 /** A button's picture by its flight action (the swapped map). */
 export function act(a: keyof PadBinds): string { return glyph(binds[a]); }

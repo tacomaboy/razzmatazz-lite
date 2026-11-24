@@ -19,7 +19,7 @@ import { projectPoint } from '../render/particles';
 import { hex, mix, PAL } from '../render/color';
 import { worldBeat } from '../render/worldBeat';
 import { drawText, drawTextScaled, textWidth, fillRect, shadeRect } from './font';
-import { keys } from './prompts';
+import { keys, touchPrompts } from './prompts';
 import type { Input } from '../core/input';
 import { sfx } from '../audio/sound';
 import type { Pilot, Ship, Station, World } from '../game/world';
@@ -42,7 +42,7 @@ import { BAR_VOICES, ROUND_COST, barLook, rumour, tradeTip, troubleReport } from
 import type { PortVerb } from '../game/port';
 import { TIER_NAMES, UPGRADE_NAMES, upgradePrice, upgradeStats, type Upgrades } from '../game/outfit';
 import { BAYER4, clamp } from '../core/math';
-import { jobPos, jobRisk, jobStatus } from '../game/quests';
+import { interludeLine, jobPos, jobRisk, jobStatus } from '../game/quests';
 import type { Mission } from '../game/economy';
 import { ARMORS, BATTS, GUNS, battCap, chargeCost, sellsArms } from '../game/gear';
 
@@ -616,7 +616,12 @@ export class DockMenu {
         this.barPassed++;
         this.barSay('SUIT YOURSELF. SOMEONE ELSE WILL TAKE IT.');
       }
-    } else if (pick === 0) this.barSay(`${v.trade} ${tradeTip(world, st, this.barTips++)}`);
+    } else if (pick === 0) {
+      // Between chapters, every other answer points at the work the story's people have put up.
+      const nudge = world.story.interlude?.offer.bar ?? '';
+      const n = this.barTips++;
+      this.barSay(nudge && n % 2 === 0 ? nudge : `${v.trade} ${tradeTip(world, st, nudge ? n >> 1 : n)}`);
+    }
     else if (pick === 1) this.barSay(`${v.trouble} ${troubleReport(world, st)}`);
     else if (pick === 2) this.barSay(rumour(race, this.barAsked++));
     else if (pick === 3) {
@@ -1128,6 +1133,8 @@ export class DockMenu {
         text(fb, l, px + 8, ay, RISK[risk.level]);
         ay += 7;
       }
+      // (A contract put up for the story, between chapters: who wants it and why.)
+      if (pick.brief) for (const l of wrap(pick.brief, pw - 16)) { text(fb, l, px + 8, ay, GOLD); ay += 7; }
     }
     ay += 4;
     text(fb, `ACTIVE ${world.local.contracts.length}/3  (J - JOURNAL)`, px + 8, ay, DIM);
@@ -1369,8 +1376,7 @@ export class DockMenu {
 /** Where the comms panel sits (along the bottom, so it doesn't cover the view), or null. */
 export function commsRect(fb: FrameBuffer, world: World): { x: number; y: number; w: number; h: number; lines: string[]; tx: number; textTop: number } | null {
   const story = world.story;
-  const b = story.current;
-  if (!b || story.line < 0) return null;
+  if (!CONTACTS[story.speaker] || story.line < 0) return null;
   const W = fb.width, H = fb.height;
   const pw = Math.min(W - 8, 340);
   const tx = PW + 10;
@@ -1384,10 +1390,10 @@ export function commsRect(fb: FrameBuffer, world: World): { x: number; y: number
 
 export function drawComms(fb: FrameBuffer, world: World, time: number, dt: number): void {
   const story = world.story;
-  const b = story.current;
+  const speaker = story.speaker;
   const rect = commsRect(fb, world);
-  if (!b || !rect) return;
-  const contact = CONTACTS[b.contact];
+  if (!rect) return;
+  const contact = CONTACTS[speaker];
   const full = story.text;
   const shown = full.slice(0, Math.floor(story.chars));
   const { lines, tx, textTop } = rect;
@@ -1401,7 +1407,7 @@ export function drawComms(fb: FrameBuffer, world: World, time: number, dt: numbe
   // Clicking the panel moves the conversation on (the replies sit on top of it).
   region(px, py, pw, ph, choosing ? 'panel' : 'comms');
   // The speaker, live: blinking, lip-synced to the typewriter, with comms static between lines.
-  contactPortrait(b.contact).draw(fb, px + 4, py + 4, col, dt, time, full, story.chars);
+  contactPortrait(speaker).draw(fb, px + 4, py + 4, col, dt, time, full, story.chars);
   text(fb, contact.name, px + tx, py + 4, col);
   if (saidRow) text(fb, `YOU: ${story.said}`, px + tx, py + 12, GOLD);
   // Typewriter text, wrapped exactly like the full line so words don't jump.
@@ -1563,7 +1569,12 @@ export function drawObjective(fb: FrameBuffer, world: World, cam: Camera, time: 
   const W = fb.width;
   const b = story.current;
   let y = 44;
-  if (!b) {
+  const between = interludeLine(world);
+  if (!b && between) {
+    // Between chapters: one quiet line, who will call and where to read more.
+    const t = keys(touchPrompts() ? between.replace(/ - J$/, ' - JOURNAL') : between, 'flight');
+    text(fb, t, Math.floor((W - textWidth(t)) / 2), 34, hex(0xb89a5a));
+  } else if (!b) {
     if (story.active) {
       const t = `THE INHERITANCE - ${story.endingTitle || 'COMPLETE'}. THE SECTOR IS YOURS.`;
       text(fb, t, Math.floor((W - textWidth(t)) / 2), 34, GOLD);

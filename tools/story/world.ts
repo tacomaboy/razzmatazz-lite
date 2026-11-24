@@ -30,7 +30,8 @@ const models = buildModels();
 const stacks = new StackRenderer(fb, new Camera());
 type Hidden = { kill(s: Ship, by: Ship | null): void; capture(pilot: Pilot, s: Ship): void };
 
-function tick(w: World, sec = 0.1): void { for (let i = 0; i < Math.max(1, Math.round(sec * 60)); i++) { w.local.ship.hull = w.local.ship.hullMax; w.update(1 / 60); } }
+// (This suite walks the beats: it steps over the interludes between chapters. tools/pacing/test.ts tests those.)
+function tick(w: World, sec = 0.1): void { for (let i = 0; i < Math.max(1, Math.round(sec * 60)); i++) { w.local.ship.hull = w.local.ship.hullMax; w.update(1 / 60); } w.story.skipInterlude(); }
 /** Hear the contact out and answer with the reply whose text starts with `pick` (or the first); on a decisive beat, then answer `ready` (READY by default). */
 function talk(w: World, pick = '', ready = 'READY.'): void {
   const s = w.story;
@@ -288,6 +289,8 @@ console.log('The hive detour on LUMEN SHARD:');
   check(hw.story.id === 'hive_mara' && hw.story.flags.has('hive:proof'), 'the kill order is proof; Mara hears his voice');
   talk(hw);
   check(hw.story.id === 'offer', 'then Halvarn calls');
+  // (After the chapter 4-5 interlude, stepped over by tick(): hear him out.)
+  for (let i = 0; i < 20 && hw.story.talking && !hw.story.choosing; i++) { hw.story.chars = 999; hw.story.advance(); }
   check(hw.story.choosing && hw.story.choices.some((c) => c.text === 'YOU KILLED HIM.'), "his offer, with Razz holding the proof");
   // A save made now loads with the recorder out of the hive for good.
   const hr = new World(models, stacks);

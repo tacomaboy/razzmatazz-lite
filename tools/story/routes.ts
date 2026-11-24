@@ -210,6 +210,9 @@ for (let i = 0; i < LEGACY.length; i++) {
   way('failed in the hive', [["I'LL GO DOWN", null], [null, 'ok'], [null, 'fail'], ["IT'S STILL", null]],
     ['hive_call', 'hive_descent', 'hive_cave', 'hive_lost', 'offer'], 'offer', ['hive_cave:fail', 'hive:fail', '!hive:proof']);
   // Halvarn knows, and a new answer to his terms; the endings say the order went public.
+  // (Chapter 4 to 5 has an interlude first: docs/pacing.md. Halvarn speaks once it is over.)
+  if (!done.interlude) fail('hive: no interlude before Halvarn');
+  done.skipInterlude();
   talkOut(done);
   if (!done.text && !done.choosing) fail('hive: Halvarn says nothing');
   const st = at({ id: 'offer_terms', flags: ['hive:proof'] });
