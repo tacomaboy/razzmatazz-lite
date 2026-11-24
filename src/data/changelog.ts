@@ -29,7 +29,19 @@ export interface ChangelogEntry {
 export const CHANGELOG: ChangelogEntry[] = [
   {
     date: '2026-11-23',
+    name: 'The Seam',
+    added: [
+      'Story: before the Ashgrave, Dr. Locke sends you down the Seam, a long cut in an ancient hull in the ring of Graxis.',
+      'Slalom its barriers, barrel roll through its girders (or shoot them), and dodge rim guns firing on the beat.',
+      'At its end the Bellows opens on the first beat of every bar: hit it while it is open before the cache wakes.',
+      'Co-op parties fly the Seam together; anyone can practise it from OPTIONS, COMBAT TESTS.',
+      'Co-op needs everyone on this build: older builds cannot join a session.',
+    ],
+  },
+  {
+    date: '2026-11-23',
     name: 'Market',
+    build: 'B9u5f9Hd',
     fixed: [
       'Cargo promised to a delivery contract is marked in the market, and anything over it still sells.',
       'When a trade is refused the trader says why, instead of blaming your balance.',
