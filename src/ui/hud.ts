@@ -6,7 +6,7 @@
 import type { FrameBuffer } from '../render/framebuffer';
 import { hex, mix, PAL } from '../render/color';
 import { worldBeat } from '../render/worldBeat';
-import { drawText, textWidth, fillRect, shadeRect } from './font';
+import { drawText, drawTextScaled, textWidth, fillRect, shadeRect } from './font';
 import { region, wrap } from './menus';
 import { G, glyph as gl } from './glyphs';
 import { act, keys as keyHint, padPrompts } from './prompts';
@@ -86,6 +86,11 @@ export interface HudState {
     frustum: number[];
   };
   debug: string[] | null;
+  /**
+   * The Seam (game/trench.ts): bars until the cache wakes, and the count to the Bellows' next opening (3, 2, 1;
+   * 0 is NOW, -1 none), and whether a shot just met it shut.
+   */
+  trench?: { bars: number; count: number; shut: boolean; won: boolean; lost: boolean } | null;
 }
 
 function put(fb: FrameBuffer, x: number, y: number, c: number): void {
@@ -251,6 +256,21 @@ export function drawHud(fb: FrameBuffer, s: HudState): void {
       if (msg.age <= 2.5 || blink) textShadow(fb, lines[k], feedLeft + Math.floor((feedWidth - textWidth(lines[k])) / 2), my, msg.color);
       my -= 7;
     }
+  }
+
+  // 5b. The Seam: the cache's clock, and the count to the Bellows' next opening.
+  if (s.trench) {
+    const tr = s.trench;
+    const t = tr.won ? 'THE WARD IS FALLING' : tr.lost ? 'THE CACHE IS AWAKE' : `THE CACHE WAKES IN ${tr.bars} BAR${tr.bars === 1 ? '' : 'S'}`;
+    const c = tr.won ? CYAN : tr.lost || tr.bars <= 8 ? (blink || tr.lost ? ALERT : WHITE) : hex(0xff9a5a);
+    textShadow(fb, t, Math.floor((W - textWidth(t)) / 2), 34, c);
+    if (tr.count >= 0 && !tr.won && !tr.lost) {
+      const n = tr.count === 0 ? 'NOW' : String(tr.count);
+      const sc = tr.count === 0 ? 3 : 2;
+      const cc = tr.count === 0 ? mix(CYAN, WHITE, worldBeat.kick) : mix(hex(0xff9a5a), WHITE, worldBeat.kick * 0.6);
+      drawTextScaled(fb, n, Math.floor((W - textWidth(n) * sc) / 2), 44, cc, sc, INK);
+    }
+    if (tr.shut && blink) { const u = 'SHUT'; textShadow(fb, u, Math.floor((W - textWidth(u)) / 2), 66, ALERT); }
   }
 
   // 6. Docking / death banners.

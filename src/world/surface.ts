@@ -12,6 +12,7 @@
  */
 import { Noise2D, mulberry32, smoothstep } from '../core/noise';
 import { SECTORS, type PlanetDef, type PlanetKind, type SectorDef, type StationDef } from './sector';
+import { TRENCH_START } from '../game/trench';
 import { G_FUEL, G_MEDICINE, G_MINERALS, G_TECH, G_WEAPONS, ST_MILITARY, ST_MINING, ST_REFINERY, ST_RESEARCH, ST_TRADING } from '../game/economy';
 
 /** Pseudo-sector indices for surfaces start here (saves, missions and the network carry them as sector numbers). */
@@ -69,7 +70,16 @@ export interface SurfaceDef {
    * guard), or null on a world with no bugs.
    */
   hive: { x: number; y: number } | null;
+  /**
+   * Not a planet at all: the Seam on the Spindle's hull (game/trench.ts, docs/trench-plan.md), a metal
+   * megastructure with no air, flown as a surface of its own kind. Its ground is drawn by render/trench.ts.
+   */
+  trench?: boolean;
 }
+
+/** The Spindle: the pre-collapse hull in GRAXIS's ring that Corwin's cache is in, and the Seam down its back. */
+export const SPINDLE = 'THE SPINDLE';
+/** (Where it lies in the ring, and where the way down onto it is offered: world/spindle.ts.) */
 
 /** City plans per planet: name, type, what it makes, its line. The first is the main port. */
 interface CityPlan { name: string; type: number; makes: number; blurb: string; race?: number }
@@ -203,9 +213,26 @@ function buildSurface(name: string): SurfaceDef | null {
   };
 }
 
-/** Every flyable surface: the planets with ports (cities), then the wild ones. */
-export const SURFACES: SurfaceDef[] = [...Object.keys(PLANS), ...Object.keys(WILD)]
-  .map(buildSurface).filter((s): s is SurfaceDef => s !== null);
+/** The Spindle's hull: it hangs on GRAXIS (the party comes back up over the gas giant's ring). */
+function buildSpindle(): SurfaceDef {
+  const k = Math.max(0, SECTORS[0].planets.findIndex((p) => p.name === 'GRAXIS'));
+  return {
+    planet: SPINDLE, sector: 0, planetIndex: k, seed: 90517, kind: 'industrial', atmo: -1, span: SURFACE_SPAN,
+    cities: [], spires: [], weather: 'clear', descent: { ...TRENCH_START }, sea: false, hive: null, trench: true,
+  };
+}
+
+/** Every flyable surface: the planets with ports (cities), then the wild ones, then the Spindle's hull. */
+export const SURFACES: SurfaceDef[] = [...[...Object.keys(PLANS), ...Object.keys(WILD)]
+  .map(buildSurface).filter((s): s is SurfaceDef => s !== null), buildSpindle()];
+
+/** The Spindle's hull as a pseudo-sector index. */
+export const TRENCH_SURFACE = SURFACE_BASE + SURFACES.findIndex((s) => s.trench);
+
+/** Whether a sector index is the Seam. */
+export function isTrench(i: number): boolean {
+  return i === TRENCH_SURFACE;
+}
 
 export function isSurface(i: number): boolean {
   return i >= SURFACE_BASE && i < SURFACE_BASE + SURFACES.length;
@@ -245,7 +272,7 @@ export function sectorDef(i: number): SectorDef {
     const par = SECTORS[sd.sector];
     const stations: StationDef[] = sd.cities.map((c) => ({ name: c.name, type: c.type, race: c.race, x: c.x, y: c.y, yard: c.yard }));
     d = {
-      id: i, name: `${sd.planet} SURFACE`, blurb: sd.cities.length ? `${sd.cities.length} CITIES UNDER ${sd.planet}'S SKY.` : 'NO ONE LIVES HERE.',
+      id: i, name: sd.trench ? 'THE SEAM' : `${sd.planet} SURFACE`, blurb: sd.trench ? "A CUT DOWN THE SPINDLE'S HULL, UNDER ITS WARD." : sd.cities.length ? `${sd.cities.length} CITIES UNDER ${sd.planet}'S SKY.` : 'NO ONE LIVES HERE.',
       threat: sd.cities.length ? Math.max(0, par.threat - 1) : par.threat, unlockBeat: 0, sun: par.sun, sky: par.sky, planets: [], stations,
       regions: [], fields: sd.spires.map((s) => ({ ...s, big: 0.4 })), gate: { x: -20000, y: -20000, yaw: 0, links: [] },
       traffic: [...new Set([...sd.cities.map((c) => c.race), ...par.traffic])], pirates: par.pirates, seed: sd.seed, strays: 0,
@@ -258,7 +285,7 @@ export function sectorDef(i: number): SectorDef {
 /** A display name for any sector index ('?' for none). */
 export function sectorName(i: number): string {
   const sd = surfaceDefOf(i);
-  if (sd) return `${sd.planet} SURFACE`;
+  if (sd) return sd.trench ? 'THE SEAM' : `${sd.planet} SURFACE`;
   return SECTORS[i]?.name ?? '?';
 }
 
@@ -292,6 +319,8 @@ export class Surface {
     const N = CELLS, C = N >> 1;
     this.band = new Uint8Array(N * N);
     this.tone = new Uint8Array(N * N);
+    // (The Spindle's hull is metal, not ground: render/trench.ts draws it, and there is nothing to bake.)
+    if (def.trench) return;
     const n1 = new Noise2D(def.seed), n2 = new Noise2D(def.seed + 1), n3 = new Noise2D(def.seed + 2);
     const hc = new Float32Array((C + 1) * (C + 1)), tc = new Float32Array((C + 1) * (C + 1));
     for (let v = 0; v <= C; v++)

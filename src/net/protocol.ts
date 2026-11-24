@@ -54,7 +54,10 @@ import type { BoltWire, DockWire, MissionsWire, OwnWire, PickupWire, PilotWire, 
 // 23: the hive (planets phase 3): the pilot wire carries the hive landing's phase, a guest asks 'hive' to land at its mouth,
 // and a boarding's wire, snapshots and events carry a hive's membranes, clutches, eggs, acid and the relic's cut.
 // 24: drive timing for crew seats and a fallback host beat epoch when music is off.
-export const PROTOCOL = 24;
+// 25: the Seam on the Spindle (game/trench.ts): the sector wire carries the trench run (tr: phase, bars left, difficulty,
+// gap, rim guns and girders standing, who hit the Bellows, the run's number, its bars in all), a surface index past the
+// planets is the Seam, and the rim guns' shots carry a fixed owner id (TRENCH_GUN_ID) no ship in the list has.
+export const PROTOCOL = 25;
 export const MAX_PILOTS = 4;
 /** Snapshots a second. */
 export const SNAP_HZ = 20;

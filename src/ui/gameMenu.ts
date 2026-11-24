@@ -146,6 +146,7 @@ function combatLine(sc: Scenario): string {
   const allies = sc.a.length - 1;
   const wing = allies ? `WITH ${allies} ${allies === 1 ? 'ALLY' : 'ALLIES'}` : 'SOLO';
   const loadout = sc.a[0].up ? 'UPGRADED LOADOUT' : 'STOCK LOADOUT';
+  if (sc.trench) return 'SOLO / STOCK LOADOUT / RIM GUNS, INTERCEPTORS, THE BELLOWS';
   const enemy = sc.ashgrave ? 'STORY BOSS' : sc.titan !== undefined ? 'TITAN WITH ESCORTS' : `${sc.b.length} HOSTILE${sc.b.length === 1 ? '' : 'S'}`;
   return `${wing} / ${loadout} / ${enemy}`;
 }

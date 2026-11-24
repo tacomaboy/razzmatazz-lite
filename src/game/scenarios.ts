@@ -19,6 +19,8 @@ export interface Scenario {
   b: number[];
   titan?: number;
   ashgrave?: boolean;
+  /** Not a fight in open space: a practice run down the Seam on the Spindle (game/trench.ts), in side A's first hull. */
+  trench?: boolean;
   /** Seconds before the simulator calls it a draw. */
   limit: number;
 }
@@ -47,6 +49,8 @@ export const SCENARIOS: Scenario[] = [
   { key: 'dread-ashgrave', name: 'UPGRADED DREADNOUGHT V ASHGRAVE', a: [{ cls: C_DREADNOUGHT, pilot: true, up: true }], b: [], ashgrave: true, limit: 900 },
   { key: 'party-ashgrave', name: '3 UPGRADED CRUISERS V ASHGRAVE', a: [{ cls: C_CRUISER, pilot: true, up: true }, { cls: C_CRUISER, pilot: true, up: true }, { cls: C_CRUISER, pilot: true, up: true }], b: [], ashgrave: true, limit: 900 },
   { key: 'player-dread-titan', name: 'PLAYER DREADNOUGHT V TITAN', a: [{ cls: C_DREADNOUGHT, pilot: true }], b: [], titan: C_DREADNOUGHT, limit: 900 },
+  // (The balance simulator skips it: it is a run, not a matchup.)
+  { key: 'trench', name: 'THE SEAM: TRENCH RUN PRACTICE', a: [{ cls: F, pilot: true }], b: [], trench: true, limit: 600 },
 ];
 
 export function scenarioByKey(key: string): Scenario | undefined {
@@ -172,6 +176,16 @@ export function startCombatTest(w: World, sc: Scenario): Staged {
   }
   w.combatTest = true;
   for (const s of w.ships) if (!s.pilot) s.alive = false;
+  if (sc.trench) {
+    // The Seam: side A's first hull, straight down at its mouth (the run's own clock, guns and fighters).
+    w.chooseStarter(w.host, RACE_A, sc.a[0].cls);
+    if (sc.a[0].up) upgrade(w.host.ship);
+    w.practiceTrench();
+    w.trench.practice = true;
+    w.host.messages.length = 0;
+    w.say(`COMBAT TEST - ${sc.name}`, hex(0xf2d36b));
+    return { a: [w.host.ship], b: [], pilots: [w.host] };
+  }
   const [cx, cy] = openSpace(w);
   const st = stageScenario(w, sc, cx, cy, [w.host], true);
   // The opening story is advanced to put the pilot in flight. Its messages belong to the campaign.

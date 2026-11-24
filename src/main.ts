@@ -47,6 +47,8 @@ import { sharpTextBegin, sharpTextDraw, sharpTextOn, sharpTextResolve, sharpText
 import { SECTORS, STATION_MODEL } from './world/sector';
 import { isSurface, parentSector, sectorDef, surfaceDefOf } from './world/surface';
 import { TerrainRenderer, buildSurfaceImage, drawDescentHaze } from './render/terrain';
+import { TrenchRenderer, buildTrenchImage } from './render/trench';
+import { TR_LOST, TR_RUN, TR_WON } from './game/trench';
 import { buildSectorImage } from './render/sectorImage';
 import { buildModels } from './game/models';
 import { BATTERY_NAMES, BATTERY_SHORT, B_HELM, B_PD, B_PORT, B_STARBOARD, ROLE_MERCHANT, ROLE_PATROL, BEAM_LIFE, World, dockPose, gunBatteries, gunnerOf, isBeam, mountBattery, mountReload, seatOf } from './game/world';
@@ -184,7 +186,7 @@ interface SectorGfx {
   nebula: NebulaGas;
   minimap: Uint32Array;
   /** A planet surface's ground, sky and clouds (it stands in for the backdrop, planets, nebula and sun disc). */
-  terrain: TerrainRenderer | null;
+  terrain: TerrainRenderer | TrenchRenderer | null;
 }
 
 async function boot(): Promise<void> {
@@ -227,8 +229,9 @@ async function boot(): Promise<void> {
         sun: new SunFx(parentSector(i), backdrop),
         planets: new PlanetRenderer(def.planets, def.sun.travel),
         nebula: new NebulaGas(sector),
-        minimap: surf ? buildSurfaceImage(surf, MINI) : buildSectorImage(sector, MINI),
-        terrain: surf ? new TerrainRenderer(surf, def.sun.travel, def.sun.light) : null,
+        minimap: surf ? (surf.def.trench ? buildTrenchImage(MINI, surf.def.span) : buildSurfaceImage(surf, MINI)) : buildSectorImage(sector, MINI),
+        // (The Seam on the Spindle's hull is metal, not ground: render/trench.ts.)
+        terrain: surf ? (surf.def.trench ? new TrenchRenderer(surf, def.sun.travel, def.sun.light) : new TerrainRenderer(surf, def.sun.travel, def.sun.light)) : null,
       };
       gfxCache.set(i, g);
     }
@@ -266,6 +269,9 @@ async function boot(): Promise<void> {
     else if (name === 'warpJump' || name === 'warpArrive' || name === 'gateJump') R.kick(KICKS.warpPulse, t);
     else if (name === 'dockClamp') R.kick(KICKS.landing, t);
     else if (name === 'bHurt') R.kick(KICKS.hit(0.35), t);
+    // The Seam's count to the Bellows' opening: a tick on 3, 2, 1, a thump on NOW.
+    else if (world.trench.active && name === 'bCountdown') R.kick(KICKS.shotBeat, t);
+    else if (world.trench.active && name === 'lockOn') R.kick(KICKS.warpPulse, t);
   };
   /** The first-person aim's cursor by pad (screen pixels from the centre), panned by the right stick. */
   const padLook = { x: 0, y: 0, on: false };
@@ -798,6 +804,8 @@ async function boot(): Promise<void> {
     net: () => ({ kind: netKind, host: hostS, guest: guestS }),
     // A raider warship (class 4 frigate .. 9 dreadnought) dead in space beside the local pilot, shields down, her guns silent unless `armed`: something to board (on the host, or in single player).
     prey: (cls = 4, armed = false) => world.spawnPrey(world.local, cls, armed),
+    // Drop the party at the mouth of the Seam on the Spindle (game/trench.ts), the run started (on the host, or in single player).
+    trench: () => world.practiceTrench(),
   };
 
   /** What the cockpit or bridge instruments show this frame. */
@@ -1469,6 +1477,9 @@ async function boot(): Promise<void> {
     const drive = (p.pilot ?? me).warp;
     const driveSeat = p.alive && (me.crewOf !== null || !me.berthed);
     rig.followDrive(driveSeat && (jump.phase > 0 || drive.phase > 0));
+    // The Seam's run: the chase view going in (the cockpit stays), the view they had back when it ends; top-down and
+    // isometric turn to look up the trench (its axis runs north, yaw 0).
+    rig.followSeam(world.trench.active && world.trench.phase === TR_RUN && p.alive && !me.landed ? 0 : null);
     if ((rig.mode === VIEW_FIRST || rig.weight[VIEW_FIRST] > 0) && p.alive && !me.landed) {
       const on = aimOn && aimValid;
       seat.update(dtRaw, p, me, { x: aimX, y: aimY, valid: on, u: on ? (aimSx / fb.width) * 2 - 1 : 0, v: on ? (aimSy / fb.height) * 2 - 1 : 0 }, stacks, world.bolts);
@@ -1602,6 +1613,8 @@ async function boot(): Promise<void> {
     instances.push(world.gate.inst);
     if (world.gate.ring) instances.push(world.gate.ring);
     for (const r of world.rocks) instances.push(r.inst);
+    // The Seam's rim guns, on the hull's top.
+    if (world.trench.active) for (const t of world.trench.layout.turrets) if (t.alive) { t.inst.flash = t.flash * 0.6; instances.push(t.inst); }
     for (const s of world.ships) {
       // (A pilot down on a planet is out of sight, whoever they are.)
       if (!s.alive || s.stowed || (s === pl0 && (eyeInHull || me.landed)) || (s.pilot !== null && s.pilot !== me && s.pilot.landed)) continue;
@@ -1656,11 +1669,14 @@ async function boot(): Promise<void> {
     const terrain = gfx.terrain;
     if (terrain) {
       // On a planet: the ground under everything, and each ship's shadow on it (what reads her height).
+      if (terrain instanceof TrenchRenderer) terrain.trench = world.trench;
       terrain.draw(fb, cam, world.time);
       // Where bugs fell: splats drying on the ground.
       for (const q of world.bugs.splats) terrain.splat(fb, cam, q.x, q.y, q.r, world.bugs.fade(q), q.seed);
       for (const s of world.ships) if (s.alive && !s.stowed && !(s.pilot && s.pilot.landed) && world.veiled(s) !== 2) terrain.shadow(fb, cam, s.x, s.y, s.z, Math.max(s.rad, s.length * 0.45));
     } else {
+      // (The Spindle in GRAXIS's ring wears its ward until the Bellows is hit.)
+      if (gfx.planets.spindle) gfx.planets.spindle.ward = world.spindleWardUp() ? 1 : 0;
       gfx.planets.draw(fb, cam);
       // Keep a clear window in the gas around the player's ship.
       gfx.nebula.draw(fb, cam, lerp(0.62, 0.7, thirdWeight), fpw > 0.5 ? 0 : Math.min(200, Math.max(40, shipPx * 0.7)), hx, hy);
@@ -1693,7 +1709,12 @@ async function boot(): Promise<void> {
     for (let i = 0; i < tethers.length; i += 6)
       drawBeam(fb, cam, tethers[i], tethers[i + 1], tethers[i + 2], tethers[i + 3], tethers[i + 4], tethers[i + 5], hex(0xd8f4ff), hex(0x3a9aff), false);
 
-    if (terrain) terrain.drawSky(fb, cam, world.time);
+    if (terrain instanceof TrenchRenderer) {
+      // The Spindle has no air: space over the hull, and the ward hung across it.
+      gfx.backdrop.drawSky(fb, cam);
+      gfx.backdrop.drawStars(fb, cam, performance.now() / 1000);
+      terrain.drawSky(fb, cam, world.time);
+    } else if (terrain) terrain.drawSky(fb, cam, world.time);
     else {
       gfx.backdrop.drawSky(fb, cam);
       gfx.backdrop.drawStars(fb, cam, performance.now() / 1000);
@@ -2003,6 +2024,7 @@ async function boot(): Promise<void> {
       feedInGap: showChat,
       multiplayer: world.multiplayer,
       minimap: { img: gfx.minimap, size: MINI, px: p.x * mm, py: MINI - p.y * mm, heading: p.heading, blips, frustum },
+      trench: world.trench.active ? { bars: world.trench.barsLeft, count: world.trench.count, shut: world.trench.shutFlash > 0, won: world.trench.phase === TR_WON, lost: world.trench.phase === TR_LOST } : null,
       debug: debug && chat === null
         ? [
             `FPS ${fpsSmooth.toFixed(0)}  CPU ${msSmooth.toFixed(1)}MS  ${fb.width}X${fb.height} X${pixelScale}`,

@@ -58,6 +58,14 @@ export class CameraRig {
   mode = VIEW_ISO;
   private driveView: number | null = null;
   private driving = false;
+  /**
+   * The Seam (game/trench.ts): the yaw that looks up it while the party flies the run, else null. Top-down and
+   * isometric then turn to look along the trench (its run up the screen), pull back and look ahead down it;
+   * entering it switches to the chase view (a pilot in the cockpit stays there) and leaving puts back the view
+   * they had before.
+   */
+  private seam: number | null = null;
+  private seamView: number | null = null;
   /** Blend weights and their velocities, one per view. */
   readonly weight = [0, 1, 0, 0];
   private wvel = [0, 0, 0, 0];
@@ -139,6 +147,29 @@ export class CameraRig {
       this.mode = this.driveView;
       this.driveView = null;
     }
+  }
+
+  /**
+   * The Seam's run (its axis yaw), or null once it ends (the Bellows hit, shot down, off the surface). Going in
+   * switches to the chase view unless the pilot is in the cockpit; coming out puts back the view they had. A
+   * pilot can still pick any view in the Seam: top-down and isometric frame the trench (see preset).
+   */
+  followSeam(yaw: number | null): void {
+    const was = this.seam !== null;
+    this.seam = yaw;
+    if ((yaw !== null) === was) return;
+    if (yaw !== null) {
+      this.seamView = this.driveView ?? this.mode;
+      if (this.mode !== VIEW_FIRST) this.mode = VIEW_THIRD;
+    } else if (this.seamView !== null) {
+      this.mode = this.seamView;
+      this.seamView = null;
+    }
+  }
+
+  /** In the Seam's run (the trench framing is on). */
+  get inSeam(): boolean {
+    return this.seam !== null;
   }
 
   cycle(): void {
@@ -236,6 +267,26 @@ export class CameraRig {
       const minEye = ahead + size * 0.7 + 12;
       this.thirdCap = clamp(this.viewH / (2 * Math.tan(34 * DEG) * minEye * 1.7 * fit), 1, ZOOM_MAX);
       p.zoom = 1.7 * fit * Math.min(this.zoomMul, this.thirdCap);
+    } else if (this.seam !== null) {
+      // In the Seam: turned to look up the trench (the run's direction up the screen), pulled well back, and
+      // the target set ahead of the ship so she rides low on the screen with the trench running on above her.
+      // (Looking along it, the walls stand to either side and neither hides her; hull between the camera and
+      // the flight plane is cut away by the trench renderer.)
+      const yaw = this.seam + rot;
+      const top = mode === VIEW_TOP;
+      // (Top-down leans forward a little, so its perspective reaches on up the trench: straight down, a
+      // landscape screen shows only a short stretch of a cut that runs up it.)
+      const pitch = top ? tilt(66 * DEG, 30 * DEG) : tilt(30 * DEG, 30 * DEG);
+      const zoom = (top ? 0.3 : 0.34) * Math.pow(fit, 0.3) * this.zoomMul;
+      // Ahead by about a fifth of the screen's height (the ground is foreshortened by the pitch).
+      const ahead = (this.viewH * 0.2) / zoom / Math.sin(pitch);
+      p.tx = s.x + Math.sin(yaw) * ahead;
+      p.ty = s.y + Math.cos(yaw) * ahead;
+      p.tz = s.z;
+      p.yaw = yaw;
+      p.pitch = pitch;
+      p.fov = top ? 34 * DEG : 0;
+      p.zoom = zoom;
     } else {
       p.tx = s.x + this.leadX;
       p.ty = s.y + this.leadY;

@@ -283,6 +283,8 @@ console.log(`${SEEDS} seeds a test`);
 console.log('test                      len (20-80%)      A win  B win  draw  surv hull  shld  accA  accB  shld-dmg  down  dpsA dpsB');
 for (const sc of SCENARIOS) {
   if (ONLY && !ONLY.split(',').includes(sc.key)) continue;
+  // (The Seam is a run, not a matchup: test:trench flies it.)
+  if (sc.trench) continue;
   const t = Date.now();
   const fs: Fight[] = [];
   for (let k = 0; k < SEEDS; k++) fs.push(fight(sc, k + 1));
