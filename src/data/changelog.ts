@@ -29,7 +29,16 @@ export interface ChangelogEntry {
 export const CHANGELOG: ChangelogEntry[] = [
   {
     date: '2026-11-23',
+    name: 'Market',
+    fixed: [
+      'Cargo promised to a delivery contract is marked in the market, and anything over it still sells.',
+      'When a trade is refused the trader says why, instead of blaming your balance.',
+    ],
+  },
+  {
+    date: '2026-11-23',
     name: 'Warp and port',
+    build: 'DntvF-hO',
     fixed: [
       'Docked at a station you no longer hear the ships fighting outside.',
       'Taking hits no longer sets a warp charge back.',

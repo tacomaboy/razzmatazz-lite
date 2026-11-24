@@ -326,9 +326,12 @@ export class DockMenu {
   }
 
   /** The quartermaster reacts to a deal going through (or not). */
-  private react(race: number, ok: boolean): void {
+  private react(race: number, ok: boolean, why = ''): void {
     const v = TRADER_VOICES[race];
-    this.speak(pickLine(ok ? v.deal : v.refuse, ++this.quip));
+    // A deal that fell through for want of money gets the trader's remark; any other reason (a hold that is
+    // full, cargo promised to a contract...) the trader simply says, so the counter never blames the purse wrongly.
+    if (ok || !why || /CREDIT|AFFORD/.test(why)) this.speak(pickLine(ok ? v.deal : v.refuse, ++this.quip));
+    else this.speak(`${why}.`);
   }
 
   private trader(race: number): Portrait {
@@ -452,7 +455,7 @@ export class DockMenu {
     const go = (act: 'buy' | 'sell' | 'repair' | 'refuel' | 'accept', verb: PortVerb, ...args: number[]): void => {
       world.port.do(verb, args, (r) => {
         this.flash(r.text);
-        this.react(st.def.race, r.ok);
+        this.react(st.def.race, r.ok, r.text);
         // (world fires missionAccept itself)
         if (!r.ok) sfx('uiError');
         else if (act !== 'accept') sfx(act);
@@ -996,6 +999,9 @@ export class DockMenu {
       const paid = Math.round(world.local.paidFor(g));
       const gain = sell - paid;
       line(`IN YOUR HOLD: ${world.local.cargo[g]}, ${paid > 0 ? `BOUGHT AT ${paid} EACH` : 'WHICH COST YOU NOTHING'}. SELLING HERE ${gain >= 0 ? 'MAKES' : 'LOSES'} ${Math.abs(gain)} EACH.`, gain >= 0 ? GREEN : BAD);
+      // What a delivery contract needs is kept back from the counter: say so before a SELL is refused.
+      const kept = Math.min(world.local.cargo[g], world.promised(world.local, g));
+      if (kept > 0) line(`${kept} PROMISED TO A CONTRACT (SEE THE JOURNAL): ${world.local.cargo[g] - kept} FREE TO SELL.`, hex(0xffb04a));
     } else if (ps.best && st.market.stock[g] > 0) {
       const gain = ps.best.price - buy;
       line(gain > 0 ? `BUY HERE, SELL AT ${ps.best.name}: +${gain} EACH.` : 'NO PROFIT IN BUYING THIS HERE.', gain > 0 ? GREEN : DIM);

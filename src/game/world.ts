@@ -4761,13 +4761,18 @@ export class World implements StoryHost {
     return `BOUGHT ${n} ${GOODS[good]} FOR ${n * price} CR`;
   }
 
+  /** How much of a good in the pilot's hold their delivery contracts still need (it is kept back from the market). */
+  promised(pilot: Pilot, good: number): number {
+    return pilot.missions.filter((m) => m.kind === 'deliver' && !m.done && !m.failed && m.good === good).reduce((a, m) => a + m.qty, 0);
+  }
+
   sell(pilot: Pilot, good: number, qty: number): string {
     const st = pilot.docked;
     if (!st) return '';
-    const n = Math.min(qty, pilot.cargo[good]);
-    if (n <= 0) return `NO ${GOODS[good]} ABOARD`;
-    const reserved = pilot.missions.filter((m) => m.kind === 'deliver' && !m.done && m.good === good).reduce((a, m) => a + m.qty, 0);
-    if (pilot.cargo[good] - n < reserved) return 'THAT CARGO IS PROMISED TO A CONTRACT';
+    if (pilot.cargo[good] <= 0) return `NO ${GOODS[good]} ABOARD`;
+    // What a contract needs stays aboard; the rest can go.
+    const kept = this.promised(pilot, good), n = Math.min(qty, Math.max(0, pilot.cargo[good] - kept));
+    if (n <= 0) return `THAT ${GOODS[good]} IS PROMISED TO A CONTRACT`;
     const price = st.market.sellPrice(good, pilot.standing[st.def.race]);
     pilot.credits += n * price;
     pilot.cargoCost[good] -= (pilot.cargoCost[good] * n) / pilot.cargo[good];
@@ -4777,7 +4782,7 @@ export class World implements StoryHost {
       this.adjustStanding(pilot, st.def.race, -20, 'CONTRABAND SEIZED');
       return 'CONTRABAND! THE GARRISON TAKES NOTE';
     }
-    return `SOLD ${n} ${GOODS[good]} FOR ${n * price} CR`;
+    return `SOLD ${n} ${GOODS[good]} FOR ${n * price} CR${n < qty && kept > 0 ? ` (${kept} KEPT FOR A CONTRACT)` : ''}`;
   }
 
 

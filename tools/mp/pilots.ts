@@ -171,6 +171,16 @@ const ca = a.credits, cb = b.credits;
 const bought = w.buy(b, 0, 2);
 check(bought.startsWith('BOUGHT 2') && b.cargo[0] === 2 && a.cargo[0] === 0, 'pilot 2 buys fuel: it is in their hold, not pilot 1\'s');
 check(b.credits < cb && a.credits === ca, 'and paid for from their purse alone');
+// Cargo a delivery contract needs stays aboard: the rest sells, and the counter says why the rest cannot.
+{
+  const job = { ...st.missions[0], kind: 'deliver' as const, good: 0, qty: 2, done: false, failed: false, side: undefined, target: (st.index + 1) % w.stations.length };
+  b.missions.push(job);
+  w.buy(b, 0, 1);
+  check(w.promised(b, 0) === 2 && w.sell(b, 0, 5) === `SOLD 1 FUEL FOR ${st.market.sellPrice(0, b.standing[st.def.race])} CR (2 KEPT FOR A CONTRACT)` && b.cargo[0] === 2,
+    'with 3 fuel aboard and 2 promised to a contract, only the free 1 sells');
+  check(w.sell(b, 0, 1) === 'THAT FUEL IS PROMISED TO A CONTRACT' && b.cargo[0] === 2, 'the rest is refused, and says why');
+  b.missions.splice(b.missions.indexOf(job), 1);
+}
 check(w.buy(a, 0, 1) === '', 'pilot 1 cannot trade: they are not docked');
 const mi = Math.max(0, st.missions.findIndex((m) => m.kind === 'bounty'));
 const offered = st.missions[mi];
