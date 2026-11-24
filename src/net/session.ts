@@ -361,7 +361,7 @@ export class HostSession implements WorldTap {
     const free = (n: string): boolean => !w.pilots.some((p) => p.name === n) && (!keys.has(n) || keys.get(n) === offered);
     let name = base;
     for (let k = 2; !free(name); k++) name = `${base.replace(/ \d+$/, '')} ${k}`;
-    const hull = this.opts.hulls[(m[3] as number) | 0] ?? this.opts.hulls[0];
+    const hull = this.opts.hulls[(m[3] as number) | 0] ?? this.opts.hulls[1] ?? this.opts.hulls[0];
     // The first guest: what they are about to be told is what guests know.
     if (!this.guests.some((o) => o.pilot)) this.learn();
     // The pilot their machine kept (from a session before, this one's or another host's) comes in as

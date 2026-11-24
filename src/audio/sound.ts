@@ -862,9 +862,6 @@ class Engine {
     this.syllables.set(buf, spots);
     return spots;
   }
-
-  /** Once a frame (kept for the main loop; the recorded ambience needs no tending). */
-  update(_dt: number): void { /* nothing per frame */ }
 }
 
 /**
