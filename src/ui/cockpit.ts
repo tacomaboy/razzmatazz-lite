@@ -49,7 +49,13 @@ const STYLES: Style[] = [
 /** Faint glass tint at the window edge per race. */
 const TINT = [0xffd890, 0xbcd8ff, 0xff9060, 0xb8a888, 0x70f0b0, 0x80d0ff, 0xa89060, 0xf0a0c0, 0x90fff0];
 
+/** Interiors built, by race, hull and screen size: only the last few are kept (a window dragged wider is a new size every frame). */
 const cache = new Map<string, Built3>();
+const CACHE_MAX = 6;
+/** How many interiors are kept (tools/review/screen.ts). */
+export function cockpitsCached(): number {
+  return cache.size;
+}
 
 /** Pixels of a layer with a replicated margin (so it can shift) and its opaque runs. */
 function depthLayer(arr: Uint32Array, W: number, H: number): DepthLayer {
@@ -222,6 +228,7 @@ function build(race: number, cls: number, W: number, H: number, real = false, bo
   const built = {
     px: flat, layers: arrs.map((a) => depthLayer(a, W, H)), widgets: ctx.widgets, lamps, glows, tints: ctx.tints, frame, console, riders,
   };
+  if (cache.size >= CACHE_MAX) cache.delete(cache.keys().next().value as string);
   cache.set(key, built);
   return built;
 }

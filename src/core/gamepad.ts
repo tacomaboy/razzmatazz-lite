@@ -183,7 +183,7 @@ export function stickOf(x: number, y: number, dead = PAD_DEAD, sens = 1): { x: n
 /** One pad's buttons and sticks on the standard layout, whatever its own mapping. */
 interface Norm { btn: boolean[]; axes: [number, number, number, number] }
 /** The resting offsets of a pad's four stick axes, learned while they sit still near the centre. */
-interface Rest { off: number[]; last: number[]; still: number }
+interface Rest { off: number[]; last: number[]; /** When the sticks last moved (seconds). */ still: number }
 /** Triggers on axes (a pad without the standard mapping) rest at -1 once touched; before, many browsers report 0. */
 const trig = (v: number | undefined, seen: boolean): number => (v === undefined || !seen ? 0 : (v + 1) / 2);
 
@@ -288,6 +288,8 @@ export class PadReader {
     out.navStick = out.nav >= 0 && dpad < 0;
     // (BACK pressed outside flight belongs to that mode: letting it go in flight is not the map.)
     if (flight !== true && now[B.BACK]) this.backUsed = true;
+    // (A hold begun in flight ends with it: the view button held on through a menu does not launch the wing on the way back.)
+    if (flight !== true) { this.yDown = -1; this.backDown = -1; }
     if (flight === 'deck') {
       for (const [i, code] of DECK_KEYS) if (edge(i)) keys.tapKey(code);
       out.stick = left;
@@ -367,15 +369,15 @@ export class PadReader {
       if (!k) {
         // First sight: what the sticks read now, near the centre, is their rest (a worn stick's drift).
         const off = raw.axes.map((v) => (Math.abs(v) < 0.15 ? v : 0));
-        k = { rest: { off, last: raw.axes.slice(), still: 0 }, trig: [false, false], last: raw.btn };
+        k = { rest: { off, last: raw.axes.slice(), still: t }, trig: [false, false], last: raw.btn };
         this.known.set(key, k);
         if (this.known.size > 1 || t > 0.5) out.plugged = p.id ?? 'CONTROLLER';
       } else {
         // Sitting still near the centre for a second and a half: that is the new rest.
         const moved = raw.axes.some((v, j) => Math.abs(v - k!.rest.last[j]) > 0.02);
-        k.rest.still = moved ? 0 : k.rest.still + 1;
+        if (moved) k.rest.still = t;
         k.rest.last = raw.axes.slice();
-        if (k.rest.still > 90 && raw.axes.every((v) => Math.abs(v) < 0.15)) k.rest.off = raw.axes.slice();
+        if (t - k.rest.still > 1.5 && raw.axes.every((v) => Math.abs(v) < 0.15)) k.rest.off = raw.axes.slice();
       }
       const pressedNew = raw.btn.some((v, j) => v && !k!.last[j]);
       k.last = raw.btn;

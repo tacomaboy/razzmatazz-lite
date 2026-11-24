@@ -20,6 +20,9 @@ export const POINTER_PUSH = 0.6;
 /** ... for this long (seconds). */
 export const POINTER_HOLD = 0.2;
 
+/** The pointer's arrow: x ink, o fill. */
+const ART = ['x.......', 'xx......', 'xox.....', 'xoox....', 'xooox...', 'xoooox..', 'xooxxx..', 'xx.ox...', 'x..ox...', '....x...'];
+
 export class PadPointer {
   on = false;
   x = 0;
@@ -61,7 +64,6 @@ export class PadPointer {
 
   draw(fb: FrameBuffer): void {
     if (!this.on) return;
-    const ART = ['x.......', 'xx......', 'xox.....', 'xoox....', 'xooox...', 'xoooox..', 'xooxxx..', 'xx.ox...', 'x..ox...', '....x...'];
     const W = fb.width, H = fb.height, px = fb.color;
     const ink = hex(0x05060a), fill = hex(0xf2c230);
     const x0 = Math.round(this.x), y0 = Math.round(this.y);

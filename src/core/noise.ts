@@ -15,16 +15,7 @@ export function mulberry32(seed: number): () => number {
   };
 }
 
-/** Deterministic integer-lattice hash -> float in [0,1). Use Math.imul based mixing (e.g. xxhash/murmur-style finalizer) of x, y, seed (all treated as 32-bit ints via |0). */
-export function hash2i(x: number, y: number, seed: number): number {
-  let h = (seed | 0) ^ Math.imul(x | 0, 0x27d4eb2d) ^ Math.imul(y | 0, 0x165667b1);
-  h = Math.imul(h ^ (h >>> 15), 0x85ebca6b);
-  h = Math.imul(h ^ (h >>> 13), 0xc2b2ae35);
-  h ^= h >>> 16;
-  return (h >>> 0) / 4294967296;
-}
-
-/** Same for 3 ints. */
+/** Deterministic integer-lattice hash of three ints (as 32-bit, via |0) -> float in [0,1). */
 export function hash3i(x: number, y: number, z: number, seed: number): number {
   let h = (seed | 0) ^ Math.imul(x | 0, 0x27d4eb2d) ^ Math.imul(y | 0, 0x165667b1) ^ Math.imul(z | 0, 0x9e3779b1);
   h = Math.imul(h ^ (h >>> 15), 0x85ebca6b);

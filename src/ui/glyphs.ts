@@ -40,7 +40,6 @@ export function glyphsIn(s: string): GlyphId[] {
 let kind: PadKind = 'xbox';
 /** Which pad's pictures to draw (main.ts: the pad last pressed). */
 export function setGlyphKind(k: PadKind): void { kind = k; }
-export function glyphKind(): PadKind { return kind; }
 
 /** A face button's name on this kind of pad (south, east, west, north). */
 export function faceName(id: GlyphId, k: PadKind = kind): string {

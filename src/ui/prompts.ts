@@ -27,7 +27,6 @@ export function setMenuExtras(e: Record<number, string>): void {
   extras = {};
   for (const k in e) extras[e[k]] = +k;
 }
-export function promptDevice(): PromptDevice { return device; }
 export function padPrompts(): boolean { return device === 'pad'; }
 
 /** A button's picture by its flight action (the swapped map). */
@@ -103,9 +102,4 @@ export function padWords(text: string): string {
     .replace(/\b(PRESS|HOLD) X\b/g, (_m, v: string) => `${v} ${act('special')}`)
     .replace(/\bPRESS A\b/g, () => `PRESS ${act('use')}`)
     .replace(/(^|- )X AT\b/g, (_m, v: string) => `${v}${g(G.X)} AT`);
-}
-
-/** Pick by device: the touch, pad or key wording of a line. */
-export function byDevice<T>(k: T, pad: T, touch?: T): T {
-  return device === 'pad' ? pad : device === 'touch' && touch !== undefined ? touch : k;
 }

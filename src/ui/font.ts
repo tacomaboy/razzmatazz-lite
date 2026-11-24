@@ -28,8 +28,6 @@ const SRC: Record<string, string> = {
 const GLYPH = new Map<string, number>();
 for (const [ch, rows] of Object.entries(SRC)) GLYPH.set(ch, parseInt(rows.replace(/ /g, ''), 2));
 
-export const GLYPH_W = 3;
-export const GLYPH_H = 5;
 export const ADVANCE = 4;
 
 /** A letter's 15 bits (5 rows of 3, top row first), for drawing letters elsewhere (ui/glyphs.ts). */

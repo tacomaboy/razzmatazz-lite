@@ -217,7 +217,8 @@ export class TouchPad {
       g.role = 'pinch';
       f.role = 'pinch';
       this.pinchD = Math.max(1, Math.hypot(x - g.x, y - g.y));
-      this.pinchA = Math.atan2(y - g.y, x - g.x);
+      // (From the lower pointer id to the higher, as move() measures it: ids need not come in landing order.)
+      this.pinchA = g.id < id ? Math.atan2(y - g.y, x - g.x) : Math.atan2(g.y - y, g.x - x);
       this.twist = 0;
       return true;
     }

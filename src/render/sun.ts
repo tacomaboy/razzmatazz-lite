@@ -367,9 +367,12 @@ export class SunFx {
     const color = fb.color, depth = fb.depth;
     if (this.copy.length !== W * H) this.copy = new Uint32Array(W * H);
     const copy = this.copy;
-    // The lens reads the unbent sky from inside its own circle (light reaches a pixel from nearer the hole).
-    const lx0 = Math.max(0, Math.floor(cx - lens * Rh)), lx1 = Math.min(W - 1, Math.ceil(cx + lens * Rh));
-    const ly0 = Math.max(0, Math.floor(cy - lens * Rh)), ly1 = Math.min(H - 1, Math.ceil(cy + lens * Rh));
+    // The lens reads the unbent sky from inside its own circle (light reaches a pixel from nearer the hole), but
+    // just outside the photon ring from the far side as far out as (E^2/b - b) horizon radii, up to E^2 - 1: the
+    // copy reaches that too, else those pixels read a copy of an earlier frame's sky (a dark smear round the ring).
+    const reach = Math.max(lens, SKY_EINSTEIN * SKY_EINSTEIN - 1) * Rh;
+    const lx0 = Math.max(0, Math.floor(cx - reach)), lx1 = Math.min(W - 1, Math.ceil(cx + reach));
+    const ly0 = Math.max(0, Math.floor(cy - reach)), ly1 = Math.min(H - 1, Math.ceil(cy + reach));
     if (lx1 >= lx0) for (let y = ly0; y <= ly1; y++) copy.set(color.subarray(y * W + lx0, y * W + lx1 + 1), y * W + lx0);
 
     const ramp = this.ramp, N = ramp.length - 1, swirl = this.swirl!;

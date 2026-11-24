@@ -13,16 +13,6 @@ export function hex(h: number): number {
   return rgb((h >> 16) & 255, (h >> 8) & 255, h & 255);
 }
 
-export function red(c: number): number {
-  return c & 255;
-}
-export function green(c: number): number {
-  return (c >> 8) & 255;
-}
-export function blue(c: number): number {
-  return (c >> 16) & 255;
-}
-
 /** Linear blend of two packed colors, t in [0,1]. */
 export function mix(a: number, b: number, t: number): number {
   const ar = a & 255, ag = (a >> 8) & 255, ab = (a >> 16) & 255;

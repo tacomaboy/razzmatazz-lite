@@ -18,12 +18,6 @@ export function wrapAngle(a: number): number {
   return a - Math.PI;
 }
 
-/** Fifth-order ease: zero velocity and acceleration at both ends. */
-export function smootherstep(t: number): number {
-  t = clamp(t, 0, 1);
-  return t * t * t * (t * (t * 6 - 15) + 10);
-}
-
 /** Frame-rate independent exponential approach (one smoothing stage). */
 export function damp(current: number, target: number, lambda: number, dt: number): number {
   return lerp(current, target, 1 - Math.exp(-lambda * dt));
