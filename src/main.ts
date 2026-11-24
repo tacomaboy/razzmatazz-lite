@@ -216,6 +216,8 @@ async function boot(): Promise<void> {
   const stacks = new StackRenderer(fb, cam);
   let world = new World(models, stacks);
   const MINI = 72;
+  /** A model at least this big (world radius, as drawn) is a landmark: drawn as far out as the layout is spread (see maxDepth). */
+  const LANDMARK = 300;
   const gfxCache = new Map<number, SectorGfx>();
   function sectorGfx(i: number): SectorGfx {
     let g = gfxCache.get(i);
@@ -1652,7 +1654,9 @@ async function boot(): Promise<void> {
     const maxDepth = world.surface ? lerp(12000, 9000, thirdWeight) : lerp(12000, 7000, thirdWeight);
     for (const inst of instances) {
       const zc = (inst.x - cam.tx) * cam.fx + (inst.y - cam.ty) * cam.fy + (inst.z - cam.tz) * cam.fz;
-      if (zc - inst.model.radius * inst.scale > maxDepth) continue;
+      // (Stations, the gate and great hulls are landmarks: they still show across the spread layout's wider gaps.)
+      const size = inst.model.radius * inst.scale;
+      if (zc - size > (size >= LANDMARK ? maxDepth * world.layout : maxDepth)) continue;
       if (stacks.visible(inst)) {
         const active = maneuvers.get(inst);
         if (active) stacks.draw(inst, maneuverLight(active[1]));

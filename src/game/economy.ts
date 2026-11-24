@@ -6,6 +6,7 @@
  * military outpost costs standing with its race.
  */
 import { mulberry32 } from '../core/noise';
+import { layoutScale } from '../world/sector';
 
 export const GOODS = ['FUEL', 'MINERALS', 'WEAPONS', 'MEDICINE', 'CONTRABAND', 'TECH PARTS', 'XENO RESIN'];
 export const G_FUEL = 0, G_MINERALS = 1, G_WEAPONS = 2, G_MEDICINE = 3, G_CONTRABAND = 4, G_TECH = 5;
@@ -148,7 +149,8 @@ export function generateMissions(giver: number, stations: MissionStation[], seed
   for (let k = 0; k < 3; k++) {
     const kind = kinds[(k + offset) % 3]; // one of each, in a varying order
     const target = others[Math.floor(rnd() * others.length)];
-    const dist = Math.hypot(stations[target].x - stations[giver].x, stations[target].y - stations[giver].y);
+    // (Paid on the distance as the layout was first drawn: spreading it out does not raise the rates.)
+    const dist = Math.hypot(stations[target].x - stations[giver].x, stations[target].y - stations[giver].y) / layoutScale(sector);
     const m: Mission = {
       kind, title: '', sector, giver, target, good: G_TECH, qty: 0, count: 0, progress: 0,
       reward: 0, standing: 6, done: false, failed: false,

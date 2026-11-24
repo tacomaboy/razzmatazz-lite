@@ -6,12 +6,20 @@
  * Everything else (traffic, rocks, raiders) is rebuilt when the sector loads.
  */
 import { sectorName } from '../world/surface';
+import { SECTORS, SPREAD, layoutScale, type SectorDef } from '../world/sector';
 import { CLASSES, RACES } from './races';
 import type { StorySave } from './story';
 import type { SavedUpgrades } from './outfit';
 import type { Gear } from './gear';
 
-export const SAVE_VERSION = 1;
+/**
+ * 2: sectors spread out (sector.ts SPREAD): a pilot keeps the layout their coordinates were written at
+ * (`layout`), and version 1 saves (none) are moved out to the spread layout as they load (spreadPilot).
+ * Older versions are still read.
+ */
+export const SAVE_VERSION = 2;
+/** Whether a save of this version can be read (and moved up to this one as it loads). */
+export const readable = (v: unknown): boolean => typeof v === 'number' && Number.isInteger(v) && v >= 1 && v <= SAVE_VERSION;
 export type SlotId = 'auto' | '1' | '2' | '3';
 export const SLOTS: SlotId[] = ['auto', '1', '2', '3'];
 
@@ -55,6 +63,52 @@ export interface PilotSave {
   upgrades?: SavedUpgrades;
   /** Personal gear for boarding (gear.ts; older saves have none: the pistol, no armour, a charged standard cell; the default is not written). */
   gear?: Gear;
+  /** The layout spread (sector.ts SPREAD) the positions here were written at: the pilot's and their jobs' (older saves have none: 1, from before the spread). */
+  layout?: number;
+}
+
+/** Within this of a station, planet or the gate (as the layout was, before `k`), a pilot keeps their offset from it rather than having it spread too. */
+const KEEP_NEAR = 3000;
+
+/**
+ * Where a spot saved in a layout `k` times smaller lies in this one: by the nearest landmark (base,
+ * planet, gate) when it is close to one, so a pilot who was 700 units off a station's dock is 700 units
+ * off it again (not 700 times k), else simply spread.
+ */
+export function spreadSpot(def: SectorDef | undefined, x: number, y: number, k: number): [number, number] {
+  let best: { x: number; y: number } | null = null, bd = KEEP_NEAR;
+  if (def) for (const q of [...def.stations, ...def.planets, def.gate]) {
+    const d = Math.hypot(q.x / k - x, q.y / k - y);
+    if (d < bd) { bd = d; best = q; }
+  }
+  return best ? [best.x + (x - best.x / k), best.y + (y - best.y / k)] : [x * k, y * k];
+}
+
+/**
+ * A saved pilot with the positions in it moved to this build's layout (sector.ts SPREAD), from the
+ * one it was written at: where they were (if `sector`, where they were saved, is a real sector; a
+ * planet's surface is never spread, and -1 means unknown), and each contract's or side job's place and
+ * markers in the sector it names. Sizes and ranges do not change, so a pilot who was flying near a
+ * station is near it again (docked pilots come back at their station either way).
+ */
+export function spreadPilot<T extends PilotSave>(d: T, sector: number): T {
+  const from = typeof d.layout === 'number' && Number.isFinite(d.layout) && d.layout > 0 ? d.layout : 1;
+  if (from === SPREAD) return d;
+  const k = (i: number): number => (layoutScale(i) === 1 ? 1 : SPREAD / from);
+  const ks = k(sector), out: T = { ...d, layout: SPREAD };
+  if (sector >= 0 && ks !== 1) [out.x, out.y] = spreadSpot(SECTORS[sector], d.x, d.y, ks);
+  out.missions = (d.missions ?? []).map((raw) => {
+    const m = raw as { sector?: unknown; x?: number; y?: number; points?: { x: number; y: number; done: boolean }[] } | null;
+    if (!m || typeof m !== 'object' || typeof m.sector !== 'number') return raw;
+    const km = k(m.sector);
+    if (km === 1) return raw;
+    const q = { ...m };
+    if (typeof m.x === 'number') q.x = Math.round(m.x * km);
+    if (typeof m.y === 'number') q.y = Math.round(m.y * km);
+    if (Array.isArray(m.points)) q.points = m.points.map((p) => ({ ...p, x: Math.round(p.x * km), y: Math.round(p.y * km) }));
+    return q;
+  });
+  return out;
 }
 
 export type ArcadeScores = Partial<Record<import('./tutorial').Lesson, number>>;
@@ -95,7 +149,7 @@ export function readSave(slot: SlotId): SaveData | null {
     const raw = localStorage.getItem(key(slot));
     if (!raw) return null;
     const d = JSON.parse(raw) as SaveData;
-    return d && d.v === SAVE_VERSION ? d : null;
+    return d && readable(d.v) ? d : null;
   } catch { return null; }
 }
 
@@ -140,7 +194,7 @@ export function readSession(slot: SessionSlot): SessionSave | null {
     const raw = localStorage.getItem(sessionKey(slot));
     if (!raw) return null;
     const d = JSON.parse(raw) as SessionSave;
-    return d && d.v === SAVE_VERSION && d.session === true && Array.isArray(d.pilots) ? d : null;
+    return d && readable(d.v) && d.session === true && Array.isArray(d.pilots) ? d : null;
   } catch { return null; }
 }
 

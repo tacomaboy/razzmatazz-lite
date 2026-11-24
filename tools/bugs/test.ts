@@ -359,6 +359,8 @@ console.log('A guest\'s picture:');
   hw.host.name = 'HOSTESS';
   hw.beatClock = () => hostNow() / BEAT_MS;
   hw.loadSector(LUMEN, false);
+  // (Straight down from space, the host is where it was in the sector: set it over the landing zone, inside the surface's box.)
+  put(hw.host.ship, lumenDef.descent.x, lumenDef.descent.y);
   hid(hw).raidTimer = hid(hw).distressTimer = hid(hw).trafficTimer = 1e9;
   hw.bugs.ambient = false;
   for (const s of hw.ships) if (!s.pilot) s.alive = false;

@@ -34,7 +34,7 @@ import { CubeMap } from './cubemap';
 import { Noise3D } from '../core/noise';
 import { BAYER4, DEG, TAU } from '../core/math';
 import { hex } from './color';
-import { SECTOR, SECTORS } from '../world/sector';
+import { SECTOR, SECTORS, SPREAD } from '../world/sector';
 
 /**
  * One sector's star, ported from the original SectorCatalog. Sizes are in the original's
@@ -242,9 +242,11 @@ export class SunFx {
     const lx = -sun.travel[0], ly = -sun.travel[1];
     const hl = Math.hypot(lx, ly) || 1;
     const ce = Math.cos(s.elev * DEG), se = Math.sin(s.elev * DEG);
-    this.px = SECTOR / 2 + (lx / hl) * ce * s.dist;
-    this.py = SECTOR / 2 + (ly / hl) * ce * s.dist;
-    this.pz = se * s.dist;
+    // (The star stands off the spread layout as far, for its size, as it did off the first one.)
+    const dist = s.dist * SPREAD;
+    this.px = SECTOR / 2 + (lx / hl) * ce * dist;
+    this.py = SECTOR / 2 + (ly / hl) * ce * dist;
+    this.pz = se * dist;
     this.ramp = Uint32Array.from(s.ramp.map(hex));
     const rgb = (h: number) => [(h >> 16) & 255, (h >> 8) & 255, h & 255];
     this.corona = rgb(s.coronaCol);
@@ -279,7 +281,7 @@ export class SunFx {
     if (ol > max) { ox *= max / ol; oy *= max / ol; }
     this.sx = cam.cx + ox;
     this.sy = cam.cy + oy;
-    this.bodyPx = F * UNIT * Math.sqrt(this.spec.dist / dist) * (this.spec.hole ? HOLE_SCALE : BODY_SCALE);
+    this.bodyPx = F * UNIT * Math.sqrt((this.spec.dist * SPREAD) / dist) * (this.spec.hole ? HOLE_SCALE : BODY_SCALE);
     this.flarePx = F * UNIT * FLARE_SCALE;
     return true;
   }

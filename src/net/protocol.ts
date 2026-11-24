@@ -57,7 +57,9 @@ import type { BoltWire, DockWire, MissionsWire, OwnWire, PickupWire, PilotWire, 
 // 25: the Seam on the Spindle (game/trench.ts): the sector wire carries the trench run (tr: phase, bars left, difficulty,
 // gap, rim guns and girders standing, who hit the Bellows, the run's number, its bars in all), a surface index past the
 // planets is the Seam, and the rim guns' shots carry a fixed owner id (TRENCH_GUN_ID) no ship in the list has.
-export const PROTOCOL = 25;
+// 26: the sectors spread out (world/sector.ts SPREAD = 2.5): every station, planet, gate, field and nebula is 2.5 times as far
+// apart and the barrier 2.5 times as far out, so a host and a guest must agree on the layout (and on warp fuel per unit).
+export const PROTOCOL = 26;
 export const MAX_PILOTS = 4;
 /** Snapshots a second. */
 export const SNAP_HZ = 20;
