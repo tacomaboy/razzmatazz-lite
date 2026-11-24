@@ -237,7 +237,7 @@ check(pf.stick === null, 'a stick at rest (inside the dead zone) is no command')
 pf = pads.poll([mk([0, 0, 1, 0], [7, 6, 2])], 2, true, input);
 check(!!pf.aim && near(pf.aim.x, 1) && pf.fire && pf.boost && pf.special, 'right stick aims; RT fires, LT boosts, X holds the special');
 pf = pads.poll([mk([0, 0, 0, 0], [1, 0, 3, 12])], 2.1, true, input);
-check(pf.missile && input.pressed('Enter') && !input.pressed('KeyC') && input.pressed('KeyM'), 'B fires a missile; A is the prompt (Enter), d-pad up the map');
+check(pf.missile && input.pressed('Enter') && !input.pressed('KeyC') && !input.pressed('KeyM') && pf.call?.kind === 'flip', 'B fires a missile; A is the prompt (Enter), d-pad up the fast 180 (the map is on BACK)');
 input.endFrame();
 pf = pads.poll([mk([0, 0, 0, 0], [1, 0, 3, 12])], 2.2, true, input);
 check(pf.missile && !input.pressed('Enter'), 'held, B keeps the launch order standing (missiles on the beat); A presses once');

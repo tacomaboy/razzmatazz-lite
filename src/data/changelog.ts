@@ -29,7 +29,22 @@ export interface ChangelogEntry {
 export const CHANGELOG: ChangelogEntry[] = [
   {
     date: '2026-11-23',
+    name: 'Pad fixes',
+    changed: [
+      'Pad: the shoulder buttons turn the camera, and a sideways flick of the left stick jinks.',
+      'Pad: d-pad up for the fast 180, left and right barrel roll, down the reverse kick.',
+      'Pad: tap the view button for the map, hold it for help; click the left stick for the journal.',
+      'CONTROLLER now sits under OPTIONS, CONTROLS.',
+    ],
+    fixed: [
+      'Pad: B, START or the view button closes the help, instead of looping into the pause menu.',
+      'Pad: a nudged or drifting right stick no longer takes over a menu with a pointer.',
+    ],
+  },
+  {
+    date: '2026-11-23',
     name: 'Gunner seats',
+    build: '8pO7I1hJ',
     fixed: [
       'A gunner aboard a friend\'s warship can change battery now: A, D or S, or the stick.',
     ],
