@@ -266,8 +266,10 @@ export class Trench {
   wardDown = false;
   /** A run's number (a guest rebuilds its layout when it changes). */
   run = 0;
-  /** The story's beat is the Seam (single player): being shot down ends the run as it fails the beat. */
+  /** The story's beat is the Seam (single player): being shot down ends the run (the beat goes back to waiting). */
   private storyRun = false;
+  /** The story's retry count as the run began (story.ts retry): it changes when Razz is shot down on the run. */
+  private storyTry = 0;
   private turretModel: StackModel;
   private scrape = new Map<Ship, number>();
   private said = new Map<string, number>();
@@ -312,7 +314,9 @@ export class Trench {
     for (const q of this.w.pilots) slow = Math.min(slow, topSpeed(q.ship.def));
     const run = (TRENCH_LEN + WELL_R) / Math.max(20, slow * 0.8);
     const need = Math.ceil((run / BAR_S) * 1.35) + 10;
-    return Math.ceil(Math.max(this.tune.bars, need) / 4) * 4;
+    // (Corwin's recorder knows the Seam: on the story's run with it aboard, his line is in the nav and the clock has eight bars more.)
+    const corwin = !this.w.multiplayer && this.w.story.current?.trigger === 'trench' && this.w.story.flags.has('hive:proof') ? 8 : 0;
+    return Math.ceil(Math.max(this.tune.bars, need) / 4) * 4 + corwin;
   }
 
   /** The party has come down into the Seam (the host): lay it out and start the clock. */
@@ -334,6 +338,7 @@ export class Trench {
     this.lastBar = Math.floor(this.h.beat() / 4);
     this.scrape.clear();
     this.storyRun = !this.w.multiplayer && this.w.story.current?.trigger === 'trench';
+    this.storyTry = this.w.story.retries;
     this.w.say(`THE CACHE WAKES IN ${this.barsLeft} BARS`, hex(0xff7a3a));
   }
 
@@ -391,11 +396,11 @@ export class Trench {
     this.countdownHud();
     if (this.w.mirror) { this.aimTurrets(); return; }
     const beat = Math.floor(this.h.beat()), bar = Math.floor(this.h.beat() / 4);
-    // Shot down on the story's run: the beat has failed (story.ts), and the Spindle throws Razz clear.
-    if (this.phase === TR_RUN && this.storyRun && !this.practice && this.w.story.current?.trigger !== 'trench') {
+    // Shot down on the story's run: the beat goes back to waiting for Razz (story.ts retry), and the Spindle throws Razz clear.
+    if (this.phase === TR_RUN && this.storyRun && !this.practice && (this.w.story.current?.trigger !== 'trench' || this.w.story.retries !== this.storyTry)) {
       this.phase = TR_LOST;
       this.t = 0;
-      this.w.say('SHOT DOWN IN THE SEAM - THE CACHE WAKES WITHOUT YOU', hex(0xff3b3b));
+      this.w.say('SHOT DOWN IN THE SEAM - THE SPINDLE THROWS YOU CLEAR', hex(0xff3b3b));
     }
     if (this.phase === TR_RUN) {
       if (beat !== this.lastBeat) this.volley(beat);

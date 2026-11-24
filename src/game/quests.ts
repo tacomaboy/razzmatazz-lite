@@ -419,9 +419,15 @@ export function journalEntries(world: World, pilot: Pilot): JournalEntry[] {
     if (story.timer >= 0) obj += ` TIME LEFT: ${clockText(story.timer)}.`;
     const failed = story.flash > 0 && !story.flashOk ? [`OBJECTIVE FAILED: ${story.flashText}.`] : [];
     const pos = world.objectivePos();
+    // A fight that decides a branch or an ending: said so, with the recommendation, and how to start it.
+    const d = b.decisive;
+    const decisive = d ? [
+      `DECISIVE: THIS FIGHT DECIDES WHERE THE STORY GOES. ${d.rec}.`,
+      story.waiting ? `${d.waiting}. REPAIR, UPGRADE AND REARM FIRST; THEN PRESS ENTER IN FLIGHT (OR LAUNCH) AND ANSWER READY.` : 'UNDER WAY. SHOT DOWN, YOU RECOVER AT YOUR LAST DOCK AND CAN TRY AGAIN.',
+    ] : [];
     out.push({
-      group: 'STORY', title: `CH ${b.chapter} ${b.chapterTitle}: ${b.title}`, status: story.timer >= 0 ? clockText(story.timer) : '', reward: '',
-      lines: [obj, ...failed, 'THE GOLD MARKER ON THE HUD AND THE MAP ALWAYS POINTS AT THIS.', ...record],
+      group: 'STORY', title: `CH ${b.chapter} ${b.chapterTitle}: ${b.title}`, status: d ? 'DECISIVE' : story.timer >= 0 ? clockText(story.timer) : '', reward: '',
+      lines: [obj, ...decisive, ...failed, 'THE GOLD MARKER ON THE HUD AND THE MAP ALWAYS POINTS AT THIS.', ...record],
       where: pos ? `${bearingText(pos.x - p.x, pos.y - p.y)}: ${pos.label}` : '', mission: null, tracked: false,
     });
   } else {

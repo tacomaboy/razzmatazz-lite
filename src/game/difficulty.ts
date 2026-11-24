@@ -48,17 +48,32 @@ export interface Difficulty {
   taken: number;
   armour: number;
   cap: number;
+  /**
+   * The story's finale (tuned with the balance sim: docs/balance.md, "The finale"): the Ashgrave's hull and
+   * shields as shares of a Helios dreadnought's; seconds her shields stay out after the Bellows hit (the
+   * boarding window); how many of the enforcers' fighters come at once (pack: two fighters, then the frigate), and
+   * whether a fighter rides with the frigate (escort).
+   */
+  ashHull: number;
+  ashShield: number;
+  /** What the Ashgrave's guns deal Razz's side (on top of cap and wdmg). */
+  ashDmg: number;
+  bellows: number;
+  pack: number;
+  /** The enforcers' hull and shields, as shares of their class's. */
+  enfHull: number;
+  escort: boolean;
 }
 
 export const DIFFICULTIES: Difficulty[] = [
   // EASY
-  { spread: 0.12, turret: 1.6, arc: 0.22, lead: 0, steer: 1.6, think: 1.2, breakAt: 0.6, team: false, boost: true, evade: 0, reload: 1.15, missile: 1.3, dmg: 1.3, wdmg: 0.85, taken: 1.25, armour: 0.3, cap: 0.85 },
+  { spread: 0.12, turret: 1.6, arc: 0.22, lead: 0, steer: 1.6, think: 1.2, breakAt: 0.6, team: false, boost: true, evade: 0, reload: 1.15, missile: 1.3, dmg: 1.3, wdmg: 0.85, taken: 1.25, armour: 0.3, cap: 0.85, ashHull: 0.4, ashShield: 0.45, ashDmg: 0.4, bellows: 60, pack: 1, enfHull: 0.6, escort: false },
   // NORMAL
-  { spread: 0.08, turret: 1, arc: 0.3, lead: 0.6, steer: 2.4, think: 0.75, breakAt: 0.35, team: true, boost: true, evade: 0.35, reload: 1, missile: 1, dmg: 1.65, wdmg: 0.92, taken: 1.2, armour: 0.25, cap: 1 },
+  { spread: 0.08, turret: 1, arc: 0.3, lead: 0.6, steer: 2.4, think: 0.75, breakAt: 0.35, team: true, boost: true, evade: 0.35, reload: 1, missile: 1, dmg: 1.65, wdmg: 0.92, taken: 1.2, armour: 0.25, cap: 1, ashHull: 0.5, ashShield: 0.6, ashDmg: 0.55, bellows: 45, pack: 1, enfHull: 0.75, escort: false },
   // HARD
-  { spread: 0.05, turret: 0.8, arc: 0.34, lead: 0.9, steer: 3, think: 0.5, breakAt: 0.3, team: true, boost: true, evade: 0.7, reload: 0.9, missile: 0.85, dmg: 1.85, wdmg: 1.1, taken: 1.1, armour: 0.22, cap: 1.15 },
+  { spread: 0.05, turret: 0.8, arc: 0.34, lead: 0.9, steer: 3, think: 0.5, breakAt: 0.3, team: true, boost: true, evade: 0.7, reload: 0.9, missile: 0.85, dmg: 1.85, wdmg: 1.1, taken: 1.1, armour: 0.22, cap: 1.15, ashHull: 0.5, ashShield: 0.7, ashDmg: 0.65, bellows: 35, pack: 2, enfHull: 0.9, escort: false },
   // ACE
-  { spread: 0.035, turret: 0.6, arc: 0.36, lead: 1, steer: 3.4, think: 0.35, breakAt: 0.25, team: true, boost: true, evade: 1, reload: 0.8, missile: 0.75, dmg: 1.9, wdmg: 1.4, taken: 1, armour: 0.2, cap: 1.3 },
+  { spread: 0.035, turret: 0.6, arc: 0.36, lead: 1, steer: 3.4, think: 0.35, breakAt: 0.25, team: true, boost: true, evade: 1, reload: 0.8, missile: 0.75, dmg: 1.9, wdmg: 1.4, taken: 1, armour: 0.2, cap: 1.3, ashHull: 0.6, ashShield: 0.8, ashDmg: 0.8, bellows: 25, pack: 2, enfHull: 1, escort: true },
 ];
 
 export function cleanDifficulty(v: unknown): number {

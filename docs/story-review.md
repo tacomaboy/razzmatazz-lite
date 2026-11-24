@@ -1,0 +1,27 @@
+# The Inheritance — why THE LONG GAME felt unfair
+
+**Your frigate was a reasonable purchase.** Bribing Reyes and reaching Graxis first left both good endings open. Losing `hunted` cost you the shard and Mara’s escort mission. You could still recover the shard by destroying the Ashgrave, or take the flagship by boarding her. Losing `ashgrave` decided your ending. A completed save offers no rematch. (story.ts 459–504, 575–605, 616–632)
+
+The route suite walked 1,742,184 states. All 34 beats and five endings are reachable. Every path crosses all five chapters, with no missing targets, repeated beats, loops or dead ends in the authored graph. Every reply has a reachable context, including early recorder discovery and the paid replies. Refusal permits Legacy, Captain or Long Game. Selling permits Ashes, Captain, Long Game or Pawn. Deacon’s return is explained, and Mara’s messages after cutting ties come through Locke. References below use filenames under `src/game` unless indicated.
+
+| Severity | Route and finding |
+|---|---|
+| **HIGH** | **Targets disappear.** In `hunted`, `double_cross` or `ashgrave`, descend to a planet after the attackers spawn. Surface travel clears the ships. Returning leaves an untimed objective with nothing to fight, recoverable by reloading or losing the beat. Gates preserve pursuers. (world.ts 1680–84, 1912, 1930; story.ts 1008–10) |
+| **HIGH** | **The campaign pays for a frigate.** Winning the tail and Graxis race, bribing Reyes, skipping the hive and refusing immediately gives about 9,000 credits before purchases, repairs and optional income. A frigate costs 7,000, a first system upgrade 840, a destroyer 14,000 and a dreadnought 85,000. Bounties pay 320–800 per contract. (story.ts 233, 1058; races.ts 120, 159–164; outfit.ts 70–71; economy.ts 164–165) |
+| **HIGH** | **Both fights overwhelm that hull.** `hunted` warns of seizure and sends a frigate plus two fighters together. `ashgrave` supplies no scripted ally. Winning the Seam removes the ward but leaves 9,576 hull and 3,888 shields against a stock frigate’s 900/480. Its stock guns lack missiles. Boarding requires zero shields, close range and relative speed below 90. In four Normal seeds per encounter and fitting, stock and heavily upgraded Helios frigate bots lost all 16 fights. The bot omitted boarding and player specials. Published Easy–Ace trials also show upgraded fighters losing and upgraded dreadnoughts winning. (world.ts 4006, 5669–76, 5717–22, 6041, 6967–73; weapons.ts 75; docs/balance.md 64–102) |
+| **HIGH** | **The briefing leaves out the cost of failure.** Sell and die in `double_cross` to skip both finales. Finish `shard_taken`, then die en route to the Spindle, and `trench_run` awards Halvarn victory before the run starts. The Seam timeout and an `ashgrave` death also end the story. “NEXT TIME” suggests another pursuit, but only trade, hunts, salvage and contracts remain. (story.ts 523–534, 552–572, 577–590, 665–668, 1002; quests.ts 429–435) |
+| **MEDIUM** | Win `hunted`, then time out in `trench_run`. Halvarn was cutting in without the only key, yet `end_escape` gives him the shard. Dialogue says the cache opened, the journal puts it in the future. Lose the `cache_lost` hauler and win `end_legacy`: the necessary core never comes back. (story.ts 289, 303–311, 432, 558–559, 597, 655–661) |
+| **MEDIUM** | Ask Locke to publish the proof in `hive_found`, sell, then die in `double_cross`. Locke promised copies, yet `end_pawn` calls the burned original the only proof. Find it independently during `graxis_run` and reload midbeat: the save drops the discovery and its log. Slip past the broodmother in `hive_descent` and the journal credits a cleared sky. Carry the recorder into `trench_run` and Locke promises nav guidance, but the waypoint is identical for everyone. (story.ts 359–360, 389, 676–681, 986–994, 1023–24, 1074–80; world.ts 1023–25, 5830–31; story.ts 563) |
+| **MEDIUM** | Leave a living Mara behind in `mara_run`. The journal reports a shootdown and `trench_run` puts her in a pod. (world.ts 1682; story.ts 489, 564, 997–1002) |
+| **LOW** | Buy a frigate before `tail`: Deacon still reads the starter flag. The warship line is unreachable from the three selectable starting classes. Unread flags include `ship_shuttle`, `ship_hauler`, `deacon_paid`, `reyes_asked`, `tallow_paid/debt`, `hive:skipped/fail/threat` and most automatic outcome flags. Tallow explicitly promises to collect. (src/ui/opening.ts 80–108, 337, 366; story.ts 170–183, 234–248, 328, 418, 454, 1046) |
+
+Typecheck and all six requested suites passed. The default build hit a write restriction in shared dependencies. The production build passed with Vite’s runner config loader. Only this report changed. Human frigate combat remains unverified.
+
+### Changes I’d make first
+
+1. Restore outstanding encounter targets after surface travel.
+2. Start terminal failure checks when the encounter begins. Warn before committing and offer a pre-fight checkpoint.
+3. Stagger the enforcers. Give the Bellows hit a temporary boarding window and prompt the approach controls.
+4. Derive ending text from shard custody, core custody and whether the cache opened. Mark Long Game as the campaign ending.
+5. Persist recorder discoveries immediately, distinguish copies from the original and give the promised Seam guidance.
+6. Log the actual escort and hive outcomes. Read the current hull in Deacon’s call and resolve Tallow’s favour.

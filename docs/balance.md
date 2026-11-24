@@ -281,3 +281,38 @@ The fifth pass left a stock shuttle losing every duel to a pirate fighter on NOR
 starts in one. Its hull and shields went from 140/70 to 300/150 (its repair rate from 0.43 to 0.2, so a full repair
 costs what it did). `SEEDS=24 SCEN=shuttle-pirate`: 67% to the shuttle, 45 s. It stays slower than a fighter and
 carries no missiles: a hauler that can hold its own, not a dogfighter.
+
+## The finale (the story's endgame, 2026-11-24: docs/storyfix.md)
+
+Measured by `FIN=1 SEEDS=8 npm run balance` (tools/balance/sim.ts, the FINALE list), 8 seeds a fight, at every level.
+Fought as the story stages them: Halvarn's enforcers in waves (difficulty.ts `pack`: one fighter at a time on EASY
+and NORMAL, two together on HARD and ACE; then the frigate, with an escort fighter on ACE; ten seconds between
+waves; `enfHull` 0.6 / 0.75 / 0.9 / 1), and the Ashgrave out of the Seam with her shields out for the Bellows'
+window (`bellows` 60 / 45 / 35 / 25 s) and Razz's allies with her (world-flown, after her; "2 allies" is a frigate
+and a fighter, what Reyes's patrol or Mara and Deacon bring). The Ashgrave: `ashHull` 0.4 / 0.5 / 0.5 / 0.6 and
+`ashShield` 0.45 / 0.6 / 0.7 / 0.8 of a Helios dreadnought's; `ashDmg` 0.4 / 0.55 / 0.65 / 0.8 on Razz's side.
+The reckoning's Ashgrave (after THE LONG GAME) is patched: 0.7 of that, shields up. A fight counts as won only if
+Razz's own ship comes through it. The bot never boards and never uses specials: boarding in the Bellows' window
+wins the fight outright, so these are floors. The warship bot leads with its battery's shot speed (FIN only).
+
+| fight | EASY | NORMAL | HARD | ACE |
+|---|---|---|---|---|
+| FIGHTER (SHIELDS MK I) V ENFORCER WAVES | 25% | 0% | 0% | 0% |
+| UPGRADED FIGHTER (MK III) V ENFORCER WAVES | 100% | 75% | 0% | 0% |
+| DESTROYER (SHIELDS MK I) V ENFORCER WAVES | 100% | 100% | 100% | 0% |
+| FRIGATE (MK I or MK III) V ENFORCER WAVES | 0% | 0% | 0% | 0% |
+| DESTROYER (SHIELDS MK I) + 2 ALLIES V ASHGRAVE | 100% | 88% | 0% | 0% |
+| UPGRADED DESTROYER + 2 ALLIES V ASHGRAVE | 100% | 100% | 88% | 0% |
+| UPGRADED DESTROYER ALONE V ASHGRAVE | 100% | 100% | 0% | 0% |
+| UPGRADED FRIGATE + 2 ALLIES V ASHGRAVE | 100% | 0% | 0% | 0% |
+| UPGRADED FRIGATE + 4 ALLIES V ASHGRAVE | 100% | 75% | 0% | 0% |
+| UPGRADED DREADNOUGHT + 2 ALLIES V ASHGRAVE | 100% | 100% | 100% | 100% |
+| RECKONING: DESTROYER (SHIELDS MK I) + 2 ALLIES | 100% | 0% | 0% | 0% |
+| RECKONING: UPGRADED DESTROYER + 2 ALLIES | 100% | 100% | 0% | 0% |
+
+Before (docs/story-review.md): stock and upgraded frigates lost all 16 Ashgrave fights on NORMAL; the Ashgrave had
+9,576 hull and 3,888 shields on every level. Now (NORMAL) 0.5 of a dreadnought's hull, her shields out for 45 s.
+
+Not met: the frigate bot cannot hit the enforcers' fighters with its turrets at any level (it fires; its shots
+miss), so the enforcer recommendation is a destroyer or an upgraded fighter. A frigate with two allies loses to the
+Ashgrave on NORMAL unless it boards her in the window (the bot does not); with four allies it wins 75%.

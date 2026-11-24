@@ -1244,6 +1244,8 @@ async function boot(): Promise<void> {
         // Over a planet with a surface: take the party down. On one: climb back to orbit.
         else if (me.descendPrompt >= 0 && p.alive) world.requestDescend(me);
         else if (world.surface && p.alive) world.requestClimb(me);
+        // A decisive fight waiting for Razz: ENTER calls its contact to say READY (story.ts Decisive).
+        else if (p.alive && !world.multiplayer) world.story.hail();
       }
       // With friends in the world it does not stop: the menu opens over it and the ship flies on, controls at rest.
       if (!commandConfirm && input.pressed('Escape')) { grabMenuFrame(); pauseMenu.reset(); pauseMenu.crewing = me.crewOf ? `LEAVE ${me.crewOf.pilot ? `${me.crewOf.pilot.name}'S` : 'THE'} CREW IN YOUR ${me.ship.def.name}` : ''; pausedMenu = true; paused = !world.multiplayer; sfx('uiSelect'); }
@@ -2089,6 +2091,8 @@ async function boot(): Promise<void> {
         else if (me.commandPrompt) drawPrompt(fb, say(`ENTER - TAKE COMMAND  (YOUR ${me.ship.def.name} SELLS FOR ${me.hullSale()} CR)`), hex(0xffd166), promptY);
         else if (me.boardPrompt) drawPrompt(fb, say(me.boardPrompt.derelict ? `ENTER - BOARD THE ${me.boardPrompt.label}` : `ENTER - BOARD ${me.boardPrompt.label}`), hex(0xff9a4a), promptY);
         else if (me.hivePrompt) drawPrompt(fb, say('ENTER - LAND AT THE HIVE'), hex(0xc8ff6a), promptY);
+        // Near the Ashgrave: what boarding her still needs (shields down, close, slow).
+        else if (world.boardHint(me)) drawPrompt(fb, world.boardHint(me)!, hex(0xff9a4a), promptY);
         else if (me.scanning > 0) drawPrompt(fb, `SCANNING ${Math.round(me.scanning * 100)}% - HOLD STILL`, hex(0x6ff3ff), promptY);
         else if (me.dockPrompt) drawPrompt(fb, say(me.dockPrompt.planet ? `ENTER - LAND ON ${me.dockPrompt.def.name}` : me.dockPrompt.city ? `ENTER - LAND AT ${me.dockPrompt.def.name}` : `ENTER - DOCK AT ${me.dockPrompt.def.name}`), undefined, promptY);
         else if (me.descendPrompt >= 0) drawPrompt(fb, say(me !== world.host ? `${world.host.name} TAKES THE PARTY DOWN` : `ENTER - DESCEND TO ${surfaceDefOf(me.descendPrompt)?.planet ?? ''}`), hex(0x8fd0ff), promptY);
