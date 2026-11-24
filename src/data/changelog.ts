@@ -29,7 +29,18 @@ export interface ChangelogEntry {
 export const CHANGELOG: ChangelogEntry[] = [
   {
     date: '2026-11-24',
+    name: 'Breathers',
+    added: [
+      'The story takes a breather between chapters: the next call waits while you trade, take jobs and upgrade.',
+      'The journal lists what to get done meanwhile, ticked off as you go; meet it all and the contact calls.',
+      'CONTINUE THE STORY in the journal carries on at once, whenever you like.',
+      'Meanwhile, ports offer well-paid jobs from the next contact\'s people.',
+    ],
+  },
+  {
+    date: '2026-11-24',
     name: 'Convoys',
+    build: 'DBij0OyL',
     added: [
       'Escorts warp with you: CONVOY TO in the map jumps you both to her destination on the client\'s drive.',
       'Convoy jumps cost you no fuel and set no cooldown.',
