@@ -5,21 +5,22 @@
  * reads keys works with a pad. The full map per mode is in docs/controllers.md.
  *
  * In flight (the default bindings; OPTIONS > CONTROLLER swaps the action buttons):
- *   left stick  point to fly / classic (by view);  a flick sideways rolls, a flick back flips 180
+ *   left stick  point to fly / classic (by view);  a flick sideways jinks (flares), a flick back flips 180
  *   right stick aim (pulled onto a hostile near it)    RT fire        LT boost
  *   A  the prompt (dock, land, board, jump...)    B missile    X special (held)
  *   Y  change view (a tap); held, a carrier or dreadnought launches her fighter wing
- *   LB / RB jink left / right (flares)    L3 reverse kick    R3 next target
- *   d-pad: up map, down journal, left / right turn the camera
- *   START pause    BACK chat (in a session)
+ *   LB / RB turn the camera left / right (Q / E)    L3 journal    R3 next target
+ *   d-pad (the helm's): up fast 180, left / right barrel roll, down reverse kick
+ *   BACK: a tap the map, held the help (in a session: chat); held with the d-pad up / down, zoom
+ *   START pause
  * On foot aboard a ship:
  *   left stick  walk (pushed all the way, or clicked in, runs)    right stick aim
  *   RT or A fire (with no aim, at the nearest crewman in sight)    X use (E)
  *   d-pad the hacking panel's arrows    B backs out of the panel    START pause    BACK chat
  * In menus: d-pad or left stick move, A chooses, B or START goes back, LB / RB change a setting (or the
- * tab), X the screen's second action (F), Y the next page (Tab). The right stick brings up
- * a pointer for anything only a click reaches (ui/padPointer.ts): A then clicks, the d-pad hops between
- * the buttons, the left stick puts it away.
+ * tab), X the screen's second action (F), Y the next page (Tab). On the few screens with targets only a
+ * click reaches (main.ts says which), a deliberate push of the right stick brings up a pointer
+ * (ui/padPointer.ts): A then clicks; any d-pad or left-stick step puts it away and moves the highlight.
  */
 import { Flick } from './controls';
 import type { ManeuverCall } from '../game/maneuvers';
@@ -77,7 +78,7 @@ export interface PadFrame {
   special: boolean;
   /** A flick of the left stick this frame: its angle on screen. */
   flick: number | null;
-  /** A maneuver called by a button (jink, kick). */
+  /** A maneuver called by a button (the d-pad: flip, rolls, kick). */
   call: ManeuverCall | null;
   /** On foot: running, X (use), a d-pad arrow (0 up, 1 right, 2 down, 3 left; -1 none), B (out of a panel). */
   run: boolean;
@@ -94,8 +95,10 @@ export interface PadFrame {
   click: boolean;
   /** Flight: BACK held with the d-pad up / down zooms (+1 in, -1 out; 0 none). */
   zoom: number;
-  /** Flight: BACK pressed and let go alone (chat in a session, else the help). */
+  /** Flight: BACK pressed and let go alone, quickly (the map). */
   backTap: boolean;
+  /** Flight: BACK held alone (the help; in a session the chat). Once per hold. */
+  backHold: boolean;
   /** A pad came or went this frame (its id). */
   plugged: string | null;
   unplugged: string | null;
@@ -111,11 +114,12 @@ export const PAD_DEAD = 0.2;
 export const B = { A: 0, B: 1, X: 2, Y: 3, LB: 4, RB: 5, LT: 6, RT: 7, BACK: 8, START: 9, L3: 10, R3: 11, UP: 12, DOWN: 13, LEFT: 14, RIGHT: 15 };
 
 /** The flight actions whose buttons can be swapped round (OPTIONS > CONTROLLER). */
-export type PadAction = 'fire' | 'boost' | 'missile' | 'special' | 'use' | 'view' | 'jinkL' | 'jinkR';
-export const PAD_ACTIONS: PadAction[] = ['fire', 'boost', 'missile', 'special', 'use', 'view', 'jinkL', 'jinkR'];
-export const PAD_ACTION_NAMES: Record<PadAction, string> = { fire: 'FIRE', boost: 'BOOST', missile: 'MISSILE', special: 'SPECIAL', use: 'USE / PROMPT', view: 'VIEW / WING', jinkL: 'JINK LEFT', jinkR: 'JINK RIGHT' };
+export type PadAction = 'fire' | 'boost' | 'missile' | 'special' | 'use' | 'view' | 'camL' | 'camR';
+export const PAD_ACTIONS: PadAction[] = ['fire', 'boost', 'missile', 'special', 'use', 'view', 'camL', 'camR'];
+export const PAD_ACTION_NAMES: Record<PadAction, string> = { fire: 'FIRE', boost: 'BOOST', missile: 'MISSILE', special: 'SPECIAL', use: 'USE / PROMPT', view: 'VIEW / WING', camL: 'CAMERA LEFT', camR: 'CAMERA RIGHT' };
 export type PadBinds = Record<PadAction, number>;
-export const DEFAULT_BINDS: PadBinds = { fire: B.RT, boost: B.LT, missile: B.B, special: B.X, use: B.A, view: B.Y, jinkL: B.LB, jinkR: B.RB };
+/** (A map saved before the camera took LB / RB names jinkL / jinkR: it fails cleanBinds and loads as these.) */
+export const DEFAULT_BINDS: PadBinds = { fire: B.RT, boost: B.LT, missile: B.B, special: B.X, use: B.A, view: B.Y, camL: B.LB, camR: B.RB };
 /** The buttons the actions share out between them. */
 export const BIND_BUTTONS = [B.A, B.B, B.X, B.Y, B.LB, B.RB, B.LT, B.RT];
 
@@ -155,7 +159,7 @@ export interface PadSettings {
 }
 export const DEFAULT_PAD: PadSettings = { dead: PAD_DEAD, sens: 1, invert: false, flight: 'auto', rumble: 1, binds: { ...DEFAULT_BINDS } };
 
-/** Y (the view button) held this long launches the fighter wing (L) instead of changing the view (C) on release. */
+/** Y (the view button) held this long launches the fighter wing (L) instead of changing the view (C) on release; BACK held this long is the help, not the map. */
 export const PAD_HOLD = 0.45;
 /** On foot, the buttons that stand for keys (the rest the deck reads itself); Y swaps the deck's view, as it does flight's. */
 const DECK_KEYS: [number, string][] = [[B.START, 'Escape'], [B.BACK, 'KeyY'], [B.Y, 'KeyC']];
@@ -223,7 +227,7 @@ export function normalize(p: PadLike, rest?: Rest, trigSeen?: boolean[]): Norm {
 export class PadReader {
   /** The options (OPTIONS > CONTROLLER); main.ts keeps it current. */
   settings: PadSettings = { ...DEFAULT_PAD, binds: { ...DEFAULT_BINDS } };
-  /** Menus: the pointer is up (ui/padPointer.ts), so A clicks and the d-pad hops rather than typing arrows. */
+  /** Menus: the pointer is up (ui/padPointer.ts), so A clicks where it is rather than choosing the highlight. */
   pointer = false;
   /** Menus: this screen's own keys for buttons (OUTFIT's upgrade, the journal's give-up...), over the usual ones. main.ts sets it each frame. */
   extra: Record<number, string> = {};
@@ -240,14 +244,20 @@ export class PadReader {
   private yDown = -1;
   /** On foot: the left stick was clicked in, so the boarder runs until the stick is let go. */
   private runLatch = false;
-  /** Flight: BACK has been used as a shift since it went down (so letting it go is not a press). */
+  /** Flight: BACK has been used (as a shift, for its hold, or outside flight) since it went down, so letting it go is not a tap. */
   private backUsed = false;
+  /** When BACK went down in flight (-1: up). */
+  private backDown = -1;
+  /** The mode last polled (null before the first poll). */
+  private lastMode: PadMode | null = null;
+  /** Buttons held when the pad changed mode: unheard until let go, so the press that closed a menu does not fire, boost or launch in flight. */
+  private stale = new Set<number>();
   /** Every pad seen (by index and id): its rest offsets, triggers seen, last buttons. */
   private known = new Map<string, { rest: Rest; trig: boolean[]; last: boolean[] }>();
 
   /** `flight`: true while the ship is being flown, 'deck' on foot aboard, 'osk' on the keyboard (else the pad works the menus). `t` in seconds. */
   poll(pads: ArrayLike<PadLike | null> | null, t: number, flight: PadMode, keys: KeySink, tabs = false): PadFrame {
-    const out: PadFrame = { active: false, stick: null, aim: null, look: null, fire: false, boost: false, missile: false, special: false, flick: null, call: null, run: false, use: false, key: -1, back: false, edges: [], nav: -1, navStick: false, click: false, zoom: 0, backTap: false, plugged: null, unplugged: null };
+    const out: PadFrame = { active: false, stick: null, aim: null, look: null, fire: false, boost: false, missile: false, special: false, flick: null, call: null, run: false, use: false, key: -1, back: false, edges: [], nav: -1, navStick: false, click: false, zoom: 0, backTap: false, backHold: false, plugged: null, unplugged: null };
     const want = new Set<string>();
     const pad = this.choose(pads, t, out);
     if (!pad) { this.release(want, keys); this.was.length = 0; this.current = null; return out; }
@@ -256,7 +266,11 @@ export class PadReader {
     const n = normalize(pad, k.rest, k.trig);
     const S = this.settings, dead = Math.max(0.05, Math.min(0.5, S.dead));
     const now = n.btn;
-    const btn = (i: number): boolean => now[i];
+    // A mode change (a menu closing onto flight, flight opening a menu): what is held stays unheard until let go.
+    if (this.lastMode !== null && flight !== this.lastMode) for (let i = 0; i < now.length; i++) if (now[i] && this.was[i]) this.stale.add(i);
+    this.lastMode = flight;
+    for (const i of [...this.stale]) if (!now[i]) this.stale.delete(i);
+    const btn = (i: number): boolean => now[i] && !this.stale.has(i);
     const edge = (i: number): boolean => now[i] && !this.was[i];
     for (let i = 0; i < now.length; i++) if (edge(i)) out.edges.push(i);
     const [lx, ly, rx, ry] = n.axes;
@@ -272,6 +286,8 @@ export class PadReader {
     if (dir !== this.navDir) { this.navDir = dir; if (dir >= 0) { out.nav = dir; this.navNext = t + 0.4; } }
     else if (dir >= 0 && t >= this.navNext) { out.nav = dir; this.navNext = t + 0.14; }
     out.navStick = out.nav >= 0 && dpad < 0;
+    // (BACK pressed outside flight belongs to that mode: letting it go in flight is not the map.)
+    if (flight !== true && now[B.BACK]) this.backUsed = true;
     if (flight === 'deck') {
       for (const [i, code] of DECK_KEYS) if (edge(i)) keys.tapKey(code);
       out.stick = left;
@@ -288,17 +304,19 @@ export class PadReader {
       // The on-screen keyboard reads the frame (edges, steps) itself; START is its DONE, so nothing here.
       this.flicks.update(false, 0, 0, 0, t);
     } else if (flight) {
-      // BACK is a shift for the d-pad: held, up and down zoom (the camera); let go alone, it is a press of its own.
-      const shift = now[B.BACK];
-      if (edge(B.BACK)) this.backUsed = false;
-      if (shift && (now[B.UP] || now[B.DOWN])) { this.backUsed = true; out.zoom = now[B.UP] ? 1 : -1; }
-      if (!shift && this.was[B.BACK] && !this.backUsed) out.backTap = true;
-      const fixed: [number, string][] = [[bd.use, 'Enter'], [B.LEFT, 'KeyQ'], [B.RIGHT, 'KeyE'], [B.START, 'Escape'], [B.R3, 'KeyT']];
-      if (!shift) fixed.push([B.UP, 'KeyM'], [B.DOWN, 'KeyJ']);
-      for (const [i, code] of fixed) if (edge(i)) keys.tapKey(code);
+      // BACK: a tap is the map; held alone, the help (or chat); held with the d-pad up / down, the zoom (and the
+      // d-pad's maneuvers wait while it is held).
+      const shift = btn(B.BACK);
+      if (edge(B.BACK) && shift) { this.backUsed = false; this.backDown = t; }
+      if (shift && (now[B.UP] || now[B.DOWN] || now[B.LEFT] || now[B.RIGHT])) { this.backUsed = true; if (now[B.UP] || now[B.DOWN]) out.zoom = now[B.UP] ? 1 : -1; }
+      if (shift && !this.backUsed && this.backDown >= 0 && t - this.backDown >= PAD_HOLD) { this.backUsed = true; out.backHold = true; }
+      if (!now[B.BACK] && this.was[B.BACK] && !this.backUsed && this.backDown >= 0) out.backTap = true;
+      if (!now[B.BACK]) this.backDown = -1;
+      const fixed: [number, string][] = [[bd.use, 'Enter'], [bd.camL, 'KeyQ'], [bd.camR, 'KeyE'], [B.START, 'Escape'], [B.R3, 'KeyT'], [B.L3, 'KeyJ']];
+      for (const [i, code] of fixed) if (edge(i) && btn(i)) keys.tapKey(code);
       // The view button: a tap changes the view, a hold launches the fighter wing (there is no button left for it of its own).
       const v = bd.view;
-      if (edge(v)) this.yDown = t;
+      if (edge(v) && btn(v)) this.yDown = t;
       if (now[v] && this.yDown >= 0 && t - this.yDown >= PAD_HOLD) { keys.tapKey('KeyL'); this.yDown = -1; }
       if (!now[v] && this.was[v] && this.yDown >= 0) keys.tapKey('KeyC');
       if (!now[v]) this.yDown = -1;
@@ -310,9 +328,13 @@ export class PadReader {
       out.special = btn(bd.special);
       const f = this.flicks.update(left !== null, left?.x ?? 0, left?.y ?? 0, left?.push ?? 0, t);
       out.flick = f.flick;
-      if (edge(bd.jinkL)) out.call = { kind: 'jink', dir: -1 };
-      else if (edge(bd.jinkR)) out.call = { kind: 'jink', dir: 1 };
-      else if (edge(B.L3)) out.call = { kind: 'kick', dir: 0 };
+      // The d-pad's maneuvers: up the fast 180, left / right a barrel roll, down the reverse kick.
+      if (!shift) {
+        if (edge(B.UP) && btn(B.UP)) out.call = { kind: 'flip', dir: 0 };
+        else if (edge(B.LEFT) && btn(B.LEFT)) out.call = { kind: 'roll', dir: -1 };
+        else if (edge(B.RIGHT) && btn(B.RIGHT)) out.call = { kind: 'roll', dir: 1 };
+        else if (edge(B.DOWN) && btn(B.DOWN)) out.call = { kind: 'kick', dir: 0 };
+      }
     } else {
       for (const [i, code] of MENU_KEYS) if (edge(i) && !(i in this.extra)) {
         if (i === B.A && this.pointer) { out.click = true; continue; }
@@ -321,11 +343,9 @@ export class PadReader {
       for (const k in this.extra) if (edge(+k)) keys.tapKey(this.extra[+k]);
       // A trigger held is SHIFT (ten at a time at the market), unless the screen gave it a key of its own.
       if ((now[B.LT] && !(B.LT in this.extra)) || (now[B.RT] && !(B.RT in this.extra))) want.add('ShiftLeft');
-      // With the pointer up the d-pad hops it between buttons (ui/padPointer.ts reads `nav`); else the arrows, held.
-      if (!this.pointer) {
-        for (const [i, code] of MENU_HOLD) if (now[i]) want.add(code);
-        if (out.nav >= 0) keys.tapKey(ARROWS[out.nav]);
-      }
+      // The d-pad and the left stick always move the menu's own highlight (and put the pointer away: ui/padPointer.ts).
+      for (const [i, code] of MENU_HOLD) if (now[i]) want.add(code);
+      if (out.nav >= 0) keys.tapKey(ARROWS[out.nav]);
       this.flicks.update(false, 0, 0, 0, t);
     }
     this.release(want, keys);

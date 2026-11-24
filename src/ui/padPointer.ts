@@ -1,9 +1,10 @@
 /**
- * The pad's pointer (docs/controllers.md): for whatever on a screen only a click reaches (a map's
- * systems, a grid, a link), the right stick brings up a pointer and moves it; A clicks where it is, the
- * d-pad hops it to the next button that way, and it goes away when the left stick (the menu's own
- * steps) or a real mouse is used, or after a while left alone. Main.ts puts it where the mouse would
- * be, so every screen that reads clicks works by pad with no changes.
+ * The pad's pointer (docs/controllers.md): only on the screens with targets only a click reaches (the
+ * map's chart, the shipyard's paint, OUTFIT: main.ts says which), a deliberate push of the right stick
+ * (well past the dead zone, held a moment) brings up a pointer and moves it; A clicks where it is. Any
+ * d-pad or left-stick step puts it away (the step moves the menu's own highlight), as does a real mouse
+ * or a while left alone. A nudge or a drifting stick never brings it up. Main.ts puts it where the mouse
+ * would be, so every screen that reads clicks works by pad with no changes.
  */
 import type { FrameBuffer } from '../render/framebuffer';
 import { hex } from '../render/color';
@@ -14,54 +15,49 @@ export interface Rect { x: number; y: number; w: number; h: number }
 export const POINTER_SPEED = 230;
 /** Left alone this long (seconds), it goes. */
 export const POINTER_IDLE = 8;
-
-/** The nearest rectangle that way (0 up, 1 right, 2 down, 3 left) from (x, y), by the centres; or null. */
-export function hop(x: number, y: number, dir: number, rects: readonly Rect[]): Rect | null {
-  const dx = [0, 1, 0, -1][dir], dy = [-1, 0, 1, 0][dir];
-  let best: Rect | null = null, bestCost = Infinity;
-  for (const r of rects) {
-    const cx = r.x + r.w / 2, cy = r.y + r.h / 2;
-    const along = (cx - x) * dx + (cy - y) * dy;
-    if (along < 3) continue;
-    const across = Math.abs((cx - x) * dy - (cy - y) * dx);
-    const cost = along + across * 2.5;
-    if (cost < bestCost) { bestCost = cost; best = r; }
-  }
-  return best;
-}
+/** To bring it up, the right stick pushed past this (0..1, after the dead zone and curve) ... */
+export const POINTER_PUSH = 0.6;
+/** ... for this long (seconds). */
+export const POINTER_HOLD = 0.2;
 
 export class PadPointer {
   on = false;
   x = 0;
   y = 0;
   private idle = 0;
+  /** How long the right stick has been pushed deliberately while the pointer is down. */
+  private push = 0;
 
-  /** One frame in the menus. `w`, `h`: the framebuffer; `rects`: the click regions on screen. Returns whether A clicked. */
-  update(f: PadFrame, dt: number, w: number, h: number, rects: readonly Rect[]): boolean {
-    const stickNav = f.navStick;
-    if (f.look && Math.hypot(f.look.x, f.look.y) > 0.05) {
-      if (!this.on) { this.on = true; if (this.x <= 0 && this.y <= 0) { this.x = w / 2; this.y = h / 2; } }
+  /**
+   * One frame in the menus. `w`, `h`: the framebuffer; `rects`: the click regions on screen; `allowed`:
+   * this screen has targets only a click reaches (main.ts). Returns whether A clicked.
+   */
+  update(f: PadFrame, dt: number, w: number, h: number, rects: readonly Rect[], allowed = true): boolean {
+    if (!allowed) { this.hide(); return false; }
+    const mag = f.look ? Math.hypot(f.look.x, f.look.y) : 0;
+    if (!this.on) {
+      this.push = mag > POINTER_PUSH ? this.push + dt : 0;
+      if (this.push < POINTER_HOLD) return false;
+      this.on = true; this.idle = 0;
+      if (this.x <= 0 && this.y <= 0) { this.x = w / 2; this.y = h / 2; }
+    }
+    // A step of the menu's own (d-pad or left stick) puts it away: the step moves the highlight.
+    if (f.nav >= 0) { this.hide(); return false; }
+    if (f.look && mag > 0.05) {
       // Slower over a button, so a small one is easy to stop on.
       const over = rects.some((r) => this.x >= r.x && this.x < r.x + r.w && this.y >= r.y && this.y < r.y + r.h);
       const v = POINTER_SPEED * dt * (over ? 0.6 : 1);
       this.x = Math.max(0, Math.min(w - 1, this.x + f.look.x * v));
       this.y = Math.max(0, Math.min(h - 1, this.y + f.look.y * v));
       this.idle = 0;
-    } else if (this.on) {
-      this.idle += dt;
-      if (f.nav >= 0 && !stickNav) {
-        const r = hop(this.x, this.y, f.nav, rects);
-        if (r) { this.x = r.x + r.w / 2; this.y = r.y + r.h / 2; }
-        this.idle = 0;
-      }
-      if (f.click) this.idle = 0;
-    }
-    const click = this.on && f.click;
-    if (this.on && ((stickNav && f.nav >= 0) || this.idle > POINTER_IDLE)) this.on = false;
+    } else this.idle += dt;
+    if (f.click) this.idle = 0;
+    const click = f.click;
+    if (this.idle > POINTER_IDLE) this.hide();
     return click;
   }
 
-  hide(): void { this.on = false; }
+  hide(): void { this.on = false; this.push = 0; }
 
   draw(fb: FrameBuffer): void {
     if (!this.on) return;

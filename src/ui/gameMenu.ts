@@ -130,6 +130,8 @@ type Page = 'main' | 'load' | 'save' | 'options' | 'game' | 'sound' | 'display' 
 /** The pages under OPTIONS (back from them goes to OPTIONS), and their titles. */
 const OPTION_PAGES: Partial<Record<Page, string>> = { game: 'DIFFICULTY', sound: 'SOUND', display: 'DISPLAY', input: 'CONTROLS', pad: 'CONTROLLER', padmap: 'BUTTONS', razz: 'RAZZ', saves: 'SAVES', credits: 'CREDITS', combat: 'COMBAT TESTS' };
 /** The pages whose rows are settings changed with A/D (or a tap on either side). */
+/** Where an options page backs out to, if not OPTIONS itself (CONTROLLER sits under CONTROLS, BUTTONS under CONTROLLER). */
+const OPTION_PARENT: Partial<Record<Page, Page>> = { pad: 'input', padmap: 'pad' };
 const SETTING_PAGES: Page[] = ['game', 'sound', 'display', 'input', 'pad', 'padmap', 'razz', 'combat'];
 const FLIGHT_NAMES: Record<FlightMap, string> = { auto: 'AUTO', point: 'POINT TO FLY', classic: 'CLASSIC' };
 const FLIGHT_BLURBS: Record<FlightMap, string> = {
@@ -352,7 +354,6 @@ export class GameMenu {
         { id: 'opt:sound', label: 'SOUND' },
         { id: 'opt:display', label: 'DISPLAY' },
         { id: 'opt:input', label: 'CONTROLS' },
-        { id: 'opt:pad', label: 'CONTROLLER' },
         ...(this.mode === 'pause' ? [{ id: 'opt:razz', label: 'RAZZ' }] : []),
         ...(!this.combatTest ? [{ id: 'opt:saves', label: 'SAVES' }] : []),
         { id: 'feedback', label: 'FEEDBACK' },
@@ -391,6 +392,7 @@ export class GameMenu {
       case 'input': return [
         { id: 'controls', label: 'CONTROLS', value: this.opts.controls() },
         { id: 'hand', label: 'TOUCH STICK', value: this.opts.lefty() ? 'RIGHT HAND' : 'LEFT HAND' },
+        { id: 'opt:pad', label: 'CONTROLLER' },
         { id: 'back', label: 'BACK' },
       ];
       case 'pad': {
@@ -520,11 +522,18 @@ export class GameMenu {
     return (this.nameText || '') + (this.caretT % 1 < 0.5 ? '_' : ' ');
   }
 
-  private go(page: Page): void {
+  private go(page: Page, focus?: string): void {
     this.page = page;
     this.sel = 0;
     const it = this.items();
+    const f = focus ? it.findIndex((q) => q.id === focus && !q.off) : -1;
+    if (f >= 0) { this.sel = f; return; }
     while (this.sel < it.length - 1 && it[this.sel].off) this.sel++;
+  }
+  /** Out of an options page to the one it sits in, with the way back in highlighted. */
+  private upOptions(): void {
+    const from = this.page;
+    this.go(OPTION_PARENT[from] ?? 'options', `opt:${from}`);
   }
 
   /**
@@ -597,7 +606,7 @@ export class GameMenu {
       // Still looking for the host: Esc calls it off.
       if (this.page === 'join' && this.lobby.busy) { sfx('uiBack'); this.go('main'); return { type: 'leave' }; }
       if (this.page === 'hostload' || this.page === 'hostnew') { sfx('uiBack'); this.go('host'); return null; }
-      if (OPTION_PAGES[this.page]) { sfx('uiBack'); this.go(this.page === 'padmap' ? 'pad' : 'options'); return null; }
+      if (OPTION_PAGES[this.page]) { sfx('uiBack'); this.upOptions(); return null; }
       if (this.page !== 'main') { sfx('uiBack'); this.go('main'); return null; }
       if (this.mode === 'pause') { sfx('uiBack'); return { type: 'resume' }; }
       return null;
@@ -640,7 +649,7 @@ export class GameMenu {
     if (it.id.startsWith('test:')) return { type: 'combat-test', key: it.id.slice(5), difficulty: this.testDifficulty };
     if (it.id === 'back') {
       if (this.page === 'hostload' || this.page === 'hostnew') { this.go('host'); return null; }
-      if (OPTION_PAGES[this.page]) { this.go(this.page === 'padmap' ? 'pad' : 'options'); return null; }
+      if (OPTION_PAGES[this.page]) { this.upOptions(); return null; }
       const calledOff = this.page === 'join' && this.lobby.busy;
       this.go('main');
       return calledOff ? { type: 'leave' } : null;

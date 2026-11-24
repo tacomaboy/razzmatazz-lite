@@ -295,7 +295,7 @@ export function drawHud(fb: FrameBuffer, s: HudState): void {
 
   // 10. Help: the panel itself is drawn by drawHelp (after the frame's click regions are reset, for its tabs).
   if (!s.showHelp) {
-    const t = padPrompts() ? `${gl(G.BACK)} HELP` : 'H - HELP';
+    const t = padPrompts() ? `HOLD ${gl(G.BACK)} HELP` : 'H - HELP';
     drawText(fb, t, Math.floor((W - textWidth(t)) / 2), H - 7, DIM);
   }
 }
@@ -346,17 +346,17 @@ export const HELP_PAGES: { tab: string; rows: [string, string][] }[] = [
 export function padHelpPages(): { tab: string; rows: [string, string][] }[] {
   return [
     { tab: 'FLY', rows: [
-      [gl(G.LS), 'FLY: POINT, OR CLASSIC BY VIEW'], [act('boost'), 'BOOST'], [gl(G.LS), 'FLICK SIDEWAYS: BARREL ROLL'],
-      [gl(G.LS), 'FLICK BACK: FAST 180'], [gl(G.L3), 'REVERSE KICK'], [act('jinkL') + ' / ' + act('jinkR'), 'JINK AND FLARES'],
-      [gl(G.UP), 'MAP AND WARP'], [act('use'), 'THE PROMPT: DOCK, LAND, JUMP, BOARD'],
+      [gl(G.LS), 'FLY: POINT, OR CLASSIC BY VIEW'], [act('boost'), 'BOOST'], [gl(G.LS), 'FLICK SIDEWAYS: JINK AND FLARES'],
+      [gl(G.UP) + ' / ' + gl(G.LS), 'FAST 180 (OR FLICK BACK)'], [gl(G.DPAD_LR), 'BARREL ROLL'], [gl(G.DOWN), 'REVERSE KICK'],
+      [gl(G.BACK), 'MAP AND WARP'], [act('use'), 'THE PROMPT: DOCK, LAND, JUMP, BOARD'],
     ] },
     { tab: 'FIGHT', rows: [
       [gl(G.RS), 'AIM (PULLED ONTO A HOSTILE NEAR IT)'], [act('fire'), 'FIRE'], [act('missile'), 'MISSILES AT A LOCK'],
       [act('special'), 'SPECIAL (HOLD TO CHARGE)'], [gl(G.R3), 'NEXT TARGET'], [act('view'), 'HOLD: LAUNCH THE WING'],
     ] },
     { tab: 'VIEW', rows: [
-      [act('view'), 'NEXT VIEW'], [gl(G.BACK) + gl(G.DPAD_UD), 'HOLD BACK: ZOOM'], [gl(G.DPAD_LR), 'TURN THE VIEW'],
-      [gl(G.RS), 'FIRST PERSON: PAN THE SIGHT'], [gl(G.DOWN), 'JOURNAL'], [gl(G.BACK), 'HELP (IN A SESSION: CHAT)'], [gl(G.START), 'PAUSE MENU'],
+      [act('view'), 'NEXT VIEW'], [gl(G.BACK) + gl(G.DPAD_UD), 'HOLD BACK: ZOOM'], [act('camL') + ' / ' + act('camR'), 'TURN THE VIEW'],
+      [gl(G.RS), 'FIRST PERSON: PAN THE SIGHT'], [gl(G.L3), 'JOURNAL'], [gl(G.BACK), 'HOLD: HELP (IN A SESSION: CHAT)'], [gl(G.START), 'PAUSE MENU'],
     ] },
     { tab: 'ON FOOT', rows: [
       [gl(G.LS), 'WALK (ALL THE WAY OR CLICKED IN: RUN)'], [gl(G.RS), 'AIM'], [act('fire') + ' / ' + gl(G.A), 'FIRE'],
@@ -364,9 +364,18 @@ export function padHelpPages(): { tab: string; rows: [string, string][] }[] {
     ] },
     { tab: 'MENUS', rows: [
       [gl(G.DPAD) + ' / ' + gl(G.LS), 'MOVE'], [gl(G.A), 'CHOOSE'], [gl(G.B), 'BACK'], [gl(G.LB) + ' / ' + gl(G.RB), 'CHANGE A SETTING, OR THE TAB'],
-      [gl(G.X), 'REFUEL, RECHARGE'], [gl(G.RT), 'HOLD: TEN AT A TIME'], [gl(G.RS), 'POINTER (A CLICKS)'], [gl(G.START), 'IN PORT: THE PAUSE MENU'],
+      [gl(G.X), 'REFUEL, RECHARGE'], [gl(G.RT), 'HOLD: TEN AT A TIME'], [gl(G.RS), 'MAP, YARD, OUTFIT: POINTER (A CLICKS)'], [gl(G.START), 'IN PORT: THE PAUSE MENU'],
     ] },
   ];
+}
+/**
+ * The help is up: does this frame's input close it? Esc (a pad's B or START) or a pad's BACK (G.BACK is its button's number). The Esc is
+ * taken, so nothing under the help (the flight's pause menu, a port screen's step back) hears the same press.
+ */
+export function helpCloses(input: { pressed(code: string): boolean; unpress(code: string): void }, padEdges: readonly number[], pad: boolean): boolean {
+  if (!input.pressed('Escape') && !(pad && padEdges.includes(G.BACK))) return false;
+  input.unpress('Escape');
+  return true;
 }
 /** The help's pages for the device in hand. */
 export function helpPages(): { tab: string; rows: [string, string][] }[] {
@@ -446,6 +455,6 @@ export function drawHelp(fb: FrameBuffer, page: number, full: boolean): void {
     if (k) keys(fb, k, kx - keys(fb, k, 0, 0, false), y, true);
     drawText(fb, a, k ? ax : px + 8, y + 2, k ? WHITE : DIM);
   });
-  const foot = padPrompts() ? `${gl(G.DPAD_LR)} NEXT PAGE     ${gl(G.BACK)} CLOSE` : 'TAB / CLICK - NEXT PAGE     H - CLOSE';
+  const foot = padPrompts() ? `${gl(G.DPAD_LR)} PAGES     ${gl(G.B)} CLOSE` : 'TAB / CLICK - NEXT PAGE     H - CLOSE';
   drawText(fb, foot, px + Math.floor((pw - textWidth(foot)) / 2), py + ph - 9, DIM);
 }

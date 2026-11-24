@@ -115,7 +115,12 @@ export function dockPadExtras(menu: DockMenu): Record<number, string> {
   return {};
 }
 
-/** Last frame's click regions (the pad's pointer hops between them: ui/padPointer.ts). */
+/** The port screens with targets only a click reaches, so the pad's pointer may come up (the shipyard's paint and maker arrows, OUTFIT's counter). */
+export function dockPointer(menu: DockMenu): boolean {
+  return menu.view === 'panel' && (menu.tab === TAB_YARD || menu.tab === TAB_OUTFIT);
+}
+
+/** Last frame's click regions (the pad's pointer moves over them: ui/padPointer.ts). */
 export function hitRects(): readonly Hit[] {
   return hits;
 }

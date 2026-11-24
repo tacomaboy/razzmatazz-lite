@@ -59,8 +59,8 @@ const FLIGHT: Rule[] = [
   [/\bHOLD W \+ SHIFT\b/g, () => `HOLD ${act('boost')}`], [/\bSHIFT\b/g, () => act('boost')],
   [/\bENTER\b/g, () => act('use')], [/\bESC\b/g, () => g(G.START)],
   [/\bF\b/g, () => act('missile')], [/\bZ\b/g, () => act('special')], [/\bC\b/g, () => act('view')],
-  [/\bL\b/g, () => `HOLD ${act('view')}`], [/\bT\b/g, () => g(G.R3)], [/\bM\b/g, () => g(G.UP)], [/\bJ\b/g, () => g(G.DOWN)],
-  [/\bQ\/E\b/g, () => g(G.DPAD_LR)], [/\bY\b/g, () => g(G.BACK)], [/\bH\b/g, () => g(G.BACK)],
+  [/\bL\b/g, () => `HOLD ${act('view')}`], [/\bT\b/g, () => g(G.R3)], [/\bM\b/g, () => g(G.BACK)], [/\bJ\b/g, () => g(G.L3)],
+  [/\bQ\/E\b/g, () => `${act('camL')}${act('camR')}`], [/\bY\b/g, () => `HOLD ${g(G.BACK)}`], [/\bH\b/g, () => `HOLD ${g(G.BACK)}`],
   [/\bA \/ D \/ S\b/g, () => g(G.LS)], [/\bCLICK\b/g, () => act('fire')],
 ];
 const DECK: Rule[] = [
@@ -94,6 +94,8 @@ export function padWords(text: string): string {
   return text
     .replace(/\bLEFT STICK\b/g, () => g(G.LS)).replace(/\bRIGHT STICK\b/g, () => g(G.RS))
     .replace(/\bD-PAD UP\b/g, () => g(G.UP)).replace(/\bD-PAD DOWN\b/g, () => g(G.DOWN))
+    .replace(/\bD-PAD LEFT OR RIGHT\b/g, () => g(G.DPAD_LR)).replace(/\bTAP BACK\b/g, () => `TAP ${g(G.BACK)}`)
+    .replace(/\bL3\b/g, () => g(G.L3))
     .replace(/\b(?:THE )?D-PAD(?: ARROWS)?\b/g, () => g(G.DPAD))
     .replace(/\bLT\b/g, () => act('boost')).replace(/\bRT\b/g, () => act('fire'))
     .replace(/\bR3\b/g, () => g(G.R3)).replace(/\bSTART\b/g, () => g(G.START))

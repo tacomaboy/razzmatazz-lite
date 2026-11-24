@@ -38,6 +38,12 @@ export function flickManeuver(err: number): ManeuverCall | null {
   return { kind: 'roll', dir: wrapAngle(err) > 0 ? 1 : -1 };
 }
 
+/** A pad's left-stick flick: sideways a jink (with flares; the d-pad rolls), back the fast 180. */
+export function padFlick(err: number): ManeuverCall | null {
+  const c = flickManeuver(err);
+  return c && c.kind === 'roll' ? { kind: 'jink', dir: c.dir } : c;
+}
+
 /** Aim assist (touch only): the aim pulls onto the nearest target within `radius` screen pixels of it. */
 export function assistAim(x: number, y: number, targets: readonly { x: number; y: number }[], radius: number, pull = 0.85): { x: number; y: number; on: boolean } {
   let best = radius * radius, bx = 0, by = 0, on = false;

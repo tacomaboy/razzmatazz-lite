@@ -118,10 +118,11 @@ for (const k of ['xbox', 'ps'] as PadKind[]) {
 {
   backdrop(6);
   setPromptDevice('pad', 'xbox', DEFAULT_BINDS);
-  for (const [i, k] of (['xbox', 'nintendo'] as PadKind[]).entries()) {
+  // Every page by an Xbox pad (the map changed after the first real-pad play), and the first by a Nintendo pad.
+  for (const [i, k] of ([[0, 'xbox'], [1, 'xbox'], [2, 'xbox'], [3, 'xbox'], [4, 'xbox'], [0, 'nintendo']] as [number, PadKind][])) {
     setGlyphKind(k);
     drawHelp(fb, i, true);
-    shot(`pads_help_${i}_${k}`, `The help (BACK) by ${k} pad, page ${i + 1}: each row a pad button picture.`, { kind: k });
+    shot(`pads_help_${i}_${k}`, `The help (BACK held) by ${k} pad, page ${i + 1}: each row a pad button picture.`, { kind: k });
   }
   setGlyphKind('xbox');
 }

@@ -66,16 +66,16 @@ import { B as PB, deckPad, padKind, padName, type PadMode, type PadSettings } fr
 import { PadLayer } from './ui/padLayer';
 import { keys, setMenuExtras, setPromptDevice } from './ui/prompts';
 import { KICKS } from './core/rumble';
-import { PREF_NAMES, PREF_ORDER, askToTurn, assistAim, assistCone, classicStick, cleanPad, fitScale, flickManeuver, loadPrefs, noseError, pointToFly, savePrefs } from './core/controls';
+import { PREF_NAMES, PREF_ORDER, askToTurn, assistAim, assistCone, classicStick, cleanPad, fitScale, flickManeuver, loadPrefs, noseError, padFlick, pointToFly, savePrefs } from './core/controls';
 import { fullscreenOnce, lockLandscape, safeInsets } from './core/screen';
 import { drawTouchHud } from './ui/touchHud';
 import type { ManeuverCall } from './game/maneuvers';
-import { helpPages, drawHelp, drawHud, type HudState } from './ui/hud';
+import { helpCloses, helpPages, drawHelp, drawHud, type HudState } from './ui/hud';
 import { feedbackOpen, feedbackPad, feedbackType, feedbackTyping, openFeedback } from './ui/feedback';
 import { chatVisible, drawChat } from './ui/chat';
 import { drawCommandConfirm } from './ui/commandConfirm';
 import {
-  DockMenu, dockPadExtras, beginUi, drawComms, drawCursor, drawJumpCharge, drawJumpMenu, drawObjective, drawPrompt,
+  DockMenu, dockPadExtras, dockPointer, beginUi, drawComms, drawCursor, drawJumpCharge, drawJumpMenu, drawObjective, drawPrompt,
   drawSectorTitle, drawShipBars, drawTarget, drawTeammates, drawWarpStatus, hitAt, hitRects, commsRect, setHitSlop, type Pointer,
 } from './ui/menus';
 import { PAL, hex, mix } from './render/color';
@@ -856,19 +856,23 @@ async function boot(): Promise<void> {
     const oskOn = fieldName !== null && input.source === 'pad';
     if (oskOn) padL.osk.show(fieldName); else padL.osk.hide();
     pads.pointer = padL.pointer.on;
-    // A screen's own keys on pad buttons (docs/controllers.md): the journal's give up and track, the map's legend,
-    // the journal from port (BACK, as J), OUTFIT's upgrade, armory, spare and strip.
+    // A screen's own keys on pad buttons (docs/controllers.md): the journal's give up and track, the map's legend
+    // and BACK to close it (BACK tapped opened it), the journal from port (BACK, as J), OUTFIT's upgrade, armory,
+    // spare and strip. (Under the help none: it is on top, and B, START or BACK close it.)
     const padExtra: Record<number, string> = {};
-    if (journal.open) { padExtra[PB.X] = 'KeyX'; padExtra[PB.Y] = 'KeyT'; padExtra[PB.BACK] = 'KeyJ'; }
-    else if (world.local.warp.menu) padExtra[PB.Y] = 'KeyK';
+    const helpOver = showHelp && chat === null && !pausedMenu;
+    if (helpOver) { /* the help's own */ }
+    else if (journal.open) { padExtra[PB.X] = 'KeyX'; padExtra[PB.Y] = 'KeyT'; padExtra[PB.BACK] = 'KeyJ'; }
+    else if (world.local.warp.menu) { padExtra[PB.Y] = 'KeyK'; padExtra[PB.BACK] = 'KeyM'; }
     else if (world.local.docked && !pausedMenu) { padExtra[PB.BACK] = 'KeyJ'; Object.assign(padExtra, dockPadExtras(menu)); }
     pads.extra = padExtra;
     setMenuExtras(padExtra);
     const padF = pads.poll(typeof navigator.getGamepads === 'function' ? navigator.getGamepads() : null, now / 1000, oskOn || fbOpen ? 'osk' : padFlight, input, portTabs);
     if (padF.active) input.source = 'pad';
-    // Flight: BACK held with the d-pad zooms; BACK alone is the chat in a session, the help on your own.
+    // Flight: BACK tapped is the map; held, the chat in a session, the help on your own; held with the d-pad, the zoom.
     if (padF.zoom) rig.zoomBy(Math.exp(padF.zoom * dtRaw * 1.5));
-    if (padF.backTap) input.tapKey(world.multiplayer ? 'KeyY' : 'KeyH');
+    if (padF.backTap) input.tapKey('KeyM');
+    if (padF.backHold) input.tapKey(world.multiplayer ? 'KeyY' : 'KeyH');
     // (A pad's press is the "any key" of the title; browsers may still hold the sound until a real key or click.)
     if (padF.edges.length) { anyKey = true; sound.unlock(); }
     if (fbOpen) {
@@ -883,10 +887,14 @@ async function boot(): Promise<void> {
       padL.toast(`${padName(padF.unplugged)} DISCONNECTED`, 4);
       if (padFlight !== false && !pausedMenu && input.source === 'pad') input.tapKey('Escape');
     }
-    // The pointer, in the menus only: the right stick brings it up; it stands in for the mouse (A clicks).
+    // The pointer, in the menus only, and only on the screens with targets nothing but a click reaches (the sector
+    // map's chart, the shipyard's paint, OUTFIT): a deliberate push of the right stick brings it up; it stands in for
+    // the mouse (A clicks). Never on the pause or title menus, the options, the opening, confirms or lists the d-pad walks.
+    const ptrOk = !pausedMenu && !helpOver && !intro.active && !opening && !arcade && chat === null && !journal.open
+      && (world.local.warp.menu || (!!world.local.docked && !walk && dockPointer(menu)));
     if (padFlight === false && !oskOn && !fbOpen && input.source === 'pad') {
       const dpr0 = window.devicePixelRatio || 1;
-      const clickNow = padL.pointer.update(padF, dtRaw, fb.width, fb.height, hitRects());
+      const clickNow = padL.pointer.update(padF, dtRaw, fb.width, fb.height, hitRects(), ptrOk);
       if (padL.pointer.on) input.padPointer((padL.pointer.x * pixelScale) / dpr0, (padL.pointer.y * pixelScale) / dpr0, clickNow);
     } else padL.pointer.hide();
     const padFlightWas = padFlight;
@@ -1103,6 +1111,9 @@ async function boot(): Promise<void> {
     // (The sim's hints follow the controls last used.)
     if (sim) sim.mode = promptMode(input.source, touchUi);
     const journalWasOpen = journal.open;
+    // The help closes on Esc (a pad's B or START) or a pad's BACK, and the press goes no further: nothing under it
+    // backs out or opens the pause menu on the same press.
+    if (helpOver && !confirming && helpCloses(input, padF.edges, input.source === 'pad')) { showHelp = false; sfx('uiBack'); }
     // (Y, or /, opens the chat line: T is the next target.)
     const startChat = !confirming && world.multiplayer && (input.pressed('KeyY') || input.pressed('Slash')) && !pausedMenu && !journal.open && !jump.menu && !warp.menu && !me.boarding?.busy;
     const typing = chat !== null || startChat;
@@ -1228,8 +1239,8 @@ async function boot(): Promise<void> {
       if (input.pressed('KeyH')) showHelp = !showHelp;
       // The help's pages: TAB turns them (SHIFT+TAB back), or a click on a tab.
       if (showHelp && input.pressed('Tab')) helpPage = (helpPage + (input.down('ShiftLeft') || input.down('ShiftRight') ? helpPages().length - 1 : 1)) % helpPages().length;
-      // (By pad the d-pad's left and right turn the help's pages.)
-      if (showHelp && input.source === 'pad' && (input.pressed('KeyQ') || input.pressed('KeyE'))) helpPage = (helpPage + (input.pressed('KeyQ') ? helpPages().length - 1 : 1)) % helpPages().length;
+      // (By pad the d-pad's left and right, or LB / RB, turn the help's pages.)
+      if (showHelp && input.source === 'pad' && (input.pressed('ArrowLeft') || input.pressed('ArrowRight'))) helpPage = (helpPage + (input.pressed('ArrowLeft') ? helpPages().length - 1 : 1)) % helpPages().length;
       helpPage = Math.min(helpPage, helpPages().length - 1);
       if (showHelp && clicked?.startsWith('help:')) helpPage = Number(clicked.slice(5)) || 0;
       if (input.pressed('KeyO')) outlines = !outlines;
@@ -1403,8 +1414,9 @@ async function boot(): Promise<void> {
       // Quick rhythms on the flight keys call evasive maneuvers (maneuvers.ts); by touch or pad, a flick of the stick.
       let call: ManeuverCall | null = combos.read(input, now / 1000, flying);
       if (flying && !call) {
-        const fl = (touchLive ? tf.flick : null) ?? padF.flick;
-        if (fl !== null) call = flickManeuver(padClassic ? noseError(Math.cos(fl), Math.sin(fl), null, null) : noseErr(Math.cos(fl), Math.sin(fl)));
+        // (A touch stick's sideways flick rolls; a pad's jinks, its d-pad rolling. Back, either flips.)
+        const tfl = touchLive ? tf.flick : null, fl = tfl ?? padF.flick;
+        if (fl !== null) call = (tfl !== null ? flickManeuver : padFlick)(padClassic ? noseError(Math.cos(fl), Math.sin(fl), null, null) : noseErr(Math.cos(fl), Math.sin(fl)));
         else if (touchLive && tf.double) { call = { kind: 'jink', dir: jinkSide }; jinkSide = -jinkSide; }
         else call = padF.call;
       }
