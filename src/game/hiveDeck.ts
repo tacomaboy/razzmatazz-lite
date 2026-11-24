@@ -23,6 +23,7 @@ import {
   type CrewSpot, type Deck, type DeckModels, type DoorSpot, type LockerSpot, type Room,
 } from './boardingDeck';
 import { BUG_CRAWLER, BUG_GUARDIAN, BUG_QUEEN, BUG_SPITTER, hivePalette } from './hiveArt';
+import { placeChargePoints } from './charge';
 
 /** The hive's room kinds (after the ship's 0..10). */
 export const K_MOUTH = 11, K_TUNNEL = 12, K_NEST = 13, K_LARDER = 14, K_HEART = 15;
@@ -517,11 +518,14 @@ function tryHive(rnd: () => number, party: number, kind: PlanetKind, count: numb
   }
 
   const hive: HiveInfo = { kind, mouth: 0, heart, nests, larders, clutches, seal, hatch, pillars, capSeed: (seed * 7 + 13) >>> 0 };
-  return {
+  const d: Deck = {
     W, H, ci: 2, tile, region, block, cover, doorAt, machAt, rooms, doors, machines: [], props: [], lockers, medkits, crew,
     systemRoom: [-1, -1, -1, -1, -1], airlock: 0, spine: -1, hatch: inner - 1, hatchDir: -1, console: -1, chair: -1, pods: [],
-    derelict: false, breaches: [], debris: [], scorch: [], lamps, itemCell, skin: null, fromHull: false, hive,
+    derelict: false, breaches: [], debris: [], scorch: [], lamps, itemCell, skin: null, fromHull: false, hive, taps: [],
   };
+  // Crystal nodes, the light the bugs feed on, in the side chambers (charge.ts; placed last, on their own stream).
+  d.taps = placeChargePoints(d, seed);
+  return d;
 }
 
 /** Tiles reachable from `start` over floor and doors (`shut`: a door taken as closed). */

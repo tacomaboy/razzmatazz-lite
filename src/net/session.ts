@@ -332,14 +332,14 @@ export class HostSession implements WorldTap {
       const mseq = m[7] as number;
       if (typeof mseq === 'number' && mseq > g.mseq) { g.mseq = mseq; g.mkind = (m[8] as number) | 0; g.mdir = (m[9] as number) < 0 ? -1 : 1; }
     } else if (m[0] === 'f') {
-      // On foot aboard a boarded ship: [seq, walk x and y x100, flags (1 run, 2 fire, 4 aiming, 8 at a lock), aim x and y x10].
+      // On foot aboard a boarded ship: [seq, walk x and y x100, flags (1 run, 2 fire, 4 aiming, 8 at a lock, 16 USE held), aim x and y x10].
       const seq = m[1] as number, n = (v: unknown, lim: number): number => (typeof v === 'number' && Number.isFinite(v) ? Math.max(-lim, Math.min(lim, v)) : 0);
       if (!g.pilot || typeof seq !== 'number' || seq <= g.fseq) return;
-      const fl = n(m[4], 15);
+      const fl = n(m[4], 31);
       g.fseq = seq;
       g.fat = this.opts.now();
       g.ffresh = true;
-      g.foot = { ix: n(m[2], 100) / 100, iy: n(m[3], 100) / 100, sprint: (fl & 1) !== 0, fire: (fl & 2) !== 0, aim: (fl & 4) !== 0, aimX: n(m[5], 1e6) / 10, aimY: n(m[6], 1e6) / 10, busy: (fl & 8) !== 0 };
+      g.foot = { ix: n(m[2], 100) / 100, iy: n(m[3], 100) / 100, sprint: (fl & 1) !== 0, fire: (fl & 2) !== 0, aim: (fl & 4) !== 0, aimX: n(m[5], 1e6) / 10, aimY: n(m[6], 1e6) / 10, busy: (fl & 8) !== 0, hold: (fl & 16) !== 0 };
     } else if (m[0] === 'h') this.hello(g, m);
     else if (m[0] === 'r' && g.pilot) this.request(g, g.pilot, m);
   }
