@@ -558,6 +558,10 @@ export interface WarpState {
   free?: boolean;
   /** The bar index the run-up is aiming for. */
   exitBar?: number;
+  /** A convoy jump (docs/convoy.md): the escorted ship that jumps with the pilot, on her drive (host side). */
+  convoy?: Ship | null;
+  /** This convoy jump was pulled out of warp short of the target (an ambush on the route). */
+  interdicted?: boolean;
 }
 
 export interface Rock {
@@ -720,6 +724,11 @@ const MASS_LOCK = 2600;
 const WARP_HOT = 12;
 /** World units one unit of warp fuel carries a ship (spread with the layout: a trip costs what it did). */
 const FUEL_RANGE = 3200 * SPREAD;
+/**
+ * Convoy jump (docs/convoy.md): a pilot who warps with the ship they escort this close (world units, hull edge to
+ * hull edge) takes her along on her drive: no fuel, no cooldown. Further off, the warp is the pilot's own.
+ */
+export const CONVOY_RANGE = 1500;
 /**
  * A distress call holds this long (seconds), plus the time the spread layout adds to the run out to
  * it, at DISTRESS_RUN units a second (about a light hull's cruise): the call comes from as far, for
@@ -2162,6 +2171,9 @@ export class World implements StoryHost {
     const out: WarpTarget[] = [];
     const stationStop = (st: Station) => st.dockRange + 140;
     const planetStop = (r: number) => r * 0.6;
+    // Escorting: her destination comes first (in convoy range it is a convoy jump; any other target takes her too).
+    const esc = this.escortOfPilot(pilot), cd = esc ? this.convoyDest(esc) : null;
+    if (cd) out.push({ label: `CONVOY TO ${cd.def.name}`, x: cd.x, y: cd.y, stop: stationStop(cd), kind: 'station' });
     const obj = this.objectivePos();
     if (obj) {
       const st = this.stations.find((q) => q.def.name === obj.label);
@@ -2183,11 +2195,47 @@ export class World implements StoryHost {
     return out;
   }
 
-  /** A hostile ship close enough to stop the drive from spooling. */
+  /** A hostile ship close enough to stop the drive from spooling (close to the pilot, or to the convoy she jumps with). */
   massLocked(pilot: Pilot): boolean {
-    const p = pilot.ship;
+    const p = pilot.ship, c = this.convoyWarp(pilot);
     for (const o of this.ships)
-      if (o !== p && o.alive && this.hostile(p, o) && Math.hypot(o.x - p.x, o.y - p.y) < MASS_LOCK + o.half) return true;
+      if (o !== p && o.alive && this.hostile(p, o) && (Math.hypot(o.x - p.x, o.y - p.y) < MASS_LOCK + o.half
+        || (c && o !== c && Math.hypot(o.x - c.x, o.y - c.y) < MASS_LOCK + o.half))) return true;
+    return false;
+  }
+
+  /** The ship this pilot escorts, while she flies: their contract's freighter, or (the host's) Mara's LANTERN. */
+  escortOfPilot(pilot: Pilot): Ship | null {
+    for (const s of this.ships) {
+      if (!s.alive || s.captured || !this.convoyDest(s)) continue;
+      if (s.escortOf ? this.ownerOf(s.escortOf) === pilot : s.tag === 'vip' && pilot === this.host) return s;
+    }
+    return null;
+  }
+
+  /** Where an escorted ship is bound (a guest's copy has no `dest` on the wire: the contract names it). */
+  convoyDest(s: Ship): Station | null {
+    return s.dest ?? (s.escortOf ? this.stations[s.escortOf.target] ?? null : null);
+  }
+
+  /** The escorted ship in convoy range of the pilot: a warp now would take her along (docs/convoy.md). */
+  convoyShip(pilot: Pilot): Ship | null {
+    const s = this.escortOfPilot(pilot), p = pilot.ship;
+    if (!s || !p.alive || pilot.berthed) return null;
+    return Math.hypot(s.x - p.x, s.y - p.y) <= CONVOY_RANGE + p.half + s.half ? s : null;
+  }
+
+  /** The ship jumping with this pilot's warp, if it is a convoy jump. (A guest's own copy works it out: the host decides.) */
+  convoyWarp(pilot: Pilot): Ship | null {
+    const w = pilot.warp;
+    if (w.phase === 0) return null;
+    if (!this.mirror) return w.convoy?.alive ? w.convoy : null;
+    return w.phase <= 2 ? this.convoyShip(pilot) : null;
+  }
+
+  /** The escorted ship is held by a convoy jump's align, charge or run-up: her own helm waits. */
+  private convoyHeld(s: Ship): boolean {
+    for (const q of this.pilots) if (q.warp.convoy === s && q.warp.phase >= 1 && q.warp.phase <= 3) return true;
     return false;
   }
 
@@ -2213,8 +2261,19 @@ export class World implements StoryHost {
     w.t = 0;
     w.hot = false;
     w.free = false;
+    w.interdicted = false;
+    // Her in convoy range: she jumps with the pilot, on her drive (the client pays).
+    const c = this.convoyShip(pilot);
+    w.convoy = c;
     this.hear(pilot, 'warpCharge');
-    this.tell(pilot, `WARP DRIVE ALIGNING - ${t.label}  (${this.warpFuel(pilot, t)} FUEL)`, C.cyan);
+    if (c) {
+      if (c.holding) {
+        c.holding = false;
+        this.tell(pilot, `${c.label}: UNDER WAY TO ${this.convoyDest(c)?.def.name ?? 'PORT'}. STAY CLOSE.`, C.cyan);
+      }
+      c.lagging = false;
+      this.tell(pilot, `CONVOY JUMP - THE CLIENT'S DRIVE - ${t.label}`, C.cyan);
+    } else this.tell(pilot, `WARP DRIVE ALIGNING - ${t.label}  (${this.warpFuel(pilot, t)} FUEL)`, C.cyan);
   }
 
   /** The pilot takes the helm back while the drive aligns or charges: the warp is off (no fuel was burned yet). */
@@ -2226,13 +2285,15 @@ export class World implements StoryHost {
     w.target = null;
     w.hot = false;
     w.free = false;
+    w.convoy = null;
     this.hear(pilot, 'warpFail');
     this.tell(pilot, 'WARP CHARGE BROKEN OFF', C.orange);
   }
 
-  /** Units of fuel a jump to this place burns. */
+  /** Units of fuel a jump to this place burns (none on a convoy jump: the client's drive). */
   warpFuel(pilot: Pilot, t: { x: number; y: number }): number {
     const p = pilot.ship;
+    if (this.convoyShip(pilot)) return 0;
     return Math.max(1, Math.ceil(Math.hypot(t.x - p.x, t.y - p.y) / FUEL_RANGE));
   }
 
@@ -2244,6 +2305,8 @@ export class World implements StoryHost {
     if (this.trench.active) return 'NO ROOM TO WARP IN THE SEAM';
     if (this.surface) return 'TOO MUCH AIR - NO WARP ON A PLANET';
     if (Math.hypot(t.x - p.x, t.y - p.y) < t.stop + p.half + 700) return `ALREADY AT ${t.label}`;
+    // A convoy jump is on the client's drive: the pilot's cooldown and fuel do not come into it.
+    if (this.convoyShip(pilot)) return '';
     if (pilot.warpCool > 0) return `WARP DRIVE COOLING - ${Math.ceil(pilot.warpCool)}S`;
     const need = this.warpFuel(pilot, t);
     if (pilot.fuel < need) return `NOT ENOUGH FUEL - ${need} NEEDED, ${pilot.fuel} ABOARD`;
@@ -2273,9 +2336,25 @@ export class World implements StoryHost {
   private updateWarp(pilot: Pilot, dt: number): void {
     const w = pilot.warp, p = pilot.ship, t = w.target;
     if (w.phase === 0 || !t) return;
-    if (!p.alive || pilot.berthed || this.jumping(pilot)) { w.phase = 0; return; }
+    if (!p.alive || pilot.berthed || this.jumping(pilot)) { w.phase = 0; w.convoy = null; return; }
     w.t += dt;
     const want = Math.atan2(t.x - p.x, t.y - p.y);
+    const c = w.convoy;
+    if (c && w.phase <= 3) {
+      if (!c.alive || c.captured) {
+        // She is gone before the jump: there is no convoy, and the drive she was paying for with it.
+        w.phase = 0; w.t = 0; w.target = null; w.convoy = null;
+        this.hear(pilot, 'warpFail');
+        this.tell(pilot, 'CONVOY LOST - WARP BROKEN OFF', C.orange);
+        return;
+      }
+      // She aligns and charges with the pilot (her helm waits: convoyHeld), and runs up beside them.
+      const err = wrapAngle(want - c.heading);
+      const step = Math.max(c.def.turn, 1.1) * dt;
+      c.heading = wrapAngle(c.heading + clamp(err, -step, step));
+      c.angVel = 0;
+      if (w.phase === 3) { c.vx = p.vx; c.vy = p.vy; } else { c.vx *= Math.exp(-1.5 * dt); c.vy *= Math.exp(-1.5 * dt); }
+    }
     if (w.phase === 1) {
       // ALIGN: the drive's gyros swing even a dreadnought onto the bearing.
       const err = wrapAngle(want - p.heading);
@@ -2318,17 +2397,40 @@ export class World implements StoryHost {
       p.throttle = 1.5;
       const bar = this.onGrid(0.25);
       if ((bar >= 0 && bar >= (w.exitBar ?? bar)) || w.t >= w.dur + 1 / BEAT_HZ) {
-        pilot.fuel = Math.max(0, pilot.fuel - this.warpFuel(pilot, t));
-        pilot.warpCool = 18 + p.cls * 3;
+        // A convoy jump is on the client's drive: the pilot's fuel and cooldown are untouched.
+        if (!c) {
+          pilot.fuel = Math.max(0, pilot.fuel - this.warpFuel(pilot, t));
+          pilot.warpCool = 18 + p.cls * 3;
+        }
         const dx = t.x - p.x, dy = t.y - p.y, d = Math.hypot(dx, dy) || 1;
         const stop = t.stop + p.half;
-        p.x = clamp(t.x - (dx / d) * stop, 200, this.span - 200);
-        p.y = clamp(t.y - (dy / d) * stop, 200, this.span - 200);
+        const x0 = p.x, y0 = p.y;
+        let ax = clamp(t.x - (dx / d) * stop, 200, this.span - 200), ay = clamp(t.y - (dy / d) * stop, 200, this.span - 200);
+        // An ambush waiting on her route pulls the convoy out of warp partway (docs/convoy.md).
+        const cut = c ? this.interdictAt(c, x0, y0, ax, ay) : -1;
+        if (cut >= 0) { ax = x0 + (ax - x0) * cut; ay = y0 + (ay - y0) * cut; }
+        p.x = ax;
+        p.y = ay;
         p.heading = want;
         // She drops out still carrying speed, and bleeds it off over the arrival.
         const v = Math.max(topSpeed(p.def), 260);
         p.vx = Math.sin(want) * v;
         p.vy = Math.cos(want) * v;
+        if (c) {
+          // She comes out beside the pilot, in formation: off the right side, a little astern.
+          const side = p.half + c.half + 140, back = 60;
+          c.x = clamp(p.x + Math.cos(want) * side - Math.sin(want) * back, 200, this.span - 200);
+          c.y = clamp(p.y - Math.sin(want) * side - Math.cos(want) * back, 200, this.span - 200);
+          c.heading = want;
+          c.vx = Math.sin(want) * Math.min(v, Math.max(topSpeed(c.def), 200));
+          c.vy = Math.cos(want) * Math.min(v, Math.max(topSpeed(c.def), 200));
+          c.lagging = false;
+          c.holding = false;
+          if (cut >= 0) {
+            w.interdicted = true;
+            this.ambushConvoy(c, pilot, true);
+          }
+        }
         // The pilot's carrier wing comes along.
         for (const o of this.ships)
           if (o.mother === p && o.alive) {
@@ -2346,7 +2448,11 @@ export class World implements StoryHost {
       }
     } else if (w.t >= w.dur) {
       w.phase = 0;
-      this.tell(pilot, `ARRIVED: ${t.label}`, C.cyan);
+      w.convoy = null;
+      if (w.interdicted) {
+        w.interdicted = false;
+        this.tell(pilot, 'CONVOY INTERDICTED - CLEAR THEM, THEN JUMP ON', C.orange);
+      } else this.tell(pilot, `ARRIVED: ${t.label}`, C.cyan);
     }
   }
 
@@ -5551,25 +5657,73 @@ export class World implements StoryHost {
     }
     s.lagging = false;
     // Raiders hunt convoys: one ambush on a short run (half way), two on a long one (a third and two thirds).
-    const home = s.home;
-    if (home) {
-      const total = Math.hypot(dest.x - home.x, dest.y - home.y) || 1;
-      const plan = this.escortPlan(total);
-      const gone = 1 - Math.hypot(dest.x - s.x, dest.y - s.y) / total;
-      const at = plan.ambushes === 1 ? 0.5 : s.ambushes === 0 ? 0.33 : 0.66;
-      if (s.ambushes < plan.ambushes && gone > at) {
-        s.ambushes++;
-        const a = Math.atan2(dest.x - s.x, dest.y - s.y) + (this.rnd() - 0.5) * 1.2;
-        // The Combine wants Mara Vann more than any raider wants a cargo: one more of them.
-        const vip = s.tag === 'vip', size = plan.size + (vip ? 1 : 0);
-        const classes = Array.from({ length: size }, (_, i) => (plan.heavy && i === 0 ? C_FRIGATE : C_FIGHTER));
-        const gang = this.spawnPirates(size, s.x + Math.sin(a) * 1300, s.y + Math.cos(a) * 1300, s, classes);
-        // Half of them go for the escort, not the freighter.
-        gang.forEach((r, i) => { if (i % 2 === 1) r.target = p; if (vip) r.label = `COMBINE INTERCEPTOR (${r.def.name})`; });
-        this.tell(pilot, `${vip ? 'COMBINE INTERCEPTORS' : 'RAIDERS'} INBOUND: ${size} FROM THE ${compass(Math.sin(a), Math.cos(a))}`, C.red);
-      }
-    }
+    // (A convoy jump meets the same ambushes as interdictions: interdictAt. Each one springs once either way.)
+    const at = this.ambushAt(s);
+    if (at >= 0 && this.routeGone(s, s.x, s.y) > at) this.ambushConvoy(s, pilot, false);
     return false;
+  }
+
+  /** How far along her route (0..1) the next ambush waits for an escorted ship (-1: none left). */
+  private ambushAt(s: Ship): number {
+    const home = s.home, dest = s.dest;
+    if (!home || !dest) return -1;
+    const plan = this.escortPlan(Math.hypot(dest.x - home.x, dest.y - home.y) || 1);
+    if (s.ambushes >= plan.ambushes) return -1;
+    return plan.ambushes === 1 ? 0.5 : s.ambushes === 0 ? 0.33 : 0.66;
+  }
+
+  /** How far along her route an escorted ship at (x, y) would be (0 at her home, 1 at her destination). */
+  private routeGone(s: Ship, x: number, y: number): number {
+    const home = s.home!, dest = s.dest!;
+    const total = Math.hypot(dest.x - home.x, dest.y - home.y) || 1;
+    return 1 - Math.hypot(dest.x - x, dest.y - y) / total;
+  }
+
+  /** Where along a convoy jump (0..1 of the way) the next ambush pulls it out of warp (-1: it goes through clean). */
+  private interdictAt(s: Ship, x0: number, y0: number, x1: number, y1: number): number {
+    const at = this.ambushAt(s);
+    if (at < 0) return -1;
+    const N = 64;
+    for (let k = 1; k <= N; k++) {
+      const f = k / N;
+      if (this.routeGone(s, x0 + (x1 - x0) * f, y0 + (y1 - y0) * f) > at) return f;
+    }
+    return -1;
+  }
+
+  /**
+   * The next ambush on an escorted ship's route springs (once: s.ambushes). Flying, the raiders come in from ahead;
+   * on a convoy jump it is an interdiction: the convoy is pulled out of warp with them arriving round it.
+   * Half of them go for the escort, as ever.
+   */
+  private ambushConvoy(s: Ship, pilot: Pilot, interdict: boolean): void {
+    const home = s.home, dest = s.dest;
+    if (!home || !dest) return;
+    const plan = this.escortPlan(Math.hypot(dest.x - home.x, dest.y - home.y) || 1);
+    s.ambushes++;
+    const p = pilot.ship;
+    const a = Math.atan2(dest.x - s.x, dest.y - s.y) + (this.rnd() - 0.5) * 1.2;
+    // The Combine wants Mara Vann more than any raider wants a cargo: one more of them.
+    const vip = s.tag === 'vip', size = plan.size + (vip ? 1 : 0);
+    const classes = Array.from({ length: size }, (_, i) => (plan.heavy && i === 0 ? C_FRIGATE : C_FIGHTER));
+    const gang = this.spawnPirates(size, s.x + Math.sin(a) * 1300, s.y + Math.cos(a) * 1300, s, classes);
+    gang.forEach((r, i) => {
+      if (i % 2 === 1) r.target = p;
+      if (vip) r.label = `COMBINE INTERCEPTOR (${r.def.name})`;
+      if (interdict) {
+        // Dropped out of warp round the convoy, spread about her, inside the drive's mass lock.
+        const b = a + (i / size) * TAU + (this.rnd() - 0.5) * 0.5, rr = 900 + this.rnd() * 300;
+        r.x = clamp(s.x + Math.sin(b) * rr, 200, this.span - 200);
+        r.y = clamp(s.y + Math.cos(b) * rr, 200, this.span - 200);
+        r.vx = r.vy = 0;
+        r.heading = Math.atan2(s.x - r.x, s.y - r.y);
+      }
+    });
+    const who = vip ? 'COMBINE INTERCEPTORS' : 'RAIDERS';
+    if (interdict) {
+      this.hear(pilot, 'comm');
+      this.tell(pilot, `CONVOY INTERDICTED - ${size} ${who} CLOSING`, C.red);
+    } else this.tell(pilot, `${who} INBOUND: ${size} FROM THE ${compass(Math.sin(a), Math.cos(a))}`, C.red);
   }
 
   /** What a convoy run of this length should expect here, against the ships the party flies now. */
@@ -6966,7 +7120,7 @@ export class World implements StoryHost {
         }
         return;
       }
-      if ((s.escortOf || s.tag === 'vip') && mode !== 'flee' && this.escortHolds(s, dest)) {
+      if ((s.escortOf || s.tag === 'vip') && (this.convoyHeld(s) || (mode !== 'flee' && this.escortHolds(s, dest)))) {
         s.aiSteer = 0;
         s.aiThrust = 0;
         s.boosting = false;

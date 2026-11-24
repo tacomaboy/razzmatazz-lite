@@ -1469,6 +1469,11 @@ export function drawWarpStatus(fb: FrameBuffer, world: World, time: number): voi
   const bw = 90, bx = Math.floor((W - bw) / 2);
   fillRect(fb, bx - 1, y + 7, bw + 2, 4, INK);
   if (w.phase === 2) fillRect(fb, bx, y + 8, Math.round(bw * Math.min(1, w.t / Math.max(0.01, w.dur))), 2, CYAN);
+  // A convoy jump runs on the escorted ship's drive: no fuel, no cooldown for the pilot (docs/convoy.md).
+  if (world.convoyWarp(world.local)) {
+    const c = "CONVOY JUMP - THE CLIENT'S DRIVE";
+    text(fb, c, Math.floor((W - textWidth(c)) / 2), y + 14, GREEN);
+  }
 }
 
 const projTmp = { sx: 0, sy: 0, zc: 0, scale: 0 };

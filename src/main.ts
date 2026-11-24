@@ -2097,6 +2097,11 @@ async function boot(): Promise<void> {
         else if (me.dockPrompt) drawPrompt(fb, say(me.dockPrompt.planet ? `ENTER - LAND ON ${me.dockPrompt.def.name}` : me.dockPrompt.city ? `ENTER - LAND AT ${me.dockPrompt.def.name}` : `ENTER - DOCK AT ${me.dockPrompt.def.name}`), undefined, promptY);
         else if (me.descendPrompt >= 0) drawPrompt(fb, say(me !== world.host ? `${world.host.name} TAKES THE PARTY DOWN` : `ENTER - DESCEND TO ${surfaceDefOf(me.descendPrompt)?.planet ?? ''}`), hex(0x8fd0ff), promptY);
         else if (world.surface && world.descent.phase === 0) drawPrompt(fb, say(me !== world.host ? `${world.host.name} TAKES THE PARTY UP` : me.climbPrompt ? 'ENTER - CLIMB TO ORBIT' : 'HOSTILES CLOSE - NO CLIMB'), hex(0x4a8aa0), promptY);
+        // Escorting, with her in convoy range and the drive free: her drive will carry the pair of you (docs/convoy.md).
+        else if (world.convoyShip(me) && !world.massLocked(me)) {
+          const ct = world.warpTargets(me)[0];
+          if (ct && ct.label.startsWith('CONVOY') && !world.warpBlock(me, ct)) drawPrompt(fb, touchLive ? `MAP - ${ct.label}` : keys(`M - ${ct.label}`, 'flight'), hex(0x8fe08a), promptY);
+        }
       }
       // A gunner can always go back to their own ship.
       if (me.crewOf && p.alive && !world.story.talking && !jump.menu && !warp.menu && jump.phase === 0) drawPrompt(fb, say(`ENTER - LAUNCH YOUR ${me.ship.def.name}`), hex(0x4a8aa0), promptY);
