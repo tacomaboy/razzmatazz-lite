@@ -29,7 +29,22 @@ export interface ChangelogEntry {
 export const CHANGELOG: ChangelogEntry[] = [
   {
     date: '2026-11-24',
+    name: 'Fair fights',
+    added: [
+      'Story fights are no longer lost to one death: shot down, you recover at the last dock and can try again.',
+      'Before a decisive fight you are told what is at stake, and it waits until you answer READY.',
+      'The journal and HUD mark decisive fights, with the hull and upgrades the game recommends.',
+      'Halvarn\'s enforcers come in waves, and allies you have earned join you against the Ashgrave.',
+      'Hitting the Bellows knocks the Ashgrave\'s shields out for a while: a window to board her.',
+      'Story payouts are doubled, so a destroyer is within reach by the last chapter.',
+      'After THE LONG GAME, Halvarn can be hunted down: a new chapter, with its own ending.',
+      'Story hunters come back after a trip down to a planet, and the endings follow what really happened.',
+    ],
+  },
+  {
+    date: '2026-11-24',
     name: 'Wide sectors',
+    build: 'BGtGmYw0',
     added: [
       'Every sector is laid out two and a half times as large: more space between stations, planets and fields.',
       'Warp fuel per jump and rewards are unchanged; old saves are moved onto the new layout.',

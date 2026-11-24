@@ -59,6 +59,7 @@
     "test:spread": "rolldown tools/spread/test.ts --file .gallery/spread.mjs --platform node && node .gallery/spread.mjs",
     "test:shield": "rolldown tools/shield/test.ts --file .gallery/shield.mjs --platform node && node .gallery/shield.mjs",
     "test:charge": "rolldown tools/charge/test.ts --file .gallery/charge.mjs --platform node && node .gallery/charge.mjs",
+    "test:storyfix": "rolldown tools/storyfix/test.ts --file .gallery/storyfix.mjs --platform node && node .gallery/storyfix.mjs",
     "gallery:hive": "rolldown tools/gallery/hive.ts --file .gallery/hive.mjs --platform node && node .gallery/hive.mjs",
     "gallery:surface": "rolldown tools/gallery/surface.ts --file .gallery/surface.mjs --platform node && node .gallery/surface.mjs",
     "gallery:trench": "rolldown tools/gallery/trench.ts --file .gallery/trench.mjs --platform node && node .gallery/trench.mjs"
