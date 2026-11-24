@@ -11,7 +11,7 @@ import { sfx } from '../audio/sound';
 import { journalEntries } from '../game/quests';
 import { hex, PAL } from '../render/color';
 import { fillRect, textWidth } from './font';
-import { keys } from './prompts';
+import { keys, touchPrompts } from './prompts';
 import { border, button, region, text, wrap } from './menus';
 
 const INK = hex(PAL.ink), GOLD = hex(PAL.gold), WHITE = hex(PAL.white), CYAN = hex(PAL.cyan), ALERT = hex(PAL.alert);
@@ -41,7 +41,14 @@ export class Journal {
     if (clicked && clicked.startsWith('jr:row:')) pick(+clicked.slice(7));
     if (this.sel >= n) this.sel = n - 1;
     const m = entries[this.sel]?.mission ?? null;
-    if (!m) return;
+    if (!m) {
+      // Between chapters: CONTINUE THE STORY has the contact call now (the journal closes so the call is seen).
+      if (entries[this.sel]?.group === 'STORY' && world.story.interlude
+        && (input.pressed('Enter') || input.pressed('Space') || input.pressed('KeyC') || clicked === 'jr:story')) {
+        if (world.story.continueStory()) { sfx('uiSelect'); this.open = false; this.confirm = false; }
+      }
+      return;
+    }
     if (input.pressed('Enter') || input.pressed('Space') || input.pressed('KeyT') || clicked === 'jr:track') {
       world.port.do('track', [world.local.tracked === m ? 0 : world.missionId(m)]);
       sfx('uiSelect');
@@ -124,6 +131,8 @@ export class Journal {
     if (e.mission) {
       const bw = button(fb, keys(e.tracked ? 'UNTRACK (T)' : 'TRACK (T)'), px + 6, by, 'jr:track', CYAN);
       button(fb, this.confirm ? 'SURE? PRESS AGAIN' : keys('GIVE UP (X)'), px + 10 + bw, by, 'jr:drop', this.confirm ? ALERT : DIM);
+    } else if (e.group === 'STORY' && world.story.interlude) {
+      button(fb, keys(touchPrompts() ? 'CONTINUE THE STORY' : 'CONTINUE THE STORY (ENTER)'), px + 6, by, 'jr:story', GOLD);
     } else text(fb, keys('W/S OR CLICK TO SELECT'), px + 8, by + 2, DIM);
     const cl = keys('CLOSE (J)');
     button(fb, cl, px + pw - 12 - textWidth(cl), by, 'jr:close', GOLD);

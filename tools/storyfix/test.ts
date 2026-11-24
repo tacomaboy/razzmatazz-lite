@@ -42,11 +42,13 @@ type Hidden = { kill(s: Ship, by: Ship | null): void; bellowsT: number };
 const H = (w: World): Hidden => w as unknown as Hidden;
 
 /** Run the world, keeping Razz's hull full (fights must not end by accident), and the sector quiet. */
+// (Steps over the interludes between chapters, but not THE LONG GAME's: that one is tested below. tools/pacing/test.ts tests the rest.)
 function tick(w: World, sec = 0.1, keep = true): void {
   for (let i = 0; i < Math.max(1, Math.round(sec * 60)); i++) {
     if (keep && w.local.ship.alive) w.local.ship.hull = w.local.ship.hullMax;
     w.update(1 / 60);
   }
+  if (!w.story.complete) w.story.skipInterlude();
 }
 function quiet(w: World): void {
   const h = w as any;
@@ -340,16 +342,20 @@ console.log('After THE LONG GAME:');
   tick(w);
   check(w.story.complete && w.story.endingTitle === 'THE LONG GAME', 'THE LONG GAME is an ending');
   tick(w, 30);
-  check(w.story.complete, 'for a while');
-  tick(w, 32);
-  check(!w.story.complete && w.story.id === RECKONING && w.story.label.startsWith('CH 6'), 'then Dr. Locke calls: chapter 6');
+  check(w.story.complete && w.story.interlude !== null, 'for a while: an interlude (docs/pacing.md)');
+  tick(w, 95);
+  check(w.story.talking, 'then Dr. Locke checks in');
+  talk(w, 'READY.');
+  check(!w.story.complete && w.story.id === RECKONING && w.story.label.startsWith('CH 6'), 'READY: chapter 6');
   // An old save that ended in THE LONG GAME (like the user's) picks it up too, a short while after loading.
   const old = new World(models, stacks);
   old.loadState({ ...base, story: { id: 'end_escape', flags: ['hunted:fail', 'end_escape:ok'], timer: -1, log: ['HALVARN ESCAPED ABOARD THE ASHGRAVE.'], complete: true, ending: 'end_escape' } });
   tick(old, 10);
   check(old.story.complete, 'an old ended save loads as ended');
   tick(old, 12);
-  check(old.story.id === RECKONING, 'and twenty seconds later the trail is picked up');
+  check(old.story.talking && old.story.interlude !== null, 'and twenty seconds later Locke checks in');
+  talk(old, 'READY.');
+  check(!old.story.complete && old.story.id === RECKONING, 'READY: the trail is picked up');
   const legacy = new World(models, stacks);
   legacy.loadState({ ...base, story: { id: 'end_legacy', flags: [], timer: -1, log: [], complete: true, ending: 'end_legacy' } });
   tick(legacy, 90);

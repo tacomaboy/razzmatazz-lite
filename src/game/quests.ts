@@ -14,7 +14,7 @@ import type { Pilot, Ship, Station, World } from './world';
 import { CLASSES, RACES } from './races';
 import { SECTORS, layoutScale } from '../world/sector';
 import { sectorDef, sectorName as nameOfSector, surfaceDefOf } from '../world/surface';
-import { clockText } from './story';
+import { CONTACTS, clockText } from './story';
 
 /** Hulls found adrift: "WRECK OF THE <name>". */
 export const WRECK_NAMES = [
@@ -381,6 +381,12 @@ export interface JournalEntry {
   tracked: boolean;
 }
 
+/** The HUD's line in an interlude (before the device's words: ui/menus.ts drawObjective), or ''. */
+export function interludeLine(world: World): string {
+  const il = world.story.interlude;
+  return il ? `STORY: ${CONTACTS[il.contact]?.name ?? 'YOUR CONTACT'} WILL CALL WHEN YOU ARE READY - J` : '';
+}
+
 /** Everything a pilot has on: the story first (where there is one), then station contracts, then side jobs. */
 export function journalEntries(world: World, pilot: Pilot): JournalEntry[] {
   const out: JournalEntry[] = [];
@@ -412,6 +418,21 @@ export function journalEntries(world: World, pilot: Pilot): JournalEntry[] {
     out.push({
       group: 'STORY', title: 'OPEN SPACE', status: '', reward: '',
       lines: ['NO STORY IN THIS SESSION. EVERY JUMP ROUTE IS OPEN. TRADE, HUNT, SALVAGE.'], where: '', mission: null, tracked: false,
+    });
+  } else if (story.interlude) {
+    // Between chapters: who will call, why there is time, and what would help (none of it required).
+    const il = story.interlude, who = CONTACTS[il.contact]?.name ?? 'YOUR CONTACT';
+    const goals = story.goals;
+    out.push({
+      group: 'STORY', title: `INTERLUDE: ${who} WILL CALL`, status: `${goals.filter((g) => g.done).length}/${goals.length}`, reward: '',
+      lines: [
+        il.why,
+        `${who} WILL CALL WHEN YOU ARE READY. CONTINUE THE STORY NOW, OR GET THESE DONE FIRST (NONE IS REQUIRED):`,
+        ...goals.map((g) => `[${g.done ? 'X' : ' '}] ${g.text}${g.progress && !g.done ? ` (${g.progress})` : ''}`),
+        `CONTRACT BOARDS IN PORT HAVE WORK FROM ${il.offer.who}, AND PAY OVER THE RATE.`,
+        ...record,
+      ],
+      where: '', mission: null, tracked: false,
     });
   } else if (b) {
     let obj = b.objective.toUpperCase();
