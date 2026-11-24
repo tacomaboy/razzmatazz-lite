@@ -26,6 +26,7 @@ import { drawDockLights } from './render/dockLights';
 import { drawBarrier, drawShieldAlarm } from './render/barrier';
 import { drawManeuverEcho, drawManeuverFx, maneuverFx, maneuverLight } from './render/maneuverFx';
 import { drawSpecialFx } from './render/specialFx';
+import { drawGlassRipple, drawShields } from './render/shieldFx';
 import { SPECIALS } from './game/specials';
 import { wingSize } from './game/titans';
 import { drawWarp } from './render/warp';
@@ -1730,6 +1731,9 @@ async function boot(): Promise<void> {
       drawManeuverEcho(stacks, ship, fx);
       drawManeuverFx(fb, cam, ship, fx, stacks);
     }
+    // Shields where they are hit: a shell round each hull (from inside her own, in the seat).
+    drawShields(fb, cam, stacks, world.shields, world.time,
+      (s) => !s.stowed && !(s.pilot !== null && s.pilot.landed) && world.veiled(s) !== 2, eyeInHull ? pl0 : null);
     // The specials' rings, beams, tethers and shells.
     drawSpecialFx(fb, cam, world, performance.now() / 1000);
     // Depth of field: the camera focuses on the ship, more the closer in it is zoomed. Before the arcs and HUD, so those stay sharp;
@@ -2050,6 +2054,8 @@ async function boot(): Promise<void> {
           turretSightStatus(seat.mount, transportBeat ?? world.time * (BPM / 60)));
       } else {
         cockpitMap = { img: gfx.minimap, size: MINI, px: p.x * mm, py: MINI - p.y * mm, blips };
+        // A hit on her shield runs across the glass from its side (the interior is painted over it).
+        drawGlassRipple(fb, cam, stacks, world.shields, pl, world.time);
         drawCockpit(fb, cockpitView(t), Math.min(1, (fpw - 0.55) / 0.35));
       }
     }

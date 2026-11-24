@@ -31,6 +31,7 @@ import { MASSIVE_KEY, MASSIVE_WRECKS, TITAN, TITAN_NAMES, WING, massiveWreckSpot
 import { ROCK_CRYSTAL, type Models, type RockModel } from './models';
 import { makeInstance, type StackInstance, type StackModel, type StackRenderer } from '../render/stack';
 import { Particles } from '../render/particles';
+import { ShieldFx, shellAxes } from '../render/shieldFx';
 import { hex, shade } from '../render/color';
 import { mulberry32 } from '../core/noise';
 import { TAU, clamp, damp, wrapAngle } from '../core/math';
@@ -620,6 +621,9 @@ const ramp = (...c: number[]) => Uint32Array.from(c.map(hex));
 const FIRE = ramp(0xffffff, 0xfff3b0, 0xffd04a, 0xff8a2e, 0xd8432b, 0x7a3a33, 0x4a4040);
 const SMOKE = ramp(0x8a8a9a, 0x6a6a7c, 0x4e4e60, 0x383848);
 const SPARK = ramp(0xffffff, 0xfff0a0, 0xffb040);
+/** A hit taken on a shield: blue sparks; and the shards of one that breaks. */
+const SHIELD_SPARK = ramp(0xd8f2ff, 0x9fdcff, 0x5ab0ff);
+const SHIELD_SHARD = ramp(0xcfefff, 0x8fd4ff, 0x5aa8ff, 0x3a76e8, 0x2a4fb0);
 const DUST = ramp(0xb0a898, 0x8a8276, 0x625c54, 0x46423e);
 const SALVAGE = ramp(0xffffff, 0x9ff8ff, 0x6ff3ff, 0x2a8aa0);
 const MISSILE_SMOKE = ramp(0xffe8a0, 0xc8c8d0, 0x9a9aa8, 0x6c6c7c);
@@ -962,6 +966,10 @@ export class World implements StoryHost {
   readonly trench: Trench;
   /** The bugs over a hive world: their brains, acid, splats and spawner (bugs.ts). */
   readonly bugs: Bugs;
+  /** Shields shown where they are hit (render/shieldFx.ts): a shell round the hull, a ripple from each hit. */
+  readonly shields: ShieldFx;
+  /** The shards' own dice (the world's are the simulation's). */
+  private shardRnd = mulberry32(77);
   /** Whether NPC ships use their specials (tests of other things turn them off). */
   npcSpecials = true;
   /** A combat test's throwaway world (scenarios.ts): no traffic, patrols, distress calls or raids, and it is never saved. */
@@ -1060,6 +1068,7 @@ export class World implements StoryHost {
     this.mirror = !!opts.mirror;
     this.multiplayer = !!opts.multiplayer || this.mirror;
     for (let i = 0; i < GN * GN; i++) this.grid.push([]);
+    this.shields = new ShieldFx(stacks, (s) => this.shieldShards(s));
     this.bugs = new Bugs(this, {
       damage: (s, dmg, x, y, z, attacker, pen) => this.damage(s, dmg, x, y, z, attacker, pen),
       leech: (s, amount, by) => this.leech(s, amount, by),
@@ -5887,6 +5896,7 @@ export class World implements StoryHost {
       if (this.autosaveSoon < 0 && this.host.ship.alive && !this.host.boarding) this.onAutosave?.();
     }
     this.time += dt;
+    this.shields.observe(this.time);
     this.showBeatNews();
     for (const pilot of this.pilots) {
       for (const m of pilot.messages) m.age += dt;
@@ -7130,17 +7140,21 @@ export class World implements StoryHost {
     if (this.mirror) {
       // The host keeps the score; a hit here only shows and sounds.
       if (this.replaying) return;
-      s.inst.flash = s.length >= CAPITAL_LEN ? 0.35 : 1;
       s.hitT = 0;
       sfx(s.shield > 0 ? 'shieldHit' : 'hullHit', { x: s.x, y: s.y, size: s.length });
-      this.sparks(x, y, z, s.shield > 0 ? 4 : 8, SPARK);
+      // (The host's word says whether this one breaks it: shields.observe sees it go.)
+      if (s.shield > 0 && s.shieldMax > 0) this.shields.hit(s, x, y, z, this.time, s.shield / s.shieldMax, false);
+      else s.inst.flash = s.length >= CAPITAL_LEN ? 0.35 : 1;
+      this.sparks(x, y, z, s.shield > 0 ? 4 : 8, s.shield > 0 ? SHIELD_SPARK : SPARK);
       return;
     }
     // The flight sim: a hit only shows (nothing is hurt, so nothing is killed, looted or held against Razz).
     if (this.tutorial?.absorb(s, attacker, dmg)) {
-      s.inst.flash = 1;
+      const up = s.shield > 0 && s.shieldMax > 0;
+      if (up) this.shields.hit(s, x, y, z, this.time, s.shield / s.shieldMax, false);
+      else s.inst.flash = 1;
       sfx('shieldHit', { x: s.x, y: s.y, size: s.length });
-      this.sparks(x, y, z, 4, SPARK);
+      this.sparks(x, y, z, 4, up ? SHIELD_SPARK : SPARK);
       return;
     }
     // The difficulty: how hard the world hits a pilot's side, and how much it takes from one (NPC on NPC is as it is).
@@ -7158,7 +7172,6 @@ export class World implements StoryHost {
     }
     // The broodmother's hide takes half; her gland sacs are her weak points.
     if (s.fauna && s.fauna.kind === K_BROOD) dmg = this.bugs.hitBrood(s, dmg, x, y);
-    s.inst.flash = s.length >= CAPITAL_LEN ? 0.35 : 1;
     s.shieldDelay = Math.max(s.shieldDelay, 2.5);
     s.hitT = 0;
     /** The pilot whose shot this was, if it was one's (a gunner's own, from a friend's warship). */
@@ -7181,10 +7194,14 @@ export class World implements StoryHost {
     }
     rest = (rest + dmg * pen) * armour;
     sfx(hadShield && rest <= 0 ? 'shieldHit' : 'hullHit', { x: s.x, y: s.y, size: s.length });
+    // The shield shows where it took the hit (and shatters if this one took it down); the hull flashes white only when it is hurt.
+    if (hadShield && s.shieldMax > 0) this.shields.hit(s, x, y, z, this.time, s.shield / s.shieldMax, s.shield <= 0);
+    // (The breaking hit's flash is held down: the shield's shatter is what shows.)
+    if (!hadShield || rest > 0) s.inst.flash = s.length >= CAPITAL_LEN || hadShield ? 0.35 : 1;
     s.hull -= rest;
     // With a boarding party aboard she cannot be shot out from under them: she holds together until they are off (or the reactor goes).
     if (s.raid && s.hull < 1) s.hull = 1;
-    this.sparks(x, y, z, rest > 0 ? 8 : 4, SPARK);
+    this.sparks(x, y, z, rest > 0 ? 8 : 4, rest > 0 ? SPARK : SHIELD_SPARK);
     // Shooting lawful ships has consequences.
     if (by) this.grief(s, by, dmg);
     // A raider meeting something far stronger than her gang breaks off, and keeps away from it for a while.
@@ -7440,6 +7457,26 @@ export class World implements StoryHost {
     }
     return false;
   }
+
+  /** A shield breaking: blue shards thrown off the shell, all round her. */
+  private shieldShards(s: Ship): void {
+    if (this.particles.count > 8000) return;
+    const r = this.shardRnd, a = this.stacks.axes(s.inst, this.shardAxes), e = shellAxes(s, this.shardSemi);
+    const n = Math.round(clamp(14 + s.length / 10, 14, 48));
+    for (let i = 0; i < n; i++) {
+      // A point on the shell, and out from it.
+      const u = r() * 2 - 1, t = r() * TAU, q = Math.sqrt(1 - u * u);
+      const lx = q * Math.cos(t), ly = q * Math.sin(t), lz = u;
+      const ox = a[0] * lx * e[0] + a[3] * ly * e[1] + a[6] * lz * e[2];
+      const oy = a[1] * lx * e[0] + a[4] * ly * e[1] + a[7] * lz * e[2];
+      const oz = a[2] * lx * e[0] + a[5] * ly * e[1] + a[8] * lz * e[2];
+      const l = Math.hypot(ox, oy, oz) || 1, sp = 40 + r() * 80;
+      this.particles.spawn(s.inst.x + ox, s.inst.y + oy, s.inst.z + oz, s.vx + (ox / l) * sp, s.vy + (oy / l) * sp, (oz / l) * sp,
+        0.3 + r() * 0.4, 0.9 + r() * 0.9 + s.length / 300, SHIELD_SHARD, 0, 2.2);
+    }
+  }
+  private shardAxes = [0, 0, 0, 0, 0, 0, 0, 0, 0];
+  private shardSemi = [0, 0, 0];
 
   private sparks(x: number, y: number, z: number, n: number, rampC: Uint32Array): void {
     if (this.particles.count > 8000) return;
@@ -8213,6 +8250,7 @@ export class World implements StoryHost {
   private updateMirror(dt: number): void {
     this.hush = true;
     this.time += dt;
+    this.shields.observe(this.time);
     const me = this.local, own = me.ship;
     for (const m of me.messages) m.age += dt;
     while (me.messages.length && me.messages[0].age > 4) me.messages.shift();
