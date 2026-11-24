@@ -15,7 +15,7 @@ import { buildModels } from '../../src/game/models';
 import { ROLE_MERCHANT, ROLE_PIRATE, World, type Pilot, type Ship, type Station } from '../../src/game/world';
 import { GOODS } from '../../src/game/economy';
 import { CLASSES, topSpeed } from '../../src/game/races';
-import { SECTORS } from '../../src/world/sector';
+import { SECTOR, SECTORS } from '../../src/world/sector';
 import { SURFACES, SURFACE_BASE, isSurface, surfaceIndexOf, validSector, type SurfaceDef } from '../../src/world/surface';
 import type { SaveData } from '../../src/game/save';
 import { flightTrials } from './turret-flight';
@@ -234,7 +234,7 @@ console.log('Saving on the surface:');
   const old = w4.saveState();
   const w5 = new World(models, stacks);
   w5.loadState(cleanSave(JSON.parse(JSON.stringify(old))));
-  check(w5.surface === null && w5.sectorIndex === 0 && w5.span === 16384, 'an old save in space loads unchanged');
+  check(w5.surface === null && w5.sectorIndex === 0 && w5.span === SECTOR, 'an old save in space loads unchanged');
 }
 
 // ---- surface traffic ----------------------------------------------------------------------------
@@ -276,7 +276,7 @@ console.log('The storm wall and the climb:');
   check(told, 'THE STORM WALL TURNS YOU BACK');
   check(w.descent.phase === -1, 'held into it for two seconds, the party climbs');
   run(w, 8, () => w.descent.phase === 0 && w.surface === null);
-  check(w.surface === null && w.sectorIndex === 0 && w.span === 16384, 'back in orbit, in ORIGIN REACH');
+  check(w.surface === null && w.sectorIndex === 0 && w.span === SECTOR, 'back in orbit, in ORIGIN REACH');
   const d = Math.hypot(p.x - vellara.x, p.y - vellara.y);
   check(d > vellara.r && d < vellara.r + 600 && p.z === 0, `just off VELLARA PRIME's disc (${Math.round(d - vellara.r)} out), level`);
 }

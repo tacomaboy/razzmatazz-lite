@@ -20,6 +20,7 @@
  * response; some carry consequences (credits paid or received, standing, flags that later lines
  * remember) and some change the route.
  */
+import { SPREAD } from '../world/sector';
 
 /** ('hive': go down into a planet's hive on foot and carry out what is sealed in its heart; the world reports 'uncovered'.) */
 /** ('trench': fly the Seam on the Spindle and hit the Bellows while it is open (game/trench.ts); the world reports 'vent' or 'woke'.) */
@@ -267,7 +268,8 @@ export const BEATS: Beat[] = [
   {
     id: 'graxis_run', chapter: 4, chapterTitle: CH4, title: 'THE RACE TO GRAXIS', contact: 'locke', stage: 7,
     objective: 'Reach Graxis before the Combine survey ship does.', trigger: 'planet', target: 'GRAXIS',
-    limit: 180, failText: 'THE COMBINE REACHED GRAXIS FIRST',
+    // (A race across the sector: its clock spreads with the layout, so the run is as tight as it was.)
+    limit: 180 * SPREAD, failText: 'THE COMBINE REACHED GRAXIS FIRST',
     lines: [
       "It's decoded! A derelict cache in the cloud tops of the gas giant Graxis. Corwin found it.",
       "And the Combine just launched a survey ship. They're racing you there, Razz. Warp if you have to.",

@@ -576,8 +576,10 @@ export class SectorMap {
     fillRect(fb, bx, by + 1, bar, 1, INK);
     fillRect(fb, bx, by, bar, 1, WHITE);
     for (const tx of [bx, bx + bar - 1]) { fillRect(fb, tx, by - 2, 1, 5, INK); fillRect(fb, tx, by - 2, 1, 4, WHITE); }
-    text(fb, '4K', bx + bar + 3, by - 3, WHITE);
-    this.obstacle(bx, by - 3, bar + 12, 9);
+    // (A grid cell's side: 10K in a spread sector, 2.6K over a planet's surface.)
+    const cellK = SPAN / CELLS / 1000;
+    text(fb, `${cellK >= 9.95 ? Math.round(cellK) : Number(cellK.toFixed(1))}K`, bx + bar + 3, by - 3, WHITE);
+    this.obstacle(bx, by - 3, bar + 18, 9);
 
     // Ships.
     for (const sh of world.ships) {

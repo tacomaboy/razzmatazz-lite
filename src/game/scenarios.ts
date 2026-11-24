@@ -9,6 +9,7 @@
 import { C_BATTLECRUISER, C_CRUISER, C_DESTROYER, C_DREADNOUGHT, C_FIGHTER, C_FRIGATE, C_SHUTTLE, CLASSES, R_HELIOS, R_MORVAK } from './races';
 import { ROLE_PATROL, ROLE_PIRATE, type Pilot, type Ship, type World } from './world';
 import { hex } from '../render/color';
+import { SECTOR, SPREAD } from '../world/sector';
 
 export interface Scenario {
   key: string;
@@ -150,10 +151,12 @@ export function upgrade(s: Ship): void {
 
 /** A patch of open space, away from the gate, the bases, rocks and nebulae, as far in from the sector's edge as can be. */
 export function openSpace(w: World): [number, number] {
-  let best: [number, number] = [8192, 8192], bestIn = -1;
-  for (let y = 2500; y < 14000; y += 500)
-    for (let x = 2500; x < 14000; x += 500) {
-      const inward = Math.min(x, y, 16384 - x, 16384 - y);
+  // (Searched over the spread layout on the same grid of points as before it was spread.)
+  const S = SPREAD;
+  let best: [number, number] = [SECTOR / 2, SECTOR / 2], bestIn = -1;
+  for (let y = 2500 * S; y < 14000 * S; y += 500 * S)
+    for (let x = 2500 * S; x < 14000 * S; x += 500 * S) {
+      const inward = Math.min(x, y, SECTOR - x, SECTOR - y);
       if (inward <= bestIn) continue;
       if (w.sector.nebulaAt(x, y) > 20) continue;
       if (Math.hypot(x - w.gate.x, y - w.gate.y) < 4000) continue;

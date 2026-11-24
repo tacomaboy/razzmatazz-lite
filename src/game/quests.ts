@@ -12,7 +12,7 @@ import type { Mission } from './economy';
 import { GOODS } from './economy';
 import type { Pilot, Ship, Station, World } from './world';
 import { CLASSES, RACES } from './races';
-import { SECTORS } from '../world/sector';
+import { SECTORS, layoutScale } from '../world/sector';
 import { sectorDef, sectorName as nameOfSector, surfaceDefOf } from '../world/surface';
 import { clockText } from './story';
 
@@ -63,15 +63,16 @@ function blank(world: World, st: Station): Mission {
   };
 }
 
-/** A quiet spot a few thousand units out from a station, clear of the other bases and the gate. */
+/** A quiet spot a few thousand units out from a station (at the layout's first scale: spread with it), clear of the other bases and the gate. */
 function spotNear(world: World, st: Station, rnd: () => number, min: number, max: number): [number, number] {
   let x = st.x, y = st.y;
+  const L = world.layout;
   for (let tries = 0; tries < 30; tries++) {
-    const a = rnd() * Math.PI * 2, d = min + rnd() * (max - min);
+    const a = rnd() * Math.PI * 2, d = (min + rnd() * (max - min)) * L;
     x = Math.max(700, Math.min(world.span - 700, st.x + Math.sin(a) * d));
     y = Math.max(700, Math.min(world.span - 700, st.y + Math.cos(a) * d));
-    if (Math.hypot(x - world.gate.x, y - world.gate.y) < 1800) continue;
-    if (world.stations.some((q) => Math.hypot(x - q.x, y - q.y) < 1900)) continue;
+    if (Math.hypot(x - world.gate.x, y - world.gate.y) < 1800 * L) continue;
+    if (world.stations.some((q) => Math.hypot(x - q.x, y - q.y) < 1900 * L)) continue;
     break;
   }
   return [Math.round(x), Math.round(y)];
@@ -101,7 +102,7 @@ export function rollJobs(world: World, st: Station, rnd: () => number): Mission[
       m.name = name;
       m.x = Math.round(w.x);
       m.y = Math.round(w.y);
-      m.reward = round10(480 + Math.hypot(w.x - st.x, w.y - st.y) * 0.07 + w.cls * 110);
+      m.reward = round10(480 + (Math.hypot(w.x - st.x, w.y - st.y) / world.layout) * 0.07 + w.cls * 110);
       m.title = `BLACK BOX OF THE ${name}`;
       m.brief = `THE ${name} WENT DARK ${bearingText(w.x - st.x, w.y - st.y)} OF HERE. HER OWNERS WANT THE BLACK BOX, NO QUESTIONS ASKED. ${m.reward} CR WHEN IT IS ON THIS BAR.`;
     } else if (kind === 'hunt') {
@@ -129,7 +130,7 @@ export function rollJobs(world: World, st: Station, rnd: () => number): Mission[
       ];
       const pl = places.length ? places[Math.floor(rnd() * places.length)] : null;
       const [cx, cy] = pl ? [pl.x, pl.y] : spotNear(world, st, rnd, 3000, 6000);
-      const rr = pl ? pl.r * 0.7 : 900;
+      const rr = pl ? pl.r * 0.7 : 900 * world.layout;
       const a0 = rnd() * Math.PI * 2;
       m.points = [0, 1, 2].map((i) => {
         const a = a0 + (i * Math.PI * 2) / 3;
@@ -139,7 +140,7 @@ export function rollJobs(world: World, st: Station, rnd: () => number): Mission[
       m.scan = 0;
       m.x = m.points[0].x;
       m.y = m.points[0].y;
-      m.reward = round10(320 + Math.hypot(cx - st.x, cy - st.y) * 0.05 + threat * 50);
+      m.reward = round10(320 + (Math.hypot(cx - st.x, cy - st.y) / world.layout) * 0.05 + threat * 50);
       m.title = `SURVEY ${pl ? pl.what : 'THE DEEP'}`;
       m.brief = `SOMEONE WITH MORE CREDITS THAN SENSE WANTS READINGS FROM THREE POINTS AROUND ${pl ? pl.what : 'A PATCH OF NOTHING'}, ${bearingText(cx - st.x, cy - st.y)} OF HERE. SIT STILL AT EACH UNTIL THE SCAN IS DONE. ${m.reward} CR, PAID BY BEAM.`;
     } else {
@@ -148,7 +149,7 @@ export function rollJobs(world: World, st: Station, rnd: () => number): Mission[
       m.x = x;
       m.y = y;
       m.count = n;
-      m.reward = round10(280 + n * 90 + Math.hypot(x - st.x, y - st.y) * 0.05);
+      m.reward = round10(280 + n * 90 + (Math.hypot(x - st.x, y - st.y) / world.layout) * 0.05);
       m.title = `RECOVER ${n} CARGO PODS`;
       m.brief = `A FREIGHTER DUMPED ${n} PODS ${bearingText(x - st.x, y - st.y)} OF HERE TO OUTRUN RAIDERS. THE OWNER WANTS THEM BACK, AND SO DO THE RAIDERS. ${m.reward} CR FOR THE LOT, BROUGHT HERE.`;
     }
@@ -328,7 +329,7 @@ export function jobRisk(world: World, m: Mission): { level: number; word: string
   let level = 0, why = '';
   if (m.kind === 'escort') {
     const giver = world.stations[m.giver], dest = world.stations[m.target];
-    const route = giver && dest && m.sector === world.sectorIndex ? Math.hypot(dest.x - giver.x, dest.y - giver.y) : 6000;
+    const route = giver && dest && m.sector === world.sectorIndex ? Math.hypot(dest.x - giver.x, dest.y - giver.y) : 6000 * layoutScale(m.sector);
     const plan = world.escortPlan(route);
     level = grade((plan.size + (plan.heavy ? 1.5 : 0)) * (plan.ambushes === 2 ? 1.3 : 1));
     const who = plan.heavy ? `${plan.size} RAIDERS, ONE OF THEM A FRIGATE` : plan.size === 1 ? 'A SINGLE FIGHTER' : `${plan.size} FIGHTERS`;

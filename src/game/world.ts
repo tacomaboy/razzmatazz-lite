@@ -21,7 +21,7 @@
  * fighter wings, capital hulls are solid and shove asteroids aside, and an
  * in-sector warp drive (the original's WarpSystem) crosses the large sectors.
  */
-import { ROCK_SCALE, SECTOR, SECTORS, STATION_MODEL, Sector, type PlanetDef, type StationDef } from '../world/sector';
+import { ROCK_SCALE, SECTOR, SECTORS, SPREAD, STATION_MODEL, Sector, type PlanetDef, type StationDef } from '../world/sector';
 import { BAND_Z, CITY_BAND, Surface, TRENCH_SURFACE, isTrench, parentSector, sectorDef, sectorName, surfaceDefOf, surfaceIndexOf, type CityDef } from '../world/surface';
 import { TRENCH_X, TR_RUN, Trench, WELL_Y, type TrenchWire } from './trench';
 import { overSpindle, spindleFrame } from '../world/spindle';
@@ -51,7 +51,7 @@ import { ARMORY_MAX, FIXED, MAX_TIER, SIZE_NAMES, TIER_DMG, arcOf, fits, gunName
 import { BOOST_PULSE, TIER_NAMES, UPGRADE_NAMES, cleanUpgrades, shieldRegenOf, upgradePrice, upgradeStats, type Upgrades } from './outfit';
 import { cleanGear, isDefault, rechargeGear, sellsArms, shopGear, type Gear } from './gear';
 import { PILOT_COLORS, Pilot, SCAN_TIME, noseArcFor, type Controls, type Maneuver } from './pilot';
-import { SAVE_VERSION, loadedHull, type ArcadeScores, type PilotSave, type SaveData, type SessionPilot, type SessionSave } from './save';
+import { SAVE_VERSION, loadedHull, spreadPilot, type ArcadeScores, type PilotSave, type SaveData, type SessionPilot, type SessionSave } from './save';
 import type { PortActions, PortResult, PortVerb } from './port';
 import { Boarding, type BoardWire, type BoardingSetup, type ShipSystem, type Tally } from './boarding';
 import { sfx, type SfxName, type SfxOpts } from '../audio/sound';
@@ -710,8 +710,14 @@ const MASS_LOCK = 2600;
  * still get away from a fight, but not quickly. (Hits while it charges do not set it back.)
  */
 const WARP_HOT = 12;
-/** World units one unit of warp fuel carries a ship. */
-const FUEL_RANGE = 3200;
+/** World units one unit of warp fuel carries a ship (spread with the layout: a trip costs what it did). */
+const FUEL_RANGE = 3200 * SPREAD;
+/**
+ * A distress call holds this long (seconds), plus the time the spread layout adds to the run out to
+ * it, at DISTRESS_RUN units a second (about a light hull's cruise): the call comes from as far, for
+ * the layout, as it did, so the run there is no shorter in time than the call allows.
+ */
+const DISTRESS_TIME = 170, DISTRESS_RUN = 100;
 /** Hulls at least this long are capital ships: solid to smaller craft, shove rocks aside. */
 const CAPITAL_LEN = 120;
 /**
@@ -1012,6 +1018,8 @@ export class World implements StoryHost {
   /** A pilot has come out of a hive with its relic (the story hears of it as 'uncovered' first). */
   onHiveRelic: ((pilot: Pilot, planet: string) => void) | null = null;
   span = SECTOR;
+  /** How far this place's layout is spread (sector.ts SPREAD; a planet's surface is never spread): layout distances (not ranges) are multiplied by it. */
+  get layout(): number { return this.surface ? 1 : SPREAD; }
   /**
    * The party's descent to a surface or climb back to orbit, the host's like the gate jump: 1 line up,
    * 2 the dive (the surface loads at its end), 3 out of the cloud deck; -1 the climb (orbit loads at
@@ -1035,6 +1043,8 @@ export class World implements StoryHost {
   private nextId = 1;
   private tmp = { x: 0, y: 0, z: 0 };
   private grid: number[][] = [];
+  /** The cells holding rocks since the last rebuild (a spread sector has 100k cells, nearly all empty: only these are cleared). */
+  private gridUsed: number[] = [];
   private trafficTimer = 2;
   private raidTimer = 35;
   /** Mirror: its own guesses are in progress (control, lock, flight), so tell() and hear() keep quiet. */
@@ -1390,6 +1400,8 @@ export class World implements StoryHost {
       ...(p.upgrades.some(Boolean) ? { upgrades: [...p.upgrades] as Upgrades } : {}),
       // (Nor is the default gear: a save from before the weapons shop saves again as it was.)
       ...(isDefault(pilot.gear) ? {} : { gear: { ...pilot.gear } }),
+      // The layout its positions are at (save.ts spreadPilot moves them on if it is ever spread again).
+      layout: SPREAD,
     };
   }
 
@@ -1493,6 +1505,8 @@ export class World implements StoryHost {
 
   /** Restore a saved game into this (freshly made) world. */
   loadState(d: SaveData): void {
+    // (Written before the sectors were spread, or at another spread: its positions are moved to this layout.)
+    d = spreadPilot(d, d.sector);
     this.arcadeScores = { ...d.arcadeScores };
     this.difficulty = cleanDifficulty(d.difficulty);
     const host = this.host;
@@ -1536,7 +1550,7 @@ export class World implements StoryHost {
     this.pilotKeys.clear();
     // (Each as of the save, unless it says when it was itself: older saves do not.)
     for (const q of d.pilots) if (q && typeof q.name === 'string' && q.name) {
-      this.benched.set(q.name, { ...q, at: Math.min(q.at ?? d.at, Date.now()) });
+      this.benched.set(q.name, { ...spreadPilot(q, q.sector), at: Math.min(q.at ?? d.at, Date.now()) });
       // Their key in this session, so they (and only they) have their pilot back as they rejoin.
       if (typeof q.secret === 'string' && /^[0-9a-f]{32}$/.test(q.secret)) this.pilotKeys.set(q.name, q.secret);
     }
@@ -1552,7 +1566,7 @@ export class World implements StoryHost {
     at = Math.min(at, Date.now());
     const known = this.benched.get(name);
     if (known && (known.at ?? 0) >= at) return false;
-    this.benched.set(name, { ...d, name, sector: -1, at });
+    this.benched.set(name, { ...spreadPilot(d, -1), name, sector: -1, at });
     return true;
   }
 
@@ -1689,10 +1703,11 @@ export class World implements StoryHost {
     for (let k = 0; k < nWrecks; k++) {
       let x = 0, y = 0;
       for (let tries = 0; tries < 40; tries++) {
-        x = 900 + wr() * (this.span - 1800);
-        y = 900 + wr() * (this.span - 1800);
+        // (Drawn on the layout as first laid out, then spread: the same hulls lie in the same places, spread.)
+        x = (900 + wr() * (this.span / this.layout - 1800)) * this.layout;
+        y = (900 + wr() * (this.span / this.layout - 1800)) * this.layout;
         // Somewhere quiet: clear of the gate and of every base.
-        if (Math.hypot(x - g.x, y - g.y) > 2200 && !this.stations.some((st) => Math.hypot(x - st.x, y - st.y) < 2200)) break;
+        if (Math.hypot(x - g.x, y - g.y) > 2200 * this.layout && !this.stations.some((st) => Math.hypot(x - st.x, y - st.y) < 2200 * this.layout)) break;
       }
       const cls = [C_FREIGHTER, C_FRIGATE, C_FRIGATE, C_DESTROYER, C_DESTROYER, C_CRUISER][Math.floor(wr() * 6)];
       this.addWreck(k, Math.floor(wr() * RACES.length), cls, x, y, wr);
@@ -2914,11 +2929,14 @@ export class World implements StoryHost {
   }
 
   private rebuildGrid(): void {
-    for (const cell of this.grid) cell.length = 0;
+    for (const c of this.gridUsed) this.grid[c].length = 0;
+    this.gridUsed.length = 0;
     for (let i = 0; i < this.rocks.length; i++) {
       const r = this.rocks[i];
       const gi = clamp(Math.floor(r.x / GRID), 0, GN - 1), gj = clamp(Math.floor(r.y / GRID), 0, GN - 1);
-      this.grid[gj * GN + gi].push(i);
+      const cell = this.grid[gj * GN + gi];
+      if (!cell.length) this.gridUsed.push(gj * GN + gi);
+      cell.push(i);
     }
   }
 
@@ -5214,14 +5232,14 @@ export class World implements StoryHost {
     // Her loop: a ring of waypoints about a point in open space.
     let cx = SECTOR / 2, cy = SECTOR / 2;
     for (let tries = 0; tries < 60; tries++) {
-      cx = 3600 + this.rnd() * (SECTOR - 7200);
-      cy = 3600 + this.rnd() * (SECTOR - 7200);
-      if (Math.hypot(cx - g.x, cy - g.y) > 5200 && !this.stations.some((st) => Math.hypot(cx - st.x, cy - st.y) < 3800)) break;
+      cx = 3600 * SPREAD + this.rnd() * (SECTOR - 7200 * SPREAD);
+      cy = 3600 * SPREAD + this.rnd() * (SECTOR - 7200 * SPREAD);
+      if (Math.hypot(cx - g.x, cy - g.y) > 5200 * SPREAD && !this.stations.some((st) => Math.hypot(cx - st.x, cy - st.y) < 3800 * SPREAD)) break;
     }
     const route: number[] = [], a0 = this.rnd() * TAU, dir = this.rnd() < 0.5 ? -1 : 1;
     for (let k = 0; k < TITAN.waypoints; k++) {
-      const a = a0 + (dir * k * TAU) / TITAN.waypoints, r = TITAN.loop * (0.8 + this.rnd() * 0.4);
-      route.push(clamp(cx + Math.sin(a) * r, 2000, SECTOR - 2000), clamp(cy + Math.cos(a) * r, 2000, SECTOR - 2000));
+      const a = a0 + (dir * k * TAU) / TITAN.waypoints, r = TITAN.loop * SPREAD * (0.8 + this.rnd() * 0.4);
+      route.push(clamp(cx + Math.sin(a) * r, 2000 * SPREAD, SECTOR - 2000 * SPREAD), clamp(cy + Math.cos(a) * r, 2000 * SPREAD, SECTOR - 2000 * SPREAD));
     }
     s.route = route;
     s.routeK = 1;
@@ -5267,8 +5285,8 @@ export class World implements StoryHost {
     const mw = MASSIVE_WRECKS.find((m) => m.sector === i);
     if (!mw) return;
     const g = this.gate, def = SECTORS[i];
-    const [x, y] = massiveWreckSpot(def.seed, SECTOR, (px, py) => Math.hypot(px - g.x, py - g.y) > 4500
-      && !this.stations.some((st) => Math.hypot(px - st.x, py - st.y) < 3500) && !this.wrecks.some((w) => Math.hypot(px - w.x, py - w.y) < 2500)
+    const [x, y] = massiveWreckSpot(def.seed, SECTOR, (px, py) => Math.hypot(px - g.x, py - g.y) > 4500 * SPREAD
+      && !this.stations.some((st) => Math.hypot(px - st.x, py - st.y) < 3500 * SPREAD) && !this.wrecks.some((w) => Math.hypot(px - w.x, py - w.y) < 2500 * SPREAD)
       // (Out of the rock fields too: she should stand alone against the stars.)
       && !this.rocks.some((q) => Math.hypot(px - q.x, py - q.y) < 1600));
     const r = mulberry32(def.seed * 97 + 5);
@@ -5434,7 +5452,7 @@ export class World implements StoryHost {
     if (!pilot) return;
     const p = pilot.ship;
     const far = (s: Ship) => Math.hypot(s.x - p.x, s.y - p.y);
-    const cands = this.ships.filter((s) => s.alive && s.role === ROLE_MERCHANT && !s.escortOf && !s.job && far(s) > 1800 && far(s) < 6500
+    const cands = this.ships.filter((s) => s.alive && s.role === ROLE_MERCHANT && !s.escortOf && !s.job && far(s) > 1800 && far(s) < 6500 * this.layout
       && !this.stations.some((st) => st.lawful && Math.hypot(st.x - s.x, st.y - s.y) < 1700));
     if (!cands.length) return;
     const v = cands[Math.floor(this.rnd() * cands.length)];
@@ -5442,7 +5460,7 @@ export class World implements StoryHost {
     const n = 2 + Math.floor(this.rnd() * Math.min(2, 1 + threat * 0.5));
     const m: Mission = {
       kind: 'distress', title: `DISTRESS: ${v.label}`, sector: this.sectorIndex, giver: -1, target: -1, good: 0, qty: 0, count: n, progress: 0,
-      reward: 220 + threat * 90 + n * 60, standing: 4, done: false, failed: false, side: true, race: v.race, x: v.x, y: v.y, timer: 170,
+      reward: 220 + threat * 90 + n * 60, standing: 4, done: false, failed: false, side: true, race: v.race, x: v.x, y: v.y, timer: DISTRESS_TIME + Math.round((far(v) / this.layout) * (this.layout - 1) / DISTRESS_RUN),
       brief: `${v.label} IS UNDER ATTACK BY ${n} RAIDERS AND CALLING FOR HELP ON EVERY CHANNEL.`,
     };
     const a = this.rnd() * TAU;
@@ -5523,7 +5541,7 @@ export class World implements StoryHost {
   escortPlan(route: number): { ambushes: number; size: number; heavy: boolean } {
     const threat = this.sector.def.threat, r = this.partyRating;
     return {
-      ambushes: route > 7000 ? 2 : 1,
+      ambushes: route > 7000 * this.layout ? 2 : 1,
       size: 1 + (threat >= 2 ? 1 : 0) + (threat >= 4 ? 1 : 0) + (r >= 2.5 ? 1 : 0) + this.partyExtra,
       heavy: threat >= 3 && r >= 2.5,
     };
@@ -6721,7 +6739,7 @@ export class World implements StoryHost {
         const keep = s.target && s.target.alive && Math.hypot(s.target.x - s.x, s.target.y - s.y) < 2000 + s.length && !this.sheltered(s.target)
           && !(s.target.pilot && this.tooStrong(s, s.target, this.gangPower(s)));
         if (keep) s.stalk = null;
-        else s.target = this.pirateTarget(s, s.tag ? 9000 : 1500 + s.length);
+        else s.target = this.pirateTarget(s, s.tag ? 9000 * this.layout : 1500 + s.length);
       } else if (s.mother) {
         // Carrier wing: fight what threatens the carrier, otherwise fly escort.
         if (!s.mother.alive) s.mother = null;

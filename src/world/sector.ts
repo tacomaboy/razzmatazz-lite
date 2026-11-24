@@ -1,5 +1,5 @@
 /**
- * Sectors: five 4096-unit regions of space linked by jump gates, after the
+ * Sectors: five square regions (SECTOR wide) of space linked by jump gates, after the
  * original game's SectorCatalog (Origin Reach, Ember Reach, Azure Spur, Cinder
  * Veil, The Maw). Each has its own star (one is a black hole), planets, race-owned
  * stations, nebulae, asteroid fields, traffic mix and threat tier. Origin Reach
@@ -13,7 +13,20 @@
  */
 import { Noise2D, mulberry32, smoothstep } from '../core/noise';
 
-export const SECTOR = 16384;
+/**
+ * How far every sector's layout is spread out from the one it was first laid out at (docs/spread.md):
+ * the distances between things (stations, planets, the gate, fields, nebulae, the star, the edge) are
+ * this many times what they were; the things themselves (hulls, stations, planets, rocks) keep their
+ * size, as do weapon and dock ranges and the ships' speeds. SECTORS below holds the layout at its
+ * first scale and is spread once, in one place (spreadSector). Planet surfaces are their own boxes
+ * and are not spread. Saves remember the spread they were written at (save.ts: layout) and are moved
+ * to this one as they load.
+ */
+export const SPREAD = 2.5;
+/** A sector's width at the layout's first scale. */
+export const BASE_SECTOR = 16384;
+/** A sector's width (the barrier is at its edges). */
+export const SECTOR = Math.round(BASE_SECTOR * SPREAD);
 
 /** Origin Reach's sun direction (light travel), kept for code that predates sectors. */
 export const SUN: [number, number, number] = [0.55, -0.5, -0.67];
@@ -250,6 +263,32 @@ export const SECTORS: SectorDef[] = [
  */
 export const STATION_MODEL: (string | null)[] = ['station_trading', 'station_military', 'station_research', 'station_shipyard', 'station_refinery', 'station_sensor', 'station_mining', 'station_den'];
 
+/** Loose rocks over a whole sector at the first scale. */
+const STRAYS = 220;
+
+/**
+ * Spread a sector's layout (as written above, at the first scale) by `k`: positions, the gate, and the
+ * nebulae's and rock fields' extents. A field keeps its density (rocks per area), so it covers k times
+ * the span with k squared the rocks and still reads as a field up close; the loose rocks scattered over
+ * the whole sector likewise. Sizes (planets, rings, the belt round a planet) do not change. Run once,
+ * here, before the planets are grown and the stations stood off them.
+ */
+export function spreadSector(sec: SectorDef, k = SPREAD): void {
+  const at = (q: { x: number; y: number }) => { q.x = Math.round(q.x * k); q.y = Math.round(q.y * k); };
+  for (const pl of sec.planets) at(pl);
+  for (const st of sec.stations) at(st);
+  for (const r of sec.regions) { at(r); r.r = Math.round(r.r * k); }
+  for (const f of sec.fields) { at(f); f.r = Math.round(f.r * k); f.count = Math.round(f.count * k * k); }
+  at(sec.gate);
+  sec.strays = Math.round((sec.strays ?? STRAYS) * k * k);
+}
+for (const sec of SECTORS) spreadSector(sec);
+
+/** A sector index's layout scale: SPREAD for a real sector, 1 for a planet's surface (its own box, never spread). */
+export function layoutScale(i: number): number {
+  return i >= 0 && i < SECTORS.length ? SPREAD : 1;
+}
+
 // Planets are worlds, not props. Each body is drawn several times the size it was first
 // laid out at (gas giants, already the biggest, a little less), with its rings and any
 // asteroid belt around it, and sunk so its top still lies well under the flight plane.
@@ -287,10 +326,11 @@ for (const sec of SECTORS)
       }
     }
 
-export const NEB_RES = 8; // world units per nebula texel
+/** World units per nebula texel: spread with the layout, so the baked gas is the same picture (and the same texture), larger. */
+export const NEB_RES = 8 * SPREAD;
 /** Asteroids are drawn and collide at this multiple of their model size (big ships, big rocks). */
 export const ROCK_SCALE = 1.5;
-export const NEB_W = SECTOR / NEB_RES;
+export const NEB_W = Math.round(SECTOR / NEB_RES);
 
 export class Sector {
   readonly def: SectorDef;
@@ -330,9 +370,11 @@ export class Sector {
       for (let v = s0; v <= s1; v++)
         for (let u = t0; u <= t1; u++) {
           const x = (u + 0.5) * NEB_RES, y = (v + 0.5) * NEB_RES;
-          const wx = x + 230 * warp.fbm(x * 0.0013, y * 0.0013, 3);
-          const wy = y + 230 * warp.fbm(x * 0.0013 + 9.1, y * 0.0013 - 3.7, 3);
-          const d = Math.hypot(wx - reg.x, wy - reg.y) / reg.r;
+          // (The noise is read at the layout's first scale, so a spread cloud keeps its shape.)
+          const x0 = x / SPREAD, y0 = y / SPREAD;
+          const wx = x0 + 230 * warp.fbm(x0 * 0.0013, y0 * 0.0013, 3);
+          const wy = y0 + 230 * warp.fbm(x0 * 0.0013 + 9.1, y0 * 0.0013 - 3.7, 3);
+          const d = Math.hypot(wx * SPREAD - reg.x, wy * SPREAD - reg.y) / reg.r;
           const fall = 1 - smoothstep(0.3, 1, d);
           if (fall <= 0) continue;
           const b = body.fbm(wx * 0.0025, wy * 0.0025, 4) * 0.5 + 0.5;
@@ -381,7 +423,7 @@ export class Sector {
         add(f.x + Math.cos(a) * rad, f.y + Math.sin(a) * rad, sizeRoll(f.big));
       }
     // Strays.
-    for (let i = 0; i < (def.strays ?? 220); i++) add(300 + rnd() * (SECTOR - 600), 300 + rnd() * (SECTOR - 600), sizeRoll(0.1));
+    for (let i = 0; i < (def.strays ?? STRAYS); i++) add(300 + rnd() * (SECTOR - 600), 300 + rnd() * (SECTOR - 600), sizeRoll(0.1));
   }
 
   /** Nebula density (0..255) under a world position. */

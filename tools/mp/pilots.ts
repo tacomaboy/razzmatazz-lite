@@ -27,7 +27,7 @@ import { Boarding, FOOT_REST, type Avatar, type FootCommand, type FootControls }
 import { spots, standBy } from './boardbot';
 import { generateDeck } from '../../src/game/boardingDeck';
 import type { BoardingSetup } from '../../src/game/boarding';
-import { LEGACY_HULL, type SaveData } from '../../src/game/save';
+import { LEGACY_HULL, SAVE_VERSION, spreadPilot, type SaveData } from '../../src/game/save';
 import { ELITE_ODDS } from '../../src/game/world';
 import { TIER_DMG, paintPrice, upgradePrice, upgradeResale } from '../../src/game/outfit';
 import { cleanPilot } from '../../src/game/keep';
@@ -1211,8 +1211,9 @@ console.log('Single-player saves:');
   s1.adjustStanding(p, 2, -7.5, '');
   p.ship.hull -= 11;
   const d1 = JSON.parse(JSON.stringify(s1.saveState())) as SaveData;
+  // (Plus the layout spread its positions are at: docs/spread.md.)
   const legacyKeys = ['armory', 'at', 'beat', 'cargo', 'cargoCost', 'chapter', 'cls', 'complete', 'credits', 'dockedAt', 'fits', 'fuel', 'heading', 'hull', 'hullMax', 'kills', 'lastDock', 'lastDockSector',
-    'missions', 'race', 'routes', 'sector', 'standing', 'story', 'v', 'wreckFound', 'wreckLoot', 'x', 'y'];
+    'layout', 'missions', 'race', 'routes', 'sector', 'standing', 'story', 'v', 'wreckFound', 'wreckLoot', 'x', 'y'];
   check(same(Object.keys(d1).sort(), legacyKeys), 'a save has exactly the fields it always had, and what its hull is out of (no pilot list, no name)');
   check(d1.credits === p.credits && d1.cargo[0] === 2 && d1.dockedAt === 0 && d1.missions.length === p.missions.length && d1.missions.length >= 1 && d1.armory?.length === 1 && d1.fits?.[0]?.weapon === 1, 'holding the host\'s purse, hold, contracts, armory and fittings');
   const s2 = new World(models, stacks);
@@ -1230,9 +1231,10 @@ console.log('Single-player saves:');
   const h = s3.host;
   check(h.ship.race === old.race && h.ship.cls === old.cls && h.credits === old.credits && h.kills === old.kills && h.fuel === old.fuel && same(h.standing, old.standing), 'a save from before there were pilots loads: hull, credits, kills, fuel, standing');
   // Its place is now over OLD THUNDER (Ember Reach was spread out after it was written): it comes back just off the planet's rim.
+  // (Written before the sectors were spread 2.5x as well, docs/spread.md: its place, and its jobs' spots, are where the spread put them.)
   const thunder = SECTORS[old.sector].planets.find((q) => q.name === 'OLD THUNDER')!;
   const off = Math.hypot(h.ship.x - thunder.x, h.ship.y - thunder.y) - thunder.r;
-  check(s3.sectorIndex === old.sector && off > 0 && off < 400 && Math.hypot(h.ship.x - old.x, h.ship.y - old.y) < 1000 && s3.story.id === old.story?.id, 'in its sector, by its place (clear of the planet now there), at its story beat');
+  check(s3.sectorIndex === old.sector && off > 0 && off < 400 && Math.hypot(h.ship.x - spreadPilot(old, old.sector).x, h.ship.y - spreadPilot(old, old.sector).y) < 1000 && s3.story.id === old.story?.id, 'in its sector, by its place (clear of the planet now there), at its story beat');
   // (Her class carries more guns now: the old fittings are on the hardpoints they were made for, the new ones stock.)
   const oldN = old.fits?.length ?? 0;
   check(h.missions.length === old.missions.length && same(h.armory, old.armory) && same(h.fitsState().slice(0, oldN), old.fits) && h.fitsState().length >= oldN, 'with its side jobs, armory and fittings');
@@ -1241,7 +1243,7 @@ console.log('Single-player saves:');
   // (Hulls were made tougher in the balance pass: an old save's hull keeps its share of the whole, and now says what it is out of.)
   // (And the hold has a slot for XENO RESIN, the bugs' good, which an old save never had: empty.)
   const oldG = old.cargo.length;
-  check(same({ ...d3, at: 0, x: 0, y: 0, fits: d3.fits?.slice(0, oldN), hull: 0, hullMax: 0, cargo: d3.cargo.slice(0, oldG), cargoCost: d3.cargoCost.slice(0, oldG) }, { ...old, at: 0, lastDock: -1, x: 0, y: 0, hull: 0, hullMax: 0 })
+  check(same({ ...d3, at: 0, x: 0, y: 0, fits: d3.fits?.slice(0, oldN), hull: 0, hullMax: 0, cargo: d3.cargo.slice(0, oldG), cargoCost: d3.cargoCost.slice(0, oldG) }, { ...spreadPilot(old, old.sector), v: SAVE_VERSION, at: 0, lastDock: -1, x: 0, y: 0, hull: 0, hullMax: 0 })
     && d3.cargo.slice(oldG).every((v) => v === 0), 'and saves again as the old game saved it (but for where the ship now is, her new guns, her tougher hull and the empty resin slot)');
   check(d3.hullMax === CLASSES[old.cls].hull && Math.abs(d3.hull / d3.hullMax - old.hull / LEGACY_HULL[old.cls]) < 0.01, `its hull is as whole as it was (${old.hull} of ${LEGACY_HULL[old.cls]}, now ${d3.hull} of ${d3.hullMax})`);
 

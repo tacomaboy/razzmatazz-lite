@@ -21,7 +21,7 @@ import { WEAPONS } from './weapons';
 import { ARMORY_MAX, MAX_TIER, cleanUpgrades, type Fit } from './outfit';
 import { cleanGear } from './gear';
 import { FIN_CHROME, FIN_GOLD } from '../render/metal';
-import { SAVE_VERSION, SESSION_SLOTS, readSession, type PilotSave, type SessionSave, type SessionSlot } from './save';
+import { SESSION_SLOTS, readSession, readable, type PilotSave, type SessionSave, type SessionSlot } from './save';
 
 /**
  * A pilot as a host last sent it, and when (the host's clock, ms since 1970); and the keys hosts gave
@@ -201,6 +201,8 @@ export function cleanPilot(raw: unknown): PilotSave | null {
     ...(d.paint === FIN_GOLD || d.paint === FIN_CHROME ? { paint: d.paint } : {}),
     ...(d.razzLook === 'm' || d.razzLook === 'f' ? { razzLook: d.razzLook } : {}),
     ...(isInt(d.razzTone, 0, 63) ? { razzTone: d.razzTone } : {}),
+    // The layout spread its positions were written at (none: from before the spread; save.ts spreadPilot).
+    ...(typeof d.layout === 'number' && Number.isFinite(d.layout) && d.layout >= 0.1 && d.layout <= 100 ? { layout: d.layout } : {}),
   };
 }
 
@@ -254,7 +256,7 @@ export function exportSaves(): Backup {
 function stamp(k: string, v: unknown): number | null {
   if (k.startsWith('razz.pilot.')) return cleanStored(v)?.at ?? null;
   const d = v as { v?: unknown; at?: unknown; session?: unknown; pilots?: unknown } | null;
-  if (!d || typeof d !== 'object' || d.v !== SAVE_VERSION || typeof d.at !== 'number' || !Number.isFinite(d.at)) return null;
+  if (!d || typeof d !== 'object' || !readable(d.v) || typeof d.at !== 'number' || !Number.isFinite(d.at)) return null;
   if (k.startsWith('razz.session.') && (d.session !== true || !Array.isArray(d.pilots))) return null;
   return d.at;
 }
