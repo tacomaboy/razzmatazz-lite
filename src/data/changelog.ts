@@ -29,7 +29,23 @@ export interface ChangelogEntry {
 export const CHANGELOG: ChangelogEntry[] = [
   {
     date: '2026-11-23',
+    name: 'Code review',
+    fixed: [
+      'A boost held as the docking autopilot took over no longer drains the meter in port.',
+      'Shot down mid-stunt, the new ship no longer carries the stunt on.',
+      'A co-op guest coming back keeps their gold or chrome paint, true hull damage and Razz.',
+      'The hosting lobby no longer closes a session that is still opening when you press Enter.',
+      'Bug lancers let go of a pilot who goes into the hive or lands.',
+      'Title music no longer stays muffled after quitting from the pause menu.',
+      'The glow round thick lasers no longer vanishes against open space.',
+      'Resizing the window no longer piles up painted cockpits in memory.',
+      'Plus smaller fixes and a tidy-up of unused code from a full code review.',
+    ],
+  },
+  {
+    date: '2026-11-23',
     name: 'The Seam',
+    build: 'DbHXkY_w',
     added: [
       'Story: before the Ashgrave, Dr. Locke sends you down the Seam, a long cut in an ancient hull in the ring of Graxis.',
       'Slalom its barriers, barrel roll through its girders (or shoot them), and dodge rim guns firing on the beat.',

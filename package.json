@@ -55,6 +55,7 @@
     "gallery:pads": "rolldown tools/gallery/pads.ts --file .gallery/gallerypads.mjs --platform node && node .gallery/gallerypads.mjs",
     "test:hive": "rolldown tools/hive/test.ts --file .gallery/hive-test.mjs --platform node && node .gallery/hive-test.mjs",
     "test:trench": "rolldown tools/trench/test.ts --file .gallery/trench-test.mjs --platform node && node .gallery/trench-test.mjs",
+    "test:review": "rolldown tools/review/world.ts --file .gallery/rv-world.mjs --platform node && node .gallery/rv-world.mjs && rolldown tools/review/foot.ts --file .gallery/rv-foot.mjs --platform node && node .gallery/rv-foot.mjs && rolldown tools/review/screen.ts --file .gallery/rv-screen.mjs --platform node && node .gallery/rv-screen.mjs && rolldown tools/review/wiring.ts --file .gallery/rv-wiring.mjs --platform node && node .gallery/rv-wiring.mjs",
     "gallery:hive": "rolldown tools/gallery/hive.ts --file .gallery/hive.mjs --platform node && node .gallery/hive.mjs",
     "gallery:surface": "rolldown tools/gallery/surface.ts --file .gallery/surface.mjs --platform node && node .gallery/surface.mjs",
     "gallery:trench": "rolldown tools/gallery/trench.ts --file .gallery/trench.mjs --platform node && node .gallery/trench.mjs"
