@@ -59,6 +59,8 @@ import type { BoltWire, DockWire, MissionsWire, OwnWire, PickupWire, PilotWire, 
 // planets is the Seam, and the rim guns' shots carry a fixed owner id (TRENCH_GUN_ID) no ship in the list has.
 // 26: the sectors spread out (world/sector.ts SPREAD = 2.5): every station, planet, gate, field and nebula is 2.5 times as far
 // apart and the barrier 2.5 times as far out, so a host and a guest must agree on the layout (and on warp fuel per unit).
+//     Also in 26: charging points on boarded decks and in the hive (game/charge.ts: new furniture both sides must build
+//     alike), and a guest holding USE at one rides as foot-control flag 16.
 export const PROTOCOL = 26;
 export const MAX_PILOTS = 4;
 /** Snapshots a second. */

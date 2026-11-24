@@ -29,7 +29,20 @@ export interface ChangelogEntry {
 export const CHANGELOG: ChangelogEntry[] = [
   {
     date: '2026-11-24',
+    name: 'Wide sectors',
+    added: [
+      'Every sector is laid out two and a half times as large: more space between stations, planets and fields.',
+      'Warp fuel per jump and rewards are unchanged; old saves are moved onto the new layout.',
+      'Shielded ships flare with a glowing blue shell where they are hit; the hit that drops the shields shatters it.',
+      'Boarded ships and the hive have charging points: hold USE at one to refill your battery.',
+      'With the battery low the HUD points to the nearest charging point.',
+      'Co-op needs everyone on this build: older builds cannot join a session.',
+    ],
+  },
+  {
+    date: '2026-11-24',
     name: 'Trade-ins',
+    build: 'Cz0s0LMc',
     fixed: [
       'Rocks no longer hit a ship in warp, from the charge to the arrival.',
       'Docking short of a delivery\'s goods tells you how many more are needed.',

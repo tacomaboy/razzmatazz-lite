@@ -57,6 +57,8 @@
     "test:trench": "rolldown tools/trench/test.ts --file .gallery/trench-test.mjs --platform node && node .gallery/trench-test.mjs",
     "test:review": "rolldown tools/review/world.ts --file .gallery/rv-world.mjs --platform node && node .gallery/rv-world.mjs && rolldown tools/review/foot.ts --file .gallery/rv-foot.mjs --platform node && node .gallery/rv-foot.mjs && rolldown tools/review/screen.ts --file .gallery/rv-screen.mjs --platform node && node .gallery/rv-screen.mjs && rolldown tools/review/wiring.ts --file .gallery/rv-wiring.mjs --platform node && node .gallery/rv-wiring.mjs",
     "test:spread": "rolldown tools/spread/test.ts --file .gallery/spread.mjs --platform node && node .gallery/spread.mjs",
+    "test:shield": "rolldown tools/shield/test.ts --file .gallery/shield.mjs --platform node && node .gallery/shield.mjs",
+    "test:charge": "rolldown tools/charge/test.ts --file .gallery/charge.mjs --platform node && node .gallery/charge.mjs",
     "gallery:hive": "rolldown tools/gallery/hive.ts --file .gallery/hive.mjs --platform node && node .gallery/hive.mjs",
     "gallery:surface": "rolldown tools/gallery/surface.ts --file .gallery/surface.mjs --platform node && node .gallery/surface.mjs",
     "gallery:trench": "rolldown tools/gallery/trench.ts --file .gallery/trench.mjs --platform node && node .gallery/trench.mjs"
