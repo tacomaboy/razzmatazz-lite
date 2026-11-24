@@ -263,6 +263,27 @@ export function buildRelic(p: HivePalette, freed: boolean): StackModel {
   });
 }
 
+/**
+ * A charging node (charge.ts): a cluster of crystal grown against the rock, lit from inside by the beacon's
+ * light the bugs feed on; a boarder holds USE at it to draw on it. `lit` 0..3: how bright its heart is
+ * (rising as a battery fills, or as it comes back up); `ready` false: drawn down, its shards dark.
+ */
+export function buildChargeNode(p: HivePalette, lit: number, ready: boolean): StackModel {
+  const c = new StackCanvas(9, 7, 14);
+  const ROOT = 0, SHARD = 1, CORE = 2, HOT = 3;
+  // A root of resin on the floor, the tall middle crystal, two leaning shards.
+  c.ellipsoid(4, 2, 0.5, 3.6, 2.4, 1.4, ROOT);
+  c.cone(4, 2, 0, 13, 1.9, 0.2, (_x, _y, z) => (z >= 3 && z <= 2 + lit * 3 ? (z >= lit * 3 ? HOT : CORE) : SHARD));
+  c.cone(1.6, 3, 0, 8, 1.1, 0.15, (_x, _y, z) => (lit >= 2 && z >= 3 && z <= 5 ? CORE : SHARD));
+  c.cone(6.6, 3.5, 0, 7, 1, 0.15, (_x, _y, z) => (lit >= 3 && z >= 2 && z <= 4 ? CORE : SHARD));
+  const glow = ready ? p.vein : mixRGB(p.vein, p.rock, 0.55);
+  return new StackModel(`node-${ready ? 'r' : 'c'}${lit}`, c, {
+    colors: [mixRGB(p.resin, p.rock2, 0.4), mixRGB(glow, p.rock2, ready ? 0.45 : 0.7), glow, mixRGB(glow, 0xffffff, ready ? 0.55 : 0.2)],
+    emissive: ready ? [SHARD, CORE, HOT] : [CORE, HOT],
+    pivot: [4.5, 2.5, 0],
+  });
+}
+
 /** A glowing growth on the rock: fungus caps, or (crystal worlds) a cluster of lit crystal. */
 export function buildGrowth(p: HivePalette, crystal: boolean, k: number): StackModel {
   const c = new StackCanvas(5, 5, 5);

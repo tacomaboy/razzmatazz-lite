@@ -12,6 +12,7 @@ import { mulberry32 } from '../core/noise';
 import { BAYER4, clamp } from '../core/math';
 import { STYLES, mixRGB, scaleRGB } from './boardingArt';
 import type { HiveInfo } from './hiveDeck';
+import { placeChargePoints, type ChargeSpot } from './charge';
 
 export const TILE = 6;
 /** Chunk size in tiles (one floor, wall and prop model per chunk). */
@@ -223,6 +224,8 @@ export interface Deck {
   skin: Uint8Array | null;
   /** The deck follows the boarded ship's real hull (false: the generic tapered hull). */
   fromHull: boolean;
+  /** Charging points (charge.ts): wall taps aboard, crystal nodes in a hive. */
+  taps: ChargeSpot[];
 }
 
 /**
@@ -303,15 +306,21 @@ export function generateDeck(cls: number, seed: number, damage: number, down: bo
       const rnd = mulberry32((seed + Math.imul(a, 0x9e3779b1)) >>> 0);
       const lay = layoutHull(ci, rnd, shape);
       const d = lay && furnish(ci, rnd, lay, damage, down, derelict, shape.skin, party);
-      if (d) return d;
+      if (d) return withTaps(d, seed);
     }
   for (let a = 0; a < 40; a++) {
     const rnd = mulberry32((seed + Math.imul(a, 0x9e3779b1)) >>> 0);
     const lay = layoutTaper(ci, rnd);
     const d = lay && furnish(ci, rnd, lay, damage, down, derelict, null, party);
-    if (d) return d;
+    if (d) return withTaps(d, seed);
   }
   throw new Error('boarding: no valid deck layout');
+}
+
+/** A finished deck with its charging points (placed last, on their own random stream: the rest of the deck is laid out as it was). */
+function withTaps(d: Deck, seed: number): Deck {
+  d.taps = placeChargePoints(d, seed);
+  return d;
 }
 
 /** Half-beam of the generic tapered hull at row y: full beam aft, tapering toward the bow, a chamfered stern. */
@@ -1494,7 +1503,7 @@ function furnish(ci: number, rnd: () => number, lay: Layout, damage: number, dow
 
   return {
     W, H, ci, tile, region, block, cover, doorAt, machAt, rooms, doors, machines, props, lockers, pods, medkits, crew,
-    systemRoom, airlock, spine, hatch, hatchDir, console: consoleTile, chair: chairTile, derelict, breaches, debris, scorch, lamps, itemCell, skin, fromHull: skin !== null,
+    systemRoom, airlock, spine, hatch, hatchDir, console: consoleTile, chair: chairTile, derelict, breaches, debris, scorch, lamps, itemCell, skin, fromHull: skin !== null, taps: [],
   };
 }
 

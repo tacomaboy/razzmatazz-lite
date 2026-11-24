@@ -312,7 +312,8 @@ export class TouchPad {
       } else if (f.role === 'aim') aim = this.aimOf(f);
       else if (f.role === 'button' && f.btn) {
         const b = this.buttons.find((q) => q.id === f.btn);
-        if (b && b.hold) held.add(f.btn);
+        // (USE is a tap for most things, but a charging point wants it held: the deck reads both.)
+        if (b && (b.hold || b.id === 'use')) held.add(f.btn);
       }
     }
     const out: TouchFrame = {
@@ -388,6 +389,6 @@ export function deckTouch(f: TouchFrame): FootDevice {
   const fire = f.held.has('fire');
   return {
     stick: f.stick, run: !!f.stick && f.stick.push >= DECK_RUN, aimAt: f.aim, aimDir: null,
-    fire: fire || f.fire, assist: fire && !f.aim, use: f.taps.includes('use'), key: -1, back: false, taps: f.spots,
+    fire: fire || f.fire, assist: fire && !f.aim, use: f.taps.includes('use'), useHeld: f.held.has('use'), key: -1, back: false, taps: f.spots,
   };
 }

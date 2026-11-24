@@ -83,6 +83,8 @@ export interface PadFrame {
   /** On foot: running, X (use), a d-pad arrow (0 up, 1 right, 2 down, 3 left; -1 none), B (out of a panel). */
   run: boolean;
   use: boolean;
+  /** On foot: X held (a charging point fills the battery while it is). */
+  useHeld: boolean;
   key: number;
   back: boolean;
   /** Standard-layout buttons that went down this frame (any mode). */
@@ -257,7 +259,7 @@ export class PadReader {
 
   /** `flight`: true while the ship is being flown, 'deck' on foot aboard, 'osk' on the keyboard (else the pad works the menus). `t` in seconds. */
   poll(pads: ArrayLike<PadLike | null> | null, t: number, flight: PadMode, keys: KeySink, tabs = false): PadFrame {
-    const out: PadFrame = { active: false, stick: null, aim: null, look: null, fire: false, boost: false, missile: false, special: false, flick: null, call: null, run: false, use: false, key: -1, back: false, edges: [], nav: -1, navStick: false, click: false, zoom: 0, backTap: false, backHold: false, plugged: null, unplugged: null };
+    const out: PadFrame = { active: false, stick: null, aim: null, look: null, fire: false, boost: false, missile: false, special: false, flick: null, call: null, run: false, use: false, useHeld: false, key: -1, back: false, edges: [], nav: -1, navStick: false, click: false, zoom: 0, backTap: false, backHold: false, plugged: null, unplugged: null };
     const want = new Set<string>();
     const pad = this.choose(pads, t, out);
     if (!pad) { this.release(want, keys); this.was.length = 0; this.current = null; return out; }
@@ -299,6 +301,7 @@ export class PadReader {
       else if (edge(B.L3)) this.runLatch = true;
       out.run = !!left && (this.runLatch || left.push >= PAD_RUN);
       out.use = edge(B.X);
+      out.useHeld = btn(B.X);
       out.back = edge(B.B);
       out.key = edge(B.UP) ? 0 : edge(B.RIGHT) ? 1 : edge(B.DOWN) ? 2 : edge(B.LEFT) ? 3 : -1;
       this.flicks.update(false, 0, 0, 0, t);
@@ -406,6 +409,6 @@ export class PadReader {
 export function deckPad(f: PadFrame): FootDevice {
   return {
     stick: f.stick, run: f.run, aimAt: null, aimDir: f.aim, fire: f.fire, assist: f.fire && !f.aim,
-    use: f.use, key: f.key, back: f.back, taps: [],
+    use: f.use, useHeld: f.useHeld, key: f.key, back: f.back, taps: [],
   };
 }

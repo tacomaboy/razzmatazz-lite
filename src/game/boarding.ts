@@ -45,17 +45,18 @@ import {
 } from './boardingDeck';
 import {
   FX_ARC, FX_DEBRIS, FX_FIRE, FX_GOLD, FX_HEAL, FX_RED, FX_SMOKE, FX_SPARK, STYLES, buildCommandConsole, buildDoorLamp, buildDoorLeaf,
-  buildEngine, buildFigureSet, buildLocker, buildCell, buildMedkit, buildReactor, buildShadow, buildPilotRing, buildCrewRing, buildCargoPod, buildItemCase, buildEmergencyLamp, GOOD_COLORS, buildShields, buildWeapons, mixRGB, muzzleOffset,
+  buildEngine, buildFigureSet, buildLocker, buildCell, buildMedkit, buildReactor, buildShadow, buildPilotRing, buildCrewRing, buildCargoPod, buildChargeTap, buildItemCase, buildEmergencyLamp, GOOD_COLORS, buildShields, buildWeapons, mixRGB, muzzleOffset,
   crewLook, pilotLook, scavLook, buildCredits, FIG_SCALE, FIG_SIZE, PERSON_SCALE, STRIDE, WALK_FRAMES,
   type FigureSet, type MachinePalette,
 } from './boardingArt';
 import { G_RESIN } from './economy';
 import { K_HEART, K_LARDER, K_MOUTH, K_NEST, K_TUNNEL, generateHive, hiveCapZ, paintHive } from './hiveDeck';
 import {
-  BUG_CRAWLER, BUG_GUARDIAN, BUG_QUEEN, BUG_SPITTER, buildBugSet, buildClutch, buildCocoon, buildGrowth, buildMembrane, buildMembraneRim, buildRelic,
+  BUG_CRAWLER, BUG_GUARDIAN, BUG_QUEEN, BUG_SPITTER, buildBugSet, buildChargeNode, buildClutch, buildCocoon, buildGrowth, buildMembrane, buildMembraneRim, buildRelic,
   hivePalette, type HivePalette,
 } from './hiveArt';
 import type { PlanetKind } from '../world/sector';
+import { CHARGE_COOL, CHARGE_FILL, CHARGE_REACH, CHARGE_WIND, LOW_BATT, chargeDistances, nearestCharge, openDoor } from './charge';
 
 export type ShipSystem = 'engines' | 'shields' | 'weapons' | 'reactor' | 'bridge';
 
@@ -126,6 +127,8 @@ export interface FootControls {
   aimY: number;
   /** At a lock or a console (or reading): standing still, facing the aim point. */
   busy: boolean;
+  /** USE held down (at a charging point the battery fills while it is; charge.ts). */
+  hold?: boolean;
 }
 
 /** A frame of the local player's input: the controls, and the keys that act once. */
@@ -157,6 +160,8 @@ export interface FootDevice {
   /** With no aim of its own, the shot goes at the nearest crewman in sight (touch FIRE, a pad's trigger alone). */
   assist: boolean;
   use: boolean;
+  /** USE held down this frame (a charging point), as opposed to `use`, pressed. */
+  useHeld?: boolean;
   /** A hacking key: 0 up, 1 right, 2 down, 3 left (-1: none). */
   key: number;
   /** Back out of a panel (a pad's B; START and the touch MENU are Esc itself). */
@@ -210,6 +215,12 @@ export interface Avatar {
   charge: number;
   /** Seconds the 'battery flat' warning waits before it may be said again. */
   flatT: number;
+  /** At a charging point: seconds USE has been held there (0: not charging), the point (-1: none), and a hit taken while charging (no more until USE is let go). */
+  tapT: number;
+  tapAt: number;
+  tapLock: boolean;
+  /** Seconds since the charge last flowed into the battery (a mirror trusts its own count for a moment after). */
+  tapAgo: number;
   walk: number;
   moving: boolean;
   fireCd: number;
@@ -248,6 +259,8 @@ export interface BoardWire {
   doors: number[];
   mach: number[];
   lockers: number[];
+  /** Each charging point's time left coming back up (tenths of a second). */
+  taps?: number[];
   pods: number[];
   item: number;
   captured: number;
@@ -458,6 +471,18 @@ const HATCH_R = 4 * TILE, HATCH_WOB = 0.9;
 const GUN_ACID = -2, ACID_SPEED = 70;
 /** How near a shot must pass a bug to hit it (crawler, spitter, guardian, queen): they are wider than people. */
 const BUG_R = [2.3, 2.4, 3.2, 5.2];
+/** A charging point aboard (charge.ts): where it is drawn, where a boarder stands to use it, and how long until it is back up (0: ready). */
+interface TapRt {
+  x: number;
+  y: number;
+  sx: number;
+  sy: number;
+  inst: StackInstance;
+  cool: number;
+  /** Seconds left of the hum's beat while a battery fills at it (this machine's own boarder). */
+  hum: number;
+}
+
 interface LockerRt {
   x: number;
   y: number;
@@ -694,6 +719,13 @@ export class Boarding {
   private readonly doors: DoorRt[] = [];
   private readonly machines: MachineRt[] = [];
   private readonly lockers: LockerRt[] = [];
+  private readonly taps: TapRt[] = [];
+  /** The charging points' looks: [ready, coming back up] by how many segments are lit (a hive: its crystal nodes). */
+  private tapModels: StackModel[][] = [[], []];
+  /** The nearest charging point from the local boarder by walking distance (-1: none), worked out now and then, and its distance in tiles. */
+  private tapNear = -1;
+  private tapDist = -1;
+  private tapNearT = 0;
   private readonly pickups: Pickup[] = [];
   private readonly medkit: StackModel;
   private readonly cell: StackModel;
@@ -967,6 +999,20 @@ export class Boarding {
       this.pods.push({ x: inst.x, y: inst.y, inst, open: false, credits: qty, good });
     });
     this.podOpenModel = podOpen;
+    // Charging points: wall taps in the race's colours, or a hive's crystal nodes.
+    for (const ready of [true, false]) for (let k = 0; k <= 4; k++)
+      this.tapModels[ready ? 0 : 1].push(hp ? buildChargeNode(hp, Math.min(3, k), ready) : buildChargeTap(mixRGB(st.ramp[1], 0x5a6070, 0.4), st.trim, k, ready));
+    d.taps.forEach((t, i) => {
+      const inst = makeInstance(this.tapModels[0][4], 1700 + i);
+      const off = hp ? 1.4 : 2.1;
+      // (Drawn a little larger than life: it is a place to find in a hurry.)
+      inst.scale = hp ? 1.5 : 1.2;
+      inst.x = (t.tx + 0.5) * TILE + [0, 0, -off, off][t.side];
+      inst.y = (t.ty + 0.5) * TILE + [-off, off, 0, 0][t.side];
+      inst.z = FLOOR_Z;
+      inst.yaw = SIDE_YAW[t.side];
+      this.taps.push({ x: inst.x, y: inst.y, sx: (t.tx + 0.5) * TILE, sy: (t.ty + 0.5) * TILE, inst, cool: 0, hum: 0 });
+    });
     // Derelict extras: the quest item, flickering emergency lamps.
     // (The hive's is the relic, sealed in resin in the heart.)
     if ((this.derelict && setup.item || hv?.item) && d.itemCell >= 0) {
@@ -1082,7 +1128,7 @@ export class Boarding {
     const n = this.crew.length;
     return {
       id, name, color, x: e.x, y: e.y, yaw: e.yaw, hp: 100, suit: 60, suitT: 99, stamina: 1, winded: false, sprinting: false, walk: 0, moving: false, fireCd: 0, noiseCd: 0,
-      gun: GUNS[gear.gun] ? gear.gun : 0, armor: ARMORS[gear.armor] ? gear.armor : 0, cap: battCap(gear), charge: clamp(gear.charge, 0, battCap(gear)), flatT: 0,
+      gun: GUNS[gear.gun] ? gear.gun : 0, armor: ARMORS[gear.armor] ? gear.armor : 0, cap: battCap(gear), charge: clamp(gear.charge, 0, battCap(gear)), flatT: 0, tapT: 0, tapAt: -1, tapLock: false, tapAgo: 99,
       lastMx: e.mx, lastMy: 0, dead: false, deathT: 0, blast: false, out: '', busy: false, set, inst, ring,
       tally: { kills: 0, loot: 0, item: false, cargo: [] }, ctl: { ...FOOT_REST }, ack: -1, held: 0,
       sentCrew: new Int32Array(n), repCrew: new Uint8Array(n), sentMach: '', repMach: 0, samples: [],
@@ -1473,6 +1519,7 @@ export class Boarding {
     if (d.stick && d.stick.push > 0) { c.ix = d.stick.x; c.iy = -d.stick.y; this.toDeck(c); }
     if (d.run) c.sprint = true;
     if (d.use) c.use = true;
+    if (d.useHeld || d.use) c.hold = true;
     if (d.back) c.esc = true;
     if (d.key >= 0) c.key = d.key;
     let tap: { x: number; y: number } | null = null;
@@ -1580,7 +1627,7 @@ export class Boarding {
     else if (input.mousePressed(0) && this.hack) key = this.padAt(this.mx, this.my, input.source === 'touch' ? PAD_SLOP : 0);
     return {
       ix, iy, sprint: input.down('ShiftLeft') || input.down('ShiftRight'), fire: (this.pointerIn && input.mouseDown(0)) || input.down('Space'),
-      aim: this.pointerIn, aimX: NaN, aimY: NaN, busy: false, use: input.pressed('KeyE'), key, esc: input.pressed('Escape'),
+      aim: this.pointerIn, aimX: NaN, aimY: NaN, busy: false, use: input.pressed('KeyE'), hold: input.down('KeyE'), key, esc: input.pressed('Escape'),
     };
   }
 
@@ -1626,6 +1673,15 @@ export class Boarding {
     const useLead = (this.pointerIn || (cmd.aim && !Number.isNaN(cmd.aimX))) && !me.dead && !this.hack;
     this.camX = damp(this.camX, me.x + (useLead ? lx : 0), 7, dt);
     this.camY = damp(this.camY, me.y + (useLead ? ly : 0), 7, dt);
+
+    // The nearest charging point by walking distance, now and then (the HUD points the way to it when the battery runs low).
+    this.tapNearT -= dt;
+    if (this.tapNearT <= 0 && this.taps.length) {
+      this.tapNearT = 0.5;
+      const ds = chargeDistances(this.deck, this.deck.taps, me.x, me.y, (i) => this.passable(i));
+      this.tapNear = nearestCharge(ds, this.taps.map((t) => t.cool <= 0));
+      this.tapDist = this.tapNear >= 0 ? ds[this.tapNear] : -1;
+    }
 
     // Rooms are revealed on the minimap as they are entered and spotted.
     const here = this.cellAt(me.x, me.y);
@@ -1676,6 +1732,7 @@ export class Boarding {
     this.alarmT = Math.max(0, this.alarmT - dt);
     for (const av of this.avatars) av.noiseCd -= dt;
     this.consoleCool = Math.max(0, this.consoleCool - dt);
+    for (const t of this.taps) t.cool = Math.max(0, t.cool - dt);
   }
 
   /** Somebody is on their feet aboard. */
@@ -1753,7 +1810,7 @@ export class Boarding {
       this.updateHack(dt, cmd);
     } else {
       busy = false;
-      ctl = { ix: cmd.ix, iy: cmd.iy, sprint: cmd.sprint, fire: cmd.fire, aim: cmd.aim, aimX: this.aimX, aimY: this.aimY, busy: false };
+      ctl = { ix: cmd.ix, iy: cmd.iy, sprint: cmd.sprint, fire: cmd.fire, aim: cmd.aim, aimX: this.aimX, aimY: this.aimY, busy: false, hold: !!cmd.hold };
     }
     if (this.mode === HOST) av.ctl = ctl;
     else {
@@ -1770,6 +1827,7 @@ export class Boarding {
   /** A boarder's frame on their controls: the suit recovers, they walk, turn and fire. `busy`: at a lock, a console or the log. */
   private stepAvatar(av: Avatar, c: FootControls, dt: number, busy: boolean): void {
     this.lifeSupport(av, dt);
+    this.recharge(av, c, dt, busy);
     av.fireCd -= dt;
     av.flatT -= dt;
     av.busy = busy;
@@ -1837,6 +1895,45 @@ export class Boarding {
           if (av.hp <= 0) this.kill(av, false);
         }
       }
+    }
+  }
+
+  /**
+   * A charging point (charge.ts): USE held, standing at a point that is up, the battery fills once the
+   * wind-up has run (CHARGE_WIND), at a full battery in CHARGE_FILL seconds. Walking off, letting go,
+   * a hit (until USE is let go) or a full battery stops it; a point that has filled a battery is down
+   * for CHARGE_COOL seconds. The host decides; a mirror runs its own boarder's the same way to show it at
+   * once, and the host's word on the charge and the point puts it right.
+   */
+  private recharge(av: Avatar, c: FootControls, dt: number, busy: boolean): void {
+    av.tapAgo += dt;
+    if (!c.hold) av.tapLock = false;
+    const stop = () => { av.tapT = 0; av.tapAt = -1; };
+    if (av.dead || busy || !c.hold || av.tapLock || c.ix !== 0 || c.iy !== 0) return stop();
+    let at = -1, bd = CHARGE_REACH;
+    this.taps.forEach((t, i) => {
+      const dd = Math.hypot(t.sx - av.x, t.sy - av.y);
+      if (dd < bd) { bd = dd; at = i; }
+    });
+    const tap = at >= 0 ? this.taps[at] : null;
+    if (!tap || tap.cool > 0 || av.charge >= av.cap) return stop();
+    if (av.tapAt !== at) { av.tapAt = at; av.tapT = 0; }
+    av.tapT += dt;
+    if (av.tapT < CHARGE_WIND) return;
+    av.charge = Math.min(av.cap, av.charge + (av.cap / CHARGE_FILL) * dt);
+    av.tapAgo = 0;
+    if (av === this.me && this.here) {
+      tap.hum -= dt;
+      if (tap.hum <= 0) { tap.hum = 0.4; sfx('bCharge', { pitch: 0.8 + 0.6 * (av.charge / av.cap) }); }
+      if (this.rnd() < dt * 10) this.particles.spawn(tap.x, tap.y, FLOOR_Z + 6 + this.rnd() * 4, (av.x - tap.x) * 1.5, (av.y - tap.y) * 1.5, 2, 0.6, 0.9, FX_ARC, 0, 1);
+    }
+    if (av.charge >= av.cap) {
+      av.charge = av.cap;
+      // Drawn down: the point needs a while to come back up.
+      tap.cool = CHARGE_COOL;
+      stop();
+      if (this.mode === HOST) this.ev(['T', at]);
+      if (av === this.me && this.here) { sfx('shieldUp'); this.line('BATTERY FULL', CYAN); }
     }
   }
 
@@ -1929,6 +2026,11 @@ export class Boarding {
     // the airlock E means leave, whatever locked door or locker is as close.
     const leaving = (this.outside?.lost ?? false) || this.overT > 0 || this.captured || (this.hive !== null && !!this.item?.taken);
     if (kind === 1 && leaving) best = -1;
+    // A charging point (held, not pressed): anything else as close keeps its own use.
+    this.taps.forEach((t, i) => {
+      const dd = Math.hypot(t.sx - me.x, t.sy - me.y);
+      if (dd < Math.min(best, CHARGE_REACH)) { best = dd; kind = 9; idx = i; }
+    });
     this.doors.forEach((dr, i) => {
       if (!dr.locked || this.hive) return;
       const dd = Math.hypot(dr.x - me.x, dr.y - me.y);
@@ -1968,8 +2070,36 @@ export class Boarding {
     else if (kind === 6) this.prompt = this.hive ? `${u} - CUT THE ${this.itemName()} FREE` : `${u} - TAKE ${this.itemName()}`;
     else if (kind === 7) this.prompt = `${u} - READ THE SHIP'S LOG`;
     else if (kind === 8) this.prompt = `${u} - TAKE COMMAND`;
+    else if (kind === 9) this.prompt = this.tapPrompt(idx);
     else if (this.hive) this.prompt = this.hivePrompt();
     else this.prompt = '';
+  }
+
+  /** A door the way to a charging point may go through: open, or (a hive) a membrane that can be shot through. */
+  private passable(i: number): boolean {
+    const dr = this.doors[i];
+    return !dr || !dr.locked || (this.hive !== null && openDoor(this.deck, i));
+  }
+
+  /** The nearest charging point from the local boarder (by walking distance) and how far, in tiles (-1: none). */
+  get nearestTap(): { index: number; dist: number } {
+    return { index: this.tapNear, dist: this.tapDist };
+  }
+
+  /** The boarder whose battery is filling at a charging point now, if anyone's is. */
+  private tapUser(i: number): Avatar | null {
+    for (const av of this.avatars) if (!av.dead && !av.out && av.tapAt === i && av.tapT >= CHARGE_WIND) return av;
+    return null;
+  }
+
+  /** What a charging point says to the boarder at it. */
+  private tapPrompt(i: number): string {
+    const me = this.me, t = this.taps[i], u = this.useKey();
+    if (t.cool > 0) return `${this.hive ? 'THE CRYSTAL IS DRAWN DOWN' : 'CHARGING POINT COMING BACK UP'} ${Math.ceil(t.cool)}`;
+    if (me.charge >= me.cap) return 'BATTERY FULL';
+    if (me.tapLock) return `HIT - LET GO OF ${u} AND HOLD IT AGAIN`;
+    if (me.tapAt === i && me.tapT > 0) return me.tapT < CHARGE_WIND ? 'CHARGING...' : `CHARGING ${Math.floor((100 * me.charge) / me.cap)}% - KEEP HOLDING ${u}`;
+    return this.hive ? `${u} - HOLD TO DRAW ON THE CRYSTAL` : `${u} - HOLD TO RECHARGE BATTERY`;
   }
 
   /** The hive's word when nothing is to hand: how the cut goes, what a membrane wants. */
@@ -2014,6 +2144,8 @@ export class Boarding {
       this.logT = 0;
     } else if (k === 8) {
       this.commandRequested = true;
+    } else if (k === 9) {
+      // (A charging point is held, not pressed: recharge does it.)
     } else if (this.mode === MIRROR) {
       if (k > 0) this.asks.push(['use', k, i]);
     } else this.doUse(this.me, k, i);
@@ -2660,6 +2792,8 @@ export class Boarding {
       return;
     }
     av.suitT = 0;
+    // (A hit stops a charge: no more until USE is let go and held again.)
+    if (av.tapT > 0) av.tapLock = true;
     // Armour takes its share off every hit, before the suit and then the boarder take the rest.
     dmg *= ARMORS[av.armor].take;
     const absorbed = Math.min(av.suit, dmg);
@@ -3162,6 +3296,7 @@ export class Boarding {
     let h = (d.W * 73856093) ^ (d.H * 19349663) ^ (this.crew.length * 83492791) ^ (this.doors.length * 2971);
     for (let i = 0; i < d.tile.length; i++) h = (Math.imul(h, 16777619) ^ (d.tile[i] + d.block[i] * 7)) | 0;
     for (const c of this.crew) h = (Math.imul(h, 16777619) ^ (c.type + c.home * 5)) | 0;
+    for (const t of d.taps) h = (Math.imul(h, 16777619) ^ ((t.ty * d.W + t.tx) * 4 + t.side)) | 0;
     return h;
   }
 
@@ -3216,7 +3351,7 @@ export class Boarding {
     const av = this.avatar(id);
     if (!av) return;
     const l = Math.hypot(c.ix, c.iy), k = l > 1 ? 1 / l : 1;
-    av.ctl = { ix: l < 0.05 ? 0 : c.ix * k, iy: l < 0.05 ? 0 : c.iy * k, sprint: c.sprint, fire: c.fire, aim: c.aim, aimX: c.aimX, aimY: c.aimY, busy: c.busy };
+    av.ctl = { ix: l < 0.05 ? 0 : c.ix * k, iy: l < 0.05 ? 0 : c.iy * k, sprint: c.sprint, fire: c.fire, aim: c.aim, aimX: c.aimX, aimY: c.aimY, busy: c.busy, hold: !!c.hold };
     if (seq !== av.ack) { av.ack = seq; av.held = 0; }
   }
 
@@ -3275,6 +3410,7 @@ export class Boarding {
       doors: this.doors.map((dr) => (dr.locked ? 1 : 0)),
       mach: this.machines.map((m) => Math.max(0, Math.round(m.hp))),
       lockers: this.lockers.map((l) => (l.open ? 1 : 0)),
+      taps: this.taps.map((t) => Math.round(t.cool * 10)),
       pods: this.pods.map((l) => (l.open ? 1 : 0)),
       item: this.item && this.item.taken ? 1 : 0,
       captured: this.captured ? 1 : this.bridgeHeld ? 2 : 0,
@@ -3354,6 +3490,7 @@ export class Boarding {
         if (!this.result.destroyed.includes(SYS[m.sys])) this.result.destroyed.push(SYS[m.sys]);
       }
     });
+    w.taps?.forEach((v, i) => { const t = this.taps[i]; if (t) t.cool = v / 10; });
     w.lockers.forEach((v, i) => { const l = this.lockers[i]; if (l && v) { l.open = true; l.inst.model = this.lockOpenModel; } });
     w.pods.forEach((v, i) => { const l = this.pods[i]; if (l && v) { l.open = true; l.inst.model = this.podOpenModel; } });
     if (this.item && w.item) this.item.taken = true;
@@ -3427,6 +3564,12 @@ export class Boarding {
         if (dr) { dr.locked = false; dr.lamp.model = this.lampGreen; }
         // (Someone else got it open first.)
         if (this.hack && this.hack.door === n(1)) this.hack = null;
+        break;
+      }
+      case 'T': {
+        // A charging point has filled someone's battery: it is coming back up.
+        const t = this.taps[n(1)];
+        if (t) t.cool = CHARGE_COOL;
         break;
       }
       case 'hf':
@@ -3538,6 +3681,7 @@ export class Boarding {
       const [ack, held, x, y, hp, suit, stam, fl] = own;
       if (hp + suit < me.hp + me.suit - 0.5 && !me.dead) {
         me.suitT = 0;
+        if (me.tapT > 0) me.tapLock = true;
         this.hitFlash = 1;
         this.shake = Math.max(this.shake, 0.25);
         me.inst.flash = 0.8;
@@ -3550,7 +3694,11 @@ export class Boarding {
       if (fl & 4) me.winded = true;
       // The charge this machine spent on its own shots is not in the host's word yet: only a lower
       // figure, or a cell picked up (more by a few), is taken.
-      if (own.length >= 11) { const hc = own[10] / 10; if (hc < me.charge || hc > me.charge + 3) me.charge = hc; }
+      if (own.length >= 11) {
+        // (Filling at a charging point, the host is a beat behind: only a figure well below this machine's own is taken.)
+        const hc = own[10] / 10, lag = me.tapAgo < 0.6 ? (me.cap / CHARGE_FILL) * 0.6 : 0;
+        if (hc < me.charge - lag || hc > me.charge + 3) me.charge = hc;
+      }
       if (own.length >= 10) { me.tally.kills = own[8]; me.tally.loot = own[9]; }
       if ((fl & 1) && !me.dead) this.kill(me, (fl & 2) !== 0);
       if (!me.dead) {
@@ -3671,7 +3819,7 @@ export class Boarding {
   /** Mirror: this frame's controls for the host, and the frame kept to be walked again from the host's next word. */
   private sendFoot(c: FootControls, dt: number): void {
     const me = this.me, seq = ++this.footSeq;
-    const flags = (c.sprint ? 1 : 0) | (c.fire ? 2 : 0) | (c.aim ? 4 : 0) | (c.busy ? 8 : 0);
+    const flags = (c.sprint ? 1 : 0) | (c.fire ? 2 : 0) | (c.aim ? 4 : 0) | (c.busy ? 8 : 0) | (c.hold ? 16 : 0);
     this.footMsg = [seq, Math.round(c.ix * 100), Math.round(c.iy * 100), flags, c.aim ? r10(c.aimX) : 0, c.aim ? r10(c.aimY) : 0];
     // What the avatar walked this frame (as fast as it was going), without what walls took off it.
     // (The speed stepAvatar walked at, sprint and armour and all: judged again here from the stamina left after it, it
@@ -3813,6 +3961,8 @@ export class Boarding {
       stacks.draw(cl.inst);
     }
     for (const l of this.lockers) if (stacks.visible(l.inst)) stacks.draw(l.inst);
+    // (In the dark of a dead ship or a hive the charging points are drawn over it, lit by their own light.)
+    if (!this.derelict && !this.hive) this.drawTaps(stacks, time);
     for (const l of this.pods) if (stacks.visible(l.inst)) stacks.draw(l.inst);
     for (const inst of this.wreckage) if (stacks.visible(inst)) stacks.draw(inst);
     for (const pk of this.pickups) if (!pk.taken && stacks.visible(pk.inst)) stacks.draw(pk.inst);
@@ -3853,6 +4003,7 @@ export class Boarding {
     outlinePass(fb, cam);
     if (this.derelict || this.hive) this.lampMask(fb, time);
     this.drawGlows(fb, time);
+    if (this.derelict || this.hive) this.drawTaps(stacks, time);
     if (this.hive) {
       // The growths glow over the dark; the relic (or the hollow it left) is lit by its own light.
       for (const g of this.growths) if (stacks.visible(g.inst)) stacks.draw(g.inst);
@@ -3897,6 +4048,7 @@ export class Boarding {
     this.drawHud(fb, time);
     // Last, so no panel hides the way out.
     this.drawAirlockPointer(fb, time);
+    this.drawChargePointer(fb, time);
   }
 
   /**
@@ -3951,6 +4103,8 @@ export class Boarding {
       for (const p of this.puddles) this.addLight(p.x, p.y, 0, 1.3 * TILE, 0.36 * Math.min(1, p.t));
       if (this.item) this.addLight(this.item.x, this.item.y, 0, 2.6 * TILE, this.item.taken ? 0.3 : 0.6 + 0.12 * Math.sin(time * 4));
     } else this.addLight(((d.hatch % d.W) + 0.5) * TILE, (((d.hatch / d.W) | 0) + 0.5) * TILE, 0, 2.5 * TILE, 0.55);
+    // Charging points light the dark round them (dim while they come back up, bright while one fills a battery).
+    this.taps.forEach((t, i) => this.addLight(t.x, t.y, 0, 3 * TILE, this.tapUser(i) ? 0.8 : t.cool > 0 ? 0.3 : 0.62 + worldBeat.kick * 0.08));
     if (this.item && !this.item.taken) this.addLight(this.item.x, this.item.y, 0, 2 * TILE, 0.55 + 0.15 * Math.sin(time * 4));
     const iS = 1 / Math.sin(this.camP.pitch);
     for (let k = 0; k < L.length; k += 5) {
@@ -3986,6 +4140,17 @@ export class Boarding {
         col[idx] = (0xff000000 | ((b | 0) << 16) | ((g | 0) << 8) | (r | 0)) >>> 0;
       }
     }
+  }
+
+  /** The charging points, each showing on its meter the battery filling at it, its coming back up, or full and ready. */
+  private drawTaps(stacks: StackRenderer, time: number): void {
+    this.taps.forEach((t, i) => {
+      const by = this.tapUser(i);
+      t.inst.model = by ? this.tapModels[0][clamp(Math.floor((by.charge / by.cap) * 4 + (time * 4) % 1), 0, 4)]
+        : t.cool > 0 ? this.tapModels[1][clamp(Math.floor((1 - t.cool / CHARGE_COOL) * 4), 0, 3)] : this.tapModels[0][4];
+      t.inst.flash = by ? 0.25 + 0.2 * Math.sin(time * 14) : t.cool > 0 ? 0 : 0.15 * worldBeat.kick;
+      if (stacks.visible(t.inst)) stacks.draw(t.inst);
+    });
   }
 
   /** Whether a point is inside the last drawn frame (crew never open fire from off screen). */
@@ -4042,6 +4207,13 @@ export class Boarding {
     // Lockers and cargo pods not yet opened glow faintly: a green lock light, the pod's stripe.
     for (const l of this.lockers) if (!l.open && this.onScreen(l.x, l.y)) glow(l.x, l.y, 0.8 * T, this.hivePal ? this.hivePal.glow : 0x40ff80, 0.35 + 0.1 * Math.sin(time * 2 + l.x));
     for (const p of this.pods) if (!p.open && this.onScreen(p.x, p.y)) glow(p.x, p.y, 1.1 * T, GOOD_COLORS[p.good] ?? 0xffffff, 0.45);
+    // Charging points: pulsing on the beat when up, brighter as a battery fills at one, dim while they come back up.
+    this.taps.forEach((t, i) => {
+      if (!this.onScreen(t.x, t.y)) return;
+      const by = this.tapUser(i), col = this.hivePal ? this.hivePal.vein : 0x5af0ff;
+      const k = by ? 1.2 + 0.8 * (by.charge / by.cap) + 0.15 * Math.sin(time * 14) : t.cool > 0 ? 0.15 + 0.45 * (1 - t.cool / CHARGE_COOL) : 1.05 + 0.4 * worldBeat.kick;
+      glow(t.x, t.y, (by ? 2.4 : 2) * T, t.cool > 0 && !by ? mixRGB(col, 0x302010, 0.5) : col, k);
+    });
     if (this.hive) {
       const hp = this.hivePal!;
       // Daylight spilling in at the mouth; the growths' glow on the rock round them.
@@ -4217,6 +4389,61 @@ export class Boarding {
    * screen's edge pointing to it with the distance; and on arrival, rings closing on the hatch.
    */
   private drawAirlockPointer(fb: FrameBuffer, time: number): void {
+    this.edgeArrowTo(fb, time, false);
+  }
+
+  /**
+   * With the battery low (under LOW_BATT) or flat: BATTERY LOW over the nearest charging point when it is in
+   * view, with the device's USE ('HOLD E HERE'); off screen, an arrow at the edge pointing the way with how far.
+   */
+  private drawChargePointer(fb: FrameBuffer, time: number): void {
+    const me = this.me;
+    if (me.dead || this.hack || this.logOpen || me.charge >= me.cap * LOW_BATT || this.tapNear < 0 || this.promptKind === 9) return;
+    this.edgeArrowTo(fb, time, true);
+  }
+
+  /** The airlock's pointer, or (`tap`) the low battery's to the nearest charging point. */
+  private edgeArrowTo(fb: FrameBuffer, time: number, tap: boolean): void {
+    if (tap) {
+      const me = this.me, t = this.taps[this.tapNear], W = fb.width, H = fb.height, pp = this.pp, pad = 14, d = this.deck;
+      const blink = (time * 3) % 1 < 0.6, flat = me.charge <= 0;
+      const col = flat ? (blink ? ALERT : WHITE) : blink ? CYAN : WHITE;
+      const what = flat ? 'BATTERY FLAT' : 'BATTERY LOW';
+      if (!projectPoint(this.cam, t.x, t.y, FLOOR_Z + WALL_Z, pp)) return;
+      const px = pp.sx, py = pp.sy;
+      if (px >= pad && px < W - pad && py >= pad + 10 && py < H - pad) {
+        const msg = t.cool > 0 ? `${what} - CHARGING POINT BACK UP IN ${Math.ceil(t.cool)}` : `${what} - HOLD ${this.useKey()} HERE`;
+        const tw = textWidth(msg), x = clamp(Math.round(px - tw / 2), 2, W - tw - 2), y = Math.round(py - 14);
+        shadeRect(fb, x - 2, y - 2, tw + 4, 9, INK);
+        drawText(fb, msg, x, y, col, INK);
+        const ax = Math.round(px), ay = y + 8 + Math.round(Math.sin(time * 6));
+        for (let r = 0; r < 3; r++) fillRect(fb, ax - 2 + r, ay + r, 5 - 2 * r, 1, col);
+        return;
+      }
+      const cx = W / 2, cy = H / 2, dx = px - cx, dy = py - cy;
+      const sc = Math.min((W / 2 - pad) / Math.max(1e-3, Math.abs(dx)), (H / 2 - pad) / Math.max(1e-3, Math.abs(dy)));
+      let ex = cx + dx * sc, ey = cy + dy * sc;
+      const ms = Math.min(2, (H * 0.32) / d.H, (W * 0.2) / d.W);
+      if (ex < 116 && ey < 88) ey = 88;
+      else if (ey < 64) ey = 64;
+      if (ex > W - Math.ceil(d.W * ms) - 14 && ey < Math.ceil(d.H * ms) + 16) ey = Math.ceil(d.H * ms) + 16;
+      // (Clear of the prompt line at the bottom.)
+      if (ey > H - 50) ey = H - 50;
+      const ang = Math.atan2(dy, dx), ca = Math.cos(ang), sa = Math.sin(ang);
+      for (let j = -9; j <= 9; j++)
+        for (let i = -9; i <= 9; i++) {
+          const a = i * ca + j * sa, b = -i * sa + j * ca;
+          const inT = (w: number) => a > -4 - w && a < 6 + w && Math.abs(b) < (6 + w - a) * 0.38;
+          if (inT(0)) fillRect(fb, Math.round(ex + i), Math.round(ey + j), 1, 1, col);
+          else if (inT(1.3)) fillRect(fb, Math.round(ex + i), Math.round(ey + j), 1, 1, INK);
+        }
+      const msg = `${what} - CHARGING POINT ${Math.max(1, this.tapDist)}M`, tw = textWidth(msg);
+      const tx = clamp(Math.round(ex - ca * 14 - tw / 2), 2, W - tw - 2), ty = clamp(Math.round(ey - sa * 12 - 3), 2, H - 9);
+      shadeRect(fb, tx - 2, ty - 2, tw + 4, 9, INK);
+      drawText(fb, msg, tx, ty, col, INK);
+      return;
+    }
+
     const me = this.me, d = this.deck;
     if (me.dead) return;
     const cue = this.airlockCue();
@@ -4478,8 +4705,9 @@ export class Boarding {
     bar(12, 'HP', me.hp, 100, me.hp < 30 ? (blink ? ALERT : hex(0x802020)) : hex(0x5ae07a));
     // The suit's layer is life support: it rebuilds from the battery, so with the battery flat it reads grey.
     bar(19, 'SUIT', me.suit, 60, me.charge > 0 ? CYAN : hex(0x506070));
-    const lowBatt = me.charge < me.cap * 0.2;
-    bar(26, 'BATT', me.charge, me.cap, lowBatt ? (blink ? ALERT : hex(0x806020)) : hex(0x5af0ff));
+    const lowBatt = me.charge < me.cap * LOW_BATT, filling = me.tapT >= CHARGE_WIND && me.tapAt >= 0;
+    bar(26, 'BATT', me.charge, me.cap, filling ? ((time * 6) % 1 < 0.5 ? WHITE : hex(0x9af8ff)) : lowBatt ? (blink ? ALERT : hex(0x806020)) : hex(0x5af0ff));
+    if (filling) drawText(fb, '+', 17, 26, WHITE, INK);
     // Breath: a thin bar of its own under the three, red while winded (no sprinting until it is back past the mark).
     drawText(fb, 'RUN', 4, 33, DIM, INK);
     fillRect(fb, 22, 34, 52, 3, INK);
@@ -4673,6 +4901,13 @@ export class Boarding {
         col[row + x0 + i] = c;
       }
     }
+    // Charging points (cyan; dim while coming back up), the nearest blinking when the battery runs low.
+    const low = this.me.charge < this.me.cap * LOW_BATT;
+    this.taps.forEach((t, i) => {
+      if (low && i === this.tapNear && !blink) return;
+      const c = t.cool > 0 ? hex(0x2a6a80) : low && i === this.tapNear ? WHITE : CYAN;
+      fillRect(fb, x0 + Math.floor((t.sx / TILE) * s) - 1, y0 + Math.floor((d.H - t.sy / TILE) * s) - 1, 2, 2, c);
+    });
     // System room markers once seen.
     for (let sIdx = 0; sIdx < 5; sIdx++) {
       const r = d.systemRoom[sIdx];

@@ -593,6 +593,35 @@ export function buildEmergencyLamp(color: number): StackModel {
   return new StackModel('em-lamp', c, { colors: [color, 0x1a1a20], emissive: [0], pivot: [1, 1, 0] });
 }
 
+/**
+ * A charging point (charge.ts), mounted on the wall (front toward +y): a power tap with a socket, a lamp on
+ * top and a four-segment meter. `lit` segments glow (0..4: the battery filling, or the point coming back up);
+ * `ready` false: it has just filled a battery, the lamp amber and the meter dim.
+ */
+export function buildChargeTap(body: number, trim: number, lit: number, ready: boolean): StackModel {
+  const c = new StackCanvas(6, 3, 12);
+  const BODY = 0, TRIM = 1, DARK = 2, ON = 3, OFF = 4, LAMP = 5, PLUG = 6;
+  // The back plate on the wall, a conduit down to the deck, the housing.
+  c.box(0, 0, 1, 5, 0, 11, BODY);
+  c.box(0, 0, 11, 5, 0, 11, TRIM);
+  c.box(2, 0, 0, 3, 1, 2, DARK);
+  c.box(1, 1, 3, 4, 1, 10, BODY);
+  c.box(1, 1, 3, 4, 1, 3, TRIM);
+  // The meter: four segments up the front, lit from the bottom.
+  for (let k = 0; k < 4; k++) c.box(2, 2, 4 + k, 3, 2, 4 + k, k < lit ? ON : OFF);
+  c.box(1, 2, 4, 1, 2, 7, DARK);
+  c.box(4, 2, 4, 4, 2, 7, DARK);
+  // The socket, and the lamp on top.
+  c.box(2, 2, 9, 3, 2, 9, PLUG);
+  c.box(1, 1, 10, 4, 2, 10, LAMP);
+  const on = ready ? 0x5af0ff : 0x3a8aa0, off = 0x1a2a34;
+  return new StackModel(`tap-${ready ? 'r' : 'c'}${lit}`, c, {
+    colors: [body, trim, 0x101014, on, off, ready ? 0x9af8ff : 0xffa030, ready ? 0xeaffff : 0x804818],
+    emissive: [ON, LAMP, PLUG],
+    pivot: [3, 1.5, 0],
+  });
+}
+
 /** A medkit: white case with a glowing red cross. */
 export function buildMedkit(): StackModel {
   // White case, grey seam and corners, a glowing red cross on the lid, a dark carry handle (drawn at FIG_SCALE).

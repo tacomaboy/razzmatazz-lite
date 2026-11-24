@@ -34,7 +34,9 @@ export type SfxName =
   // interface
   | 'uiMove' | 'uiSelect' | 'uiBack' | 'uiError' | 'uiTab' | 'buy' | 'sell' | 'repair' | 'refuel' | 'door' | 'mapOpen' | 'journalOpen'
   // aboard a boarded ship
-  | 'bGun' | 'bGunEnemy' | 'bHurt' | 'bKill' | 'bDoor' | 'hackKey' | 'hackFail' | 'hackOk' | 'bAlarm' | 'bLoot' | 'bMedkit' | 'bBreak' | 'bCountdown';
+  | 'bGun' | 'bGunEnemy' | 'bHurt' | 'bKill' | 'bDoor' | 'hackKey' | 'hackFail' | 'hackOk' | 'bAlarm' | 'bLoot' | 'bMedkit' | 'bBreak' | 'bCountdown'
+  // a charging point's hum while a battery fills (played on the beat of the fill, pitch rising with it)
+  | 'bCharge';
 
 export interface SfxOpts {
   /** Where it happens in the sector (world units). Leave out for sounds in the pilot's own ship or the interface. */
@@ -249,6 +251,7 @@ const RECIPES: Record<SfxName, (v: Voice) => void> = {
     for (let i = 0; i < 7; i++) tone(v, 'square', 400 + Math.random() * 2400, 200 + Math.random() * 800, 0.04, 0.07, 0.05 + Math.random() * 0.7);
   },
   bCountdown: (v) => tone(v, 'sine', 1000, 1000, 0.07, 0.09),
+  bCharge: (v) => { tone(v, 'sine', 110, 132, 0.42, 0.09, 0, 0.08); tone(v, 'triangle', 220, 264, 0.42, 0.04, 0, 0.08); tone(v, 'sine', 880, 990, 0.18, 0.02, 0.1, 0.05); },
 };
 
 /** The shortest gap allowed between two plays of the same effect, in seconds (default 0.04). */
@@ -265,7 +268,7 @@ const MIX: Partial<Record<SfxName, number>> = {
   warpCharge: 0.6, warpJump: 0.8, warpArrive: 0.75, warpFail: 0.55, gateJump: 0.8, dockStart: 0.4, dockClamp: 0.7, launch: 0.6, reentry: 0.65,
   boardCut: 0.7, castOff: 0.6, comm: 0.4, objective: 0.55, missionAccept: 0.5, missionDone: 0.55, missionFail: 0.5, credits: 0.45, scan: 0.45, distress: 0.45,
   uiMove: 0.22, uiSelect: 0.32, uiBack: 0.3, uiError: 0.38, uiTab: 0.28, buy: 0.42, sell: 0.42, repair: 0.5, refuel: 0.5, door: 0.45, mapOpen: 0.35, journalOpen: 0.35,
-  bGun: 0.5, bGunEnemy: 0.48, bHurt: 0.55, bKill: 0.55, bDoor: 0.5, hackKey: 0.3, hackFail: 0.45, hackOk: 0.45, bAlarm: 0.45, bLoot: 0.5, bMedkit: 0.45, bBreak: 0.8, bCountdown: 0.4,
+  bGun: 0.5, bGunEnemy: 0.48, bHurt: 0.55, bKill: 0.55, bDoor: 0.5, hackKey: 0.3, hackFail: 0.45, hackOk: 0.45, bAlarm: 0.45, bLoot: 0.5, bMedkit: 0.45, bBreak: 0.8, bCountdown: 0.4, bCharge: 0.35,
 };
 /** How much of each effect goes to the reverb (big events and the inside of a warship ring on). */
 const WET: Partial<Record<SfxName, number>> = {
