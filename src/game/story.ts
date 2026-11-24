@@ -69,6 +69,32 @@ export interface Choice {
   go?: string;
   /** What the journal's record keeps of it. */
   log?: string;
+  /** On a decisive beat's READY prompt (made by the story, not written in a beat): what answering does. */
+  act?: 'ready' | 'wait' | 'concede';
+}
+
+/**
+ * A fight that decides a branch or an ending. Its contact says what is at stake (in the beat's own lines);
+ * then, once the talk is over, asks whether Razz is ready. Nothing comes and no clock runs until READY, so
+ * Razz can repair, upgrade and rearm first (NOT YET closes the channel: the question comes again on launching
+ * from a dock, or on ENTER in flight). Being shot down is no ending: the other side withdraws, Razz recovers
+ * as usual, and the question comes again. Giving up is a choice: the concession takes the beat's `fail` route.
+ */
+export interface Decisive {
+  /** What the HUD and the journal recommend (from the balance sim: docs/balance.md, "The finale"). */
+  rec: string;
+  /** The question, the first time. */
+  ask: Line[];
+  /** The question after Razz was shot down (or the Seam's clock ran out). */
+  again: Line[];
+  /** What the HUD and journal say while the other side waits for Razz. */
+  waiting: string;
+  readyReply: Line[];
+  waitReply: Line[];
+  /** Giving up (taking the beat's `fail` route), its answer and the record it leaves. */
+  concede: string;
+  concedeReply: Line[];
+  concedeLog: string;
 }
 
 export interface Beat {
@@ -99,25 +125,56 @@ export interface Beat {
   captured?: Route;
   /** Seconds of flight time to do it in, counted once the contact has finished. */
   limit?: number;
-  /** Being shot down while the mission is under way fails it. */
+  /** Being shot down while the mission is under way fails it (on a `decisive` beat: Razz tries again instead). */
   failOnDeath?: boolean;
+  /** A fight that decides a branch or an ending: warned, waited for, retried (see Decisive). */
+  decisive?: Decisive;
   /** What the HUD says when it fails on its own terms (the clock ran out, the ship you guard was lost). */
   failText?: string;
   /** The journal's record of how it went. */
   log?: string;
   logFail?: string;
   logCaptured?: string;
+  /** An escort's record when Razz left her (or was shot down) and she made her own way. */
+  logAlone?: string;
   /** An ending: its title. The story is over once this beat is. */
   ending?: string;
-  /** For an ending: the journal's summary of how things stand. */
-  epilogue?: string;
+  /** For an ending: the journal's summary of how things stand (its lines, by who holds the shard, the core, the cache). */
+  epilogue?: Line[];
   /** For an ending: what the summary adds when Corwin's recorder came out of the hive ('hive:proof'). */
-  proof?: string;
+  proof?: Line[];
 }
 
 const R_HELIOS = 0;
 
+/**
+ * Who joins Razz against the Ashgrave (and against her again in the reckoning), and the flags that earn them:
+ * Locke says who on the channel ('rally', 'long_found'), and the world sends them in with her (spawnAllies).
+ * `ships`: what each brings.
+ */
+export interface Ally { id: string; name: string; if: Cond; ships: ('frigate' | 'fighter')[] }
+export const ALLIES: Ally[] = [
+  { id: 'reyes', name: 'KORREX PATROL (CMDR REYES)', if: 'reyes_honest', ships: ['frigate', 'fighter'] },
+  { id: 'reyes_one', name: 'KORREX FIGHTER (OFF THE BOOKS)', if: 'reyes_asked', ships: ['fighter'] },
+  { id: 'mara', name: 'LANTERN (MARA VANN)', if: 'mara_run:ok&!sold_out', ships: ['frigate'] },
+  { id: 'deacon', name: 'DEACON', if: 'deacon_trust&!tail:fail|deacon_paid&!tail:fail', ships: ['fighter'] },
+  { id: 'tallow', name: "TALLOW'S DEN FIGHTER", if: 'tallow_paid', ships: ['fighter', 'fighter'] },
+];
+/** Both conditions (each may have alternatives): the alternatives multiplied out, as Cond has no brackets. */
+function all(a: Cond, b: Cond): Cond {
+  return a.split('|').flatMap((x) => b.split('|').map((y) => `${x}&${y}`)).join('|');
+}
+/** Halvarn holds the shard (his enforcers took it, or Razz sold it to him); nobody but Razz does; he opened the cache. */
+const HAS_SHARD = 'hunted:fail|sold_out';
+const NO_SHARD = '!hunted:fail&!sold_out';
+const OPENED = all('trench_run:fail', HAS_SHARD);
+/** None of ALLIES comes (the same conditions, negated, as alternatives of terms). */
+const NO_ALLIES = ['!mara_run:ok&tail:fail', '!mara_run:ok&!deacon_trust&!deacon_paid', 'sold_out&tail:fail', 'sold_out&!deacon_trust&!deacon_paid']
+  .map((t) => `!reyes_honest&!reyes_asked&!tallow_paid&${t}`).join('|');
+
 const CH1 = 'THE INHERITANCE', CH2 = 'OLD DEBTS', CH3 = 'THE OFFICER', CH3B = 'THE BROKER', CH4 = 'THE DISCOVERY', CH5 = 'THE RECKONING';
+/** After THE LONG GAME (Story.longGame). */
+const CH6 = 'THE LONG GAME';
 
 export const BEATS: Beat[] = [
   // ---- Chapter 1 --------------------------------------------------------------------------
@@ -178,9 +235,10 @@ export const BEATS: Beat[] = [
     lines: [
       "There's a ship shadowing the trade lane, and it didn't get there by accident.",
       "If it reports in, we're both finished. Burn it out of the sky. You've got about a minute and a half.",
-      { if: 'ship_fighter', say: 'Good thing you fly something with teeth.' },
-      { if: 'ship_transport', say: 'In that Ossar brick? Turn early and shoot straight.' },
-      { if: 'ship_warship', say: 'In a warship? Then this will be short. Just catch it before it jumps.' },
+      { if: 'hull:fighter', say: 'Good thing you fly something with teeth.' },
+      { if: 'hull:transport', say: 'In that brick? Turn early and shoot straight.' },
+      { if: 'hull:shuttle', say: "In a shuttle? Then don't let it get its nose round. Stay on its tail." },
+      { if: 'hull:warship', say: 'In a warship? Then this will be short. Just catch it before it jumps.' },
     ],
     choices: [
       { text: "WHO'S FLYING IT?", reply: ['No transponder, no colors. That means money, not pirates.'] },
@@ -386,7 +444,7 @@ export const BEATS: Beat[] = [
     ],
     choices: [
       { text: 'WHO IS HALVARN?', reply: ["Brightline's fixer. The one who signs what nobody else will. I expect you'll hear from him."], set: ['hive:proof'] },
-      { text: 'SEND IT TO EVERY NEWS FEED.', reply: ["Not yet. Proof is worth most while they don't know you have it. I'll keep copies."], set: ['hive:proof'] },
+      { text: 'SEND IT TO EVERY NEWS FEED.', reply: ["Not yet. Proof is worth most while they don't know you have it. I'll keep copies."], set: ['hive:proof', 'proof:copies'] },
       { text: 'PLAY HIS VOICE AGAIN.', reply: ["'...somebody finish it for me.' He sounds tired. And very sure. That was always Corwin."], set: ['hive:proof'] },
     ],
     next: 'hive_mara',
@@ -463,7 +521,19 @@ export const BEATS: Beat[] = [
       "A pity. I've dispatched enforcers. This was always how it ended.",
       "They'll take the shard from whatever is left of your ship.",
       { if: 'hive:proof', say: "And Corwin's recorder with it. I'd hate for anyone else to hear him." },
+      'Lose the shard to them, and I take it to the cache and open it. Keep it, and you still have a say.',
     ],
+    decisive: {
+      rec: 'RECOMMENDED: A DESTROYER, OR A FIGHTER WITH MK III GUNS AND SHIELDS',
+      ask: ["My enforcers are gathering at the lane's edge: two fighters, then a frigate.", 'Patch your hull, if it helps. Tell me when you are ready to lose.'],
+      again: ["Still alive? My enforcers pulled back to the lane's edge. I pay them to be patient.", 'Tell me when you are ready to try again.'],
+      waiting: "HALVARN'S ENFORCERS WAIT AT THE LANE'S EDGE",
+      readyReply: ['Then here they come.'],
+      waitReply: ["Take your time. The shard isn't going anywhere. Neither are they."],
+      concede: 'HAND OVER THE SHARD.',
+      concedeReply: ['A sensible courier at last. Leave it in a drop pod. My people will collect.'],
+      concedeLog: "HANDED THE SHARD TO HALVARN'S ENFORCERS.",
+    },
     choices: [
       { text: 'SEND MORE.', reply: ['Oh, I intend to.'] },
       { text: 'CALL THEM OFF AND WALK AWAY.', reply: ['Generous. Foolish, but generous. No.'] },
@@ -487,13 +557,15 @@ export const BEATS: Beat[] = [
     ],
     next: 'trench_run', fail: 'trench_run',
     log: 'GOT MARA SAFELY TO SHIPYARD DELTA.', logFail: "MARA'S SHIP WAS SHOT OUT FROM UNDER HER. SHE MADE IT TO A POD.",
+    logAlone: 'MARA HAD TO MAKE HER OWN WAY TO SHIPYARD DELTA. SHE GOT THERE.',
   },
   {
     id: 'shard_taken', chapter: 5, chapterTitle: CH5, title: 'PULLED FROM THE WRECK', contact: 'mara', stage: 10,
     objective: 'Regroup with Mara at Shipyard Delta.', trigger: 'station', target: 'SHIPYARD DELTA',
     lines: [
-      { if: 'reyes_honest', say: 'Razz? Commander Reyes pulled you out of that wreck personally. Said it was owed to Corwin\'s kin.' },
-      { if: '!reyes_honest', say: 'Razz? A Morvak salvage crew pulled you out of the wreck. They sent me the bill.' },
+      { if: 'hunted:conceded', say: "Razz? You gave them the shard. You're alive, and right now that's what I care about." },
+      { if: '!hunted:conceded&reyes_honest', say: 'Razz? Commander Reyes pulled you out of that wreck personally. Said it was owed to Corwin\'s kin.' },
+      { if: '!hunted:conceded&!reyes_honest', say: 'Razz? A Morvak salvage crew pulled you out of the wreck. They sent me the bill.' },
       "Halvarn's people took the shard. It's aboard the Ashgrave, and Halvarn is taking it to the cache.",
       "Meet me at Shipyard Delta. If we're taking it back, we'll need a plan. And probably a bigger ship.",
     ],
@@ -525,7 +597,19 @@ export const BEATS: Beat[] = [
     lines: [
       'The shard, as agreed. Thank you, Razz. Your transfer is... ah. It seems to have bounced.',
       "Did you really think I'd leave Corwin's kin alive to grow a conscience? Goodbye.",
+      'Beat my enforcers and you can still come after me at the cache. Lose, and the cache is mine, and you are nobody.',
     ],
+    decisive: {
+      rec: 'RECOMMENDED: A DESTROYER, OR A FIGHTER WITH MK III GUNS AND SHIELDS',
+      ask: ['My enforcers are forming up off the Exchange: two fighters, then a frigate.', "Do say your goodbyes properly. Tell me when you're ready."],
+      again: ['Still breathing? My enforcers are holding off the Exchange. They do so hate loose ends.', 'Tell me when you are ready to try again.'],
+      waiting: "HALVARN'S ENFORCERS HOLD OFF THE HEX EXCHANGE",
+      readyReply: ['Goodbye, Razz.'],
+      waitReply: ["As you like. They're paid by the hour."],
+      concede: 'RUN FOR IT.',
+      concedeReply: ['Run, then. Nobody will listen to you anyway.'],
+      concedeLog: "RAN FROM HALVARN'S DOUBLE-CROSS.",
+    },
     choices: [
       { text: 'YOU WERE ALWAYS GOING TO DO THIS.', reply: ['Of course. But you took the five thousand, so we were both being practical.'] },
       { text: 'BIG MISTAKE, HALVARN.', reply: ['Mine was hiring cheap enforcers. Yours was everything else.'] },
@@ -560,16 +644,53 @@ export const BEATS: Beat[] = [
       'The ward breathes through one vent, the Bellows, at the end of the Seam: a cut down the hull. It opens once a bar.',
       'Fly the Seam, put a shot through the Bellows while it is open, and the ward falls. Then he has to come out.',
       { if: 'redeemed', say: "I told Mara you'd stop him. Don't make a liar of me." },
-      { if: 'hive:proof', say: "Corwin flew the Seam once. His recorder kept every turn of it. It's in your nav now." },
-      { if: 'mara_run:fail', say: 'Mara is watching from a borrowed pod. She says fly it the way Corwin would have.' },
+      { if: 'hive:proof', say: "Corwin flew the Seam once. His recorder kept every turn of it: your nav will mark his line through." },
+      { if: 'mara:pod', say: 'Mara is watching from a borrowed pod. She says fly it the way Corwin would have.' },
+      { if: 'mara:alone', say: 'Mara made Shipyard Delta on her own. She says fly it the way Corwin would have.' },
+      'This is the only way to him. While the ward is up, nobody can touch him, and he will get into that cache.',
     ],
     choices: [
       { text: 'HOW WIDE IS THE SEAM?', reply: ['Wide enough to have built the Ashgrave in. Not wide enough to turn round in.'] },
-      { text: 'AND IF I MISS?', reply: ['Come round and try again. You have until the cache wakes: about fifty bars, by my count.'] },
+      { text: 'AND IF I MISS?', reply: ['Come round and try again. You have until the cache wakes: about fifty bars, by my count.', 'If it wakes, the ward throws you clear and holds. Then you go down again.'] },
       { text: 'ON MY WAY.', reply: ['Go down onto the hull over Graxis. The Seam starts where you land.'] },
     ],
-    next: 'ashgrave', fail: 'end_escape',
+    decisive: {
+      rec: 'RECOMMENDED: FULL HULL AND SHIELDS; THE SEAM GIVES A SLOWER HULL MORE BARS',
+      ask: ['He is hours from the heart of the cache yet, and the ward holds while he cuts.', 'Tell me when you are ready, then go down onto the Spindle.'],
+      again: ['The ward held, and so did you. He is still cutting: the Spindle hurries for nobody.', 'Patch up, and tell me when you are ready to go down again.'],
+      waiting: 'HALVARN IS STILL CUTTING AT THE CACHE',
+      readyReply: ['Go down onto the hull over Graxis. The Seam starts where you land.'],
+      waitReply: ['Then make ready. He is not quick, and the Spindle is not kind.'],
+      concede: 'LET HIM HAVE IT.',
+      concedeReply: ['...Then he opens it, and we live with that. Come home, Razz.'],
+      concedeLog: 'LEFT HALVARN TO THE CACHE BEHIND THE SPINDLE\'S WARD.',
+    },
+    next: 'rally', fail: 'end_escape',
     log: "PUT A SHOT THROUGH THE BELLOWS. THE SPINDLE'S WARD FELL.", logFail: "HALVARN OPENED THE CACHE BEHIND THE SPINDLE'S WARD.",
+  },
+  {
+    // Before the Ashgrave: who comes to help, and why (world.ts spawnAllies reads the same flags: ALLIES).
+    id: 'rally', chapter: 5, chapterTitle: CH5, title: 'WHO COMES', contact: 'locke', stage: 10,
+    objective: 'Hear Dr. Locke out.', trigger: 'talk',
+    lines: [
+      'The ward is down, and the Ashgrave sits at the cache with her shield generators smoking. That was your shot.',
+      'While they are out you can board her: alongside, matched to her speed, and in. It will not last long.',
+      { if: 'reyes_honest', say: 'Commander Reyes is bringing the Korrex patrol, a frigate and a fighter. He says an honest answer earns one.' },
+      { if: 'reyes_asked', say: 'Commander Reyes is sending a fighter, off the books. Somebody should look, he says, and it cannot be him.' },
+      { if: 'mara_run:ok&!sold_out', say: 'Mara is coming in the Lantern. The Ossar at Delta refitted her as a frigate, guns and all.' },
+      { if: 'deacon_trust&!tail:fail', say: 'And Deacon is coming. For Corwin, he says. He would not say anything else.' },
+      { if: 'deacon_paid&!deacon_trust&!tail:fail', say: 'And Deacon is coming. He says you took his advance, so he is protecting his investment.' },
+      { if: 'tallow_paid', say: 'Mother Tallow sent two fighters from her den. She says you paid like a lady, and she wants a look at the wreck.' },
+      { if: 'tallow_debt', say: 'And Mother Tallow called: she says your favour falls due today. She wants first pick of the Ashgrave\'s wreck.' },
+      { if: NO_ALLIES, say: 'Nobody else is coming, Razz. It is you and that hull. I am sorry.' },
+    ],
+    choices: [
+      { if: 'tallow_debt', text: 'TALLOW CAN HAVE THE WRECK.', reply: ["I'll tell her. She'll say it's the least you owe. It is."], set: ['tallow:settled'], log: "SETTLED MOTHER TALLOW'S FAVOUR: FIRST PICK OF THE ASHGRAVE'S WRECK." },
+      { if: 'tallow_debt', text: 'TALLOW GETS NOTHING.', reply: ['Then she will remember it. She always does.'], set: ['tallow:refused'], log: 'REFUSED MOTHER TALLOW HER FAVOUR.' },
+      { if: '!tallow_debt', text: 'LET\'S END THIS.', reply: ['Then go. I will be listening.'] },
+      { text: 'HOW LONG ARE HER SHIELDS OUT?', reply: ['Under a minute once she moves, by my numbers. Get close fast, then slow right down.'] },
+    ],
+    next: 'ashgrave',
   },
   {
     id: 'ashgrave', chapter: 5, chapterTitle: CH5, title: 'ASHGRAVE', contact: 'halvarn', stage: 10,
@@ -580,7 +701,21 @@ export const BEATS: Beat[] = [
       { if: '!sold_out', say: "Enough. I've run out of people to send, so I've come myself." },
       { if: 'sold_out', say: "Still alive? You are persistent. I'll grant Corwin's family that much." },
       'The Ashgrave will finish this. Personally.',
+      { if: 'hunted:fail|sold_out', say: 'Beat her and you take the shard back. Lose, and I jump out with it, and the Combine opens the cache.' },
+      { if: '!hunted:fail&!sold_out', say: 'Beat her and the cache stays shut. Lose, and I jump out, and the Combine comes back for it and you.' },
+      { if: 'hive:threat', say: "You threatened me with a dead man's voice. I want to hear how yours sounds." },
     ],
+    decisive: {
+      rec: 'RECOMMENDED: A DESTROYER OR BETTER, SHIELDS MK I, AND ALLIES',
+      ask: ['The Ashgrave waits at the cache while my crew patch what your shot did to her generators.', 'Come when you are ready. Bring friends, if you have any.'],
+      again: ['Still breathing? The Ashgrave holds at the cache. I have time. You have nerve, apparently.', 'Come back when you are ready.'],
+      waiting: 'THE ASHGRAVE WAITS AT THE CACHE',
+      readyReply: ['Then come and die like your uncle.'],
+      waitReply: ['Patch, pray, call your friends. I will be here.'],
+      concede: 'LET HIM GO.',
+      concedeReply: ['Wise. Do stay out of my way, Razz.'],
+      concedeLog: 'LET THE ASHGRAVE GO.',
+    },
     choices: [
       { text: "YOU'RE OUT OF PEOPLE.", reply: ['I was never short of people, Razz. Only of patience.'] },
       { text: 'THIS ENDS NOW.', reply: ['Yes. It does.'] },
@@ -591,18 +726,30 @@ export const BEATS: Beat[] = [
   },
 
   // ---- Endings ----------------------------------------------------------------------------
+  // What each says follows who holds the shard (Halvarn: HAS_SHARD), the cache core (the Combine, if its hauler
+  // got away: 'cache_lost:fail') and whether the cache was opened (OPENED), not just which ending it is.
   {
     id: 'end_legacy', chapter: 5, chapterTitle: CH5, title: "CORWIN'S LEGACY", contact: 'mara', stage: 11,
     objective: 'Hear Mara out.', trigger: 'talk', ending: "CORWIN'S LEGACY",
-    epilogue: "HALVARN IS DEAD AND THE ASHGRAVE IS SCRAP. CORWIN'S CACHE WILL BE OPENED IN THE OPEN, THE WAY HE WANTED.",
-    proof: "CORWIN'S RECORDER AND HALVARN'S KILL ORDER WENT PUBLIC. THE COMBINE CALLS IT A FORGERY. NOBODY BELIEVES THEM.",
+    epilogue: [
+      'HALVARN IS DEAD AND THE ASHGRAVE IS SCRAP.',
+      { if: 'hunted:fail', say: 'THE SHARD CAME OUT OF HER WRECK.' },
+      { if: '!hunted:fail', say: "THE SHARD NEVER LEFT RAZZ'S HANDS." },
+      { if: 'cache_lost:fail', say: "SO DID THE CACHE CORE THE COMBINE'S HAULER TOOK." },
+      "CORWIN'S CACHE WILL BE OPENED IN THE OPEN, THE WAY HE WANTED.",
+    ],
+    proof: ["CORWIN'S RECORDER AND HALVARN'S KILL ORDER WENT PUBLIC. THE COMBINE CALLS IT A FORGERY. NOBODY BELIEVES THEM."],
     lines: [
       "You did it. Halvarn's gone, and the cache is safe.",
       { if: 'hunted:fail', say: "Locke's drones found the shard in the Ashgrave's wreck. Of course it survived. It's the only thing that would." },
-      { if: 'mara_run:fail', say: "I'm still picking pod foam out of my hair. Worth it." },
+      { if: 'cache_lost:fail', say: "And the core the Combine's hauler took was in her hold. Locke has both pieces now." },
+      { if: 'mara:pod', say: "I'm still picking pod foam out of my hair. Worth it." },
+      { if: 'mara:alone', say: 'You left me to make Shipyard Delta on my own. I made it. Next time, stay on my wing.' },
       { if: 'reyes_bribed', say: 'Commander Reyes is under inquiry, by the way. Five hundred credits nobody can explain.' },
       { if: 'deacon_trust&!tail:fail', say: "Deacon sent a bottle. No note. From him, that's practically a hug." },
       { if: 'tail:fail', say: "Deacon surfaced long enough to send one line: 'Told you the kid was good.'" },
+      { if: 'tallow:settled', say: "Mother Tallow's salvagers were on the wreck before it cooled. Your debt to her is paid." },
+      { if: 'tallow:refused', say: 'Mother Tallow sent a note. It says: I remember. Nothing else.' },
       { if: 'hive:proof', say: "Locke sent Corwin's recorder and the kill order to every feed in the Reach. Brightline can't bury it." },
       "Corwin's discovery is yours now, Razz. What you do with it is your call.",
     ],
@@ -615,8 +762,13 @@ export const BEATS: Beat[] = [
   {
     id: 'end_captain', chapter: 5, chapterTitle: CH5, title: 'THE NEW CAPTAIN', contact: 'reyes', stage: 11,
     objective: 'Hear Commander Reyes out.', trigger: 'talk', ending: 'CAPTAIN OF THE ASHGRAVE',
-    epilogue: 'THE ASHGRAVE STRUCK HER COLOURS TO RAZZ. A COMBINE DREADNOUGHT, WAITING FOR A CAPTAIN.',
-    proof: "HALVARN'S KILL ORDER IS NAVY EVIDENCE NOW. HE WILL ANSWER FOR CORWIN IN COURT.",
+    epilogue: [
+      'THE ASHGRAVE STRUCK HER COLOURS TO RAZZ. A COMBINE DREADNOUGHT, WAITING FOR A CAPTAIN.',
+      { if: HAS_SHARD, say: "THE SHARD WAS IN HALVARN'S CABIN SAFE." },
+      { if: 'cache_lost:fail', say: 'THE CACHE CORE WAS IN HER HOLD.' },
+      'THE CACHE IS STILL SHUT, AND THE KEY IS BACK WITH CORWIN\'S PEOPLE.',
+    ],
+    proof: ["HALVARN'S KILL ORDER IS NAVY EVIDENCE NOW. HE WILL ANSWER FOR CORWIN IN COURT."],
     lines: [
       { if: 'tail:fail', say: "We haven't met. Commander Reyes, Outpost Korrex. My scopes say the Ashgrave just struck her colours." },
       { if: '!tail:fail', say: 'Commander Reyes. My scopes say the Ashgrave just struck her colours. To you.' },
@@ -624,6 +776,9 @@ export const BEATS: Beat[] = [
       { if: 'reyes_bribed', say: "I'd ask how you managed it, but I've learned what your favours cost." },
       { if: 'sold_out', say: "Word is you sold Halvarn the key, then took his ship. I can't decide if that's justice or piracy." },
       { if: '!sold_out', say: "Halvarn's in my brig. The Combine is already pretending it never knew him." },
+      { if: HAS_SHARD, say: "Your shard was in his cabin safe. It's on its way to Dr. Locke." },
+      { if: 'cache_lost:fail', say: 'And the cache core the Combine stole is in her hold. Salvage law makes that yours too.' },
+      { if: 'tallow:settled', say: "A Mother Tallow says you promised her the wreck. There's no wreck. She's taking that badly." },
       { if: 'hive:proof', say: "And Dr. Locke sent me a recorder, with an order under his seal. He'll stand trial for Corwin." },
       'Pull alongside her and take the helm, if you want her. Salvage law says she is yours.',
     ],
@@ -635,12 +790,18 @@ export const BEATS: Beat[] = [
   {
     id: 'end_ashes', chapter: 5, chapterTitle: CH5, title: 'A FORTUNE IN ASHES', contact: 'locke', stage: 11,
     objective: 'Hear Dr. Locke out.', trigger: 'talk', ending: 'A FORTUNE IN ASHES',
-    epilogue: 'RAZZ SOLD THE SHARD, WAS BETRAYED, AND BURNED THE ASHGRAVE ANYWAY. THE CACHE GOES PUBLIC. MARA IS NOT ANSWERING.',
-    proof: "CORWIN'S RECORDER IS ON THE PUBLIC ARCHIVE. HIS VOICE OUTLIVED THE MAN WHO HAD HIM KILLED.",
+    epilogue: [
+      'RAZZ SOLD THE SHARD, WAS BETRAYED, AND BURNED THE ASHGRAVE ANYWAY.',
+      'THE SHARD CAME OUT OF HER WRECK.',
+      { if: 'cache_lost:fail', say: 'SO DID THE CACHE CORE.' },
+      'THE CACHE GOES PUBLIC. MARA IS NOT ANSWERING.',
+    ],
+    proof: ["CORWIN'S RECORDER IS ON THE PUBLIC ARCHIVE. HIS VOICE OUTLIVED THE MAN WHO HAD HIM KILLED."],
     lines: [
       { if: 'redeemed', say: "Razz? The Ashgrave is gone. I told Mara, as I promised. She hasn't answered. Give her time." },
       { if: '!redeemed', say: "The Ashgrave is gone, and Halvarn with it. You did it for the salvage, and I find I don't care why." },
       'My drones found the shard in the wreckage. The cache will be opened in public, the way Corwin wanted.',
+      { if: 'cache_lost:fail', say: 'The core the Combine stole was in her hold. It survived too. Corwin built things to last.' },
       { if: 'hive:proof', say: "And his recorder goes on the public archive tonight. His voice outlived the man who had him killed." },
       "Keep the five thousand, Razz. It's the cheapest anyone has ever bought a conscience.",
     ],
@@ -650,39 +811,179 @@ export const BEATS: Beat[] = [
     ],
   },
   {
+    // An ending of the campaign. (A while later, Halvarn's trail is picked up again: the reckoning, below.)
     id: 'end_escape', chapter: 5, chapterTitle: CH5, title: 'THE LONG GAME', contact: 'locke', stage: 11,
     objective: 'Hear Dr. Locke out.', trigger: 'talk', ending: 'THE LONG GAME',
-    epilogue: 'HALVARN GOT AWAY WITH THE SHARD, AND THE COMBINE WILL OPEN THE CACHE. FOR NOW.',
-    proof: 'BUT HIS KILL ORDER IS PUBLIC, AND THE WHOLE REACH KNOWS WHAT THE CACHE COST CORWIN VANN.',
+    epilogue: [
+      { if: OPENED, say: 'HALVARN OPENED CORWIN\'S CACHE INSIDE THE SPINDLE AND GOT AWAY WITH THE SHARD AND WHAT WAS IN IT.' },
+      { if: `trench_run:fail&${NO_SHARD}`, say: "HALVARN COULD NOT OPEN THE CACHE WITHOUT THE SHARD. HE RAN. THE SHARD IS STILL RAZZ'S." },
+      { if: all('!trench_run:fail', HAS_SHARD), say: 'HALVARN GOT AWAY WITH THE SHARD. THE CACHE IS STILL SHUT, BUT HE HOLDS THE KEY.' },
+      { if: `!trench_run:fail&${NO_SHARD}`, say: "HALVARN GOT AWAY EMPTY-HANDED. THE CACHE IS STILL SHUT, AND THE SHARD IS STILL RAZZ'S." },
+      { if: 'cache_lost:fail', say: 'THE COMBINE STILL HOLDS THE CACHE CORE.' },
+      'THE CAMPAIGN IS OVER: NOT THE WAY ANYONE WANTED.',
+    ],
+    proof: ['BUT HIS KILL ORDER IS PUBLIC, AND THE WHOLE REACH KNOWS WHAT THE CACHE COST CORWIN VANN.'],
     lines: [
-      { if: '!trench:woke', say: 'Razz? Thank the stars. Your beacon came up on my array an hour ago.' },
-      { if: 'trench:woke', say: "Razz? You're clear of the Spindle. Good. I watched its ward flare from here." },
-      { if: '!trench_run:fail', say: 'The Ashgrave jumped out with the shard. Halvarn will open the cache, and the Combine will own what is in it.' },
-      { if: 'trench_run:fail', say: 'Halvarn opened the cache inside the Spindle and took the Ashgrave out past its ward. The Combine owns it now.' },
-      { if: '!sold_out', say: 'Mara is already planning. She says Corwin played a long game, and so can we.' },
+      { if: '!trench_run:fail', say: 'Razz? Thank the stars. Your beacon is on my array, and the Ashgrave is not.' },
+      { if: 'trench_run:fail', say: "Razz? You're clear of the Spindle. Good. I watched its ward flare from here." },
+      { if: OPENED, say: 'Halvarn opened the cache inside the Spindle and took the Ashgrave out past its ward. The Combine owns it now.' },
+      { if: `trench_run:fail&${NO_SHARD}`, say: "He couldn't open the cache without your shard. He cut what he could from the Spindle and ran." },
+      { if: all('!trench_run:fail', HAS_SHARD), say: 'The Ashgrave jumped out with the shard. The cache is still shut, but he holds the key to it.' },
+      { if: `!trench_run:fail&${NO_SHARD}`, say: 'The Ashgrave jumped out empty-handed. The cache is still shut, and the key is still yours.' },
+      { if: 'cache_lost:fail', say: 'And the Combine still has the core its hauler took.' },
+      { if: '!sold_out', say: "Mara says Corwin played a long game, and lost it in the end. We've lost this one." },
       { if: 'sold_out', say: "Mara won't say your name. But she asked if you were alive. That's something." },
       { if: 'hive:proof', say: "But the kill order is on every feed. Halvarn is rich now, and hunted, and he knows it." },
-      "This isn't over. It just isn't ours, for now.",
+      "That's where it ends, Razz. Not how any of us wanted. But it ends.",
     ],
     choices: [
-      { text: 'NEXT TIME.', reply: ["Next time. I'll keep the array listening."] },
+      { text: "IT'S OVER, THEN.", reply: ["For us, yes. Go and live, Razz. Corwin would want that much."] },
       { text: 'IT WAS NEVER MY FIGHT.', reply: ['Then why are you still on this channel?'] },
     ],
   },
   {
     id: 'end_pawn', chapter: 5, chapterTitle: CH5, title: "THE COMBINE'S PAWN", contact: 'halvarn', stage: 11,
     objective: 'Hear Halvarn out.', trigger: 'talk', ending: "THE COMBINE'S PAWN",
-    epilogue: 'RAZZ SOLD CORWIN\'S SHARD TO THE MAN WHO KILLED HIM AND WAS LEFT FOR DEAD. THE COMBINE OWNS THE CACHE.',
-    proof: "CORWIN'S RECORDER, THE ONLY PROOF, WENT INTO HALVARN'S FURNACE.",
+    epilogue: [
+      "RAZZ SOLD CORWIN'S SHARD TO THE MAN WHO KILLED HIM, AND RAN FROM HIS DOUBLE-CROSS.",
+      { if: 'cache_lost:fail', say: 'WITH THE SHARD AND THE CORE BOTH IN HIS HANDS,' },
+      'THE COMBINE OWNS THE CACHE.',
+    ],
+    proof: [
+      { if: 'proof:copies', say: "HALVARN BURNED CORWIN'S RECORDER. HE DOES NOT KNOW DR. LOCKE KEPT COPIES." },
+      { if: '!proof:copies', say: "CORWIN'S RECORDER, THE ONLY PROOF, WENT INTO HALVARN'S FURNACE." },
+    ],
     lines: [
-      'Still breathing? My enforcers are getting sloppy. Keep the five thousand, Razz. Call it severance.',
+      'You ran. Sensible. Keep the five thousand, Razz. Call it severance.',
       'The cache is mine. The shard is mine. And you are nobody again, which is all you were for.',
       { if: 'suspicious', say: 'Ambrose was right about you. Suspicious. Just never suspicious enough.' },
-      { if: 'hive:proof', say: "Oh, and my people pulled Corwin's recorder from your wreck. I listened to it once. Then I burned it." },
+      { if: 'hive:proof', say: "Oh, and my people took Corwin's recorder off your ship at the Exchange. I listened to it once. Then I burned it." },
     ],
     choices: [
       { text: "THIS ISN'T OVER.", reply: ['It is for you. Do enjoy the rest of your life.'] },
       { text: 'ENJOY IT WHILE IT LASTS.', reply: ['I intend to. For a century or so.'] },
+    ],
+  },
+
+  // ---- After THE LONG GAME: the reckoning (picked up a while after that ending: Story.longGame) ----------
+  {
+    id: 'long_call', chapter: 6, chapterTitle: CH6, title: 'THE ARRAY LISTENS', contact: 'locke', stage: 11,
+    objective: "Hear Dr. Locke out.", trigger: 'talk',
+    lines: [
+      "Razz. It's Sena Locke. I told Mara I'd keep the array listening. It heard something.",
+      { if: HAS_SHARD, say: 'The Ashgrave made a jump three nights ago, out past the Cinder Veil. Halvarn still has your shard.' },
+      { if: NO_SHARD, say: 'The Ashgrave made a jump three nights ago, out past the Cinder Veil. He still wants your shard.' },
+      { if: OPENED, say: "He's selling what came out of Corwin's cache, piece by piece. Every sale leaves a jump wake I can follow." },
+      { if: 'sold_out', say: 'Mara asked me to call you. She did not say why. I think she wants to know who you are now.' },
+      'A fuel fence at Deephold, in the Cinder Veil, filled his tanks. Whoever sold it knows where he went.',
+    ],
+    choices: [
+      { text: 'WHY TELL ME?', reply: ['Because you were there at the start, and because it is not over while he is out there.'] },
+      { text: "LET'S FINISH IT.", reply: ['Deephold, then, in the Cinder Veil. Mind the pirate lanes.'], log: "TOOK UP HALVARN'S TRAIL AGAIN." },
+    ],
+    next: 'long_trail',
+  },
+  {
+    id: 'long_trail', chapter: 6, chapterTitle: CH6, title: 'COMBINE FUEL', contact: 'locke', stage: 11, sector: 3,
+    objective: 'Fly to Deephold in the Cinder Veil and find who fuelled the Ashgrave.', trigger: 'station', target: 'DEEPHOLD',
+    lines: [
+      'Deephold is a mining hold with a long memory and a short temper. Ask about Combine fuel, and pay what they ask.',
+    ],
+    choices: [
+      { text: 'ANY ADVICE?', reply: ['The Veil is pirate country. Keep your shields up and your hold empty.'] },
+      { text: 'ON MY WAY.', reply: ["I'll be listening."] },
+    ],
+    next: 'long_found',
+  },
+  {
+    id: 'long_found', chapter: 6, chapterTitle: CH6, title: 'UNDER THE MAW', contact: 'locke', stage: 11,
+    objective: 'Hear Dr. Locke out.', trigger: 'talk',
+    lines: [
+      "The fence talked. The Ashgrave is refitting in the Maw, off TITAN'S MAW, under the black hole's shadow.",
+      'No law reaches there. Nobody would follow him. Except, I think, you.',
+      { if: 'reyes_honest', say: "Commander Reyes says the Maw is out of his reach, and he's coming anyway with the Korrex patrol." },
+      { if: 'reyes_asked', say: 'Commander Reyes is sending his off-the-books fighter again. He says he never sent it the first time.' },
+      { if: 'mara_run:ok&!sold_out', say: 'Mara is bringing the Lantern. She says she is not missing the end twice.' },
+      { if: 'deacon_trust&!tail:fail|deacon_paid&!tail:fail', say: 'And Deacon is coming. He says he hates the Maw, and he hates Halvarn more.' },
+      { if: 'tallow_paid', say: "Mother Tallow is sending her den's two fighters again. She wants the wreck this time. All of it." },
+      { if: NO_ALLIES, say: 'Nobody else will go into the Maw, Razz. It is you and that hull. I am sorry.' },
+    ],
+    choices: [
+      { text: 'HOW BADLY IS SHE HURT?', reply: ['Patched. Her shields work this time. Her crew is half what it was.'] },
+      { text: "I'M GOING IN.", reply: ['Then I will be listening, to the end.'] },
+    ],
+    next: 'reckoning',
+  },
+  {
+    id: 'reckoning', chapter: 6, chapterTitle: CH6, title: 'THE RECKONING', contact: 'halvarn', stage: 11, sector: 4,
+    objective: "Find the Ashgrave off TITAN'S MAW in the Maw, and destroy her or board her and take her.", trigger: 'boss', spawn: 'boss',
+    target: "TITAN'S MAW", failOnDeath: true, failText: 'THE ASHGRAVE GOT AWAY',
+    lines: [
+      "Corwin's kin. You followed me to the edge of the map. I'm almost flattered.",
+      { if: HAS_SHARD, say: "Beat me and you take the shard back, and I'm finished. Lose, and I go where nobody follows." },
+      { if: NO_SHARD, say: "Beat me and I'm finished. Lose, and I go where nobody follows, and one day I come back for the shard." },
+    ],
+    decisive: {
+      rec: 'RECOMMENDED: A DESTROYER OR BETTER WITH MK III UPGRADES, AND ALLIES',
+      ask: ["The Ashgrave is refitting off TITAN'S MAW. Come when you are ready. I am not going anywhere.", 'Bring your friends. It will save me finding them later.'],
+      again: ['Still breathing. The Ashgrave holds off TITAN\'S MAW. Come back when you are ready to finish it.'],
+      waiting: "THE ASHGRAVE WAITS OFF TITAN'S MAW",
+      readyReply: ['Then come.'],
+      waitReply: ['Take your time. I have plenty.'],
+      concede: 'LET HIM GO.',
+      concedeReply: ['Wise, at last. Goodbye, Razz.'],
+      concedeLog: 'FOUND HALVARN AT THE MAW AND LET HIM GO.',
+    },
+    choices: [
+      { text: 'THIS ENDS HERE.', reply: ['It does. One way or the other.'] },
+      { text: 'FOR CORWIN.', reply: ['He said much the same. At the end.'] },
+    ],
+    next: 'end_reckoning', captured: 'end_reckoning', fail: 'end_loose',
+    log: 'DESTROYED THE ASHGRAVE AT THE MAW.', logCaptured: 'BOARDED AND TOOK THE ASHGRAVE AT THE MAW.', logFail: 'LET HALVARN GO AT THE MAW.',
+  },
+  {
+    id: 'end_reckoning', chapter: 6, chapterTitle: CH6, title: 'SETTLED', contact: 'mara', stage: 11,
+    objective: 'Hear Mara out.', trigger: 'talk', ending: 'A RECKONING AT THE MAW',
+    epilogue: [
+      { if: 'reckoning:ok', say: 'RAZZ RAN HALVARN DOWN IN THE MAW. HE DIED WITH THE ASHGRAVE.' },
+      { if: 'reckoning:captured', say: 'RAZZ RAN HALVARN DOWN IN THE MAW AND TOOK THE ASHGRAVE. HE WILL STAND TRIAL.' },
+      { if: HAS_SHARD, say: 'THE SHARD IS BACK WITH CORWIN\'S PEOPLE.' },
+      { if: OPENED, say: "WHAT HE TOOK OUT OF THE CACHE IS IN DR. LOCKE'S HANDS." },
+      { if: 'cache_lost:fail', say: 'SO IS THE CACHE CORE.' },
+      'THE LONG GAME IS SETTLED.',
+    ],
+    proof: ["CORWIN'S RECORDER AND HALVARN'S KILL ORDER ARE ON EVERY FEED IN THE REACH. NOBODY DOUBTS THEM NOW."],
+    lines: [
+      { if: '!sold_out', say: "Razz, it's Mara. Locke patched me through. It's done. It's really done." },
+      { if: 'sold_out', say: "Razz. It's Mara. Locke told me what you did out there. I'm still angry. But thank you." },
+      { if: 'reckoning:ok', say: 'Halvarn went down with the Ashgrave. I thought I would feel more than tired.' },
+      { if: 'reckoning:captured', say: "Halvarn's in a cell aboard his own flagship. Commander Reyes is coming for him, Maw or no Maw." },
+      { if: HAS_SHARD, say: "And the shard is back where Corwin meant it to be. With people who'll give it away." },
+      { if: OPENED, say: "Locke has what he took out of the cache. Most of it. She says that's more than anyone deserved." },
+      { if: 'cache_lost:fail', say: 'The core was in his hold. Locke has the whole of Corwin\'s find now.' },
+      'Come back to Kestrel Haven, Razz. Corwin would have bought the first round. I will.',
+    ],
+    choices: [
+      { text: "I'LL BE THERE.", reply: ['Good. Bring the long version of the story.'], standing: [R_HELIOS, 3] },
+      { text: 'FOR CORWIN.', reply: ['For Corwin. And for us.'] },
+    ],
+  },
+  {
+    id: 'end_loose', chapter: 6, chapterTitle: CH6, title: 'A LOOSE END', contact: 'locke', stage: 11,
+    objective: 'Hear Dr. Locke out.', trigger: 'talk', ending: 'A LOOSE END',
+    epilogue: [
+      'RAZZ FOUND HALVARN AT THE MAW, AND LET HIM GO.',
+      { if: HAS_SHARD, say: 'HE KEEPS THE SHARD.' },
+      'SOME ENDS ARE NOT OURS TO TIE.',
+    ],
+    proof: ['HIS KILL ORDER IS STILL ON EVERY FEED. WHEREVER HE GOES, IT GOT THERE FIRST.'],
+    lines: [
+      "You let him go. I won't pretend I understand. But I think I'm glad you came home.",
+      'The Maw will keep him, or it won\'t. Either way, it is not ours to carry any more.',
+    ],
+    choices: [
+      { text: "IT'S DONE.", reply: ["It's done. Go and live, Razz."] },
+      { text: "HE WASN'T WORTH IT.", reply: ['No. He never was.'] },
     ],
   },
 ];
@@ -704,6 +1005,22 @@ export function spawnTag(s: Spawn): string {
   return s === 'enforcers' ? 'enforcer' : s;
 }
 
+/**
+ * What a beat pays when it is done: 500 credits a chapter (twice what it was). A run that wins its fights,
+ * bribes Reyes, skips the hive and refuses Halvarn has about 14,000 credits on reaching chapter 5 and about
+ * 16,500 once Halvarn's offer is heard: a destroyer (14,000) and a first system upgrade (840), with some over
+ * for repairs. (docs/story-review.md had it at about 9,000: a frigate and nothing more.)
+ */
+export const STORY_PAY = 500;
+export function storyPay(b: Beat): number {
+  return STORY_PAY * b.chapter;
+}
+
+/** THE LONG GAME's way on: the beat it picks up at, and seconds after the ending (or after loading it) it takes. */
+export const RECKONING = 'long_call';
+export const LONG_GAME_AFTER = 60;
+export const LONG_GAME_LOADED = 20;
+
 /** Seconds as M:SS. */
 export function clockText(s: number): string {
   const t = Math.max(0, Math.ceil(s));
@@ -719,8 +1036,14 @@ export interface StoryHost {
   storyReward(credits: number, text: string): void;
   /** An objective failed: say so. */
   storyFailed?(text: string): void;
-  /** A failed beat's ships leave (a tail that got away, a flagship that ran). */
+  /** A failed beat's ships leave (a tail that got away, a flagship that ran); a retried beat's withdraw. */
   storyDismiss?(tag: string): void;
+  /** A decisive beat goes back to waiting for Razz (shot down, or the Seam's clock ran out): say so. */
+  storyRetry?(text: string): void;
+  /** Whether Razz is in flight and alive (the contact asks for READY again only then). */
+  storyFlying?(): boolean;
+  /** The class of hull Razz flies now (lines that mention the ship read it as the beat begins). */
+  storyHull?(): 'shuttle' | 'fighter' | 'transport' | 'warship';
   /** Whether story clocks run now (in flight; not in port or aboard a boarded ship). */
   storyClock?(): boolean;
   /** Credits on hand: a reply that costs money is offered only when Razz can pay. */
@@ -780,6 +1103,22 @@ export class Story {
   private entryLog = 0;
   /** Replies already paid out ('beat:reply'). */
   private readonly paid = new Set<string>();
+  /** A decisive beat: Razz has answered READY (always true on any other beat). */
+  ready = true;
+  /** Times Razz has been sent back to try a decisive beat again (the Seam watches it: trench.ts). */
+  retries = 0;
+  /** The READY prompt is what is on the channel now. */
+  private asking = false;
+  /** What the READY prompt's answer does, once its reply has been heard. */
+  private act: Choice['act'] | null = null;
+  /** Seconds until the contact asks again after a retry (-1: not waiting to). */
+  private askIn = -1;
+  /** The record the next outcome leaves instead of the beat's own (the escort's true end, a concession...). */
+  private logNext: string | null = null;
+  /** Whether Razz was in flight last frame (launching while a decisive beat waits brings the question back). */
+  private wasFlying = true;
+  /** Seconds since the story ended (THE LONG GAME picks up again after a while: LONG_GAME_AFTER). */
+  private endedT = 0;
 
   /** False in a world that has no story (a multiplayer sandbox): no beat, no contact, nothing to wait for. */
   active = true;
@@ -801,6 +1140,32 @@ export class Story {
 
   get talking(): boolean {
     return this.line >= 0;
+  }
+
+  /** The beat's ships have been sent in and its mission is under way (the world keeps that fight going). */
+  get fighting(): boolean {
+    return !this.complete && this.live && this.ready && !this.pendingSpawn;
+  }
+
+  /** A decisive beat whose other side is waiting for Razz to say READY. */
+  get waiting(): boolean {
+    const b = this.current;
+    return !!b?.decisive && !this.ready;
+  }
+
+  /** The current beat decides a branch or an ending. */
+  get decisive(): Decisive | null {
+    return this.current?.decisive ?? null;
+  }
+
+  /**
+   * Razz calls the contact of a decisive beat that is waiting (ENTER in flight, or launching from a dock):
+   * the READY question comes again. False if there is nothing to answer.
+   */
+  hail(): boolean {
+    if (!this.waiting || this.line >= 0) return false;
+    this.openReady();
+    return true;
   }
 
   /** Razz is picking a reply. */
@@ -835,7 +1200,14 @@ export class Story {
   get epilogue(): string {
     const b = BEAT[this.ending];
     if (!b?.epilogue) return '';
-    return b.proof && this.flags.has('hive:proof') ? `${b.epilogue} ${b.proof}` : b.epilogue;
+    const text = this.resolveLines(b.epilogue).join(' ');
+    return this.flags.has('hive:proof') && this.proofText ? `${text} ${this.proofText}` : text;
+  }
+
+  /** What the ending's summary adds about Corwin's recorder (said only with 'hive:proof'). */
+  get proofText(): string {
+    const b = BEAT[this.ending];
+    return b?.proof ? this.resolveLines(b.proof).join(' ') : '';
   }
 
   /** For the save slot list: "CH 2 OLD DEBTS", or the ending. */
@@ -896,16 +1268,60 @@ export class Story {
     this.timer = b.limit ?? -1;
     this.live = false;
     this.go = null;
+    // Lines about Razz's ship read the hull flown now, not the one the opening started in.
+    const hull = this.host.storyHull?.();
+    if (hull) {
+      for (const k of ['shuttle', 'fighter', 'transport', 'warship']) this.flags.delete(`hull:${k}`);
+      this.flags.add(`hull:${hull}`);
+    }
     this.script = this.resolveLines(b.lines);
     this.mode = 'lines';
     this.said = '';
     this.offered = [];
     this.line = this.script.length ? 0 : -1;
     this.serial++;
-    // Whoever the beat sends in arrives once the contact has finished talking.
+    // Whoever the beat sends in arrives once the contact has finished talking (a decisive beat's: once Razz is ready).
     this.pendingSpawn = b.spawn ?? null;
-    this.entryFlags = [...this.flags];
+    this.ready = !b.decisive;
+    this.retries = 0;
+    this.asking = false;
+    this.act = null;
+    this.askIn = -1;
+    this.logNext = null;
+    // (The hull flags are read afresh as each beat begins: they are never saved.)
+    this.entryFlags = [...this.flags].filter((f) => !f.startsWith('hull:'));
     this.entryLog = this.log.length;
+  }
+
+  /** Put a decisive beat's READY question on the channel. */
+  private openReady(): void {
+    const d = BEAT[this.id]?.decisive;
+    if (!d) return;
+    this.script = this.resolveLines(this.retries > 0 ? d.again : d.ask);
+    if (!this.script.length) this.script = ['...'];
+    this.mode = 'lines';
+    this.asking = true;
+    this.said = '';
+    this.line = 0;
+    this.chars = 0;
+    this.askIn = -1;
+    this.serial++;
+  }
+
+  /** The READY prompt's replies. */
+  private readyChoices(d: Decisive): Choice[] {
+    return [
+      { text: 'READY.', reply: d.readyReply, act: 'ready' },
+      { text: 'NOT YET.', reply: d.waitReply, act: 'wait' },
+      { text: d.concede, reply: d.concedeReply, act: 'concede' },
+    ];
+  }
+
+  /** Close the channel. */
+  private hangUp(): void {
+    this.line = -1;
+    this.mode = 'lines';
+    this.asking = false;
   }
 
   /** Player pressed the talk key: finish the typewriter, or move to the next line. */
@@ -923,6 +1339,22 @@ export class Story {
       this.serial++;
       return;
     }
+    // The READY question has been asked: its three answers.
+    if (this.mode === 'lines' && this.asking && b.decisive) {
+      this.offered = this.readyChoices(b.decisive);
+      this.mode = 'choice';
+      this.choiceSel = 0;
+      return;
+    }
+    // The answer to READY has been heard: do what it said.
+    if (this.mode === 'reply' && this.act) {
+      const act = this.act;
+      this.act = null;
+      this.hangUp();
+      if (act === 'ready') this.ready = true;
+      else if (act === 'concede') this.concede();
+      return;
+    }
     // The contact has finished: offer replies once, then close the channel.
     if (this.mode === 'lines' && b.choices?.length) {
       const funds = this.host.funds?.() ?? Infinity;
@@ -933,9 +1365,19 @@ export class Story {
         return;
       }
     }
-    this.line = -1;
-    this.mode = 'lines';
+    // A decisive beat: the talk is over, and the contact asks whether Razz is ready.
+    if (b.decisive && !this.ready) { this.openReady(); return; }
+    this.hangUp();
     if (b.trigger === 'talk') this.resolve('ok');
+  }
+
+  /** Razz gives up a decisive fight: the beat goes its `fail` way, by choice. */
+  private concede(): void {
+    const b = this.current;
+    if (!b?.decisive) return;
+    this.flags.add(`${b.id}:conceded`);
+    this.logNext = b.decisive.concedeLog;
+    this.fail(b.decisive.concede.replace(/\.$/, ''));
   }
 
   /** Razz answers; returns the choice so the world can apply its credits and standing. */
@@ -949,6 +1391,8 @@ export class Story {
     for (const f of c.set ?? []) this.flags.add(f);
     if (c.log) this.log.push(c.log);
     if (c.go) this.go = c.go;
+    this.act = c.act ?? null;
+    this.asking = false;
     this.mode = 'reply';
     this.said = c.text;
     this.script = this.resolveLines(c.reply);
@@ -977,9 +1421,11 @@ export class Story {
     const b = this.current;
     if (!b) return;
     // The Seam (game/trench.ts): the Bellows was hit while it was open, or the cache woke first.
+    // (The cache waking is no ending: the ward holds, and Razz can go down again.)
     if (e === 'vent' || e === 'woke') {
       if (b.trigger !== 'trench') return;
       if (e === 'vent') this.resolve('ok');
+      else if (b.decisive) this.retry(b.failText ?? 'THE CACHE WOKE');
       else { this.flags.add('trench:woke'); this.fail(b.failText ?? 'THE CACHE WOKE'); }
       return;
     }
@@ -989,28 +1435,71 @@ export class Story {
       // before Locke asked or after it was skipped or lost, the journal records the find.)
       this.flags.add('recorder');
       this.flags.add('hive:proof');
+      // Saved at once: a save replays the beat from its start, and the recorder is aboard from now on.
+      for (const f of ['recorder', 'hive:proof']) if (!this.entryFlags.includes(f)) this.entryFlags.push(f);
       if (!['hive_call', 'hive_wings', 'hive_descent', 'hive_cave'].includes(b.id)) {
-        this.log.push("CUT CORWIN'S RECORDER OUT OF THE HIVE ON LUMEN SHARD.");
+        this.log.splice(this.entryLog, 0, "CUT CORWIN'S RECORDER OUT OF THE HIVE ON LUMEN SHARD.");
+        this.entryLog++;
       }
       return;
     }
-    if (b.trigger === 'escort') {
+    // (The escort's record says how she was really lost: shot down, or left behind.)
+    if (b.trigger === 'escort' && this.live) {
       if (e === 'arrived') this.resolve('ok');
-      else if (e === 'lost') this.fail(b.failText ?? 'THE SHIP WAS LOST');
-      else if (e === 'abandoned') this.fail('YOU LEFT HER BEHIND');
+      else if (e === 'lost') { this.flags.add('mara:pod'); this.fail(b.failText ?? 'THE SHIP WAS LOST'); }
+      else if (e === 'abandoned') { this.flags.add('mara:alone'); this.logNext = b.logAlone ?? null; this.fail('YOU LEFT HER BEHIND'); }
+      else if (e === 'died') { this.flags.add('mara:alone'); this.logNext = b.logAlone ?? null; this.fail('YOU WERE SHOT DOWN'); }
+      return;
     }
-    if (e === 'died' && b.failOnDeath && this.live && !this.complete && this.current === b) this.fail('YOU WERE SHOT DOWN');
+    if (e === 'died' && b.failOnDeath && this.live && !this.complete && this.current === b) {
+      // A decisive fight is never lost by dying: the other side withdraws, and Razz tries again.
+      if (b.decisive) this.retry('YOU WERE SHOT DOWN');
+      else this.fail('YOU WERE SHOT DOWN');
+    }
+  }
+
+  /**
+   * Razz was shot down in a decisive fight (or the Seam's clock ran out): the beat stays open. Its ships
+   * withdraw, its clock is reset, and once Razz is back in flight the contact asks for READY again.
+   */
+  private retry(why: string): void {
+    const b = this.current;
+    if (!b?.decisive) return;
+    this.retries++;
+    this.ready = false;
+    this.live = false;
+    this.kills = 0;
+    this.timer = b.limit ?? -1;
+    if (b.spawn) this.host.storyDismiss?.(spawnTag(b.spawn));
+    this.pendingSpawn = b.spawn ?? null;
+    this.flash = 3.5;
+    this.flashOk = false;
+    this.flashText = `${why} - ${b.decisive.waiting}`;
+    this.host.storyRetry?.(`${why} - ${b.decisive.waiting}`);
+    this.askIn = 6;
   }
 
   update(dt: number): void {
     if (!this.active) return;
     this.flash = Math.max(0, this.flash - dt);
-    if (this.line < 0) {
+    // THE LONG GAME is an ending; after a while, Halvarn's trail is picked up again (the reckoning arc).
+    if (this.complete) { this.longGame(dt); return; }
+    // (A decisive beat is under way only once Razz has said READY.)
+    if (this.line < 0 && this.ready) {
       this.live = true;
       if (this.pendingSpawn && this.host.spawnStoryShips(this.pendingSpawn) !== false) this.pendingSpawn = null;
     }
     const b = this.current;
     if (!b) return;
+    // Shot down in a decisive fight, or launching from a dock while the other side waits: once Razz is
+    // (back) in flight, the contact asks again.
+    const flying = this.host.storyFlying?.() !== false;
+    if (this.waiting && this.line < 0 && flying && !this.wasFlying && this.askIn < 0) this.askIn = 1.5;
+    this.wasFlying = flying;
+    if (this.askIn >= 0 && this.line < 0 && flying) {
+      this.askIn -= dt;
+      if (this.askIn < 0) this.hail();
+    }
     if (this.line >= 0) this.chars = Math.min(this.script[this.line].length, this.chars + dt * 55);
     if (this.live && this.timer > 0 && this.host.storyClock?.() !== false) {
       this.timer = Math.max(0, this.timer - dt);
@@ -1021,7 +1510,30 @@ export class Story {
     else if (this.line < 0 && b.trigger === 'planet' && this.host.distanceTo(b.target!, 'planet') < 0) this.resolve('ok');
     else if (b.trigger === 'pirates' && this.kills >= (b.amount ?? 1)) this.resolve('ok');
     // The recorder is aboard: the hive's beat is done (and the sky's, if Razz slipped down past the broodmother).
-    else if (this.line < 0 && this.flags.has('recorder') && (b.trigger === 'hive' || b.id === 'hive_descent')) this.resolve('ok');
+    else if (this.line < 0 && this.flags.has('recorder') && (b.trigger === 'hive' || b.id === 'hive_descent')) {
+      // (Slipping past the broodmother is not clearing the sky: the record says what happened.)
+      if (b.id === 'hive_descent') { this.flags.add('hive:slipped'); this.logNext = "SLIPPED PAST THE BROODMOTHER AND CUT CORWIN'S RECORDER OUT OF THE HIVE."; }
+      this.resolve('ok');
+    }
+  }
+
+  /**
+   * THE LONG GAME ended with Halvarn away with the shard. It is an ending, but not the last word: a while
+   * later (also a while after loading a save that ended there) Mara calls, and the reckoning arc begins.
+   */
+  private longGame(dt: number): void {
+    if (this.ending !== 'end_escape' || !BEAT[RECKONING]) return;
+    this.endedT += dt;
+    if (this.endedT < LONG_GAME_AFTER) return;
+    this.complete = false;
+    this.ending = '';
+    this.flags.add('long_game');
+    this.enter(RECKONING);
+  }
+
+  /** Skip THE LONG GAME's wait (the tests and the debug console). */
+  pickUpLongGame(): void {
+    if (this.complete && this.ending === 'end_escape') this.longGame(LONG_GAME_AFTER);
   }
 
   /** Settle the current beat as if its mission had gone this way (the route tests and the debug console). */
@@ -1044,7 +1556,8 @@ export class Story {
     const b = BEAT[this.id];
     if (!b || this.complete) return;
     this.flags.add(`${b.id}:${o}`);
-    const rec = o === 'fail' ? b.logFail : o === 'captured' ? b.logCaptured ?? b.log : b.log;
+    const rec = this.logNext ?? (o === 'fail' ? b.logFail : o === 'captured' ? b.logCaptured ?? b.log : b.log);
+    this.logNext = null;
     if (rec) this.log.push(rec);
     this.flash = 3.5;
     if (o === 'fail') {
@@ -1055,7 +1568,7 @@ export class Story {
     } else {
       this.flashOk = true;
       this.flashText = b.title;
-      this.host.storyReward(250 * b.chapter, `OBJECTIVE COMPLETE: ${b.title}`);
+      this.host.storyReward(storyPay(b), `OBJECTIVE COMPLETE: ${b.title}`);
     }
     this.failReason = '';
     const next = b.ending ? undefined : this.pick(o === 'fail' ? b.fail : o === 'captured' ? b.captured ?? b.next : this.go ?? b.next);
@@ -1066,6 +1579,7 @@ export class Story {
       this.mode = 'lines';
       this.timer = -1;
       this.pendingSpawn = null;
+      this.endedT = 0;
       return;
     }
     this.enter(next);
@@ -1075,7 +1589,7 @@ export class Story {
   snapshot(): StorySave {
     const done = this.complete;
     return {
-      id: this.id, flags: done ? [...this.flags] : this.entryFlags.slice(), timer: this.timer,
+      id: this.id, flags: done ? [...this.flags].filter((f) => !f.startsWith('hull:')) : this.entryFlags.slice(), timer: this.timer,
       log: done ? [...this.log] : this.log.slice(0, this.entryLog), complete: done, ending: this.ending, paid: [...this.paid],
     };
   }
@@ -1101,6 +1615,8 @@ export class Story {
         this.line = -1;
         this.timer = -1;
         this.pendingSpawn = null;
+        // (A save that ended in THE LONG GAME picks the trail up a short while after it loads.)
+        this.endedT = LONG_GAME_AFTER - LONG_GAME_LOADED;
         return;
       }
       this.complete = false;

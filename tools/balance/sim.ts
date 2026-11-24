@@ -16,7 +16,9 @@ import { buildModels } from '../../src/game/models';
 import { World, type Controls, type Pilot, type Ship } from '../../src/game/world';
 import { SCENARIOS, openSpace, sideOf, stageScenario, type Scenario, type Staged } from '../../src/game/scenarios';
 import { mulberry32 } from '../../src/core/noise';
-import { C_FRIGATE } from '../../src/game/races';
+import { C_DESTROYER, C_DREADNOUGHT, C_FIGHTER, C_FRIGATE, R_HELIOS } from '../../src/game/races';
+import { ROLE_PIRATE } from '../../src/game/world';
+import { upgrade } from '../../src/game/scenarios';
 import { DIFFICULTIES, DIFFICULTY_NAMES } from '../../src/game/difficulty';
 
 class NodeImageData { data: Uint8ClampedArray; constructor(public width: number, public height: number) { this.data = new Uint8ClampedArray(width * height * 4); } }
@@ -74,9 +76,11 @@ function bot(w: World, pilot: Pilot, foes: Ship[], b: BotState): Controls {
   pilot.selected = t;
   const dx = t.x - p.x, dy = t.y - p.y, d = Math.hypot(dx, dy);
   const warship = p.mounts.length > 0;
-  const lt = d / (warship ? 800 : 600);
-  c.aimX = t.x + (t.vx - p.vx * 0.5) * lt;
-  c.aimY = t.y + (t.vy - p.vy * 0.5) * lt;
+  // (FIN: a warship leads with her main battery's own shot speed, on the whole of the closing speed.)
+  const fin = !!process.env.FIN && warship;
+  const lt = d / (fin ? 700 : warship ? 800 : 600);
+  c.aimX = t.x + (t.vx - p.vx * (fin ? 1 : 0.5)) * lt;
+  c.aimY = t.y + (t.vy - p.vy * (fin ? 1 : 0.5)) * lt;
   c.aimValid = true;
   const toAim = Math.atan2(c.aimX - p.x, c.aimY - p.y), toT = Math.atan2(dx, dy);
   const side = (p.inst.id & 1) ? 1 : -1;
@@ -157,7 +161,41 @@ interface Fight {
   down: number;
 }
 
+// ---- the story's finale (docs/storyfix.md item 4) -----------------------------------------------
+/**
+ * The finale's fights as the story stages them: Halvarn's enforcers in waves (two fighters, then the frigate,
+ * with an escort fighter on HARD and ACE), and the Ashgrave out of the Seam with her shields out for the
+ * Bellows' window and Razz's allies (world-flown, after her). A fight counts as won only if Razz's own ship
+ * comes through it (shot down, Razz recovers at a dock and tries again: that attempt is lost).
+ * Hulls: 'mk1' a first system upgrade (shields Mk I), 'up' a well-kept ship (scenarios.ts upgrade: Mk III).
+ */
+interface Finale extends Scenario { enforcers?: boolean; waves?: number[][]; bellows?: boolean; mustLive?: boolean; fit?: 'mk1' | 'up' }
+const F = C_FIGHTER, FR = C_FRIGATE, DE = C_DESTROYER;
+const ALLY2 = [{ cls: FR }, { cls: F }];
+const ALLY4 = [{ cls: FR }, { cls: F }, { cls: FR }, { cls: F }];
+const FINALE: Finale[] = [
+  { key: 'enf-fighter-mk1', name: 'FIGHTER (SHIELDS MK I) V ENFORCER WAVES', a: [{ cls: F, pilot: true }], b: [], enforcers: true, fit: 'mk1', mustLive: true, limit: 600 },
+  { key: 'enf-fighter-up', name: 'UPGRADED FIGHTER V ENFORCER WAVES', a: [{ cls: F, pilot: true }], b: [], enforcers: true, fit: 'up', mustLive: true, limit: 600 },
+  { key: 'enf-frigate-mk1', name: 'FRIGATE (SHIELDS MK I) V ENFORCER WAVES', a: [{ cls: FR, pilot: true }], b: [], enforcers: true, fit: 'mk1', mustLive: true, limit: 600 },
+  { key: 'enf-frigate-up', name: 'UPGRADED FRIGATE V ENFORCER WAVES', a: [{ cls: FR, pilot: true }], b: [], enforcers: true, fit: 'up', mustLive: true, limit: 600 },
+  { key: 'enf-dest-mk1', name: 'DESTROYER (SHIELDS MK I) V ENFORCER WAVES', a: [{ cls: DE, pilot: true }], b: [], enforcers: true, fit: 'mk1', mustLive: true, limit: 600 },
+  { key: 'ash-dest-mk1-2', name: 'DESTROYER (SHIELDS MK I) + 2 ALLIES V ASHGRAVE', a: [{ cls: DE, pilot: true }, ...ALLY2], b: [], ashgrave: true, bellows: true, fit: 'mk1', mustLive: true, limit: 900 },
+  { key: 'ash-dest-up-2', name: 'UPGRADED DESTROYER + 2 ALLIES V ASHGRAVE', a: [{ cls: DE, pilot: true }, ...ALLY2], b: [], ashgrave: true, bellows: true, fit: 'up', mustLive: true, limit: 900 },
+  { key: 'ash-dest-up-0', name: 'UPGRADED DESTROYER ALONE V ASHGRAVE', a: [{ cls: DE, pilot: true }], b: [], ashgrave: true, bellows: true, fit: 'up', mustLive: true, limit: 900 },
+  { key: 'ash-frig-up-2', name: 'UPGRADED FRIGATE + 2 ALLIES V ASHGRAVE', a: [{ cls: FR, pilot: true }, ...ALLY2], b: [], ashgrave: true, bellows: true, fit: 'up', mustLive: true, limit: 900 },
+  { key: 'ash-dread-up-2', name: 'UPGRADED DREADNOUGHT + 2 ALLIES V ASHGRAVE', a: [{ cls: C_DREADNOUGHT, pilot: true }, ...ALLY2], b: [], ashgrave: true, bellows: true, fit: 'up', mustLive: true, limit: 900 },
+  // The reckoning after THE LONG GAME: the Ashgrave patched, her shields up (no Bellows), with the allies.
+  { key: 'rk-dest-mk1-2', name: 'RECKONING: DESTROYER (SHIELDS MK I) + 2 ALLIES', a: [{ cls: DE, pilot: true }, ...ALLY2], b: [], ashgrave: true, fit: 'mk1', mustLive: true, limit: 900 },
+  { key: 'rk-dest-up-2', name: 'RECKONING: UPGRADED DESTROYER + 2 ALLIES', a: [{ cls: DE, pilot: true }, ...ALLY2], b: [], ashgrave: true, fit: 'up', mustLive: true, limit: 900 },
+  { key: 'ash-frig-up-4', name: 'UPGRADED FRIGATE + 4 ALLIES V ASHGRAVE', a: [{ cls: FR, pilot: true }, ...ALLY4], b: [], ashgrave: true, bellows: true, fit: 'up', mustLive: true, limit: 900 },
+];
+
 function fight(sc: Scenario, seed: number): Fight {
+  // The enforcers' waves at this level (world.ts spawnStoryShips): the fighters one or two at a time, then the frigate.
+  if ((sc as Finale).enforcers) {
+    const pack = DIFFICULTIES[diffNow].pack;
+    sc = { ...sc, b: pack > 1 ? [C_FIGHTER, C_FIGHTER] : [C_FIGHTER], waves: pack > 1 ? [[C_FRIGATE]] : [[C_FIGHTER], [C_FRIGATE]] } as Finale;
+  }
   const r = mulberry32(seed * 7919 + 17);
   Math.random = r;
   const w = new World(models, stacks);
@@ -184,6 +222,19 @@ function fight(sc: Scenario, seed: number): Fight {
   }
   const st: Staged = stageScenario(w, sc, cx + (r() - 0.5) * 200, cy + (r() - 0.5) * 200, players);
   for (const s of [...st.a, ...st.b]) s.heading += (r() - 0.5) * 0.4;
+  const fin = sc as Finale;
+  if (fin.fit) for (const p of st.pilots) {
+    if (fin.fit === 'up') upgrade(p.ship);
+    else p.ship.setUpgrades([1, 0, 0, 0]);
+    p.ship.hull = p.ship.hullMax; p.ship.shield = p.ship.shieldMax;
+  }
+  // The finale's allies fly as the story's do (world.ts: tag 'ally', after the Ashgrave).
+  if (fin.ashgrave && fin.mustLive) for (const s of st.a) if (!s.pilot) { s.tag = 'ally'; s.home = null; }
+  if (fin.bellows) for (const s of st.b) if (s.tag === 'boss') h.bellowsOut(s, w.diff.bellows);
+  if (fin.key.startsWith('rk-')) for (const s of st.b) if (s.tag === 'boss') w.patchAshgrave(s);
+  let waveK = 0, pilotDown = false, waveAt = -1;
+  const toughen = (s: Ship): void => { const k = DIFFICULTIES[diffNow].enfHull; s.hullMax = s.hull = Math.round(s.hullMax * k); s.shieldMax = s.shield = Math.round(s.shieldMax * k); };
+  if (fin.enforcers) for (const s of st.b) { s.tag = 'enforcer'; toughen(s); }
   // A light-hull test the world flies on both sides is a mirror match but for the roles: side A is a patrol, side B
   // a pirate, and a pirate below a fifth of her hull turns tail and holds her fire (`think`) for good, so her foe
   // shot her in the back. Here she fights on as a patrol does (a tagged pirate never runs). With a pilot on side A
@@ -233,12 +284,30 @@ function fight(sc: Scenario, seed: number): Fight {
     const na = alive(0).length, nb = alive(1).length;
     if (na < wasA || nb < wasB) lastKill = w.time;
     wasA = na; wasB = nb;
+    if (fin.mustLive && st.pilots.some((p) => !p.ship.alive)) { pilotDown = true; break; }
+    if (!nb && na && fin.waves && waveK < fin.waves.length) {
+      // (The next wave ten seconds after the last ship of this one: ENFORCER_GAP.)
+      if (waveAt < 0) waveAt = w.time + 10;
+      if (w.time < waveAt) continue;
+      waveAt = -1;
+      // The next wave comes in on the pilot, as the story sends it (with an escort on HARD and ACE).
+      const p = st.pilots[0].ship, last = waveK === fin.waves.length - 1, wave = [...fin.waves[waveK++], ...(last && DIFFICULTIES[diffNow].escort ? [F] : [])];
+      wave.forEach((cls, k) => {
+        const a = r() * Math.PI * 2, d = 1200 + k * 160;
+        const s = w.placeShip(w.makeShip(R_HELIOS, cls, ROLE_PIRATE), p.x + Math.sin(a) * d, p.y + Math.cos(a) * d, 0);
+        s.tag = 'enforcer'; s.committed = true; s.target = p; s.hauntX = cx; s.hauntY = cy;
+        if (cls !== F || k < fin.waves![waveK - 1].length) toughen(s);
+        st.b.push(s);
+      });
+      wasB = alive(1).length;
+      continue;
+    }
     if (!na || !nb) break;
   }
   const na = alive(0), nb = alive(1);
   if (process.env.BEAR) console.log('bear A', (bear.a / bear.n).toFixed(2), 'B', (bear.b / bear.n).toFixed(2), 'open', (bear.o / bear.n).toFixed(2), 'ext', (bear.e / bear.n).toFixed(2), 'jink', (bear.j / bear.n).toFixed(2));
   if (process.env.DEBUG) console.log(sc.key, seed, (w.time - t0).toFixed(1), st.a.map((s) => `${s.alive} ${Math.round(Math.hypot(s.x - cx, s.y - cy))} ${s.hull | 0}`).join(" "), "/", st.b.map((s) => `${s.alive} ${Math.round(Math.hypot(s.x - cx, s.y - cy))} ${s.hull | 0}`).join(" "));
-  f.winner = !nb.length && na.length ? 'A' : !na.length && nb.length ? 'B' : '-';
+  f.winner = pilotDown ? 'B' : !nb.length && na.length ? 'A' : !na.length && nb.length ? 'B' : '-';
   const win = f.winner === 'A' ? na : f.winner === 'B' ? nb : [];
   f.survivors = win.length;
   f.hullLeft = win.length ? win.reduce((a, s) => a + s.hull / s.hullMax, 0) / win.length : 0;
@@ -277,6 +346,29 @@ function summarize(sc: Scenario, fs: Fight[]): Row {
 }
 const pc = (v: number): string => `${Math.round(v * 100)}%`;
 const sec = (v: number): string => `${Math.round(v)}s`;
+
+if (process.env.FIN) {
+  const levels = process.env.FIN_DIFF ? process.env.FIN_DIFF.split(',').map(Number) : [0, 1, 2, 3];
+  const md: string[] = [];
+  for (const d of levels) {
+    diffNow = d;
+    console.log(`-- FINALE ${DIFFICULTY_NAMES[d]} (${SEEDS} seeds)`);
+    md.push(`### ${DIFFICULTY_NAMES[d]}`, '', '| fight | Razz wins | length | winner left |', '|---|---|---|---|');
+    for (const sc of FINALE) {
+      if (ONLY && !ONLY.split(',').includes(sc.key)) continue;
+      const t = Date.now();
+      const fs: Fight[] = [];
+      for (let k = 0; k < SEEDS; k++) fs.push(fight(sc, k + 1));
+      const row = summarize(sc, fs);
+      console.log(`${sc.key.padEnd(18)} win ${pc(row.winA).padStart(5)}  lose ${pc(row.winB).padStart(5)}  draw ${pc(row.draw).padStart(4)}  len ${sec(row.len)}  hull ${pc(row.hull)}   [${((Date.now() - t) / 1000).toFixed(0)}s]`);
+      md.push(`| ${sc.name} | ${pc(row.winA)} | ${sec(row.len)} | ${pc(row.hull)} hull |`);
+    }
+    md.push('');
+  }
+  writeFileSync('.gallery/finale.md', md.join(String.fromCharCode(10)));
+  console.log('wrote .gallery/finale.md');
+  process.exit(0);
+}
 
 const rows: Row[] = [];
 console.log(`${SEEDS} seeds a test`);

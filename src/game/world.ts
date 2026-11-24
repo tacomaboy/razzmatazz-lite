@@ -37,14 +37,14 @@ import { mulberry32 } from '../core/noise';
 import { TAU, clamp, damp, wrapAngle } from '../core/math';
 import {
   C_DESTROYER, C_FIGHTER, C_FREIGHTER, C_FRIGATE, C_SHUTTLE, C_TRANSPORT, C_CRUISER, C_DREADNOUGHT, C_BATTLECRUISER, C_CARRIER,
-  CLASSES, RACES, R_HELIOS, factionName, modelId, topSpeed, type ClassDef,
+  CLASSES, RACES, R_HELIOS, R_MORVAK, R_OSSAR, factionName, modelId, topSpeed, type ClassDef,
 } from './races';
 import { voxelEngines, voxelModel, voxelModelFinish, voxelModelTinted, voxelModelWreck, voxelSize } from './shipModels';
 import { FINISH_NAMES, FIN_CHROME, FIN_GOLD, FIN_STOCK } from '../render/metal';
 import { berthAxes, berthClearance, berthGlide, dockColumns, dockPartBounds, type BerthPose, type DockBounds } from './berth';
 import { dockPointsOf, emitParts, makeParts, poseParts, type DockPointDef, type StationPart } from './stationParts';
 import { GOODS, G_CONTRABAND, G_FUEL, G_MINERALS, G_TECH, G_WEAPONS, Market, ST_DEN, ST_MILITARY, ST_MINING, ST_REFINERY, ST_RESEARCH, ST_SENSOR, ST_SHIPYARD, ST_TRADING, generateMissions, type Mission } from './economy';
-import { Story, spawnTag, type Spawn, type StoryHost } from './story';
+import { ALLIES, Story, spawnTag, type Spawn, type StoryHost } from './story';
 import { Tutorial, type Lesson } from './tutorial';
 import { MANEUVER_COST, MANEUVER_DUR, MANEUVER_NAME, type ManeuverKind } from './maneuvers';
 import { SPECIALS, Specials, makeDrone, specialOf, type SpecialDef } from './specials';
@@ -64,6 +64,10 @@ import { PATROL_PASS, WRECK_LOGS, WRECK_NAMES, bearingText, compass, jobPos, rol
 export { Pilot, type Controls } from './pilot';
 
 export const ROLE_PLAYER = 0, ROLE_MERCHANT = 1, ROLE_PATROL = 2, ROLE_PIRATE = 3, ROLE_BOSS = 4;
+/** Seconds between the story enforcers' waves (keepStoryFight; the balance sim waits as long). */
+export const ENFORCER_GAP = 10;
+/** The reckoning's Ashgrave: her hull and shields as shares of the finale's (patchAshgrave). */
+export const ASH_PATCHED = 0.7;
 /** A bug (bugs.ts): hostile to every hull, at peace with its own kind, nobody's to talk to or take. */
 export { ROLE_FAUNA };
 
@@ -227,7 +231,7 @@ export class Ship {
   /** Where a raider with nothing to chase lurks, in a sector with no den: where she came in (NaN: not set yet). */
   hauntX = NaN;
   hauntY = NaN;
-  /** Story tag: 'tail' | 'enforcer' | 'boss' | 'hauler' | 'vip' (a ship Razz escorts) | ''. */
+  /** Story tag: 'tail' | 'enforcer' | 'escort' (rides with the enforcers' frigate) | 'boss' | 'hauler' | 'vip' (a ship Razz escorts) | 'ally' (Razz's, in the finale) | ''. */
   tag = '';
   /** A combat-test ship (scenarios.ts): she fights to the end, never stalking or breaking off from a pilot she cannot beat. */
   committed = false;
@@ -2370,7 +2374,8 @@ export class World implements StoryHost {
       // (A ship latched to her own flank is under her guns: they cannot bear on it.)
       !(o.pilot !== null && o.pilot.boardSeq.ship === s && this.latched(o.pilot)) &&
       Math.hypot(o.x - mx, o.y - my) - o.rad < spec.range * s.rangeMul && this.inArc(s, m, o.x, o.y, mx, my);
-    const pref = s.pilot ? s.pilot.lock : s.target;
+    // (The Ashgrave's batteries engage whatever is nearest of Razz's side, so Razz's allies draw some of her fire.)
+    const pref = s.pilot ? s.pilot.lock : s.tag === 'boss' ? null : s.target;
     if (ok(pref) && !(m.weapon === W_FLAK && pref.length >= CAPITAL_LEN)) return pref;
     let best: Ship | null = null, bd = Infinity;
     for (const o of this.ships) {
@@ -4004,6 +4009,27 @@ export class World implements StoryHost {
     // Not once her reactor is breached, though: then everyone aboard is running for the airlock.
     if (s.overloadT < 0 && this.friendAboard(pilot, s)) return true;
     return s.alive && !s.pilot && s.cls >= C_FRIGATE && !s.captured && s.shield <= 0 && s.overloadT < 0 && this.hostile(pilot.ship, s);
+  }
+
+  /**
+   * Near the Ashgrave without a way aboard yet: what boarding her still needs, for the prompt line (null when
+   * she is far, or boardable now). Her shields must be down (the Bellows' window, or shot down), Razz within
+   * 90 of her hull, and moving with her (under 90 apart).
+   */
+  boardHint(pilot: Pilot): string | null {
+    const p = pilot.ship;
+    if (!p.alive || pilot.boardPrompt || pilot.docked) return null;
+    const s = this.ships.find((q) => q.alive && q.tag === 'boss' && !q.captured);
+    if (!s) return null;
+    const gap = this.hullDist(s, p.x, p.y);
+    if (gap > 1200) return null;
+    const need: string[] = [];
+    if (s.shield > 0) need.push(`HER SHIELDS DOWN (${Math.round((100 * s.shield) / Math.max(1, s.shieldMax))}% LEFT)`);
+    else if (this.bellowsT > 0 && this.bellowsShip === s) need.push(`SHIELDS OUT ${Math.ceil(this.bellowsT)}S`);
+    if (gap >= p.half + 90) need.push(`CLOSE IN (${Math.round(gap)})`);
+    const rel = Math.hypot(p.vx - s.vx, p.vy - s.vy);
+    if (rel >= 90) need.push(`MATCH HER SPEED (${Math.round(rel)}/90)`);
+    return need.length ? `TO BOARD THE ASHGRAVE: ${need.join(', ')}` : null;
   }
 
   /** Another pilot of the session is aboard this ship now (their boarding tube is latched to her). */
@@ -5667,13 +5693,32 @@ export class World implements StoryHost {
       s.label = 'SHADOW (UNKNOWN)';
       s.target = p;
     } else if (kind === 'enforcers') {
-      for (let i = 0; i < 3; i++) {
+      // In waves: the two fighters (one at a time on EASY and NORMAL, together on HARD and ACE: difficulty.ts
+      // pack), then (once they are down) the frigate; on ACE a fighter rides with her (untagged: she does not
+      // count toward the three). Sent in again where a wave left off (keepStoryFight).
+      if (this.surface || this.trench.active) return false;
+      const k = this.story.kills;
+      const wave: number[] = k < 2 ? Array(Math.min(2 - k, Math.max(1, this.diff.pack))).fill(C_FIGHTER) : [C_FRIGATE];
+      wave.forEach((cls, i) => {
         const [x, y] = at(1200 + i * 160);
-        const s = this.placeShip(this.makeShip(R_HELIOS, i === 0 ? C_FRIGATE : C_FIGHTER, ROLE_PIRATE), x, y, 0);
+        const s = this.placeShip(this.makeShip(R_HELIOS, cls, ROLE_PIRATE), x, y, 0);
         s.tag = 'enforcer';
         s.label = `COMBINE ENFORCER (${s.def.name})`;
         s.target = p;
+        // (Cheap enforcers, as Halvarn says: lighter than their class on the easier levels, difficulty.ts enfHull.)
+        s.hullMax = s.hull = Math.round(s.hullMax * this.diff.enfHull);
+        s.shieldMax = s.shield = Math.round(s.shieldMax * this.diff.enfHull);
+      });
+      if (k >= 2 && this.diff.escort) {
+        const [x, y] = at(1400);
+        const e = this.placeShip(this.makeShip(R_HELIOS, C_FIGHTER, ROLE_PIRATE), x, y, 0);
+        e.label = 'COMBINE ESCORT (FIGHTER)';
+        // (Tagged so she withdraws with the rest on a retry and leaves once the fight is over; not an enforcer: she does not count.)
+        e.tag = 'escort';
+        e.committed = true;
+        e.target = p;
       }
+      this.say(k < 2 ? `WARNING: COMBINE ENFORCERS INBOUND - ${wave.length} FIGHTER${wave.length > 1 ? 'S' : ''}` : 'SECOND WAVE: COMBINE FRIGATE INBOUND', C.red);
     } else if (kind === 'hauler') {
       // The Combine's hauler with the cache core aboard, and a fighter riding shotgun.
       const [x, y] = at(1500);
@@ -5715,13 +5760,103 @@ export class World implements StoryHost {
       f.shieldMax = f.shield = Math.round(f.shieldMax * 1.8);
     } else {
       // (Not while the party is still in the Seam: the Ashgrave comes out once the Spindle has thrown them clear.)
-      if (this.trench.active) return false;
+      // (Nor down on a planet; and in the reckoning, only in the sector where Halvarn hides.)
+      if (this.trench.active || this.surface) return false;
+      const b = this.story.current;
+      if (b?.sector !== undefined && this.sectorIndex !== b.sector) return false;
       const [x, y] = at(3600);
-      const s = this.placeAshgrave(x, y, 0);
+      // The Seam's Bellows hit burned her shield generators: they are out as she comes (the boarding window),
+      // unless she is coming back to a fight she left (a surface trip: keepStoryFight), hurt as she was.
+      const kept = this.bossKept;
+      const s = this.placeAshgrave(x, y, 0, !kept && this.story.flags.has('trench_run:ok') && b?.id === 'ashgrave');
+      if (kept) { s.hull = Math.max(1, Math.round(s.hullMax * kept.hull)); s.shield = Math.round(s.shieldMax * kept.shield); }
+      if (b?.id !== 'ashgrave' && !kept) this.patchAshgrave(s);
       s.target = p;
-      this.say('WARNING: CAPITAL SHIP INBOUND - ASHGRAVE', C.red);
+      this.say(kept ? 'THE ASHGRAVE HAS FOUND YOU AGAIN' : 'WARNING: CAPITAL SHIP INBOUND - ASHGRAVE', C.red);
+      if (this.bellowsT > 0) this.say(`HER SHIELDS ARE OUT FOR ${Math.round(this.bellowsT)} SECONDS - BOARD HER: CLOSE, SLOW, ALONGSIDE`, C.orange);
+      this.spawnAllies(s);
     }
     return true;
+  }
+
+  /** Seconds until a story fight's missing ships are sent in (-1: not counting), and the beat attempt it counts for. */
+  private keepT = -1;
+  private keepKey = '';
+  /** Seconds Razz's allies have had nothing left to fight for (they head home at 20). */
+  private alliesT = 0;
+
+  /**
+   * A story fight under way stays a fight. Whatever cleared its ships without settling it (a trip down to a
+   * planet's surface and back, a jump that left them behind) they are sent in again a few seconds after Razz
+   * is back in open space; the enforcers' next wave comes the same way once the last is down. The Ashgrave
+   * comes back as hurt as she left. (Gates already bring pursuers along: loadSector.) Also runs the Bellows'
+   * window: the Ashgrave's shields held down until it closes.
+   */
+  private keepStoryFight(dt: number): void {
+    const st = this.story, b = st.current;
+    const key = b ? `${b.id}:${st.retries}` : '';
+    if (key !== this.keepKey) {
+      this.keepKey = key; this.bossKept = null; this.keepT = -1;
+      // (A new beat, or a retry: a window still open on a living Ashgrave is the one she just came out with.)
+      if (!this.bellowsShip?.alive) { this.bellowsT = 0; this.bellowsShip = null; }
+    }
+    if (this.bellowsT > 0) {
+      this.bellowsT -= dt;
+      const s = this.bellowsShip;
+      if (s?.alive) { s.shield = 0; s.shieldDelay = Math.max(s.shieldDelay, this.bellowsT); }
+      if (this.bellowsT <= 0) {
+        this.bellowsShip = null;
+        if (s?.alive) this.say("THE ASHGRAVE'S SHIELD GENERATORS ARE BACK UP", C.orange);
+      }
+    }
+    // The fight they came for is over (won, given up, or the story moved on): allies head home after a while,
+    // and the enforcers' escort fighter leaves with the rest of Halvarn's people.
+    if (b?.spawn !== 'boss' && this.ships.some((s) => s.alive && s.tag === 'ally')) {
+      this.alliesT += dt;
+      if (this.alliesT > 20) { this.alliesT = 0; this.storyDismiss('ally'); this.say('YOUR ALLIES HEAD HOME', C.green); }
+    } else this.alliesT = 0;
+    if (b?.spawn !== 'enforcers' && this.ships.some((s) => s.alive && s.tag === 'escort')) this.storyDismiss('escort');
+    if (!b?.spawn || !st.fighting) return;
+    const kind = b.spawn;
+    if (kind !== 'tail' && kind !== 'enforcers' && kind !== 'hauler' && kind !== 'boss') return;
+    const here = this.ships.find((s) => s.alive && s.tag === spawnTag(kind));
+    if (here) {
+      if (kind === 'boss') this.bossKept = { hull: here.hull / here.hullMax, shield: here.shieldMax ? here.shield / here.shieldMax : 0 };
+      this.keepT = -1;
+      return;
+    }
+    if (this.surface || this.trench.active || !this.storyFlying()) return;
+    // (The enforcers' next wave gives Razz ten seconds' breath: the shields come back.)
+    if (this.keepT < 0) this.keepT = kind === 'enforcers' && st.kills > 0 ? ENFORCER_GAP : 4;
+    this.keepT -= dt;
+    if (this.keepT < 0 && this.spawnStoryShips(kind)) this.keepT = -1;
+  }
+
+  /** The Ashgrave's hull and shields (shares) as she was last seen in this beat, if she left a fight unfinished. */
+  private bossKept: { hull: number; shield: number } | null = null;
+
+  /**
+   * Razz's allies (story.ts ALLIES, by the flags the route earned) come in with the Ashgrave, unless they are
+   * here already: lawful ships, after her, tagged 'ally' (they withdraw when Razz is shot down: storyRetry).
+   */
+  private spawnAllies(boss: Ship): void {
+    if (this.ships.some((s) => s.alive && s.tag === 'ally')) return;
+    const p = this.host.ship;
+    const race: Record<string, number> = { reyes: R_HELIOS, reyes_one: R_HELIOS, mara: R_OSSAR, deacon: R_MORVAK, tallow: R_MORVAK };
+    let n = 0;
+    for (const a of ALLIES) {
+      if (!this.story.test(a.if)) continue;
+      for (const kind of a.ships) {
+        const ang = this.rnd() * TAU, d = 500 + n * 90;
+        const s = this.placeShip(this.makeShip(race[a.id] ?? R_HELIOS, kind === 'frigate' ? C_FRIGATE : C_FIGHTER, ROLE_PATROL), p.x + Math.sin(ang) * d, p.y + Math.cos(ang) * d, p.heading);
+        s.tag = 'ally';
+        s.label = a.ships.length > 1 ? `${a.name} ${kind.toUpperCase()}` : a.name;
+        s.committed = true;
+        s.target = boss;
+        n++;
+      }
+      this.say(`${a.name} IS WITH YOU`, C.green);
+    }
   }
 
   distanceTo(name: string, kind: 'station' | 'planet'): number {
@@ -5767,6 +5902,26 @@ export class World implements StoryHost {
     }
   }
 
+  /** A decisive beat goes back to waiting for Razz: its ships have withdrawn (storyDismiss), and so do Razz's allies. */
+  storyRetry(text: string): void {
+    this.hear(this.host, 'missionFail');
+    this.tell(this.host, text, C.orange);
+    this.storyDismiss('ally');
+    this.storyDismiss('escort');
+  }
+
+  /** Razz is alive and in flight (not in port, not docking, not boarding, not dead). */
+  storyFlying(): boolean {
+    const pilot = this.host;
+    return pilot.ship.alive && pilot.deadTimer <= 0 && !pilot.docked && !pilot.boarding && pilot.dockSeq.phase === 0;
+  }
+
+  /** The kind of hull Razz flies now (for lines that mention it). */
+  storyHull(): 'shuttle' | 'fighter' | 'transport' | 'warship' {
+    const c = this.host.ship.cls;
+    return c >= C_FRIGATE ? 'warship' : c === C_FIGHTER ? 'fighter' : c === C_SHUTTLE ? 'shuttle' : 'transport';
+  }
+
   /** Story clocks run while the host is in flight, not in port or aboard a boarded ship. */
   storyClock(): boolean {
     const pilot = this.host;
@@ -5789,7 +5944,8 @@ export class World implements StoryHost {
    */
   spindleWanted(): boolean {
     if (this.tutorial) return false;
-    return !this.story.active || this.story.current?.trigger === 'trench';
+    // (A decisive beat: once Razz has told Locke READY.)
+    return !this.story.active || (this.story.current?.trigger === 'trench' && this.story.ready);
   }
 
   /**
@@ -5828,7 +5984,15 @@ export class World implements StoryHost {
   objectivePos(): { x: number; y: number; label: string } | null {
     if (this.tutorial) return this.tutorial.target();
     // In the Seam: down it to the Bellows.
-    if (this.trench.active && this.trench.phase === TR_RUN) return { x: TRENCH_X, y: WELL_Y, label: 'THE BELLOWS' };
+    if (this.trench.active && this.trench.phase === TR_RUN) {
+      // With Corwin's recorder aboard, the nav marks his line: the way through the next barrier, then the Bellows.
+      if (this.story.flags.has('hive:proof') && this.story.current?.trigger === 'trench') {
+        const p = this.host.ship;
+        const next = this.trench.layout.barriers.filter((q) => q.y > p.y + 40 && q.kind === 'plate').sort((a, c) => a.y - c.y)[0];
+        if (next) return { x: (next.gap[0] + next.gap[1]) / 2, y: next.y, label: "CORWIN'S LINE" };
+      }
+      return { x: TRENCH_X, y: WELL_Y, label: 'THE BELLOWS' };
+    }
     const b = this.story.current;
     if (!b) return null;
     if (b.trigger === 'trench') {
@@ -5851,6 +6015,11 @@ export class World implements StoryHost {
         return sd.hive ? { x: sd.hive.x, y: sd.hive.y, label: 'THE HIVE' } : null;
       }
       if (here === b.sector) {
+        // (The reckoning: on the Ashgrave once she is out; a station's beat: the station.)
+        const foe = b.spawn ? this.ships.find((q) => q.alive && q.tag === spawnTag(b.spawn!)) : undefined;
+        if (foe) return { x: foe.x, y: foe.y, label: foe.label };
+        const st = this.stations.find((q) => q.def.name === b.target);
+        if (st) return { x: st.x, y: st.y, label: st.def.name };
         const pl = this.sector.planets.find((q) => q.name === b.target);
         return pl ? { x: pl.x, y: pl.y, label: pl.name } : null;
       }
@@ -5979,6 +6148,7 @@ export class World implements StoryHost {
     for (let i = this.rocks.length - 1; i >= 0; i--) if (!this.rocks[i].alive) this.rocks.splice(i, 1);
     this.particles.update(dt, () => -1e9);
     this.story.update(dt);
+    if (this.story.active) this.keepStoryFight(dt);
     this.tutorial?.update(dt);
     // A new line on the story channel (or an answer to Razz) is a transmission.
     const ck = this.story.line >= 0 ? this.story.serial : -1;
@@ -6754,6 +6924,10 @@ export class World implements StoryHost {
         // Carrier wing: fight what threatens the carrier, otherwise fly escort.
         if (!s.mother.alive) s.mother = null;
         else if (!s.target || !s.target.alive) s.target = this.nearestHostile(s.mother, 1800 + s.mother.length);
+      } else if (s.tag === 'ally') {
+        // Razz's allies in the finale: the Ashgrave first, else whatever is hostile near Razz.
+        const boss = this.ships.find((q) => q.alive && q.tag === 'boss');
+        s.target = boss ?? this.nearestHostile(this.host.ship, 2500);
       } else if (s.role === ROLE_PATROL) {
         const t = this.nearestHostile(s, 1300 + s.length);
         s.target = t && s.home && Math.hypot(t.x - s.home.x, t.y - s.home.y) < 2600 ? t : null;
@@ -6812,6 +6986,10 @@ export class World implements StoryHost {
       const r = s.mother.half + 160;
       tx = s.mother.x + Math.sin(a) * r;
       ty = s.mother.y + Math.cos(a) * r;
+    } else if (s.tag === 'ally') {
+      // Nothing to fight: keep station on Razz.
+      const h = this.host.ship, a = this.time * 0.1 * s.orbit + s.inst.id;
+      tx = h.x + Math.sin(a) * (300 + s.half); ty = h.y + Math.cos(a) * (300 + s.half);
     } else if (s.role === ROLE_PATROL && s.home) {
       const a = this.time * (s.length >= CAPITAL_LEN ? 0.03 : 0.12) * s.orbit + s.inst.id;
       tx = s.home.x + Math.sin(a) * (s.home.dockRange + 350 + s.half);
@@ -6963,14 +7141,40 @@ export class World implements StoryHost {
   // Weapons
   // ------------------------------------------------------------------------------------------
 
-  /** The story's last boss, Halvarn's flagship: a Helios dreadnought (also staged by the combat tests). */
-  placeAshgrave(x: number, y: number, heading: number): Ship {
+  /**
+   * The story's last boss, Halvarn's flagship: a Helios dreadnought (also staged by the combat tests), her hull
+   * and shields set by the difficulty (difficulty.ts ashHull, ashShield; tuned with the balance sim). With
+   * `bellows`, her shields are out for the difficulty's window (the Bellows hit at the Seam burned her generators).
+   */
+  placeAshgrave(x: number, y: number, heading: number, bellows = false): Ship {
     const s = this.placeShip(this.makeShip(R_HELIOS, C_DREADNOUGHT, ROLE_BOSS), x, y, heading);
+    const D = this.diff;
     s.tag = 'boss';
     s.label = 'ASHGRAVE (HALVARN)';
-    s.hullMax = s.hull = Math.round(s.def.hull * 0.76);
-    s.shieldMax = s.shield = Math.round(s.def.shield * 0.72);
+    s.hullMax = s.hull = Math.round(s.def.hull * D.ashHull);
+    s.shieldMax = s.shield = Math.round(s.def.shield * D.ashShield);
+    if (bellows) this.bellowsOut(s, D.bellows);
     return s;
+  }
+
+  /**
+   * The Ashgrave in the reckoning, after THE LONG GAME: patched up with half her crew (Locke says so), her hull
+   * and shields at ASH_PATCHED of the finale's; no Bellows this time, so her shields are up (balance sim, rk-*).
+   */
+  patchAshgrave(s: Ship): void {
+    s.label = 'ASHGRAVE (HALVARN, PATCHED)';
+    s.hullMax = s.hull = Math.round(s.hullMax * ASH_PATCHED);
+    s.shieldMax = s.shield = Math.round(s.shieldMax * ASH_PATCHED);
+  }
+
+  /** Seconds the Ashgrave's shields stay out (the Bellows), and the ship it holds them down on. */
+  bellowsT = 0;
+  private bellowsShip: Ship | null = null;
+  private bellowsOut(s: Ship, sec: number): void {
+    s.shield = 0;
+    s.shieldDelay = Math.max(s.shieldDelay, sec);
+    this.bellowsShip = s;
+    this.bellowsT = sec;
   }
 
   /** A ship on the pilots' side: flown or crewed by one, or a wing or drone one called out. */
@@ -7162,9 +7366,13 @@ export class World implements StoryHost {
     // is scaled by `cap` (1 on NORMAL: the capital-ship balance stands).
     let armour = 1;
     if (attacker && attacker !== s) {
-      const D = this.diff, mine = this.pilotSide(s), theirs = this.pilotSide(attacker);
-      if (mine && !theirs) dmg *= s.mounts.length ? D.cap : attacker.mounts.length ? D.wdmg : D.dmg;
-      else if (theirs && !mine) {
+      // (Razz's allies in the finale count as Razz's side: the world hits them as it hits a pilot.)
+      const D = this.diff, mine = this.pilotSide(s) || s.tag === 'ally', theirs = this.pilotSide(attacker) || attacker.tag === 'ally';
+      if (mine && !theirs) {
+        dmg *= s.mounts.length ? D.cap : attacker.mounts.length ? D.wdmg : D.dmg;
+        // (The Ashgrave's guns, on Razz's side: the finale's tuning, difficulty.ts ashDmg.)
+        if (attacker.tag === 'boss') dmg *= D.ashDmg;
+      } else if (theirs && !mine) {
         if (!s.mounts.length) dmg *= D.taken;
         else if (!attacker.mounts.length) armour = D.armour;
         else dmg /= D.cap;

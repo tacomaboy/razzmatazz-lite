@@ -1576,6 +1576,16 @@ export function drawObjective(fb: FrameBuffer, world: World, cam: Camera, time: 
     const lines = wrap(obj, W - 150);
     lines.forEach((l, i) => text(fb, l, Math.floor((W - textWidth(l)) / 2), 37 + i * 7, WHITE));
     y = 38 + lines.length * 7;
+    // A fight that decides a branch or an ending: marked, with what the numbers recommend, and (until Razz
+    // says READY) who is waiting and how to answer.
+    const d = story.decisive;
+    if (d) {
+      const head = story.waiting ? `DECISIVE - ${d.waiting}` : 'DECISIVE';
+      for (const l of [head, d.rec, ...(story.waiting && !story.talking ? [keys('ENTER - TELL THEM YOU ARE READY')] : [])]) {
+        const c = l === head ? ALERT : GOLD;
+        for (const w of wrap(l, W - 150)) { text(fb, w, Math.floor((W - textWidth(w)) / 2), y, c); y += 7; }
+      }
+    }
     // A mission against the clock: the time left, red and blinking for the last twenty seconds.
     if (story.timer >= 0) {
       const t = `TIME ${clockText(story.timer)}`;

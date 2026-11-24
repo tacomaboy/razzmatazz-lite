@@ -13,7 +13,7 @@
  *
  *   npm run test:story
  */
-import { BEAT, BEATS, START, LEGACY, Story, type Outcome, type StoryHost } from '../../src/game/story';
+import { BEAT, BEATS, START, LEGACY, RECKONING, Story, type Outcome, type StoryHost } from '../../src/game/story';
 
 let failures = 0;
 const fail = (msg: string): void => { failures++; console.error(`FAIL: ${msg}`); };
@@ -68,9 +68,9 @@ function talkOut(st: Story): boolean {
 }
 
 /** Where a beat can lead: one result per reply and outcome (the next beat's state, or an ending). */
-function successors(s: State): { to: State | null; ending: string; how: string }[] {
+function successors(s: State): { to: State | null; ending: string; how: string; flags?: string[] }[] {
   const b = BEAT[s.id];
-  const out: { to: State | null; ending: string; how: string }[] = [];
+  const out: { to: State | null; ending: string; how: string; flags?: string[] }[] = [];
   const probe = at(s);
   const offered = talkOut(probe) ? probe.choices.length : 0;
   if (b.choices?.length) {
@@ -96,11 +96,11 @@ function successors(s: State): { to: State | null; ending: string; how: string }
         for (let i = 0; i < 200 && st.line >= 0; i++) st.advance();
         if (o) st.settle(o);
         const how = `${said || '(no reply)'}${o ? ` / ${o}` : ''}`;
-        out.push(st.complete ? { to: null, ending: st.ending, how } : { to: { id: st.id, flags: [...st.flags] }, ending: '', how });
+        out.push(st.complete ? { to: null, ending: st.ending, how, flags: [...st.flags] } : { to: { id: st.id, flags: [...st.flags] }, ending: '', how });
       } else {
         for (let i = 0; i < 200 && st.line >= 0; i++) st.advance();
         if (o) st.settle(o);
-        out.push(st.complete ? { to: null, ending: st.ending, how: o ?? '' } : { to: { id: st.id, flags: [...st.flags] }, ending: '', how: o ?? '' });
+        out.push(st.complete ? { to: null, ending: st.ending, how: o ?? '', flags: [...st.flags] } : { to: { id: st.id, flags: [...st.flags] }, ending: '', how: o ?? '' });
       }
     }
   }
@@ -136,6 +136,14 @@ function walk(s: State, path: string[]): number {
       reached.add(n.ending);
       endings.set(n.ending, (endings.get(n.ending) ?? 0) + 1);
       routes += 1;
+      // THE LONG GAME is an ending, and a while later the reckoning picks up from it (Story.longGame).
+      if (n.ending === 'end_escape') {
+        const q = new Story(host);
+        q.resume({ id: n.ending, flags: n.flags ?? [], timer: -1, log: [], complete: true, ending: n.ending });
+        q.pickUpLongGame();
+        if (q.complete || q.id !== RECKONING) fail('THE LONG GAME did not pick up again');
+        else { edges.get(s.id)!.add(RECKONING); routes += walk({ id: q.id, flags: [...q.flags] }, [...path, s.id, n.ending]); }
+      }
     }
   }
   onPath.delete(k);
@@ -214,7 +222,7 @@ for (let i = 0; i < LEGACY.length; i++) {
     if (!e.proof) fail(`${e.id}: no epilogue for the proof`);
     const q = new Story(host);
     q.resume({ id: e.id, flags: ['hive:proof'], timer: -1, log: [], complete: true, ending: e.id });
-    if (!q.epilogue.endsWith(e.proof ?? '#')) fail(`${e.id}: the epilogue leaves out the proof`);
+    if (!q.proofText || !q.epilogue.endsWith(q.proofText)) fail(`${e.id}: the epilogue leaves out the proof`);
   }
   // Found before Locke asked (on free flight): the call goes straight to the playback.
   const early = at({ id: 'graxis_run', flags: [] });

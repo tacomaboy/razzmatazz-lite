@@ -75,12 +75,14 @@ function shoot(w: World, s: Ship): void {
 // ---- the routes -------------------------------------------------------------------------------------
 console.log('Every road to the Ashgrave runs down the Seam:');
 {
-  const into = BEATS.filter((b) => [b.next, b.fail, b.captured].some((r) => r !== undefined && (typeof r === 'string' ? r === 'ashgrave' : r.some((x) => x.to === 'ashgrave'))));
-  check(into.length === 1 && into[0].id === 'trench_run', `only the Seam leads to the Ashgrave (${into.map((b) => b.id).join(', ')})`);
+  // (The Seam leads to Locke's rally call, who comes; and that to the Ashgrave: docs/storyfix.md.)
+  const leads = (to: string) => BEATS.filter((b) => [b.next, b.fail, b.captured].some((r) => r !== undefined && (typeof r === 'string' ? r === to : r.some((x) => x.to === to))));
+  const into = leads('ashgrave'), rally = leads('rally');
+  check(into.length === 1 && into[0].id === 'rally' && rally.length === 1 && rally[0].id === 'trench_run', `only the Seam leads to the Ashgrave, by Locke's rally (${into.map((b) => b.id).join(', ')}; ${rally.map((b) => b.id).join(', ')})`);
   const before = BEATS.filter((b) => [b.next, b.fail, b.captured].some((r) => r !== undefined && (typeof r === 'string' ? r === 'trench_run' : r.some((x) => x.to === 'trench_run'))));
   check(['mara_run', 'shard_taken', 'last_call'].every((id) => before.some((b) => b.id === id)), `every old way in goes to the Seam (${before.map((b) => b.id).join(', ')})`);
   const tb = BEAT.trench_run;
-  check(tb.chapter === 5 && tb.stage === 10 && tb.contact === 'locke' && tb.trigger === 'trench' && tb.next === 'ashgrave' && tb.fail === 'end_escape', 'chapter 5, stage 10, Dr. Locke; on to the Ashgrave, or the long game');
+  check(tb.chapter === 5 && tb.stage === 10 && tb.contact === 'locke' && tb.trigger === 'trench' && tb.next === 'rally' && tb.fail === 'end_escape' && !!tb.decisive, 'chapter 5, stage 10, Dr. Locke, decisive; on to the Ashgrave, or (by choice) the long game');
   check(!!tb.failText && !!tb.logFail && !!tb.log && (tb.choices?.length ?? 0) <= 3, 'its own fail text and journal lines; at most three replies');
   // Every way in, settled every way, through the Seam.
   const host = { spawnStoryShips: () => true, distanceTo: () => Infinity, storyReward: () => {} };
@@ -91,16 +93,16 @@ console.log('Every road to the Ashgrave runs down the Seam:');
     else s.settle(how as Outcome);
     check(s.id === 'trench_run', `${from} (${how}) goes to the Seam`);
     s.onEvent('vent');
-    check(s.id === 'ashgrave', `  and the Bellows hit goes on to the Ashgrave`);
+    check(s.id === 'rally', `  and the Bellows hit goes on to the Ashgrave (Locke's rally first)`);
   }
   const f = new Story(host);
-  f.resume({ id: 'trench_run', flags: [], timer: -1, log: [], complete: false, ending: '' });
+  f.resume({ id: 'trench_run', flags: ['hunted:fail'], timer: -1, log: [], complete: false, ending: '' });
   f.settle('fail');
-  check(f.id === 'end_escape' && f.flags.has('trench_run:fail'), 'failing the Seam: the long game');
-  check(f.text.length > 0 && !/beacon came up/.test(f.text) === false, `end_escape still opens on Locke finding Razz's beacon after being shot down`);
+  check(f.id === 'end_escape' && f.flags.has('trench_run:fail'), 'giving the Seam up: the long game');
+  check(/clear of the Spindle/.test(f.text), `end_escape opens on Locke watching from clear of the Spindle`);
   const lines: string[] = [];
   for (let i = 0; i < 20 && f.talking; i++) { lines.push(f.text); if (f.choosing) break; f.chars = 999; f.advance(); }
-  check(lines.some((l) => /opened the cache inside the Spindle/.test(l)) && !lines.some((l) => /jumped out with the shard/.test(l)), 'and says Halvarn opened the cache in the Spindle');
+  check(lines.some((l) => /opened the cache inside the Spindle/.test(l)) && !lines.some((l) => /jumped out with the shard/.test(l)), 'and (Halvarn holding the shard) says he opened the cache in the Spindle');
 }
 
 // ---- the descent over GRAXIS's ring -------------------------------------------------------------
@@ -257,7 +259,7 @@ console.log('The Bellows:');
   check(w.trench.phase === TR_WON, 'a pilot\'s shot that lands while it is open hits it: the ward falls');
   check(!w.spindleWardUp(), 'and the hull in space shows its ward down');
   step(w, 0.5);
-  check(w.story.id === 'ashgrave' && w.story.flags.has('trench_run:ok'), 'and the story goes on to the Ashgrave');
+  check(w.story.id === 'rally' && w.story.flags.has('trench_run:ok'), 'and the story goes on toward the Ashgrave (Locke says who comes)');
   talk(w);
   step(w, 1, () => shield(w));
   check(!w.ships.some((s) => s.tag === 'boss'), 'the Ashgrave does not come into the Seam');
@@ -276,14 +278,13 @@ console.log('Failing the Seam:');
   step(wf, 1, () => shield(wf));
   hid(wf).kill(wf.local.ship, null);
   step(wf, 0.2);
-  check(wf.story.id === 'end_escape' && wf.story.flags.has('trench_run:fail'), 'shot down in the Seam: the long game');
+  check(wf.story.id === 'trench_run' && wf.story.waiting && !wf.story.flags.has('trench_run:fail'), 'shot down in the Seam: a retry, not the long game');
   check(wf.trench.phase === TR_LOST || !wf.trench.active, 'and the run is over');
   const wc = storyWorld();
   wc.practiceTrench();
   wc.trench.barsLeft = 1;
   step(wc, 2.5, () => shield(wc));
-  check(wc.story.id === 'end_escape' && wc.story.flags.has('trench:woke'), 'the bars run out: the cache wakes, the long game');
-  check(/clear of the Spindle/.test(wc.story.text), `end_escape opens on Locke watching the ward flare (${wc.story.text.slice(0, 40)}...)`);
+  check(wc.story.id === 'trench_run' && wc.story.waiting && !wc.story.complete, 'the bars run out: the cache wakes, the ward holds, Razz tries again');
   step(wc, 12, () => shield(wc), () => !wc.trench.active && wc.descent.phase === 0);
   check(wc.sectorIndex === 0, 'and the Spindle throws Razz clear');
   // Difficulty sets the window and the guns.

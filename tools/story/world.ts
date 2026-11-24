@@ -31,16 +31,34 @@ const stacks = new StackRenderer(fb, new Camera());
 type Hidden = { kill(s: Ship, by: Ship | null): void; capture(pilot: Pilot, s: Ship): void };
 
 function tick(w: World, sec = 0.1): void { for (let i = 0; i < Math.max(1, Math.round(sec * 60)); i++) { w.local.ship.hull = w.local.ship.hullMax; w.update(1 / 60); } }
-/** Hear the contact out and answer with the reply whose text starts with `pick` (or the first). */
-function talk(w: World, pick = ''): void {
+/** Hear the contact out and answer with the reply whose text starts with `pick` (or the first); on a decisive beat, then answer `ready` (READY by default). */
+function talk(w: World, pick = '', ready = 'READY.'): void {
   const s = w.story;
   for (let i = 0; i < 100 && s.talking && !s.choosing; i++) s.advance();
   if (s.choosing) {
     const i = Math.max(0, s.choices.findIndex((c) => c.text.startsWith(pick)));
     w.chooseReply(i);
   }
-  for (let i = 0; i < 100 && s.talking; i++) s.advance();
+  for (let i = 0; i < 100 && s.talking && !s.choosing; i++) s.advance();
+  // A decisive beat asks whether Razz is ready (story.ts Decisive).
+  if (s.choosing && s.waiting) {
+    w.chooseReply(Math.max(0, s.choices.findIndex((c) => c.text === ready)));
+    for (let i = 0; i < 100 && s.talking; i++) s.advance();
+  }
   tick(w);
+}
+/** Fight Halvarn's enforcers through their waves (one fighter at a time on NORMAL, then the frigate). */
+function beatEnforcers(w: World): number {
+  let waves = 0;
+  for (let k = 0; k < 6 && w.story.current?.spawn === 'enforcers'; k++) {
+    for (let i = 0; i < 20 && !tagged(w, 'enforcer').length && w.story.current?.spawn === 'enforcers'; i++) tick(w, 1);
+    const now = tagged(w, 'enforcer');
+    if (!now.length) break;
+    waves++;
+    for (const q of now) (w as unknown as Hidden).kill(q, w.local.ship);
+    tick(w);
+  }
+  return waves;
 }
 function goTo(w: World, name: string): void {
   // The contact has their say first; arriving counts once the channel closes.
@@ -70,9 +88,9 @@ goTo(w, 'TRADINGPOST ALPHA');
 check(w.story.id === 'deacon_price', 'arriving at TradingPost Alpha moves on');
 const c1 = w.local.credits;
 talk(w, "WHAT'S IN IT");
-check(w.local.credits === c1 + 300 + 500 && w.story.flags.has('deacon_paid'), "Deacon's advance is paid (+300, and +500 for the objective)");
+check(w.local.credits === c1 + 300 + 1000 && w.story.flags.has('deacon_paid'), "Deacon's advance is paid (+300, and +1000 for the objective)");
 check(w.story.id === 'tail', 'then the tail');
-check(w.story.text.includes('teeth') || w.story.flags.has('ship_fighter'), 'the starter ship is a story flag');
+check(w.story.flags.has('hull:fighter'), "the hull Razz flies now is a story flag (Deacon's line reads it: test:storyfix)");
 talk(w);
 check(tagged(w, 'tail').length === 1, 'the tail is sent in once Deacon has finished');
 check(w.story.timer > 0 && w.objectivePos()?.label === 'SHADOW (UNKNOWN)', 'its clock runs and the waypoint is on it');
@@ -133,25 +151,24 @@ w.chooseReply(w.story.choices.findIndex((c) => c.text === 'DEAL.'));
   check(wr.story.id === 'offer_terms' && !wr.story.flags.has('sold_out'), 'a save taken mid-answer replays the beat from its start');
   const cm = wr.local.credits;
   talk(wr, 'DEAL');
-  check(wr.local.credits === cm + 1250 && wr.story.id === 'mara_cuts', 'and does not pay the same reply twice');
+  check(wr.local.credits === cm + 2500 && wr.story.id === 'mara_cuts', 'and does not pay the same reply twice');
 }
 for (let i = 0; i < 20 && w.story.talking; i++) w.story.advance();
 tick(w);
-check(w.local.credits === c2 + 5000 + 1250 && w.story.id === 'mara_cuts', 'DEAL: five thousand (and +1250 for the objective), and Mara cuts ties');
+check(w.local.credits === c2 + 5000 + 2500 && w.story.id === 'mara_cuts', 'DEAL: five thousand (and +2500 for the objective), and Mara cuts ties');
 goTo(w, 'HEX EXCHANGE');
 check(w.story.id === 'double_cross', 'the double-cross at the Hex Exchange');
 talk(w);
-const enf = tagged(w, 'enforcer');
-check(enf.length === 3, 'three enforcers');
-for (const s of enf) (w as unknown as Hidden).kill(s, w.local.ship);
-tick(w);
+check(beatEnforcers(w) === 3, 'the enforcers come in three waves on NORMAL (fighter, fighter, frigate)');
 check(w.story.id === 'last_call', 'survived: Dr. Locke calls');
 talk(w, "I'LL STOP");
 check(w.story.id === 'trench_run', 'the Seam on the Spindle first (test:trench flies it)');
 talk(w);
 w.story.onEvent('vent');
 tick(w);
-check(w.story.id === 'ashgrave', 'the Bellows hit: the Ashgrave');
+check(w.story.id === 'rally', 'the Bellows hit: Locke says who comes');
+talk(w);
+check(w.story.id === 'ashgrave', 'then the Ashgrave');
 talk(w);
 const boss = tagged(w, 'boss')[0];
 check(!!boss, 'the Ashgrave is sent in');
@@ -167,12 +184,17 @@ console.log('Loyal route from Halvarn\'s offer: shot down by the enforcers, then
 w = new World(models, stacks);
 w.loadState({ ...saved, story: { id: 'hunted', flags: ['warm', 'reyes_honest'], timer: -1, log: [], complete: false, ending: '' } });
 talk(w);
-check(tagged(w, 'enforcer').length === 3, 'enforcers sent in');
+check(tagged(w, 'enforcer').length === 1, 'the first enforcer is sent in');
 (w as unknown as Hidden).kill(w.local.ship, null);
 tick(w);
-check(w.story.id === 'shard_taken' && tagged(w, 'enforcer').length === 0, 'shot down in a story fight: the shard is taken, the enforcers leave');
-check(/Reyes pulled you out/.test(w.story.text), 'Reyes (told the truth earlier) pulled Razz from the wreck');
-tick(w, 4);
+check(w.story.id === 'hunted' && w.story.waiting && tagged(w, 'enforcer').length === 0, 'shot down in a decisive fight: the beat stays open, the enforcers withdraw');
+{
+  // Giving up instead (a separate world): HAND OVER THE SHARD takes the shard_taken way.
+  const g = new World(models, stacks);
+  g.loadState({ ...saved, story: { id: 'hunted', flags: ['warm', 'reyes_honest'], timer: -1, log: [], complete: false, ending: '' } });
+  talk(g, '', 'HAND OVER THE SHARD.');
+  check(g.story.id === 'shard_taken' && g.story.flags.has('hunted:conceded') && g.story.log.includes("HANDED THE SHARD TO HALVARN'S ENFORCERS."), 'HAND OVER THE SHARD: the shard is taken, and Mara knows how');
+}
 w = new World(models, stacks);
 w.loadState({ ...saved, story: { id: 'mara_run', flags: ['warm'], timer: -1, log: [], complete: false, ending: '' } });
 talk(w);
@@ -188,6 +210,8 @@ check(w.story.id === 'trench_run' && w.story.flags.has('mara_run:ok'), 'she made
 talk(w);
 w.story.onEvent('vent');
 tick(w);
+check(w.story.id === 'rally', 'the ward is down: Locke says who comes');
+talk(w);
 check(w.story.id === 'ashgrave', 'then the Ashgrave');
 talk(w);
 const ash = tagged(w, 'boss')[0];
