@@ -181,6 +181,28 @@ check(b.credits < cb && a.credits === ca, 'and paid for from their purse alone')
   check(w.sell(b, 0, 1) === 'THAT FUEL IS PROMISED TO A CONTRACT' && b.cargo[0] === 2, 'the rest is refused, and says why');
   b.missions.splice(b.missions.indexOf(job), 1);
 }
+// A delivery short of its goods (lost when shot down, say) completes the moment the rest is bought at its own counter.
+{
+  const job = { ...st.missions[0], kind: 'deliver' as const, good: 0, qty: 3, done: false, failed: false, side: undefined, target: st.index };
+  b.missions.push(job);
+  w.buy(b, 0, 1);
+  check(job.done && b.cargo[0] === 0, 'two aboard of three: buying the third at the port it is bound for completes it at once');
+  b.missions.splice(b.missions.indexOf(job), 1);
+  w.buy(b, 0, 2);
+}
+// In warp a ship is held in the drive's field: a rock in her way neither hits nor shoves her.
+{
+  const rock = w.rocks[0], s = b.ship, hull = s.hull, x = s.x, y = s.y;
+  const was = { x: rock.x, y: rock.y };
+  rock.x = s.x + 2; rock.y = s.y; s.vx = -400; s.vy = 0;
+  b.warp.phase = 3;
+  (hid(w) as unknown as { collide(s: Ship, r: typeof rock): boolean }).collide(s, rock);
+  check(s.hull === hull && s.x === x && s.y === y && s.vx === -400, 'a rock passes a ship in warp without a scratch');
+  b.warp.phase = 0;
+  (hid(w) as unknown as { collide(s: Ship, r: typeof rock): boolean }).collide(s, rock);
+  check(s.hull < hull || s.x !== x || s.vx !== -400, 'and out of warp the same rock does hit');
+  rock.x = was.x; rock.y = was.y; s.vx = 0; s.hull = hull; put(s, x, y);
+}
 check(w.buy(a, 0, 1) === '', 'pilot 1 cannot trade: they are not docked');
 const mi = Math.max(0, st.missions.findIndex((m) => m.kind === 'bounty'));
 const offered = st.missions[mi];

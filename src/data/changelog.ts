@@ -30,6 +30,11 @@ export const CHANGELOG: ChangelogEntry[] = [
   {
     date: '2026-11-24',
     name: 'Trade-ins',
+    fixed: [
+      'Rocks no longer hit a ship in warp, from the charge to the arrival.',
+      'Docking short of a delivery\'s goods tells you how many more are needed.',
+      'Buying the missing goods at the delivery\'s own port completes the contract at once.',
+    ],
     changed: [
       'Trading in a hull, or leaving it for a prize, now pays back half of what its systems upgrades cost, as guns do.',
       'The shipyard shows how much of its trade-in offer is your systems.',

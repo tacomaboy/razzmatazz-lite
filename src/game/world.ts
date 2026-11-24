@@ -3360,15 +3360,8 @@ export class World implements StoryHost {
       }
       st.missionClock = this.time;
     }
-    // Deliveries due here.
-    for (const m of pilot.missions) {
-      if (m.kind !== 'deliver' || m.done || !this.portIs(st, m.sector, m.target)) continue;
-      if (pilot.cargo[m.good] >= m.qty) {
-        pilot.cargoCost[m.good] -= (pilot.cargoCost[m.good] * m.qty) / pilot.cargo[m.good];
-        pilot.cargo[m.good] -= m.qty;
-        this.completeMission(m);
-      }
-    }
+    // Deliveries due here (short ones are told what they lack: it can be bought at the counter, and then counts at once).
+    this.deliverDue(pilot, st, true);
     // Side jobs that end here: the black box or the cargo pods handed over.
     for (const m of pilot.missions) {
       if (!m.side || m.done || m.failed || (m.stage ?? 0) < 1 || !this.portIs(st, m.sector, m.giver)) continue;
@@ -4783,7 +4776,28 @@ export class World implements StoryHost {
     pilot.cargo[good] += n;
     pilot.cargoCost[good] += n * price;
     st.market.stock[good] -= n;
+    // What a delivery here was short of, bought at this counter, completes it at once.
+    this.deliverDue(pilot, st, false);
     return `BOUGHT ${n} ${GOODS[good]} FOR ${n * price} CR`;
+  }
+
+  /**
+   * Hand over the deliveries due at this port that the hold can cover. `tell`: a delivery still short is told
+   * what it lacks (on docking), so a contract whose goods were lost (shot down, or a prize's smaller hold) is
+   * not silently stuck.
+   */
+  private deliverDue(pilot: Pilot, st: Station, tell: boolean): void {
+    for (const m of pilot.missions) {
+      if (m.kind !== 'deliver' || m.done || m.failed || !this.portIs(st, m.sector, m.target)) continue;
+      if (pilot.cargo[m.good] >= m.qty) {
+        pilot.cargoCost[m.good] -= (pilot.cargoCost[m.good] * m.qty) / pilot.cargo[m.good];
+        pilot.cargo[m.good] -= m.qty;
+        this.completeMission(m);
+      } else if (tell) {
+        const short = m.qty - pilot.cargo[m.good];
+        this.tell(pilot, `DELIVERY: ${short} MORE ${GOODS[m.good]} NEEDED - ${st.market.stock[m.good] > 0 ? 'BUY IT HERE OR BRING IT' : 'BRING IT HERE'}`, C.orange);
+      }
+    }
   }
 
   /** How much of a good in the pilot's hold their delivery contracts still need (it is kept back from the market). */
@@ -6354,6 +6368,8 @@ export class World implements StoryHost {
   }
 
   private collide(s: Ship, r: Rock): boolean {
+    // A ship in warp (aligning, charging, running up, arriving) is held in the drive's field: rocks pass by her.
+    if (s.pilot && s.pilot.warp.phase > 0) return false;
     const d = this.hullDist(s, r.x, r.y) - r.r;
     if (d >= 0) return false;
     if (s.length >= CAPITAL_LEN) {
