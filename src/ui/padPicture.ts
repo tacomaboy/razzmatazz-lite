@@ -10,10 +10,10 @@ import { G, drawGlyph, glyph } from './glyphs';
 import { PAD_ACTIONS, type PadBinds, type PadKind } from '../core/gamepad';
 
 /** The picture's size in game pixels. */
-export const PAD_PIC_W = 150, PAD_PIC_H = 152;
+export const PAD_PIC_W = 150, PAD_PIC_H = 161;
 
 const BODY = hex(0x2c3142), EDGE = hex(0x05060a), LIGHT = hex(0x454c62), INK = hex(0xdfe6f2), DIM = hex(0x9aa4c8);
-const SHORT: Record<string, string> = { fire: 'FIRE', boost: 'BOOST', missile: 'MISSILE', special: 'SPECIAL', use: 'PROMPT', view: 'VIEW', jinkL: 'JINK L', jinkR: 'JINK R' };
+const SHORT: Record<string, string> = { fire: 'FIRE', boost: 'BOOST', missile: 'MISSILE', special: 'SPECIAL', use: 'PROMPT', view: 'VIEW', camL: 'CAMERA L', camR: 'CAMERA R' };
 
 function inBody(x: number, y: number): boolean {
   // A wide rounded body and two grips hanging under it (pad-local pixels, 0..100 x 0..56).
@@ -53,8 +53,8 @@ export function drawPadPicture(fb: FrameBuffer, x: number, y: number, binds: Pad
   drawGlyph(fb, G.A, ox + 72, oy + 26, 1, kind);
   // The legend: the swappable actions, then the fixed ones.
   const rows: [string, string][] = PAD_ACTIONS.map((a) => [glyph(binds[a]), SHORT[a]]);
-  rows.push([glyph(G.LS), 'FLY'], [glyph(G.RS), 'AIM'], [glyph(G.L3), 'KICK'], [glyph(G.R3), 'TARGET'],
-    [glyph(G.UP), 'MAP'], [glyph(G.DOWN), 'JOURNAL'], [glyph(G.START), 'PAUSE'], [glyph(G.BACK), 'HELP/ZOOM']);
+  rows.push([glyph(G.LS), 'FLY/JINK'], [glyph(G.RS), 'AIM'], [glyph(G.UP), 'FAST 180'], [glyph(G.DPAD_LR), 'ROLL'],
+    [glyph(G.DOWN), 'KICK'], [glyph(G.L3), 'JOURNAL'], [glyph(G.R3), 'TARGET'], [glyph(G.BACK), 'MAP/HELP'], [glyph(G.START), 'PAUSE']);
   const ly = oy + 60;
   rows.forEach(([g, t], i) => {
     const col = i % 2, row = Math.floor(i / 2);

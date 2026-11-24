@@ -17,20 +17,25 @@ aim-assist cone, saved settings), `src/ui/glyphs.ts` (button pictures in the fon
 
 | Control | Does |
 |---|---|
-| Left stick | fly: **point to fly** in TOP and ISO, **classic** in THIRD and first person (OPTIONS > CONTROLLER > FLIGHT STICK: AUTO / POINT TO FLY / CLASSIC) |
-| Left stick flick sideways / back | barrel roll / fast 180 |
+| Left stick | fly: **point to fly** in TOP and ISO, **classic** in THIRD and first person (OPTIONS > CONTROLS > CONTROLLER > FLIGHT STICK: AUTO / POINT TO FLY / CLASSIC) |
+| Left stick flick sideways / back | jink left / right (flares) / fast 180 |
 | Right stick | aim out from the ship; a hostile within about 11 degrees of it takes the aim (assist). From the seat (first person, the turret) it pans a sight that stays where it is left; near the edge the seat turns after it; assist pulls it onto a hostile near it |
 | RT / LT | fire / boost |
 | A | the prompt (dock, land, jump, board, take command, descend, climb) |
 | B / X | missile / special (held) |
 | Y | next view (tap); held: a carrier or dreadnought launches the wing |
-| LB / RB | jink left / right (flares) |
-| L3 / R3 | reverse kick / next target |
-| D-pad up / down | map / journal |
-| D-pad left / right | turn the camera (in the help: its pages) |
+| LB / RB | turn the camera left / right (Q / E); a gunner too |
+| D-pad up | fast 180 |
+| D-pad left / right | barrel roll left / right |
+| D-pad down | reverse kick |
+| L3 / R3 | journal / next target |
+| BACK tapped | the map (tapped again, or B, closes it) |
+| BACK held | the help (in a session: chat); B, START or BACK close it, LB / RB or the d-pad turn its pages |
 | BACK held + d-pad up / down | zoom in / out |
-| BACK alone | the help (in a session: chat) |
 | START | pause menu |
+
+The d-pad's maneuvers are the helm's: a gunner's d-pad does nothing. Touch is as it was (a flick sideways
+rolls, a double tap jinks).
 
 **On foot** (boarding, the hive): left stick walks (pushed all the way, or clicked in, runs); right stick
 aims; RT or A fires (no aim: at the nearest crewman in sight); X uses; the d-pad works the hacking panel; B
@@ -41,9 +46,13 @@ setting (at a port counter: the tabs), X the screen's second action (F: refuel, 
 (Tab), a trigger held is SHIFT (ten at a time at the market). START in port opens the pause menu (save,
 load, options); BACK in port opens the journal. A screen's own keys get buttons where it has them: OUTFIT
 X upgrade, Y to the armory, RT buy a spare, LT strip and sell; the journal X give up, Y track, BACK close;
-the map Y its legend. The right stick brings up a **pointer** for whatever only a click reaches (paint
-finishes, the map's chart, the feedback form's links): A clicks, the d-pad hops it between buttons, the
-left stick or eight idle seconds put it away.
+the map Y its legend and BACK closes it. A **pointer** for what only a click reaches comes up only on the
+screens that have such targets (main.ts `ptrOk`: the sector map's chart, the shipyard's paint and maker
+arrows, OUTFIT's counter; never the pause or title menus, options, opening, changelog, confirms or any list
+the d-pad walks), and only for a deliberate push of the right stick (past 0.6 for 0.2 s: a nudge or a
+drifting stick never). A clicks where it is; any d-pad or left-stick step puts it away and moves the
+menu's own highlight (A is the highlight's again); eight idle seconds put it away too. B and START always
+back out (on the pause menu, either resumes).
 
 **Typing** (pilot name, session code, chat, the feedback form): the **on-screen keyboard** comes up while
 the pad is the device. D-pad / left stick move, A types, X rubs out, Y space, START (or DONE) is Enter,
@@ -59,7 +68,7 @@ game underneath hears nothing from the pad while it is up.
 |---|---|---|
 | Title "press any key" | a pad press did not count | any pad button starts it (browsers may still hold the sound until a real key or click) |
 | Title and pause menus | hints in keys; mouse hover fought the d-pad | hints with button pictures; a resting mouse is ignored while the pad is in hand; system cursor hidden |
-| Options | no controller settings | CONTROLLER and BUTTONS pages (below) |
+| Options | no controller settings | CONTROLLER (under CONTROLS) and BUTTONS pages (below) |
 | Opening (race, hull, difficulty, dossier) | B (Esc) skipped the whole opening from the look and story scenes | B steps back where there is a step back, never skips; START skips; hints in buttons |
 | Arcade intro | B skipped it all | START skips, B does not |
 | Walk scenes, tutorial end card | key words | A |
@@ -97,25 +106,29 @@ cuts a stronger one short. Own shots (light, a touch more on the beat), missiles
 weight, the shield going down, explosions by how near, the warp's and a gate jump's pulses on every beat,
 docking clamps and landing, the ship lost, being hurt on foot. OPTIONS > CONTROLLER > RUMBLE 0-100%.
 
-## Options (OPTIONS > CONTROLLER, saved with the other preferences)
+## Options (OPTIONS > CONTROLS > CONTROLLER, saved with the other preferences)
 
 FLIGHT STICK (AUTO / POINT TO FLY / CLASSIC), STICK RESPONSE (0.5-2, a curve), DEAD ZONE (10-40%), INVERT
 SIGHT, RUMBLE, and BUTTONS: the pad drawn with its buttons for the pad in hand and what each does, and the
-eight swappable actions (fire, boost, missile, special, use / prompt, view / wing, jink left, jink right);
-stepping one onto a button swaps it with that button's owner, so every action always has a button.
-RESET TO DEFAULTS.
+eight swappable actions (fire, boost, missile, special, use / prompt, view / wing, camera left, camera
+right); stepping one onto a button swaps it with that button's owner, so every action always has a button.
+RESET TO DEFAULTS. Backing out goes BUTTONS > CONTROLLER > CONTROLS > OPTIONS, from the title or the pause
+menu. A map saved before the camera took LB / RB (it names jink left / right) loads as the defaults.
 
 ## Multiplayer
 
 Nothing pad-only touches the protocol (still 24): a pad's frames become the same `Controls` keys and mouse
-make. A guest or host on a pad plays the same; BACK opens chat in a session.
+make. A guest or host on a pad plays the same; BACK held opens chat in a session.
 
 ## Checks
 
 `npm run test:pads` (fake `PadLike` pads): glyph choice by id, prompts switching with the device, swapped
 buttons in prompts and in flight, rumble calls on a fake motor, hot-plug and the last-pressed pad, drift and
-the dead zone, non-standard pads, BACK zoom, classic stick and the assist cone, the on-screen keyboard, the
-pointer, and the title's OPTIONS > CONTROLLER > BUTTONS and JOIN's code field driven by pad alone.
+the dead zone, non-standard pads, the flight map (BACK tap / hold / zoom, LB / RB camera, d-pad maneuvers, L3,
+flicks, old saved maps, presses held across a mode change), the help closed by B / START / BACK with nothing
+under it hearing the press, classic stick and the assist cone, the on-screen keyboard, the pointer (push and
+hold, steps put it away, never where not allowed), the pause menu with a drifting and a nudged right stick,
+and the title's OPTIONS > CONTROLS > CONTROLLER > BUTTONS and JOIN's code field driven by pad alone.
 `npm run gallery:pads` renders stills to `gallery/pads/` at 480 x 270 (saved 3x).
 
 Only a real pad can check: rumble strength and feel; whether a browser counts a pad press as the gesture that
@@ -125,6 +138,22 @@ browser wants a real click for a file picker and the clipboard).
 
 Fixed after: the gunner's battery choice (A / D / S, or the left stick) never reached the world while crewing,
 even by keyboard (`flying` is false while crewing in main.ts); the flight keys and the stick now pick the battery.
+
+Changed after the first play with a real Xbox pad (2026-11-23):
+- **Stuck in the menus.** BACK opened the help; there B's Esc fell through and opened the pause menu, RESUME
+  left the help up, and B opened the pause menu again, round and round (only BACK closed it). Now B, START and
+  BACK close the help (`helpCloses` in ui/hud.ts) and the Esc is taken, so nothing under it pauses or backs
+  out. Overlays checked for the same leak: the journal, map, jump and warp menus, chat, confirms, the
+  on-screen keyboard and the feedback form each close on a press nothing else in the frame reads (the game's
+  input chain is one if/else). And a button held when the pad changes mode (a menu closing onto flight) is
+  unheard until let go (`PadReader` `stale`), so the B that closed a menu does not fire a missile, nor the
+  BACK that closed one open the map.
+- **"Another menu" on A.** Any right-stick touch brought up the pointer, then A clicked whatever it was over
+  and the d-pad hopped it. Now the pointer exists only where main.ts allows it and only for a deliberate push;
+  steps put it away (above).
+- **The flight map** (above): LB / RB the camera, the left stick's sideways flick a jink, the d-pad the 180,
+  rolls and the kick, BACK tap / hold the map / help, L3 the journal. BUTTONS: CAMERA LEFT / RIGHT replace
+  JINK LEFT / RIGHT. CONTROLLER moved under CONTROLS.
 
 ## Progress
 - [x] core: pad reader v2 (pad choice, non-standard pads, drift, dead zone, sensitivity, bindings, hot-plug events)
@@ -136,3 +165,8 @@ even by keyboard (`flying` is false while crewing in main.ts); the flight keys a
 - [x] screen audit and fixes, hint strings through `keys()`
 - [x] `npm run test:pads`, stills (`npm run gallery:pads`), this doc
 - [x] final full test run and build: every suite OK, NET_SEEDS=6 6/6, build OK
+- [x] real-pad fixes: help closes on B / START / BACK (no leak), pointer only where allowed and deliberate,
+  stale presses across mode changes, new flight map, CONTROLLER under CONTROLS, help / prompts / picture /
+  tutorial / header text, test:pads cases
+- [x] full run of every suite and the build after the real-pad fixes (all OK, NET_SEEDS=6 6/6); stills
+  re-rendered and looked at (help pages, the pad picture; the canvas menu pages are not in the stills tool)

@@ -8,16 +8,16 @@
  */
 import { Input } from '../../src/core/input';
 import {
-  B, DEFAULT_BINDS, DEFAULT_PAD, PadReader, bindSwap, cleanBinds, curve, normalize, padKind, padName,
+  B, DEFAULT_BINDS, DEFAULT_PAD, PAD_HOLD, PadReader, bindSwap, cleanBinds, curve, normalize, padKind, padName,
   type PadFrame, type PadLike, type RumbleLike,
 } from '../../src/core/gamepad';
 import { KICKS, Rumble } from '../../src/core/rumble';
-import { assistCone, classicStick, cleanPad } from '../../src/core/controls';
+import { assistCone, classicStick, cleanPad, flickManeuver, padFlick } from '../../src/core/controls';
 import { G, drawGlyph, glyph, glyphName, glyphsIn, stripGlyphs } from '../../src/ui/glyphs';
 import { keys, padText, padWords, setMenuExtras, setPromptDevice } from '../../src/ui/prompts';
 import { Osk, OSK_ROWS } from '../../src/ui/osk';
-import { PadPointer, hop } from '../../src/ui/padPointer';
-import { helpPages, HELP_PAGES } from '../../src/ui/hud';
+import { POINTER_HOLD, PadPointer } from '../../src/ui/padPointer';
+import { helpCloses, helpPages, HELP_PAGES } from '../../src/ui/hud';
 import { GameMenu, type MenuOptions } from '../../src/ui/gameMenu';
 import { CODE_ALPHABET } from '../../src/net/code';
 import { PROTOCOL } from '../../src/net/protocol';
@@ -252,29 +252,98 @@ console.log('swapped buttons');
   check(saved.dead === 0.4 && saved.sens === 0.5 && saved.flight === 'classic' && saved.rumble === 0.5 && saved.invert && saved.binds.missile === B.Y, 'the saved CONTROLLER settings, checked and clamped');
 }
 
-console.log('flight: BACK, zoom, maneuvers');
+console.log('flight: BACK (map, help, zoom), LB / RB camera, the d-pad maneuvers, L3 journal, flicks');
 {
   const pads = new PadReader();
   pads.poll([mk(rest, [B.BACK])], 1, true, input);
   let f = pads.poll([mk(rest, [B.BACK, B.UP])], 1.1, true, input);
-  check(f.zoom === 1 && !input.pressed('KeyM'), 'BACK held, d-pad up: zoom in (not the map)');
+  check(f.zoom === 1 && f.call === null && !input.pressed('KeyM'), 'BACK held, d-pad up: zoom in (not the fast 180, not the map)');
   input.endFrame();
   f = pads.poll([mk(rest, [B.BACK, B.DOWN])], 1.2, true, input);
-  check(f.zoom === -1 && !input.pressed('KeyJ'), 'BACK held, d-pad down: zoom out (not the journal)');
+  check(f.zoom === -1 && f.call === null && !input.pressed('KeyJ'), 'BACK held, d-pad down: zoom out (not the kick)');
   input.endFrame();
   f = pads.poll([mk(rest)], 1.3, true, input);
   check(!f.backTap, 'letting BACK go after zooming: no press');
   pads.poll([mk(rest, [B.BACK])], 2, true, input);
   f = pads.poll([mk(rest)], 2.1, true, input);
-  check(f.backTap, 'BACK alone: a press (the help; in a session the chat)');
-  f = pads.poll([mk(rest, [B.UP])], 2.2, true, input);
-  check(input.pressed('KeyM'), 'the d-pad up alone is still the map');
+  check(f.backTap && !f.backHold, 'BACK tapped: a tap (main.ts: the map)');
+  pads.poll([mk(rest, [B.BACK])], 2.5, true, input);
+  f = pads.poll([mk(rest, [B.BACK])], 2.5 + PAD_HOLD + 0.01, true, input);
+  check(f.backHold, 'BACK held alone: a hold (main.ts: the help; in a session the chat)');
+  f = pads.poll([mk(rest)], 3.1, true, input);
+  check(!f.backTap, 'and letting the hold go is not the map as well');
   input.endFrame();
-  f = pads.poll([mk(rest, [B.RB])], 3, true, input);
-  check(f.call?.kind === 'jink' && f.call.dir === 1, 'RB: a jink, one press');
-  f = pads.poll([mk(rest, [B.L3])], 3.1, true, input);
-  check(f.call?.kind === 'kick', 'L3: the reverse kick');
+  let t = 4;
+  const names = ['', '', '', '', '', '', '', '', '', '', '', '', 'UP', 'DOWN', 'LEFT', 'RIGHT'];
+  for (const [b, kind, dir] of [[B.UP, 'flip', 0], [B.LEFT, 'roll', -1], [B.RIGHT, 'roll', 1], [B.DOWN, 'kick', 0]] as [number, string, number][]) {
+    pads.poll([mk(rest)], (t += 0.1), true, input);
+    f = pads.poll([mk(rest, [b])], (t += 0.1), true, input);
+    check(f.call?.kind === kind && f.call.dir === dir && !['KeyM', 'KeyJ', 'KeyQ', 'KeyE'].some((k) => input.pressed(k)), `d-pad ${names[b]}: ${kind}${dir ? (dir < 0 ? ' left' : ' right') : ''} (no map, journal or camera)`);
+    input.endFrame();
+  }
+  pads.poll([mk(rest)], (t += 0.1), true, input);
+  f = pads.poll([mk(rest, [B.LB])], (t += 0.1), true, input);
+  check(input.pressed('KeyQ') && f.call === null, 'LB: the camera left (Q), no maneuver');
   input.endFrame();
+  f = pads.poll([mk(rest, [B.RB])], (t += 0.1), true, input);
+  check(input.pressed('KeyE') && f.call === null, 'RB: the camera right (E)');
+  input.endFrame();
+  f = pads.poll([mk(rest, [B.L3])], (t += 0.1), true, input);
+  check(input.pressed('KeyJ') && f.call === null, 'L3: the journal (J), not a kick');
+  input.endFrame();
+  for (const e of [1.2, -1.2]) check(padFlick(e)?.kind === 'jink' && padFlick(e)?.dir === flickManeuver(e)?.dir, `a pad's flick sideways (${e > 0 ? 'right' : 'left'}) jinks that way; touch's still rolls`);
+  check(padFlick(Math.PI)?.kind === 'flip' && padFlick(0.3) === null, 'flicked back: the fast 180; a small one nothing');
+  // Gunners: the same camera buttons (they are keys); the maneuvers are the helm's (main.ts reads `call` only when flying).
+  const old = { fire: B.RT, boost: B.LT, missile: B.B, special: B.X, use: B.A, view: B.Y, jinkL: B.LB, jinkR: B.RB };
+  check(JSON.stringify(cleanBinds(old)) === JSON.stringify(DEFAULT_BINDS), 'a map saved before (JINK LEFT / RIGHT) loads cleanly, as the defaults');
+  const sw = new PadReader();
+  sw.settings = { ...DEFAULT_PAD, binds: bindSwap(DEFAULT_BINDS, 'camL', B.X) };
+  sw.poll([mk(rest)], 1, true, input);
+  f = sw.poll([mk(rest, [B.X])], 1.1, true, input);
+  check(input.pressed('KeyQ') && !f.special, 'CAMERA LEFT swapped onto X: X turns the camera');
+  input.endFrame();
+  f = sw.poll([mk(rest, [B.LB])], 1.2, true, input);
+  check(f.special && !input.pressed('KeyQ'), 'and LB is the special it swapped with');
+  input.endFrame();
+  // A press that closed a menu, still held as flight comes back, does nothing there until let go.
+  const st = new PadReader();
+  st.poll([mk(rest, [B.B, B.RT])], 1, false, input);
+  input.endFrame();
+  f = st.poll([mk(rest, [B.B, B.RT])], 1.1, true, input);
+  check(!f.missile && !f.fire, 'B (and a trigger) held from a menu into flight: no missile, no fire');
+  st.poll([mk(rest)], 1.2, true, input);
+  f = st.poll([mk(rest, [B.B])], 1.3, true, input);
+  check(f.missile, 'pressed again: the missile');
+  input.endFrame();
+}
+
+console.log('the help by pad: B, START and BACK close it, and nothing under it hears the press');
+{
+  // As reproduced: flying, BACK opens the help; B on it opened the pause menu (its Esc fell through), and
+  // RESUME left the help up, so the player went round. main.ts: BACK held = H; the help on top takes the pad as
+  // a menu; helpCloses() before the pause menu's Esc.
+  for (const closer of [B.B, B.START, B.BACK]) {
+    const pads = new PadReader();
+    let showHelp = false, paused = false, t = 1;
+    const frame = (mode: boolean, pressed: number[]): void => {
+      const f = pads.poll([mk(rest, pressed)], (t += 0.05), mode, input);
+      if (f.backHold) input.tapKey('KeyH');
+      if (showHelp && helpCloses(input, f.edges, true)) showHelp = false;
+      if (!showHelp && input.pressed('Escape')) paused = true;
+      if (input.pressed('KeyH')) showHelp = !showHelp;
+      input.endFrame();
+    };
+    frame(true, []);
+    for (let i = 0; i < 12; i++) frame(true, [B.BACK]);
+    check(showHelp, `BACK held in flight: the help (${closer === B.B ? 'B' : closer === B.START ? 'START' : 'BACK'})`);
+    frame(false, []);
+    frame(false, [closer]);
+    check(!showHelp && !paused, `${closer === B.B ? 'B' : closer === B.START ? 'START' : 'BACK'} closes it, and no pause menu opens under it`);
+    frame(false, [closer]);
+    frame(true, [closer]);
+    frame(true, []);
+    check(!showHelp && !paused, 'held into flight and let go: nothing more (no map, no pause)');
+  }
 }
 
 console.log('flight sticks and aim assist');
@@ -327,31 +396,89 @@ console.log('the on-screen keyboard');
   input.endFrame();
 }
 
-console.log('the pointer (whatever only a click reaches)');
+console.log('the pointer (only where a click is the only way, only for a deliberate push)');
 {
   const pads = new PadReader(), ptr = new PadPointer();
-  const rects = [{ x: 40, y: 40, w: 20, h: 10 }, { x: 140, y: 42, w: 20, h: 10 }, { x: 40, y: 140, w: 20, h: 10 }];
+  const rects = [{ x: 40, y: 40, w: 20, h: 10 }, { x: 140, y: 42, w: 20, h: 10 }];
   let t = 20;
-  const frame = (axes: number[], pressed: number[] = []): { f: PadFrame; click: boolean } => {
+  const frame = (axes: number[], pressed: number[] = [], allowed = true): { f: PadFrame; click: boolean } => {
     pads.pointer = ptr.on;
     const f = pads.poll([mk(axes, pressed)], (t += 1 / 60), false, input);
-    return { f, click: ptr.update(f, 1 / 60, 480, 270, rects) };
+    return { f, click: ptr.update(f, 1 / 60, 480, 270, rects, allowed) };
   };
-  frame([0, 0, 1, 0]);
-  check(ptr.on && ptr.x > 240, 'the right stick brings the pointer up and moves it');
+  for (let i = 0; i < 4; i++) frame([0, 0, 1, 0]);
+  check(!ptr.on, 'a quick flick of the right stick does not bring it up');
   input.endFrame();
-  ptr.x = 50; ptr.y = 45;
-  frame(rest); frame(rest, [B.RIGHT]);
-  check(ptr.x === 150 && ptr.y === 47 && !input.pressed('ArrowRight'), 'with it up, the d-pad hops to the next button that way (no arrow key)');
+  for (let i = 0; i < 40; i++) frame([0, 0, 0.45, 0]);
+  check(!ptr.on, 'nor a nudge, however long');
+  input.endFrame();
+  for (let i = 0; i < Math.ceil(POINTER_HOLD * 60) + 3; i++) frame([0, 0, 1, 0]);
+  check(ptr.on && ptr.x > 240, 'a deliberate push, held a moment, brings it up and moves it');
   input.endFrame();
   frame(rest);
   const c = frame(rest, [B.A]);
   check(c.click && !input.pressed('Enter'), 'A clicks where it is (not Enter)');
   input.endFrame();
-  check(hop(50, 45, 2, rects)?.y === 140 && hop(50, 45, 0, rects) === null, 'hops go the way asked, or nowhere');
-  frame(rest); frame([0, 0.9, 0, 0]);
-  check(!ptr.on, 'the left stick (the menu\'s own steps) puts it away');
+  frame(rest);
+  frame(rest, [B.DOWN]);
+  check(!ptr.on && input.pressed('ArrowDown'), 'a d-pad step puts it away and moves the menu\'s highlight');
   input.endFrame();
+  frame(rest);
+  const a = frame(rest, [B.A]);
+  check(!a.click && input.pressed('Enter'), 'then A is the highlight\'s again (Enter)');
+  input.endFrame();
+  for (let i = 0; i < 30; i++) frame([0, 0, 1, 0], [], false);
+  check(!ptr.on, 'on a screen without click-only targets (main.ts: the pause menu, title, options...) never');
+  input.endFrame();
+}
+
+console.log('the pause menu by a pad with a restless right stick');
+{
+  // A worn stick resting off centre (drift), and one nudged: A on RESUME resumes, B resumes; in OPTIONS B goes
+  // back up the pages to the game. (main.ts: no pointer on the pause menu; even where allowed a nudge is not enough.)
+  for (const [what, axes] of [['drifting', [0, 0, 0.32, -0.18]], ['nudged', [0, 0, 0.75, 0.3]]] as [string, number[]][]) {
+    for (const allowed of [false, true]) {
+      let settings = { ...DEFAULT_PAD, binds: { ...DEFAULT_BINDS } };
+      const opts = {
+        difficulty: () => 1, difficultyLocked: () => false, sfx: () => 1, music: () => 1, musical: () => true, sharp: () => false, outlines: () => false,
+        controls: () => 'AUTO', lefty: () => false, freeCam: () => false, dof: () => true, worldPulse: () => true, razzLook: () => 'm', razzTone: () => 0,
+        pad: () => settings, padSet: (p: typeof settings) => { settings = p; }, padKind: () => 'xbox',
+      } as unknown as MenuOptions;
+      const m = new GameMenu('pause', opts);
+      const view = m as unknown as { items(): { id: string }[]; sel: number };
+      const pads = new PadReader(), ptr = new PadPointer();
+      // (The drifting pad was first seen with its stick already off centre: no rest learned, as when it wakes mid-game.)
+      let t = 40, res: string | null = null;
+      const restAx = what === 'nudged' ? [0, 0, 0, 0] : axes;
+      const step = (pressed: number[] = [], ax = restAx): void => {
+        pads.pointer = ptr.on;
+        const f = pads.poll([mk(ax, pressed)], (t += 1 / 30), false, input);
+        const click = ptr.update(f, 1 / 30, 480, 270, [{ x: 200, y: 100, w: 80, h: 12 }], allowed);
+        const a = m.handle(input, ptr.on ? ptr.x * 3 : -100, ptr.on ? ptr.y * 3 : -100, click);
+        if (a) res = a.type;
+        input.endFrame();
+      };
+      const press = (b: number): void => { step([b]); for (let i = 0; i < 3; i++) step(); };
+      step([], [0, 0, 0, 0]);
+      for (let i = 0; i < 20; i++) step([], i < 4 ? axes : restAx);
+      check(!ptr.on && view.items()[view.sel]?.id === 'resume', `${what} stick${allowed ? ' (pointer allowed)' : ''}: no pointer, RESUME highlighted`);
+      press(B.A);
+      check(res === 'resume', `${what}: A on RESUME resumes`);
+      res = null; m.reset();
+      press(B.B);
+      check(res === 'resume', `${what}: B resumes`);
+      res = null; m.reset();
+      for (let i = 0; i < 12 && view.items()[view.sel]?.id !== 'options'; i++) press(B.DOWN);
+      press(B.A);
+      for (let i = 0; i < 12 && view.items()[view.sel]?.id !== 'opt:input'; i++) press(B.DOWN);
+      press(B.A);
+      for (let i = 0; i < 12 && view.items()[view.sel]?.id !== 'opt:pad'; i++) press(B.DOWN);
+      press(B.A);
+      const deep = m.page === 'pad';
+      press(B.B); const p1 = m.page; press(B.B); const p2 = m.page; press(B.B); const p3 = m.page; press(B.B);
+      check(deep && p1 === 'input' && p2 === 'options' && p3 === 'main' && res === 'resume', `${what}: OPTIONS > CONTROLS > CONTROLLER, then B back up the pages (${p1}, ${p2}, ${p3}) to the game`);
+    }
+  }
 }
 
 console.log('the title by pad alone');
@@ -380,7 +507,9 @@ console.log('the title by pad alone');
   };
   check(goTo('options'), 'the d-pad reaches OPTIONS');
   press(B.A);
-  check(m.page === 'options' && goTo('opt:pad'), 'A opens it; CONTROLLER is there');
+  check(m.page === 'options' && !view.items().some((q) => q.id === 'opt:pad') && goTo('opt:input'), 'A opens it; CONTROLLER is not on the top level, CONTROLS is');
+  press(B.A);
+  check(m.page === 'input' && goTo('opt:pad'), 'CONTROLS has CONTROLLER');
   press(B.A);
   check(m.page === 'pad', 'A opens CONTROLLER');
   press(B.RIGHT);
@@ -397,8 +526,12 @@ console.log('the title by pad alone');
   check(settings.binds.fire !== B.RT && new Set(Object.values(settings.binds)).size === 8, 'FIRE moved to the next button, swapped with its owner');
   goTo('padreset'); press(B.A);
   check(settings.binds.fire === B.RT, 'RESET TO DEFAULTS');
-  press(B.B); press(B.B);
-  check(m.page === 'options', 'B backs out, page by page');
+  press(B.B);
+  check(m.page === 'pad', 'B out of BUTTONS: CONTROLLER');
+  press(B.B);
+  check(m.page === 'input' && view.items()[view.sel]?.id === 'opt:pad', 'B out of CONTROLLER: CONTROLS, on CONTROLLER');
+  press(B.B);
+  check(m.page === 'options', 'then OPTIONS');
   press(B.B);
   check(m.page === 'main', 'to the title');
   goTo('mp'); press(B.A); goTo('join'); press(B.A);
