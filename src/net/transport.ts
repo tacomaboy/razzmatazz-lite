@@ -302,22 +302,28 @@ export async function hostRtc(
 /** Join a session over WebRTC: offer, wait for the host's answer, open the two channels. */
 export async function joinRtc(code: string, signal: Signal, iceServers: RTCIceServer[] = [], timeoutMs = 20000): Promise<Link> {
   const pc = new RTCPeerConnection(rtcConfig(iceServers));
-  const rel = pc.createDataChannel('r', { ordered: true });
-  const unrel = pc.createDataChannel('u', { ordered: false, maxRetransmits: 0 });
-  await pc.setLocalDescription(await pc.createOffer());
-  await gathered(pc);
-  const id = makePeerId();
-  await signal.offer(code, id, pc.localDescription!.sdp);
-  const until = performance.now() + timeoutMs;
-  let sdp: string | null = null;
-  while (!sdp && performance.now() < until) {
-    sdp = await signal.answerFor(code, id).catch(() => null);
-    if (!sdp) await sleep(500);
+  // (A join that fails at any step lets go of its connection: refused, unanswered, or channels that never open.)
+  try {
+    const rel = pc.createDataChannel('r', { ordered: true });
+    const unrel = pc.createDataChannel('u', { ordered: false, maxRetransmits: 0 });
+    await pc.setLocalDescription(await pc.createOffer());
+    await gathered(pc);
+    const id = makePeerId();
+    await signal.offer(code, id, pc.localDescription!.sdp);
+    const until = performance.now() + timeoutMs;
+    let sdp: string | null = null;
+    while (!sdp && performance.now() < until) {
+      sdp = await signal.answerFor(code, id).catch(() => null);
+      if (!sdp) await sleep(500);
+    }
+    if (!sdp) throw new Error('THE HOST DID NOT ANSWER');
+    await pc.setRemoteDescription({ type: 'answer', sdp });
+    await Promise.all([channelOpen(rel, Math.max(1000, until - performance.now())), channelOpen(unrel, Math.max(1000, until - performance.now()))]);
+    return new RtcLink('host', pc, rel, unrel);
+  } catch (e) {
+    try { pc.close(); } catch { /* already down */ }
+    throw e;
   }
-  if (!sdp) { pc.close(); throw new Error('THE HOST DID NOT ANSWER'); }
-  await pc.setRemoteDescription({ type: 'answer', sdp });
-  await Promise.all([channelOpen(rel, Math.max(1000, until - performance.now())), channelOpen(unrel, Math.max(1000, until - performance.now()))]);
-  return new RtcLink('host', pc, rel, unrel);
 }
 
 // --------------------------------------------------------------------------------------------

@@ -429,6 +429,8 @@ async function boot(): Promise<void> {
     world = w;
     pauseMenu.combatTest = w.combatTest;
     commandConfirm = null;
+    // (The danger was the old world's: its combat music does not carry into this one.)
+    danger = 0;
     // Guns and the boost refill keep time with the music (as heard).
     world.beatClock = () => {
       const hostBeat = guestS?.hostBeatAt(performance.now());
@@ -506,6 +508,8 @@ async function boot(): Promise<void> {
     paused = false;
     const bar = Math.floor(music.pos().bars) + 1;
     music.want('title');
+    // (The title's screens return before the frame's sound section: a pause menu or the map that muffled the music would keep it so.)
+    music.muffle(false);
     if (!intro.active || intro.stage === 'leave') intro.restart(bar);
     titleMenu.reset();
     if (why) titleMenu.notice(why);
@@ -1003,7 +1007,6 @@ async function boot(): Promise<void> {
       music.muffle(false);
       sound.engine(-1, p.length);
       sound.ambience(arcade ? 'bar' : 'ship');
-      sound.update(dtRaw);
       // (By pad, B steps back where there is a step back, but never skips the whole opening: START does.)
       if (input.source === 'pad' && padF.edges.includes(PB.B) && !padF.edges.includes(PB.START) && (arcade || opening?.phase !== 'ship')) input.unpress('Escape');
       scene.handle(input, clicked);
@@ -1041,7 +1044,6 @@ async function boot(): Promise<void> {
     // ---- out to the starter ship after the flight sim: the walk covers the screen, then the real game ----
     if (walk && walk.direction === 'starter') {
       sound.engine(-1, p.length);
-      sound.update(dtRaw);
       walk.handle(input, clicked);
       walk.update(dtRaw);
       fb.beginFrame();
@@ -1064,7 +1066,6 @@ async function boot(): Promise<void> {
     if (sim && sim.phase === 'card') {
       sim.cardT += dtRaw;
       sound.engine(-1, p.length);
-      sound.update(dtRaw);
       fb.beginFrame();
       sharpTextBegin(fb);
       beginUi(ptr);
@@ -1497,7 +1498,6 @@ async function boot(): Promise<void> {
     const flying = p.alive && !me.docked && !me.boarding && !paused;
     sound.engine(flying ? p.throttle : -1, p.length);
     sound.ambience(me.boarding ? 'ship' : me.docked ? (menu.view === 'bar' ? 'bar' : 'port') : 'space');
-    sound.update(dtRaw);
     // The music follows the scene: a boarded warship, the bar, a port, a fight, or open space.
     // Danger is an enemy with the pilot as its target close by, or a hit in the last second.
     let threat = p.alive && p.hitT < 1;

@@ -997,13 +997,6 @@ export class Music {
     return best;
   }
 
-  /** Is the song playing hi-hats around `time` (any in the beat before, or scheduled after)? */
-  hatsLately(time: number): boolean {
-    if (!this.k) return false;
-    for (const h of this.k.hats) if (h > time - SPB * 1.25) return true;
-    return false;
-  }
-
   /** The audio-clock time of a transport position in beats. */
   timeOfBeat(beats: number): number {
     return this.t0 + beats * SPB;
@@ -1106,9 +1099,6 @@ export class Music {
     g.setTargetAtTime(1 - Math.min(0.35, depth), t, 0.006);
     g.setTargetAtTime(1, t + 0.035, 0.09);
   }
-
-  /** Seconds per bar (for animations and the offline renderer). */
-  get barSeconds(): number { return BAR; }
 
   private schedule(): void {
     const ac = this.ac, k = this.k;
