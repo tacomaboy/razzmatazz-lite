@@ -288,9 +288,7 @@ export class Intro {
       const dy = y - sy, hw = Math.round(Math.sqrt(Math.max(0, sr * sr - dy * dy)));
       const v = (y - (sy - sr)) / sr;
       // Gaps that widen toward the horizon.
-      const band = Math.floor((sy - y) / Math.max(2, sr * 0.11));
       if (v > 0.45 && ((sy - y) % Math.max(3, Math.round(sr * 0.11))) < Math.round((v - 0.45) * 7)) continue;
-      void band;
       const c = mix(hex(0xffe066), hex(0xff2d8a), v);
       for (let x = Math.max(0, sx - hw); x < Math.min(W, sx + hw); x++) px[y * W + x] = c;
     }

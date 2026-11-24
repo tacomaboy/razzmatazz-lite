@@ -53,7 +53,6 @@ const STAR_NEAR = 0.07;
 export class Backdrop {
   private dens: CubeMap;
   private hue: CubeMap;
-  /** [hue palette 0..3][density level 0..15] -> packed color. */
   /**
    * Sky colours: HUES steps of hue (blended between the sector's palettes, not dithered between
    * them) by LEVELS steps of brightness, fine enough that the dither only has to hide small steps.

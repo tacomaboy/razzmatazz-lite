@@ -129,9 +129,9 @@ export interface MenuOptions {
 type Page = 'main' | 'load' | 'save' | 'options' | 'game' | 'sound' | 'display' | 'input' | 'razz' | 'saves' | 'credits' | 'quit' | 'new' | 'mp' | 'host' | 'hostload' | 'hostnew' | 'join' | 'lobby' | 'changelog' | 'combat' | 'pad' | 'padmap';
 /** The pages under OPTIONS (back from them goes to OPTIONS), and their titles. */
 const OPTION_PAGES: Partial<Record<Page, string>> = { game: 'DIFFICULTY', sound: 'SOUND', display: 'DISPLAY', input: 'CONTROLS', pad: 'CONTROLLER', padmap: 'BUTTONS', razz: 'RAZZ', saves: 'SAVES', credits: 'CREDITS', combat: 'COMBAT TESTS' };
-/** The pages whose rows are settings changed with A/D (or a tap on either side). */
 /** Where an options page backs out to, if not OPTIONS itself (CONTROLLER sits under CONTROLS, BUTTONS under CONTROLLER). */
 const OPTION_PARENT: Partial<Record<Page, Page>> = { pad: 'input', padmap: 'pad' };
+/** The pages whose rows are settings changed with A/D (or a tap on either side). */
 const SETTING_PAGES: Page[] = ['game', 'sound', 'display', 'input', 'pad', 'padmap', 'razz', 'combat'];
 const FLIGHT_NAMES: Record<FlightMap, string> = { auto: 'AUTO', point: 'POINT TO FLY', classic: 'CLASSIC' };
 const FLIGHT_BLURBS: Record<FlightMap, string> = {
@@ -558,7 +558,8 @@ export class GameMenu {
     const n = items.length;
     if (this.sel >= n) this.sel = n - 1;
     if (this.page === 'lobby' && this.lobbyAuto) {
-      const k = items.findIndex((q) => !q.off);
+      // (The host's LAUNCH even while it is held: Enter then does nothing until the session is open.)
+      const k = items.findIndex((q) => q.id === 'launch' || !q.off);
       if (k >= 0) this.sel = k;
     }
     const move = (d: number): void => {

@@ -3,8 +3,8 @@
  * whose doors open the service panels (quartermaster on the comms screen, market,
  * shipyard with a turntable preview, contracts, repairs, standing) and the bar, where
  * the barkeep trades gossip; then the story comms channel with animated
- * portraits and reply choices, the jump-gate route menu, the nav computer for the
- * warp drive, the sector title card, health bars over ships, the objective tracker
+ * portraits and reply choices, the jump-gate route menu, the warp drive's
+ * status, the sector title card, health bars over ships, the objective tracker
  * with its waypoint, and small prompts. All drawn into the framebuffer with the
  * 3x5 pixel font.
  *
@@ -1456,39 +1456,6 @@ export function drawJumpMenu(fb: FrameBuffer, world: World): void {
   button(fb, cl, px + pw - 10 - textWidth(cl), py + ph - 11, 'jump:close', GATE);
 }
 
-/** The nav computer: warp destinations in this sector, with distances. */
-export function drawNavMenu(fb: FrameBuffer, world: World): void {
-  const w = world.local.warp;
-  if (!w.menu) return;
-  const list = world.warpTargets(world.local);
-  const p = world.local.ship;
-  const W = fb.width;
-  const rowH = 9;
-  const pw = Math.min(W - 16, 250), ph = 31 + list.length * rowH;
-  const px = Math.floor((W - pw) / 2), py = 58;
-  fillRect(fb, px, py, pw, ph, hex(0x0f111c));
-  region(px, py, pw, ph, 'panel');
-  border(fb, px, py, pw, ph, CYAN);
-  text(fb, `NAV - WARP DRIVE - ${world.sector.name}`, px + 6, py + 5, CYAN);
-  const state = world.massLocked(world.local) ? 'HOSTILES NEAR' : world.local.warpCool > 0 ? `COOLING ${Math.ceil(world.local.warpCool)}S` : `FUEL ${world.local.fuel}/${world.local.fuelMax}`;
-  text(fb, state, px + pw - 6 - textWidth(state), py + 5, world.massLocked(world.local) || world.local.warpCool > 0 ? ALERT : hex(0xc890ff));
-  list.forEach((t, i) => {
-    const ry = py + 15 + i * rowH;
-    const hot = region(px + 3, ry - 2, pw - 6, rowH, `nav:${i}`);
-    const sel = i === w.sel;
-    if (sel || hot) fillRect(fb, px + 3, ry - 2, pw - 6, rowH, sel ? SEL : HOVER);
-    const st = world.stations.find((s) => s.def.name === t.label);
-    const c = t.kind === 'objective' ? GOLD : t.kind === 'gate' ? GATE : st ? hex(RACES[st.def.race].color) : hex(0x9aa4c0);
-    text(fb, `${i < 9 ? i + 1 : ' '} ${t.label}`, px + 7, ry, sel || hot ? WHITE : c);
-    const need = world.warpFuel(world.local, t);
-    const d = `${need}F  ${(Math.hypot(t.x - p.x, t.y - p.y) / 1000).toFixed(1)}K`;
-    text(fb, d, px + pw - 8 - textWidth(d), ry, need > world.local.fuel ? ALERT : DIM);
-  });
-  text(fb, keys('W/S + ENTER OR CLICK  M CLOSE'), px + 6, py + ph - 10, DIM);
-  const cl = 'CLOSE';
-  button(fb, cl, px + pw - 10 - textWidth(cl), py + ph - 12, 'nav:close', CYAN);
-}
-
 /** Warp drive status while it aligns and spools. */
 export function drawWarpStatus(fb: FrameBuffer, world: World, time: number): void {
   const w = world.local.warp;
@@ -1687,7 +1654,7 @@ function bearingArrow(fb: FrameBuffer, x: number, y: number, dx: number, dy: num
   }
 }
 
-export function pilotActivity(world: World, q: Pilot): string {
+function pilotActivity(world: World, q: Pilot): string {
   if (q.boardSeq.phase > 0 && q.boardSeq.ship) return `BOARDING ${q.boardSeq.ship.label}`;
   if (!q.ship.alive) return q.deadTimer > 0 ? `DOWN ${Math.ceil(q.deadTimer)}S` : 'DOWN';
   if (world.jumping(q)) return 'JUMPING';

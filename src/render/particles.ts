@@ -173,6 +173,9 @@ export class Particles {
   }
 }
 
+/** A beam's halo over open space: farther than anything drawn (planets' backdrop is 1e6), nearer than the sky. */
+const HALO_DEPTH = 1e7;
+
 export function drawBeam(fb: FrameBuffer, cam: Camera, x0: number, y0: number, z0: number, x1: number, y1: number, z1: number, core: number, glow: number, thick: boolean): void {
   const { width, height, color, depth } = fb;
   const { tx, ty, tz, fx, fy, fz, rx, ry, rz, ux, uy, uz, cx, cy, zoom, nearW } = cam;
@@ -225,7 +228,12 @@ export function drawBeam(fb: FrameBuffer, cam: Camera, x0: number, y0: number, z
           const nx = x + dx, ny = y + dy;
           if (nx < 0 || nx >= width || ny < 0 || ny >= height) continue;
           const nidx = ny * width + nx;
-          if (zc < depth[nidx]) color[nidx] = glow;
+          if (zc < depth[nidx]) {
+            color[nidx] = glow;
+            // (Over open space the sky is painted later wherever nothing was drawn: a far depth keeps it off the halo,
+            // as post.ts's outlines do. Anything really there, a planet's backdrop included, still draws over it.)
+            if (depth[nidx] === Infinity) depth[nidx] = HALO_DEPTH;
+          }
         }
       }
     }

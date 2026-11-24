@@ -118,10 +118,6 @@ export function dockPointsOf(id: string): DockPointDef[] | null {
   return p && p.length ? p : null;
 }
 
-export function partsFile(id: string): PartsFile | null {
-  return files.get(id) ?? null;
-}
-
 /** A part on a station: its instance, and whether it is showing (a blinking light may be off). */
 export interface StationPart {
   def: PartDef;

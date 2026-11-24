@@ -188,11 +188,6 @@ export class Camera implements CamParams {
     }
   }
 
-  /** Eye distance for a camera-space depth (large in orthographic views). */
-  eyeDistance(zc: number): number {
-    return this.k > 0 ? zc + 1 / this.k : zc + 1e6;
-  }
-
   /**
    * Ray through a continuous screen position (pixel centers are at i + 0.5).
    * Points on it are P(t) = O + t * D where t is the camera-space depth zc.

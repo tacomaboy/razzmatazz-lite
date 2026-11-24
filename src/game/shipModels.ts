@@ -38,10 +38,6 @@ export async function loadVoxelModels(ids: string[], onProgress?: (done: number,
   );
 }
 
-export function hasVoxelModel(id: string): boolean {
-  return files.has(id);
-}
-
 function decode(f: VoxelFile): StackCanvas {
   const canvas = new StackCanvas(f.sx, f.sy, f.sz);
   const bin = atob(f.rle);

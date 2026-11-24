@@ -139,10 +139,12 @@ export function openFeedback(ctx: FeedbackCtx, done: () => void = () => undefine
   if (ctx.shot) shotRow.querySelector('img')!.src = ctx.shot;
   const send = veil.querySelector<HTMLButtonElement>('button.send')!, cancel = veil.querySelector<HTMLButtonElement>('button.cancel')!;
   const status = veil.querySelector<HTMLElement>('.status')!, count = veil.querySelector<HTMLElement>('.count')!;
-  let kind = 'IDEA', busy = false, sent = false;
+  let kind = 'IDEA', busy = false, sent = false, closed = false;
 
+  // (This form's own: the timer a sent note sets may run after it was closed by hand and another opened.)
   const close = (): void => {
-    if (!openNow) return;
+    if (closed) return;
+    closed = true;
     openNow = false;
     veil.remove();
     style.remove();
