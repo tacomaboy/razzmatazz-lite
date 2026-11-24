@@ -108,9 +108,6 @@ export function factionName(race: number, type: FactionType): string {
   return (r.factions.find((f) => f.type === type) ?? r.factions[0]).name;
 }
 
-/** Races that field pirate gangs (the rest send rebels or nobody). */
-export const PIRATE_RACES = RACES.map((r, i) => (r.factions.some((f) => f.type === 'pirate') ? i : -1)).filter((i) => i >= 0);
-
 // --------------------------------------------------------------------------------------------
 // Hull classes
 // --------------------------------------------------------------------------------------------

@@ -2014,10 +2014,6 @@ export class World implements StoryHost {
   }
 
   /**
-   * The gate's frame faces the way the sector has it; its inner ring turns about the through-axis,
-   * slowly at rest and winding up while a jump spools, and its lights swell a little on each beat.
-   */
-  /**
    * Stations' moving parts follow the world clock (cosmetic, the same on every machine); their
    * flames, sparks and dust are only made while a pilot is close enough to see them.
    */
@@ -2031,6 +2027,10 @@ export class World implements StoryHost {
     }
   }
 
+  /**
+   * The gate's frame faces the way the sector has it; its inner ring turns about the through-axis,
+   * slowly at rest and winding up while a jump spools, and its lights swell a little on each beat.
+   */
   private spinGate(dt: number): void {
     const g = this.gate;
     g.inst.yaw = sectorDef(this.sectorIndex).gate.yaw;
@@ -2815,6 +2815,8 @@ export class World implements StoryHost {
     p.angVel = 0;
     p.z = 0;
     p.inst.scale = p.scale;
+    // (A stunt she was shot down in is over: a half loop flown on would set the new ship's heading and speed from the old.)
+    pilot.maneuver = null;
     if (!this.ships.includes(p)) this.ships.unshift(p);
   }
 
@@ -3027,6 +3029,9 @@ export class World implements StoryHost {
       pilot.steerCmd.steer = 0;
       pilot.steerCmd.thrust = 0;
       pilot.spWant = pilot.spHeld = false;
+      // (Nor does a boost lit before the autopilot or the port took over burn on: it would drain the meter in port.)
+      p.boosting = false;
+      pilot.boostSpent = false;
       // At a gunner's seat aboard a friend's warship: the aim, the trigger and the lock are still theirs.
       if (pilot.crewOf && this.gunnerControl(pilot, c)) return;
       pilot.lock = null;
@@ -3498,7 +3503,6 @@ export class World implements StoryHost {
     this.hear(pilot, 'dockStart');
     this.tell(pilot, st.planet ? `LANDING ON ${st.def.name}` : `DOCKING WITH ${st.def.name} - ${this.pointName(st, pt)}`, C.cyan);
   }
-
 
   /**
    * A station's docking points: drawn with its model (the sidecar's, see stationParts.ts), or for a
@@ -4805,7 +4809,6 @@ export class World implements StoryHost {
     return `SOLD ${n} ${GOODS[good]} FOR ${n * price} CR${n < qty && kept > 0 ? ` (${kept} KEPT FOR A CONTRACT)` : ''}`;
   }
 
-
   /**
    * What a good goes for around this sector: the average price to buy and to sell, who sells
    * it cheapest and who pays most (other than the base the pilot is at).
@@ -4826,7 +4829,6 @@ export class World implements StoryHost {
     }
     return { avgBuy: n ? buy / n : 0, avgSell: n ? sell / n : 0, cheapest, best };
   }
-
 
   /** Buy a gun and fit it to hardpoint `i`; whatever was there is sold back at half price. */
   fitGun(pilot: Pilot, i: number, f: Fit): string {
@@ -5146,10 +5148,6 @@ export class World implements StoryHost {
   }
 
   // ------------------------------------------------------------------------------------------
-  // Wrecks
-  // ------------------------------------------------------------------------------------------
-
-  // ------------------------------------------------------------------------------------------
   // Titans (titans.ts)
   // ------------------------------------------------------------------------------------------
 
@@ -5244,6 +5242,10 @@ export class World implements StoryHost {
     const side = s.inst.id % 2 ? 1 : -1, off = t.heading + side * (1.2 + 0.5 * ((s.inst.id >> 1) % 2)), d = t.half + 380 + s.half;
     return [t.x + Math.sin(off) * d, t.y + Math.cos(off) * d];
   }
+
+  // ------------------------------------------------------------------------------------------
+  // Wrecks
+  // ------------------------------------------------------------------------------------------
 
   /** A sector's great dead hull, if it has one (titans.ts): the same one in the same place every visit. */
   private addMassiveWreck(i: number): void {
@@ -5733,16 +5735,16 @@ export class World implements StoryHost {
     return this.host.credits;
   }
 
-  /**
-   * Whether the Spindle takes visitors: while the story's beat is the Seam, or in a world without a story
-   * (a session's sandbox) where it is always there to fly. (The flight sim's page and the console drop a
-   * pilot straight in: practiceTrench.)
-   */
   /** Whether the Spindle's ward is up (drawn as a shimmer over the hull in space): until the Bellows is hit. */
   spindleWardUp(): boolean {
     return !this.trench.wardDown && !this.story.flags.has('trench_run:ok');
   }
 
+  /**
+   * Whether the Spindle takes visitors: while the story's beat is the Seam, or in a world without a story
+   * (a session's sandbox) where it is always there to fly. (The flight sim's page and the console drop a
+   * pilot straight in: practiceTrench.)
+   */
   spindleWanted(): boolean {
     if (this.tutorial) return false;
     return !this.story.active || this.story.current?.trigger === 'trench';
@@ -5821,9 +5823,10 @@ export class World implements StoryHost {
       const pl = this.sector.planets.find((q) => q.name === b.target);
       if (pl) return { x: pl.x, y: pl.y, label: pl.name };
     }
+    // (A surface's gate is a dead one outside its bounds: from a planet's surface the way is up, not to it.)
     if (b.trigger === 'station' || b.trigger === 'planet') {
       // The story lives in Origin Reach: from anywhere else, head for the gate home.
-      return { x: this.gate.x, y: this.gate.y, label: 'GATE TO ORIGIN REACH' };
+      return this.surface ? null : { x: this.gate.x, y: this.gate.y, label: 'GATE TO ORIGIN REACH' };
     }
     if (b.spawn) {
       const tag = spawnTag(b.spawn);
@@ -5833,7 +5836,7 @@ export class World implements StoryHost {
     if (b.trigger === 'escort' && b.target) {
       // Not under way yet: she waits off her station (from another sector, head for the gate home).
       const st = this.stations.find((q) => q.def.name === b.target);
-      return st ? { x: st.x, y: st.y, label: st.def.name } : { x: this.gate.x, y: this.gate.y, label: 'GATE TO ORIGIN REACH' };
+      return st ? { x: st.x, y: st.y, label: st.def.name } : this.surface ? null : { x: this.gate.x, y: this.gate.y, label: 'GATE TO ORIGIN REACH' };
     }
     return null;
   }
