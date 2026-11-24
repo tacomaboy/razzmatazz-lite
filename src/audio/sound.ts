@@ -423,6 +423,8 @@ type Loop = 'engineLoop' | 'ambPort' | 'ambBar' | 'ambShip';
 interface Manifest { [name: string]: { files: string[]; loop: boolean; score: number } }
 
 class Engine {
+  /** The pilot is indoors (docked, walking the station): what happens out in space is not heard at all. */
+  indoors = false;
   private ac: AudioContext | null = null;
   private master: GainNode | null = null;
   /** The shared limiter's input: the effects' volume (master) feeds it, and the music plays straight into it. */
@@ -609,6 +611,8 @@ class Engine {
     if (Math.abs(start - (this.lastAt.get(name) ?? -1)) < (GAP[name] ?? 0.04)) return;
     let gain = (o.gain ?? 1) * (MIX[name] ?? 0.5), d = 0, side = 0, ahead = 0;
     const placed = o.x !== undefined && o.y !== undefined;
+    // (A sound placed in the sector is out in space: nobody inside the station hears it.)
+    if (placed && this.indoors) return;
     if (placed) {
       const dx = o.x! - this.lx, dy = o.y! - this.ly;
       d = Math.hypot(dx, dy);

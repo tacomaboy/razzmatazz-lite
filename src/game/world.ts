@@ -547,8 +547,8 @@ export interface WarpState {
   sel: number;
   /** Hostiles were near while the drive charged, so it is spooling the long way (WARP_HOT). */
   hot?: boolean;
-  /** When (world clock) a hit last set the charge back. */
-  knock?: number;
+  /** The helm has been let go since the drive started: a fresh push on it breaks the charge off. */
+  free?: boolean;
   /** The bar index the run-up is aiming for. */
   exitBar?: number;
 }
@@ -705,9 +705,9 @@ const GATE_OPEN = 205, GATE_POST = 320, GATE_POST_R = 88, GATE_DEPTH = 166, GATE
 const MASS_LOCK = 2600;
 /**
  * Seconds a warp charge takes on top of the usual with a hostile inside MASS_LOCK: the drive can
- * still get away from a fight, but not quickly. Each hit while charging sets it back WARP_KNOCK.
+ * still get away from a fight, but not quickly. (Hits while it charges do not set it back.)
  */
-const WARP_HOT = 12, WARP_KNOCK = 1.5;
+const WARP_HOT = 12;
 /** World units one unit of warp fuel carries a ship. */
 const FUEL_RANGE = 3200;
 /** Hulls at least this long are capital ships: solid to smaller craft, shove rocks aside. */
@@ -2165,8 +2165,22 @@ export class World implements StoryHost {
     w.phase = 1;
     w.t = 0;
     w.hot = false;
+    w.free = false;
     this.hear(pilot, 'warpCharge');
     this.tell(pilot, `WARP DRIVE ALIGNING - ${t.label}  (${this.warpFuel(pilot, t)} FUEL)`, C.cyan);
+  }
+
+  /** The pilot takes the helm back while the drive aligns or charges: the warp is off (no fuel was burned yet). */
+  breakWarp(pilot: Pilot): void {
+    const w = pilot.warp;
+    if (w.phase !== 1 && w.phase !== 2) return;
+    w.phase = 0;
+    w.t = 0;
+    w.target = null;
+    w.hot = false;
+    w.free = false;
+    this.hear(pilot, 'warpFail');
+    this.tell(pilot, 'WARP CHARGE BROKEN OFF', C.orange);
   }
 
   /** Units of fuel a jump to this place burns. */
@@ -2233,16 +2247,11 @@ export class World implements StoryHost {
       if (!w.hot && this.massLocked(pilot)) {
         w.hot = true;
         w.dur += WARP_HOT;
-        this.tell(pilot, `HOSTILES NEARBY - WARP CHARGE ${Math.ceil(w.dur - w.t)}S`, C.orange);
+        this.tell(pilot, `HOSTILES NEARBY - WARP CHARGE ${Math.ceil(w.dur - w.t)}S - STEER TO BREAK OFF`, C.orange);
       }
-      // Under fire the field wavers: each hit sets the charge back (a few at once count as one).
-      if (p.hitT < 0.12 && this.time - (w.knock ?? -1e9) > 0.12) {
-        if (this.time - (w.knock ?? -1e9) > 2) { this.hear(pilot, 'warpFail'); this.tell(pilot, 'WARP FIELD WAVERING - TAKING FIRE', C.red); }
-        w.knock = this.time;
-        w.t = Math.max(0, w.t - WARP_KNOCK);
-      }
+      // (Hits do not set the charge back: once it is spooling it runs to the end, under fire or not.)
       // Pick the last bar no more than one beat after the old exit time. Use up
-      // the run-up first before cutting into the charge, so hits still set it back.
+      // the run-up first before cutting into the charge.
       const ideal = this.beatNow + (w.dur - w.t + 1.1) * BEAT_HZ;
       const bar = Math.ceil(Math.max(ideal - 3, this.beatNow + 0.4 * BEAT_HZ) / 4);
       const run = (bar * 4 - this.beatNow) / BEAT_HZ;
@@ -2987,6 +2996,13 @@ export class World implements StoryHost {
     const { steer, thrust, boost, fire, missile, aimX, aimY, aimValid } = c;
     const p = pilot.ship;
     pilot.pfire = pilot.pmissile = false;
+    // Aligning or charging, the drive has the helm. Let it go and push it again (steer, thrust or brake)
+    // and the charge breaks off, so a pilot caught by pirates can still fight or run. (The host decides.)
+    const w = pilot.warp;
+    if (!this.mirror && (w.phase === 1 || w.phase === 2) && p.alive && !pilot.berthed && !this.jumping(pilot)) {
+      if (Math.abs(steer) < 0.3 && Math.abs(thrust) < 0.3) w.free = true;
+      else if (w.free) this.breakWarp(pilot);
+    }
     if (!p.alive || pilot.berthed || this.jumping(pilot) || (pilot.warp.phase > 0 && pilot.warp.phase < 4)) {
       pilot.steerCmd.steer = 0;
       pilot.steerCmd.thrust = 0;

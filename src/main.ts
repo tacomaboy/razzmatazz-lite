@@ -844,6 +844,9 @@ async function boot(): Promise<void> {
     last = now;
     const tFrame = performance.now();
     tickNo++;
+    // Docked, the pilot is inside the station (the port, the walks): the fighting outside is not heard.
+    // (Set first, before any screen below returns early.)
+    sound.indoors = world.local.docked !== null;
     // ---- touch, pads and the screen (docs/mobile-plan.md) -------------------------------------
     // A pad's buttons arrive as keys (menus) or as flight controls (merged below).
     const portTabs = !!world.local.docked && menu.view === 'panel' && !pausedMenu;

@@ -29,7 +29,17 @@ export interface ChangelogEntry {
 export const CHANGELOG: ChangelogEntry[] = [
   {
     date: '2026-11-23',
+    name: 'Warp and port',
+    fixed: [
+      'Docked at a station you no longer hear the ships fighting outside.',
+      'Taking hits no longer sets a warp charge back.',
+      'Caught charging the warp drive? Let go of the helm and push it again to break the charge off and fight or run.',
+    ],
+  },
+  {
+    date: '2026-11-23',
     name: 'Pad fixes',
+    build: 'D7shw4YS',
     changed: [
       'Pad: the shoulder buttons turn the camera, and a sideways flick of the left stick jinks.',
       'Pad: d-pad up for the fast 180, left and right barrel roll, down the reverse kick.',

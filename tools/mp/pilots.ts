@@ -670,7 +670,7 @@ console.log('Crewing a friend\'s warship:');
   for (let i = 0; i < 3000 && cap.warp.phase !== 0; i++) run(cw, 1, (p) => (p !== cap ? { fire: true, aimX: x, aimY: y - 500, aimValid: true } : null));
   check(cap.warp.phase === 0 && Math.hypot(cap.ship.x - x - 3500, cap.ship.y - y) < 900 && [ann, ben, cyd].every((p) => p.crewOf === cap.ship && p.ship.x === cap.ship.x && p.ship.y === cap.ship.y), 'and arrives with all three still aboard');
 
-  // A hostile nearby no longer blocks the drive: it spools the long way, and a hit sets it back.
+  // A hostile nearby no longer blocks the drive: it spools the long way. A hit does not set it back.
   {
     const tgt = { label: 'B POINT', x: cap.ship.x - 3500, y: cap.ship.y, stop: 200, kind: 'objective' as const };
     const at = { x: cap.ship.x + 1500, y: cap.ship.y };
@@ -697,11 +697,28 @@ console.log('Crewing a friend\'s warship:');
       }
     }
     const usual = 2.6 + cap.ship.cls * 0.4;
-    check(toldHot && cap.warp.phase >= 3 && charged > usual + 12 + 1, `it charges ${charged.toFixed(1)} s, not the usual ${usual.toFixed(1)}, and goes`);
-    check(back > 1.4 && toldHit, `a hit while it charges sets it back (${back.toFixed(2)} s)`);
+    check(toldHot && cap.warp.phase >= 3 && charged > usual + 11.5, `it charges ${charged.toFixed(1)} s, not the usual ${usual.toFixed(1)}, and goes`);
+    check(back < 0.05 && !toldHit, `a hit while it charges does not set it back (${back.toFixed(2)} s)`);
     for (let i = 0; i < 600 && cap.warp.phase !== 0; i++) run(cw, 1);
     check(Math.hypot(cap.ship.x - tgt.x, cap.ship.y - tgt.y) < 900 && cap.ship.crew.length === 3, 'and arrives, the crew with her');
     foe.alive = false;
+  }
+
+  // Caught charging: let the helm go and push it again, and the charge breaks off (no fuel burned).
+  {
+    cap.warpCool = 0;
+    cap.fuel = cap.fuelMax;
+    const tgt = { label: 'C POINT', x: cap.ship.x + 3500, y: cap.ship.y, stop: 200, kind: 'objective' as const };
+    cw.startWarp(cap, tgt);
+    // Steering held from the moment it started is not a break-off (the helm was never let go).
+    run(cw, 20, (p) => (p === cap ? { steer: 1 } : null));
+    check(cap.warp.phase === 1 || cap.warp.phase === 2, 'the helm held through the start does not break the charge');
+    run(cw, 5);
+    run(cw, 2, (p) => (p === cap ? { thrust: 1 } : null));
+    check(cap.warp.phase === 0 && cap.warp.target === null && said(cap, 'WARP CHARGE BROKEN OFF') && cap.fuel === cap.fuelMax,
+      'let go and pushed again: the charge breaks off, and no fuel is burned');
+    run(cw, 30, (p) => (p === cap ? { thrust: 1 } : null));
+    check(Math.hypot(cap.ship.vx, cap.ship.vy) > 5, 'and the ship flies again at once');
   }
 
   // Saved as they are: each in their own ship, alongside.
