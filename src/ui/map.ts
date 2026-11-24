@@ -814,7 +814,11 @@ export class SectorMap {
     const dist = `DIST ${kilo(d)}  BEARING ${compass(dx, dy)}`;
     text(fb, textWidth(dist) <= r.w ? dist : `${kilo(d)} ${compass(dx, dy)}`, r.x, r.y + 18, BODY);
     const need = world.warpFuel(world.local, t), short = need > world.local.fuel;
-    text(fb, fit(`FUEL NEEDED ${need}  ABOARD ${Math.floor(world.local.fuel)}/${world.local.fuelMax}`, r.w), r.x, r.y + 26, short ? ALERT : BODY);
+    // Escorting: in convoy range she jumps too, on her drive; out of it the warp is the pilot's own and she is left.
+    const esc = world.escortOfPilot(world.local);
+    if (esc && world.convoyShip(world.local)) text(fb, fit("CONVOY JUMP - THE CLIENT'S DRIVE (NO FUEL)", r.w), r.x, r.y + 26, GREEN);
+    else if (esc) text(fb, fit(`SHE IS OUT OF CONVOY RANGE - FUEL ${need}`, r.w), r.x, r.y + 26, ORANGE);
+    else text(fb, fit(`FUEL NEEDED ${need}  ABOARD ${Math.floor(world.local.fuel)}/${world.local.fuelMax}`, r.w), r.x, r.y + 26, short ? ALERT : BODY);
     const why = world.warpBlock(world.local, t);
     const by = r.y + r.h - 9;
     if (why) {
