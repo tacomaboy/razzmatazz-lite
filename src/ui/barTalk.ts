@@ -7,6 +7,7 @@
 import type { Station, World } from '../game/world';
 import { ROLE_PIRATE } from '../game/world';
 import { GOODS } from '../game/economy';
+import { compass } from '../game/quests';
 import { RACES, factionName } from '../game/races';
 import { RACE_LOOKS, type Look } from './portraits';
 
@@ -173,14 +174,6 @@ const TIPS = [
   'A CARRIER IS ONLY AS DANGEROUS AS HER WING. KILL THE FIGHTERS FIRST, OR DO NOT START.',
 ];
 
-const COMPASS = ['NORTH', 'NORTH-EAST', 'EAST', 'SOUTH-EAST', 'SOUTH', 'SOUTH-WEST', 'WEST', 'NORTH-WEST'];
-
-function bearing(dx: number, dy: number): string {
-  // Heading convention: 0 = north (+y), clockwise.
-  const a = Math.atan2(dx, dy);
-  return COMPASS[((Math.round(a / (Math.PI / 4)) % 8) + 8) % 8];
-}
-
 /** The barkeep's face: the race's look in an apron (so it is not the quartermaster again). */
 export function barLook(race: number): Look {
   const base = RACE_LOOKS[race] ?? RACE_LOOKS[0];
@@ -231,7 +224,7 @@ export function troubleReport(world: World, st: Station): string {
   if (di >= 0 && world.stations[di]) {
     const den = world.stations[di];
     const k = (Math.hypot(den.x - st.x, den.y - st.y) / 1000).toFixed(1);
-    parts.push(`THEIR DEN SITS ${k}K TO THE ${bearing(den.x - st.x, den.y - st.y)}.`);
+    parts.push(`THEIR DEN SITS ${k}K TO THE ${compass(den.x - st.x, den.y - st.y)}.`);
   }
   return parts.join(' ');
 }

@@ -6,7 +6,7 @@
  * The port's buildings are set into this afterwards (see planet.ts).
  */
 import { hex, mix, shade } from '../../../render/color';
-import { INK, Sp, TAU, WHITE, bayer, dgrad, disc, dome, ell, glow, hash2, line, put, rect, spike, type Rect, type Surf } from '../kit';
+import { INK, Sp, WHITE, bayer, dgrad, disc, dome, ell, glow, hash2, line, put, rect, spike, type Rect, type Surf } from '../kit';
 import { birdSprite, critterSprite, jellySprite, walkerSprite } from '../actors';
 import { pipeH, steam, traffic } from '../props';
 import type { Stage } from '../stage';
@@ -447,4 +447,3 @@ export function paintLand(st: Stage): Land {
   return { hor, haze, material, near: tone, foot, water, midY: gy(0.3) };
 }
 
-export { TAU };

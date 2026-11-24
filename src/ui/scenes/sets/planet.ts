@@ -106,7 +106,7 @@ function signOver(st: Stage, s: Surf, cx: number, y: number, word: string, id: S
 
 export function buildPlanet(st: Stage): void {
   const { W, kit: k, p, rnd } = st;
-  const s = st.bg, f = st.fore;
+  const s = st.bg;
   const T = st.top, B = st.bot, U = B - T;
   const land = paintLand(st);
   const hor = land.hor;
@@ -326,7 +326,6 @@ export function buildPlanet(st: Stage): void {
       rect(o, x - 9, y - 3, 19, 3, INK); for (let i = 0; i < 6; i++) put(o, x - 8 + i * 3 + (((t * 6) | 0) % 3), y - 2, hex(0x6a6a72));
     }, y);
   }
-  void box3; void f; void fl; void fr;
 }
 
 /** Foreground detail on the open side of the frame, in front of the walkers: the world close up. */

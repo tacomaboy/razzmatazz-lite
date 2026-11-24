@@ -5,7 +5,7 @@
  */
 import { hex, mix, shade } from '../../render/color';
 import {
-  GOODS, HAZ, INK, Sp, TAU, WHITE, bayer, box3, dgrad, disc, ell, glow, hash2, line, poly, put, rect, tint, type Rect, type Surf,
+  GOODS, HAZ, INK, Sp, TAU, WHITE, bayer, box3, dgrad, ell, glow, hash2, line, poly, put, rect, tint, type Rect, type Surf,
 } from './kit';
 import { craftSprite, loaderSprite, makeCraft, seatedSprite, walkerSprite } from './actors';
 import type { Stage } from './stage';
@@ -439,4 +439,3 @@ export function shadow(s: Surf, cx: number, cy: number, rx: number, ry: number):
   glow(s, cx, cy, rx, ry, INK, 0.7);
 }
 
-export { disc };

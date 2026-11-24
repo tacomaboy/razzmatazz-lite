@@ -292,9 +292,9 @@ interface Layout {
 /**
  * Generate the deck for a hull class (4..9). Given the boarded ship's footprint, the deck takes the shape of
  * her hull; without one (or if no layout fits it) it falls back to the generic tapered hull. Tries successive
- * sub-seeds until every check passes.
+ * sub-seeds until every check passes. `party`: in a session, how many boarders her crew musters against (1..4;
+ * see BoardingSetup.party).
  */
-/** `party`: in a session, how many boarders her crew musters against (1..4; see BoardingSetup.party). */
 export function generateDeck(cls: number, seed: number, damage: number, down: boolean[], derelict = false, footprint: Footprint | null = null, party = 1): Deck {
   const ci = clamp(Math.round(cls), 4, DECK_MASSIVE) - 4;
   const shape = footprint ? heldShape(footprint, ci) : null;

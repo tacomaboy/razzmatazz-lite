@@ -336,11 +336,6 @@ export function razzSmall(sp: Sp, t: number, shift: number, look: boolean): void
   if (razzLook === 'f') { sp.add(-2 * f + shift, hy - hh + 1, RAZZ.hair); sp.add(-2 * f + shift, hy - hh + 2, RAZZ.hair); }
 }
 
-/** Full-size pixels from the feet to the top of a small Razz. */
-export function razzSmallH(t: number): number {
-  return 9 + 2 * t;
-}
-
 const pen = new RazzPen();
 const sp = new Sp();
 

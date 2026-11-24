@@ -165,8 +165,6 @@ export interface FootDevice {
   taps: { x: number; y: number }[];
 }
 
-export const FOOT_DEVICE_REST: FootDevice = { stick: null, run: false, aimAt: null, aimDir: null, fire: false, assist: false, use: false, key: -1, back: false, taps: [] };
-
 /** The deck's own hints, by the controls last used (the prompts' key is useKey). */
 const HINTS: Record<PromptMode, { use: string; title: string; log: string; hack: string }> = {
   keys: { use: 'E', title: 'WASD MOVE  MOUSE AIM  LMB FIRE  E USE  C VIEW', log: 'E / ESC CLOSE', hack: 'ARROWS/WASD OR CLICK  ESC CANCEL' },
@@ -2127,11 +2125,16 @@ export class Boarding {
     this.snd('hackFail', av);
     if (this.alarmT <= 0) this.snd('bAlarm');
     this.alert(av.x, av.y, ALARM, true);
-    this.alarmT = 6;
+    // (Never shorter: a breached reactor's alarm runs to the end.)
+    this.alarmT = Math.max(this.alarmT, 6);
     this.ev(['hf', door]);
   }
 
   private hackDone(av: Avatar, door: number): void {
+    // Someone else got there first (a shared interior: a guest's word reached the host while its own boarder
+    // was still at the panel): the lock is open or the bridge held already, and this machine's panel on it closes.
+    if (door >= 0 ? !this.doors[door]?.locked : this.bridgeHeld) return;
+    if (this.hack && this.hack.door === door) this.hack = null;
     this.snd('hackOk', av);
     if (door >= 0) {
       const dr = this.doors[door];
@@ -4274,7 +4277,6 @@ export class Boarding {
     drawText(fb, msg, tx, ty, col, INK);
   }
 
-  /** The room the pilot has just walked into, by name, with what its machine does while it runs. */
   /** A hive chamber's line on its name card, as things stand. */
   private hiveHint(kind: number): string {
     if (kind === K_HEART) return !this.item ? 'A HOLLOW IN THE RESIN WHERE IT WAS' : this.item.taken ? `${this.itemName()} IS YOURS - BACK TO THE MOUTH` : this.cut >= 0 ? 'HOLD THE HEART UNTIL IT IS CUT FREE' : `${this.itemName()} IS SEALED IN THE RESIN HERE`;
@@ -4284,6 +4286,7 @@ export class Boarding {
     return HIVE_HINT[kind - K_MOUTH] ?? '';
   }
 
+  /** The room the pilot has just walked into, by name, with what its machine does while it runs. */
   private drawRoomCard(fb: FrameBuffer, time: number): void {
     const d = this.deck, me = this.me;
     const k = this.cellAt(me.x, me.y);

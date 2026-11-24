@@ -658,7 +658,9 @@ export class Bugs {
    * dive harmlessly; so does being somewhere else.
    */
   private lancer(s: Ship, f: BugState, dt: number): void {
-    const t = s.target && s.target.alive && !s.target.cloaked ? s.target : (s.target = this.prey(s, s.x, s.y, 1800));
+    // (Its prey is dropped once it cannot be had: dead, cloaked, stowed, or gone down to land, into the hive or aboard a ship.)
+    const o = s.target, keep = o && o.alive && !o.cloaked && !o.stowed && this.hostileTo(s, o);
+    const t = keep ? o : (s.target = this.prey(s, s.x, s.y, 1800));
     const z0 = s.z;
     if (f.mode === M_CIRCLE) {
       s.z += (LANCER_Z - s.z) * Math.min(1, dt * 2);

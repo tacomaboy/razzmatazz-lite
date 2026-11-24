@@ -911,4 +911,3 @@ export function buildRoom(st: Stage, room: RoomId): RoomLayout {
   return { use: useR, exit: exitR, useLabel };
 }
 
-export { textWidth };
