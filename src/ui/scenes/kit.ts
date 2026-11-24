@@ -46,6 +46,8 @@ export function rect(s: Surf, x: number, y: number, w: number, h: number, c: num
   if (y0 < 0) y0 = 0;
   if (x1 > s.width) x1 = s.width;
   if (y1 > s.height) y1 = s.height;
+  // (Wholly off the left: row 0's end would be negative, which fill counts back from the end of the surface.)
+  if (x1 <= x0) return;
   for (let yy = y0; yy < y1; yy++) s.color.fill(c, yy * s.width + x0, yy * s.width + x1);
 }
 
@@ -155,17 +157,6 @@ export function dgrad(s: Surf, x: number, y: number, w: number, h: number, c0: n
   }
 }
 
-/** Dithered blend of a rectangle toward `c` by `a` (0..1) using a 50% mix where the Bayer cell allows. */
-export function wash(s: Surf, x: number, y: number, w: number, h: number, c: number, a: number): void {
-  const x0 = Math.max(0, Math.round(x)), y0 = Math.max(0, Math.round(y));
-  const x1 = Math.min(s.width, Math.round(x + w)), y1 = Math.min(s.height, Math.round(y + h));
-  for (let yy = y0; yy < y1; yy++) for (let xx = x0; xx < x1; xx++) {
-    if (bayer(xx, yy) >= a) continue;
-    const i = yy * s.width + xx;
-    s.color[i] = mix(s.color[i], c, 0.5);
-  }
-}
-
 /** A soft dithered pool of light (or shadow, with a dark colour) centred on (cx, cy). */
 export function glow(s: Surf, cx: number, cy: number, rx: number, ry: number, c: number, a: number): void {
   const x0 = Math.max(0, Math.floor(cx - rx)), x1 = Math.min(s.width, Math.ceil(cx + rx));
@@ -196,10 +187,6 @@ export function tint(s: Surf, x: number, y: number, w: number, h: number, f: num
 
 export function txt(s: Surf, text: string, x: number, y: number, c: number): void {
   drawText(s as unknown as FrameBuffer, text, x, y, c);
-}
-
-export function ctext(s: Surf, text: string, cx: number, y: number, c: number): void {
-  txt(s, text, Math.round(cx - textWidth(text) / 2), y, c);
 }
 
 export { textWidth };

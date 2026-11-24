@@ -7,7 +7,7 @@
 import { hex } from '../../render/color';
 import { Kit, rng, type BlinkFn, type Pal, type Rect, type Surf } from './kit';
 
-/** 'armory': the weapons shop (personal gear for boarding: gear.ts), at military outposts and pirate dens. */
+/** 'armory': the weapons shop (personal gear for boarding: gear.ts), at military outposts, shipyards and pirate dens (gear.ts sellsArms). */
 export type ServiceId = 'market' | 'shipyard' | 'contracts' | 'repair' | 'bar' | 'armory' | 'arcade' | 'launch';
 
 export interface SceneContext {
