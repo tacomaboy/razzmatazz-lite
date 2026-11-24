@@ -344,6 +344,9 @@ export class Trench {
     this.practice = false;
     this.layout = { barriers: [], turrets: [] };
     this.count = -1;
+    // (Nor are the run's ships held on to once it is behind the party.)
+    this.scrape.clear();
+    this.hitBy = null;
   }
 
   /** The run as the host has it, for the sector wire. */

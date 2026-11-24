@@ -20,6 +20,7 @@ import { GOODS, type Mission } from './economy';
 import { WEAPONS } from './weapons';
 import { ARMORY_MAX, MAX_TIER, cleanUpgrades, type Fit } from './outfit';
 import { cleanGear } from './gear';
+import { FIN_CHROME, FIN_GOLD } from '../render/metal';
 import { SAVE_VERSION, SESSION_SLOTS, readSession, type PilotSave, type SessionSave, type SessionSlot } from './save';
 
 /**
@@ -194,6 +195,12 @@ export function cleanPilot(raw: unknown): PilotSave | null {
     ...(Array.isArray(d.fits) ? { fits: d.fits.slice(0, 16).map(cleanFit) } : {}),
     armory: (Array.isArray(d.armory) ? d.armory.map(cleanFit).filter((f): f is Fit => f !== null) : []).slice(0, ARMORY_MAX),
     ...(d.gear !== undefined ? { gear: cleanGear(d.gear) } : {}),
+    // What the hull was out of (without it the hull is read against the hulls from before the balance pass),
+    // the paint shop's finish (paid for), and Razz's look and skin tone.
+    ...(typeof d.hullMax === 'number' && Number.isFinite(d.hullMax) && d.hullMax >= 1 ? { hullMax: Math.min(d.hullMax, 1e7) } : {}),
+    ...(d.paint === FIN_GOLD || d.paint === FIN_CHROME ? { paint: d.paint } : {}),
+    ...(d.razzLook === 'm' || d.razzLook === 'f' ? { razzLook: d.razzLook } : {}),
+    ...(isInt(d.razzTone, 0, 63) ? { razzTone: d.razzTone } : {}),
   };
 }
 

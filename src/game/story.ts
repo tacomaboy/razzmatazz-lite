@@ -114,7 +114,6 @@ export interface Beat {
   proof?: string;
 }
 
-export const BOSS_NAME = 'ASHGRAVE';
 const R_HELIOS = 0;
 
 const CH1 = 'THE INHERITANCE', CH2 = 'OLD DEBTS', CH3 = 'THE OFFICER', CH3B = 'THE BROKER', CH4 = 'THE DISCOVERY', CH5 = 'THE RECKONING';
