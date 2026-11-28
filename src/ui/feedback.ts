@@ -186,7 +186,7 @@ export function openFeedback(ctx: FeedbackCtx, done: () => void = () => undefine
       ctx: { v: build, scene: ctx.scene, mode: ctx.mode, sector: ctx.sector, controls: ctx.controls, screen: `${Math.round(innerWidth)}x${Math.round(innerHeight)}`, ua: browser() },
       ...(kind === 'BUG' && ctx.shot && shotOn.checked ? { shot: ctx.shot } : {}),
     };
-    fetch('/signal/feedback', { method: 'POST', headers: { 'content-type': 'text/plain' }, body: JSON.stringify(body) })
+    fetch(`${import.meta.env.VITE_SIGNAL_URL || '/signal'}/feedback`, { method: 'POST', headers: { 'content-type': 'text/plain' }, body: JSON.stringify(body) })
       .then((r) => {
         busy = false;
         // 503 (mail not set up yet) and 502 (the mail did not go): the server has the note on file

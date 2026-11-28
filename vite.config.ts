@@ -146,11 +146,14 @@ function headers(): Plugin {
  * script, so the maps of earlier builds stay beside it.
  */
 function mapsOut(): Plugin {
+  // (Whichever folder this build writes: dist/, or dist-itch/ for itch.io.)
+  let outDir = 'dist';
   return {
     name: 'razz-sourcemaps-out',
     apply: 'build',
+    configResolved(c) { outDir = c.build.outDir; },
     closeBundle() {
-      const from = join(process.cwd(), 'dist', 'assets'), to = join(process.cwd(), '.sourcemaps');
+      const from = join(process.cwd(), outDir, 'assets'), to = join(process.cwd(), '.sourcemaps');
       if (!existsSync(from)) return;
       mkdirSync(to, { recursive: true });
       for (const f of readdirSync(from)) {

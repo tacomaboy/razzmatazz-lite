@@ -18,3 +18,7 @@ dist/
 
 # Source maps of builds (vite.config.ts: kept out of dist/, read by tools/signal/where.mjs)
 /.sourcemaps/
+
+# The itch.io build and its upload (npm run build:itch)
+/dist-itch/
+/razzmatazz-itch.zip

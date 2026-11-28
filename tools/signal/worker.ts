@@ -49,6 +49,23 @@ function reply(status: number, json?: unknown): Response {
   return new Response(json === undefined ? null : JSON.stringify(json), { status, headers: API_HEADERS });
 }
 
+/**
+ * The other sites the game is played on, which may call the API across sites: itch.io serves HTML
+ * games from this address (the build from `npm run build:itch`, which names the API in full). Every
+ * itch.io HTML game shares it, so this is no more than what any caller outside a browser can do
+ * already: the API sends no cookies and keeps no logins, and its limits hold per caller address.
+ */
+const OTHER_SITES = new Set(['https://html-classic.itch.zone']);
+
+/** A reply readable by the other site that called (CORS), when it is one of OTHER_SITES. */
+function shared(res: Response, origin: string | null): Response {
+  if (origin === null || !OTHER_SITES.has(origin)) return res;
+  const out = new Response(res.body, res);
+  out.headers.set('access-control-allow-origin', origin);
+  out.headers.append('vary', 'origin');
+  return out;
+}
+
 export class SignalRooms {
   private rooms = new Rooms();
   /** How often feedback may be sent (one object, so every Worker instance sees the same counts). */
@@ -131,28 +148,11 @@ export default {
     try {
       if (url.pathname === '/stats') return await statsResponse(req, env, STATS_STYLE);
       if (!url.pathname.startsWith('/signal/')) return env.ASSETS.fetch(req);
-      // Only the game's own pages may call the API (a browser always names the site a cross-site call comes from).
+      // Only the game's own pages may call the API, here or on the other sites it is played on (a browser
+      // always names the site a cross-site call comes from).
       const origin = req.headers.get('origin');
-      if (origin !== null && origin !== url.origin) return reply(403, { error: 'wrong site' });
-      if (url.pathname === '/signal/pulse') return await pulse(req, env);
-      if (url.pathname === '/signal/feedback') return await feedback(req, env);
-      // Only the Worker itself asks the rooms object about the feedback quota.
-      if (url.pathname.split('/').filter(Boolean).pop() === 'feedback-quota') return reply(404, { error: 'no such call' });
-      if (req.method !== 'GET' && req.method !== 'POST') return reply(405, { error: 'no such call' });
-      // The rooms object gets a copy of the call cut to size (a body over the limit never reaches it),
-      // with only the headers it reads.
-      let text: string | undefined;
-      if (req.method === 'POST') {
-        const t = await readCapped(req, ROOM_BODY_MAX);
-        if (t === null) return reply(413, { error: 'too long' });
-        text = t;
-      }
-      const headers = new Headers();
-      for (const k of ['x-razz-host', 'cf-connecting-ip']) {
-        const v = req.headers.get(k);
-        if (v !== null) headers.set(k, v);
-      }
-      return await env.ROOMS.get(env.ROOMS.idFromName('rooms')).fetch(new Request(req.url, { method: req.method, headers, body: text }));
+      if (origin !== null && origin !== url.origin && !OTHER_SITES.has(origin)) return reply(403, { error: 'wrong site' });
+      return shared(await api(req, env, url), origin);
     } catch (e) {
       // The service's own failures, in Workers Logs.
       console.error(`worker: ${req.method} ${url.pathname}: ${e instanceof Error ? e.stack ?? e.message : String(e)}`);
@@ -160,3 +160,34 @@ export default {
     }
   },
 };
+
+/** The API's calls, from a caller already let through. */
+async function api(req: Request, env: Env, url: URL): Promise<Response> {
+  // Another site's browser asks first whether it may send the room calls' headers (a CORS preflight).
+  if (req.method === 'OPTIONS') {
+    return new Response(null, { status: 204, headers: {
+      'access-control-allow-methods': 'GET, POST',
+      'access-control-allow-headers': 'content-type, x-razz-host',
+      'access-control-max-age': '86400',
+    } });
+  }
+  if (url.pathname === '/signal/pulse') return await pulse(req, env);
+  if (url.pathname === '/signal/feedback') return await feedback(req, env);
+  // Only the Worker itself asks the rooms object about the feedback quota.
+  if (url.pathname.split('/').filter(Boolean).pop() === 'feedback-quota') return reply(404, { error: 'no such call' });
+  if (req.method !== 'GET' && req.method !== 'POST') return reply(405, { error: 'no such call' });
+  // The rooms object gets a copy of the call cut to size (a body over the limit never reaches it),
+  // with only the headers it reads.
+  let text: string | undefined;
+  if (req.method === 'POST') {
+    const t = await readCapped(req, ROOM_BODY_MAX);
+    if (t === null) return reply(413, { error: 'too long' });
+    text = t;
+  }
+  const headers = new Headers();
+  for (const k of ['x-razz-host', 'cf-connecting-ip']) {
+    const v = req.headers.get(k);
+    if (v !== null) headers.set(k, v);
+  }
+  return await env.ROOMS.get(env.ROOMS.idFromName('rooms')).fetch(new Request(req.url, { method: req.method, headers, body: text }));
+}
