@@ -168,6 +168,9 @@ export class SeatView {
   reach = 1.6;
   /** 0..1 after a shot, fading: the barrels are back by this much. */
   recoil = 0;
+  /** The hull hits seen (Ship.hullHits): a new one throws the head away from the side it came from (docs/dashboards.md). */
+  private hitSeen = -1;
+  private hitShip: Ship | null = null;
   /** The eye in the hull's texels from its pivot (what the detail is built round), and the cabin glass read as empty there. */
   private ex = 0; private ey = 0;
   private glass: number[] | null = null;
@@ -197,8 +200,12 @@ export class SeatView {
     return any;
   }
 
-  /** Place the eye for this frame: on the ship as she is now, the gunner's view panned toward the aim, the head moved by how she is flown. */
-  update(dt: number, ship: Ship, me: Pilot, aim: SeatAim, stacks: StackRenderer, bolts: readonly Bolt[]): void {
+  /**
+   * Place the eye for this frame: on the ship as she is now, the gunner's view panned toward the aim, the head moved by
+   * how she is flown. `now`: the world's time (a hull hit older than half a second when the seat first sees it, the
+   * seat not having been sat in meanwhile, throws the head nowhere).
+   */
+  update(dt: number, ship: Ship, me: Pilot, aim: SeatAim, stacks: StackRenderer, bolts: readonly Bolt[], now = NaN): void {
     const m = SeatView.mountOf(ship, me);
     const key = `${ship.inst.id}:${m ? ship.mounts.indexOf(m) : -1}`;
     if (key !== this.key) { this.key = key; this.pan = 0; this.hx = this.hy = this.hz = 0; this.recoil = 0; }
@@ -275,6 +282,13 @@ export class SeatView {
     this.hx = damp(this.hx, (turn * 0.08 + clamp(aim.u, -1, 1) * 0.05) * r, 6, dt);
     this.hy = damp(this.hy, (-Math.abs(turn) * 0.02 - clamp(aim.v, -1, 1) * 0.03) * r, 6, dt);
     this.hz = damp(this.hz, (m ? 0 : -thrust * 0.05) * r, 6, dt);
+    // A hit on her hull throws the head away from the side it came from, and a little down; it comes back as above.
+    if (this.hitShip !== ship) { this.hitShip = ship; this.hitSeen = ship.hullHitN; }
+    if (ship.hullHitN > this.hitSeen) {
+      const k = ((ship.hullHitN - 1) & 3) * 2, b = ship.hullHits[k];
+      if (!(now - ship.hullHits[k + 1] > 0.5)) { this.hx -= Math.sin(b) * 0.12 * r; this.hy -= 0.03 * r; }
+      this.hitSeen = ship.hullHitN;
+    }
     const B = this.orient(ship.heading + bear, bear, tip);
     const hz = this.hz - this.recoil * 0.04 * r;
     eye.x = bx + B[0] * this.hx + B[3] * this.hy + B[6] * hz;

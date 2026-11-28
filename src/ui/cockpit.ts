@@ -14,13 +14,14 @@
  * props are drawn every frame by `cockpit/live.ts`.
  */
 import type { FrameBuffer } from '../render/framebuffer';
+import type { StackModel } from '../render/stack';
 import { hex, mix } from '../render/color';
 import { BPM } from '../audio/music';
 import { mountFireBeats, mountReload, type Mount } from '../game/world';
 import { Built, Ctx, DepthLayer, Layer, MARGIN, Style, WindowShape, h32 } from './cockpit/kit';
 import { chamfer, glassTints, paintBase, scatterDetail, shadeAll } from './cockpit/surface';
 import { dashFar, dashGeom, dashMid, dashNear } from './cockpit/dash';
-import { bridgeGlazing, cockpitGlazing, dashPlan, deckPlan, glassTest, horizon, isBridge } from './cockpit/design';
+import { bridgeGlazing, cockpitGlazing, dashPlan, deckPlan, glassTest, horizon, isBridge, scopeRight } from './cockpit/design';
 import { deckFar, deckGeom, deckMid, deckNear } from './cockpit/deck';
 import { haze, nose, pillarFaces } from './cockpit/persp';
 import { wallFlair } from './cockpit/races';
@@ -33,6 +34,9 @@ type Built3 = Built & { frame: Frame3d | null; console: Console | null; riders: 
 const BASE_DEPTH = 0.96, CONSOLE_DEPTH = 0.73, NEAR_DEPTH = 0.56;
 import { drawLive } from './cockpit/live';
 import { BAYER4 } from '../core/math';
+import { clearScreens, dashSeat, tickPages } from './cockpit/pages';
+import { fx, trackFx } from './cockpit/fx';
+import { pictureFrame } from './cockpit/picture';
 
 const STYLES: Style[] = [
   { ramp: [0x5a4a34, 0x9a8a68, 0xcfc3a4, 0xf2eadb], trim: 0xf2c14e, glow: 0xffb850, screen: 0x24180a, motif: 'sun', head: 'round' }, // Helios
@@ -377,7 +381,17 @@ export interface CockpitView {
   shieldMax: number;
   boost: number;
   time: number;
-  target: { label: string; dist: number; hull: number; shield: number } | null;
+  /**
+   * The target. Past the label, range and her hull and shield (0..1): the ship herself (a new one wipes the TGT
+   * page in; her death is a KILL), her class (the TGT page names it first), her model and how she is seen (aspect: her heading off the line of sight, 0
+   * her tail to the eye; her bank), how fast the range closes, her role's colour, what can be done with her,
+   * and her shield's live ripples (bearing off her nose, age, in pairs).
+   */
+  target: {
+    label: string; dist: number; hull: number; shield: number;
+    ref?: { alive: boolean }; cls?: number; model?: StackModel; aspect?: number; roll?: number; closing?: number; colour?: number;
+    state?: 'locking' | 'lock' | 'board' | 'derelict' | ''; ripples?: { n: number; at: Float32Array };
+  } | null;
   /** Nearby contacts in the ship's frame: r = metres to starboard, f = metres ahead. */
   blips: { r: number; f: number; c: number }[];
   /** Radar range (world units). */
@@ -398,6 +412,65 @@ export interface CockpitView {
    * one to be worth drawing: SeatView.ownHull); otherwise it is left out, the real one being under the glass.
    */
   head?: { x: number; y: number; z: number; fov: number; sun: number; bow: boolean };
+
+  // ---- the live dash (docs/dashboards.md). Everything below may be left out: a still with none of it draws quiet screens.
+  /** Seconds since the last frame (0 or missing: a still, and nothing that keeps time moves on: cockpit/fx.ts). */
+  dt?: number;
+  /** The music's beat now, and whether WORLD PULSE is on (off, beat lamps are simply lit). */
+  beat?: number;
+  pulse?: boolean;
+  /** Her compass heading (radians, 0 north, clockwise). */
+  heading?: number;
+  /** The speed commanded: top speed x forward thrust x the boost's push. */
+  set?: number;
+  /** The turn asked for, -1..1. */
+  steer?: number;
+  /** The trigger is held; the aim lies inside the nose guns' arc; that arc's half-angle (radians, 0 on a warship). */
+  firing?: boolean;
+  inArc?: boolean;
+  arc?: number;
+  /** Each nose gun: its weapon, its pace (sixteenths between shots, world.ts fixedPace) and the first line it may fire on again (Pilot.slotNext). */
+  guns?: { weapon: number; pace: number; next: number }[];
+  /** The music's sixteenth now (beat x 4), the grid the guns' lines are on. */
+  line?: number;
+  /** The missile rack: missiles a launch, reload done (0..1), a launch order standing (null: no rack). */
+  rack?: { n: number; reload: number; queued: boolean } | null;
+  /** The lock: how far it has built (0..1), whether something is being locked, whether it is complete. */
+  lock?: { t: number; on: boolean; done: boolean };
+  /** Missiles coming for her: how many, and each one's place and way in her frame (right, ahead, and their speeds), four to a missile. */
+  incoming?: { n: number; at: Float32Array };
+  /** Her shield's live ripples: bearing off the nose (radians) and age (s), in pairs. */
+  shieldHits?: { n: number; at: Float32Array };
+  /** Her hull's last four hits (Ship.hullHits: bearing, world time), how many in all, and the world time now. */
+  hullHits?: { ring: Float32Array; n: number; now: number };
+  /** Her systems that are down (Ship.down). */
+  down?: readonly string[];
+  /** Her own model (the SHIP and DMG pages draw its footprint). */
+  model?: StackModel;
+  /** The nearest hostile when nothing is targeted: its bearing off the nose (radians) and range. */
+  nearest?: { b: number; d: number } | null;
+  /** A warship's guns, at the helm: battery, reload (0..1), the colour of the friend working it (0: the helm's), out of action. */
+  mounts?: { battery: number; reload: number; colour: number; down: boolean }[];
+  /** A carrier's or dreadnought's fighter wing: how many are out of how many, seconds to the next launch, the bay down. */
+  wing?: { out: number; size: number; cd: number; down: boolean } | null;
+  /** A voice on the comm: the portrait's key (portraits.ts CONTACT_LOOKS; '' for none), the name and colour, the line, how much of it is out. */
+  comm?: { face: string; name: string; color: number; text: string; chars: number } | null;
+  /** The feed's last lines (the idle COM page). */
+  feed?: readonly { text: string; color: number; age: number }[];
+  /** The hold: units of each good, its size, where the tracked job goes. */
+  cargo?: { units: readonly number[]; cap: number; dest: string } | null;
+  /** Warp fuel. */
+  fuel?: { n: number; max: number };
+  /** The warp drive at work: its phase (1 aligning, 2 charging, 3 in warp, 4 arriving), how far through (0..1), and a hostile holding it. */
+  warp?: { phase: number; f: number; massLock: boolean } | null;
+  /** The race's special: what it is doing and how far (hud.ts). */
+  special?: { name: string; state: 'charge' | 'active' | 'recharge' | 'ready'; frac: number; flash: number } | null;
+  /** An autopilot has the helm (docking, boarding, the drives, a descent). */
+  auto?: boolean;
+  /** Seconds since she last left port (or came back from a loss): a Dreyne dash's mission clock. */
+  mission?: number;
+  /** The lamps' signals (cockpit/sig.ts), one byte each. */
+  sig?: Uint8Array;
 }
 
 interface TurretSightStatus { reload: number; phase: number }
@@ -455,9 +528,19 @@ const OFF_X = new Int32Array(3), OFF_Y = new Int32Array(3);
  * seat and controls shift against each other (parallax).
  */
 export function drawCockpit(fb: FrameBuffer, v: CockpitView, alpha: number): void {
+  clearScreens();
   if (alpha <= 0) return;
   const W = fb.width, H = fb.height, out = fb.color;
   const b = build(v.race, v.cls, W, H, !!v.head, v.head ? v.head.bow : true);
+  // The live dash (docs/dashboards.md): this seat's pages, what changed since the last frame, one more picture
+  // may be rendered; the glass's cracks go under the frame.
+  dashSeat(v.cls, isBridge(v.cls), W < 340, isBridge(v.cls) && scopeRight(v.race));
+  if (alpha >= 1) {
+    tickPages(v.dt ?? 0);
+    trackFx(v, W, H);
+    pictureFrame();
+    if (fx.crackN) cracks(fb);
+  }
   if (b.frame && v.head) drawFrame3d(fb, b.frame, v.head.x, v.head.y, v.head.z, v.head.fov, v.head.sun, alpha);
   if (alpha < 1 && !v.head) {
     const px = b.px;
@@ -517,3 +600,26 @@ export function drawCockpit(fb: FrameBuffer, v: CockpitView, alpha: number): voi
   drawLive(fb, v, b, STYLES[v.race] ?? STYLES[0], OFF_X, OFF_Y);
 }
 const PLACE = { x: 0, y: 0 };
+
+/** Cracks across the glass (cockpit/fx.ts): each a star of thin pale lines, a kink in each; drawn before the frame, which covers them. */
+function cracks(fb: FrameBuffer): void {
+  const W = fb.width, H = fb.height, out = fb.color, pale = hex(0xe8f0ff);
+  const blend = (x: number, y: number, t: number): void => {
+    x = Math.round(x); y = Math.round(y);
+    if (x >= 0 && y >= 0 && x < W && y < H) out[y * W + x] = mix(out[y * W + x], pale, t);
+  };
+  for (let c = 0; c < fx.crackN; c++) {
+    const cx = fx.cracks[c * 3] * W, cy = fx.cracks[c * 3 + 1] * H, seed = fx.cracks[c * 3 + 2];
+    const arms = 4 + Math.floor(h32(seed, 1) * 3);
+    for (let a = 0; a < arms; a++) {
+      let ang = (a / arms) * 6.283 + h32(seed, a + 2) * 0.8, x = cx, y = cy;
+      const len = H * (0.03 + 0.05 * h32(seed, a + 9)), kink = 0.3 + 0.4 * h32(seed, a + 17);
+      for (let d = 0; d < len; d++) {
+        if (d === Math.round(len * kink)) ang += (h32(seed, a + 23) - 0.5) * 1.2;
+        x += Math.cos(ang); y += Math.sin(ang);
+        blend(x, y, 0.45 * (1 - d / len) + 0.1);
+      }
+    }
+    blend(cx, cy, 0.7); blend(cx + 1, cy, 0.4); blend(cx, cy + 1, 0.4);
+  }
+}

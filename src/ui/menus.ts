@@ -33,7 +33,8 @@ import { FINISH_NAMES, FIN_CHROME, FIN_GOLD, FIN_STOCK } from '../render/metal';
 import { CONTACTS, chapterOfStage, clockText } from '../game/story';
 import { SECTORS } from '../world/sector';
 import { sectorDef } from '../world/surface';
-import { CONTACT_LOOKS, Portrait, PH, PW, RACE_LOOKS, personLook } from './portraits';
+import { Portrait, PH, PW, RACE_LOOKS, contactPortrait, personLook } from './portraits';
+import { dash } from './cockpit/pages';
 import { TRADER_VOICES, pickLine } from './traderLines';
 import { BaseScene, type SceneContext, type ServiceId } from './baseScene';
 import { RoomScene, type RoomId } from './roomScene';
@@ -188,16 +189,6 @@ export function drawCursor(fb: FrameBuffer, ptr: Pointer): void {
 // Shared helpers
 // --------------------------------------------------------------------------------------------
 
-/** Story contacts' portraits, built on first use. */
-const contactPortraits = new Map<string, Portrait>();
-function contactPortrait(key: string): Portrait {
-  let p = contactPortraits.get(key);
-  if (!p) {
-    p = new Portrait(CONTACT_LOOKS[key] ?? CONTACT_LOOKS.mara);
-    contactPortraits.set(key, p);
-  }
-  return p;
-}
 
 /** Text with a one-pixel ink shadow (every menu's body text). */
 export function text(fb: FrameBuffer, t: string, x: number, y: number, c: number): void {
@@ -1373,25 +1364,52 @@ export class DockMenu {
 // Story comms + objective
 // --------------------------------------------------------------------------------------------
 
-/** Where the comms panel sits (along the bottom, so it doesn't cover the view), or null. */
-export function commsRect(fb: FrameBuffer, world: World): { x: number; y: number; w: number; h: number; lines: string[]; tx: number; textTop: number } | null {
+/**
+ * Where the comms panel sits (along the bottom, so it doesn't cover the view), or null. `cockpit`: in first person
+ * the speaker's face is on the dash's COM screen (ui/cockpit/screens.ts), so the panel is the words alone, in the
+ * gap the dash's screens leave between them (where they were last drawn: cockpit/pages.ts dash.rects); where that
+ * gap is too narrow for it, as wide as before but above the screens' tops.
+ */
+export function commsRect(fb: FrameBuffer, world: World, cockpit = false): { x: number; y: number; w: number; h: number; lines: string[]; tx: number; textTop: number } | null {
   const story = world.story;
   if (!CONTACTS[story.speaker] || story.line < 0) return null;
   const W = fb.width, H = fb.height;
-  const pw = Math.min(W - 8, 340);
-  const tx = PW + 10;
+  let x0 = 4, x1 = W - 4, top = H;
+  if (cockpit) {
+    const r = dash.rects;
+    for (let s = 0; s < 2; s++) {
+      const rx = r[s * 4], ry = r[s * 4 + 1], rw = r[s * 4 + 2];
+      if (rw <= 0) continue;
+      top = Math.min(top, ry);
+      if (rx + rw / 2 < W / 2) x0 = Math.max(x0, rx + rw + 3); else x1 = Math.min(x1, rx - 3);
+    }
+  }
+  const inGap = cockpit && x1 - x0 >= COMMS_MIN;
+  const pw = !cockpit ? Math.min(W - 8, 340) : inGap ? Math.min(340, x1 - x0) : Math.min(W - 8, Math.max(COMMS_MIN, Math.round(W * 0.44)));
+  const tx = cockpit ? 5 : PW + 10;
   const lines = wrap(story.text, pw - tx - 6);
   const opts = story.choosing ? story.choices : [];
   // What the pilot just said goes above the contact's answer.
   const textTop = 12 + (story.replying && story.said ? 7 : 0);
-  const h = Math.max(PH + 8, textTop + lines.length * 7 + 11 + (opts.length ? opts.length * 9 + 5 : 0));
-  return { x: Math.floor((W - pw) / 2), y: H - h - 3, w: pw, h, lines, tx, textTop };
+  const h = Math.max(cockpit ? 20 : PH + 8, textTop + lines.length * 7 + 11 + (opts.length ? opts.length * 9 + 5 : 0));
+  const x = inGap ? x0 + Math.floor((x1 - x0 - pw) / 2) : Math.floor((W - pw) / 2);
+  const y = cockpit && !inGap && top < H ? Math.max(2, top - h - 2) : H - h - 3;
+  return { x, y, w: pw, h, lines, tx, textTop };
+}
+/** The comms panel is never narrower than this in a cockpit (px). */
+const COMMS_MIN = 140;
+/** `s` cut to whole words (and a dot) to fit `w` pixels. */
+function clipWords(s: string, w: number): string {
+  if (textWidth(s) <= w) return s;
+  let cut = s;
+  while (cut.length > 1 && textWidth(`${cut}.`) > w) { const sp = cut.lastIndexOf(' '); cut = sp > 0 ? cut.slice(0, sp) : cut.slice(0, -1); }
+  return `${cut}.`;
 }
 
-export function drawComms(fb: FrameBuffer, world: World, time: number, dt: number): void {
+export function drawComms(fb: FrameBuffer, world: World, time: number, dt: number, cockpit = false): void {
   const story = world.story;
   const speaker = story.speaker;
-  const rect = commsRect(fb, world);
+  const rect = commsRect(fb, world, cockpit);
   if (!rect) return;
   const contact = CONTACTS[speaker];
   const full = story.text;
@@ -1407,7 +1425,7 @@ export function drawComms(fb: FrameBuffer, world: World, time: number, dt: numbe
   // Clicking the panel moves the conversation on (the replies sit on top of it).
   region(px, py, pw, ph, choosing ? 'panel' : 'comms');
   // The speaker, live: blinking, lip-synced to the typewriter, with comms static between lines.
-  contactPortrait(speaker).draw(fb, px + 4, py + 4, col, dt, time, full, story.chars);
+  if (!cockpit) contactPortrait(speaker).draw(fb, px + 4, py + 4, col, dt, time, full, story.chars);
   text(fb, contact.name, px + tx, py + 4, col);
   if (saidRow) text(fb, `YOU: ${story.said}`, px + tx, py + 12, GOLD);
   // Typewriter text, wrapped exactly like the full line so words don't jump.
@@ -1425,10 +1443,13 @@ export function drawComms(fb: FrameBuffer, world: World, time: number, dt: numbe
       const hot = region(px + tx - 2, ry - 1, pw - tx - 4, 9, `choice:${i}`);
       const sel = i === story.choiceSel;
       if (sel || hot) fillRect(fb, px + tx - 2, ry - 1, pw - tx - 4, 9, sel ? SEL : HOVER);
-      text(fb, `${i + 1}  ${o.text}`, px + tx, ry + 1, sel ? GOLD : hot ? WHITE : hex(0xb8c0d8));
+      // (Each choice cut to whole words where the panel is narrow: the cockpit's, between the dash's screens.)
+      text(fb, clipWords(`${i + 1}  ${o.text}`, pw - tx - 6), px + tx, ry + 1, sel ? GOLD : hot ? WHITE : hex(0xb8c0d8));
     });
     const reply = keys('REPLY: 1-3, W/S + ENTER OR CLICK');
-    text(fb, reply, px + pw - 6 - textWidth(reply), py + ph - 9, DIM);
+    const short = keys('REPLY: 1-3');
+    const hint = textWidth(reply) <= pw - 12 ? reply : textWidth(short) <= pw - 12 ? short : '';
+    if (hint) text(fb, hint, px + pw - 6 - textWidth(hint), py + ph - 9, DIM);
   } else if (story.chars >= full.length && Math.floor(time * 2.5) % 2 === 0) text(fb, keys('ENTER >'), px + pw - 32, py + ph - 9, GOLD);
 }
 

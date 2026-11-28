@@ -9,10 +9,11 @@
 import { hex, mix } from '../../render/color';
 import { BAYER4 } from '../../core/math';
 import { Ctx, annunciator, bevel, bezel, keypad, switchBank, vent, wear } from './kit';
-import type { Pod } from './design';
+import { copilot, type Pod } from './design';
 import { radial, shadow, vanish } from './persp';
 import { cockpitFlair } from './races';
-import { cockpitHullMid, cockpitHullNear } from './hull';
+import { armPlate, cockpitHullMid, cockpitHullNear } from './hull';
+import { S_BST, S_COM, S_ENG, S_FUEL, S_LOCK, S_PWR } from './sig';
 
 export interface DashGeom {
   lip: (x: number) => number;
@@ -32,6 +33,15 @@ export interface DashGeom {
   edge: (y: number) => number;
 }
 
+/** The throttle's slot: its near end and its far end (the left hand's, beside the left knee, under the lip). */
+export function throttleSlot(W: number, H: number, cls: number): [[number, number], [number, number]] {
+  // (A two-seat hull's pilot has the left 85% of the panel: cockpit/design.ts.)
+  const pw = copilot(cls) ? W * 0.85 : W;
+  SLOT[0][0] = pw * 0.335; SLOT[0][1] = H * 0.99; SLOT[1][0] = pw * 0.385; SLOT[1][1] = H * 0.915;
+  return SLOT;
+}
+const SLOT: [[number, number], [number, number]] = [[0, 0], [0, 0]];
+
 /** Layout numbers shared by the three layers, from the race's own dash (cockpit/design.ts). */
 export function dashGeom(ctx: Ctx): DashGeom {
   const { W, H } = ctx;
@@ -39,7 +49,7 @@ export function dashGeom(ctx: Ctx): DashGeom {
   let top = H;
   for (let x = 0; x < W; x += 2) top = Math.min(top, lip(x));
   const band = Math.round(H * 0.05), sh = Math.round(H * 0.097), uh = Math.round(H * 0.028);
-  const st = plan.slots.find((s) => s.kind === 'status');
+  const st = plan.slots.find((s) => s.kind === 'left');
   const sy = st ? st.y : Math.round(top + band + 4);
   const y0 = H * 0.745;
   return {
@@ -49,13 +59,8 @@ export function dashGeom(ctx: Ctx): DashGeom {
   };
 }
 
-/** Each race labels its overhead switches in its own way. */
-const OVERHEAD = [
-  ['SOL', 'LUX', 'AUR', 'VOX', 'ORB', 'DAY'], ['PRS', 'O2', 'SEAL', 'TRS', 'VNT', 'RAD'], ['HNT', 'CLW', 'SCN', 'VNM', 'BRD', 'TRK'],
-  ['PMP', 'BLR', 'RIG', 'GRD', 'VLV', 'LFT'], ['SAP', 'VEIN', 'ROOT', 'BLM', 'SPR', 'PUL'], ['LNS', 'FCT', 'ARC', 'IDX', 'LUM', 'PRS'],
-  ['JNK', 'PWR', 'BANG', 'FUEL', 'AUX', 'KIK'], ['BAR', 'SALN', 'LUX', 'ACCT', 'BEL', 'VAL'], ['HIVE', 'BRD', 'CELL', 'SNG', 'SWM', 'QN'],
-];
-const ANN = ['HUL', 'SHD', 'FUL', 'O2', 'TMP', 'COM'];
+/** The overhead switches' labels: what their lamps read, in the same order on every race's panel (four when narrow). */
+const OVERHEAD = ['PWR', 'BST', 'ENG', 'FUL', 'COM', 'LCK'], OVERHEAD_NARROW = ['PWR', 'ENG', 'FUL', 'LCK'];
 
 /** Far layer: the glare-shield top surface, an underlay for the nearer layers, roof hardware. */
 export function dashFar(ctx: Ctx, g: DashGeom): void {
@@ -117,20 +122,26 @@ export function dashMid(ctx: Ctx, g: DashGeom, saveBase?: () => void): void {
   saveBase?.();
   // The race's pods, each lit along its top and carrying the race's trim, then the readouts set into them.
   for (const p of plan.pods) pod(ctx, p);
-  for (const s of plan.slots) ctx.screen(s.kind, s.x, s.y, s.w, s.h);
+  for (const s of plan.slots) {
+    if (s.kind === 'left' || s.kind === 'right' || s.kind === 'strip') ctx.dashScreen(s.kind, s.x, s.y, s.w, s.h, s.kind === 'left' ? 0 : 1);
+    else ctx.screen(s.kind, s.x, s.y, s.w, s.h);
+  }
   const { cx, cy, r } = plan.radar;
   bezel(ctx, cx, cy, r);
-  L.disc(cx, cy, r, SCREEN);
+  // (The scope's face a shade lighter than the glass round it, so the sweep and the contacts stand out on it.)
+  L.disc(cx, cy, r, mix(SCREEN, GLOW, 0.1));
   ctx.widget('radar', cx - r, cy - r, r * 2, r * 2);
-  for (let i = 0; i < plan.ann.length; i += 3) annunciator(ctx, plan.ann[i], plan.ann[i + 1], plan.ann[i + 2], ANN.slice(0, plan.ann[i + 2] * 2), 40 + ctx.race + i, [0, 1]);
+  // (A negative column count: the four cells, whatever the size: cockpit/design.ts.)
+  for (let i = 0; i < plan.ann.length; i += 3) annunciator(ctx, plan.ann[i], plan.ann[i + 1], Math.abs(plan.ann[i + 2]), ctx.narrow || plan.ann[i + 2] < 0);
   for (let i = 0; i < plan.sw.length; i += 3) switchBank(ctx, plan.sw[i], plan.sw[i + 1], plan.sw[i + 2], 1, 5, 5 + ctx.race + i, R[2], R[3]);
-  // Console surface: a keypad (right), a throttle slot receding along a seam (left).
+  // Console surface: a keypad (right), a throttle slot receding along a seam by the left knee (the left hand's).
   keypad(ctx, Math.round(W * 0.895), Math.round(H * 0.94), 3, 2, mix(R[2], R[3], 0.2), R[0]);
-  const tn: [number, number] = [W * 0.04, H * 0.985], tf: [number, number] = [W * 0.11, H * 0.9];
+  const [tn, tf] = throttleSlot(W, H, ctx.cls);
   L.line(tn[0] + 1, tn[1] + 1, tf[0] + 1, tf[1] + 1, 5, mix(R[1], hex(0x000000), 0.5));
   L.line(tn[0], tn[1], tf[0], tf[1], 4, dark);
   for (let k = 0; k <= 6; k++) L.set(tn[0] + ((tf[0] - tn[0]) * k) / 6 - 3 - (6 - k) * 0.3, tn[1] + ((tf[1] - tn[1]) * k) / 6, mix(R[3], R[1], 0.4));
-  ctx.text('THR', Math.round(tf[0]) - 4, Math.round(tf[1]) - 8, mix(GLOW, R[0], 0.5));
+  // (The label beside the slot's far end, where the hand on the knob never covers it.)
+  ctx.text('THR', Math.round(tf[0]) + 6, Math.round(tf[1]) - 3, mix(GLOW, R[0], 0.4));
   ctx.cur = 2;
   ctx.widget('throttle', tn[0], tn[1], tf[0] - tn[0], tf[1] - tn[1], ctx.race);
   ctx.cur = 1;
@@ -192,14 +203,21 @@ export function dashNear(ctx: Ctx, g: DashGeom): void {
   }
   // The stick boot at the bottom centre, kept dark so the game's help text reads over it.
   L.fill((x, y) => y > H * 0.955 && Math.abs(x - W / 2) < 3 + (y - H * 0.955) * 0.5, (x, y) => mix(black, R[0], 0.15 + ((y & 1) ? 0.08 : 0) + (Math.abs(x - W / 2) < 1.5 ? 0.1 : 0)));
-  // The lap and the bottom edge fall into shadow: near things are darkest (and the help text reads over it).
+  // The lap and the bottom edge fall into shadow: near things are darkest (and the help text reads over it). The scope
+  // and a fighter's ARM / SPC plate stay lit: they are read at a glance.
+  const rd0 = ctx.dash!.radar, ap = cls === 0 ? armPlate(ctx.race, W, H) : null;
   for (let y = Math.round(H * 0.9); y < H; y++)
     for (let x = 0; x < W; x++) {
+      if ((x - rd0.cx) ** 2 + (y - rd0.cy) ** 2 <= (rd0.r + 3) ** 2) continue;
+      if (ap && x >= ap[0] - 1 && x <= ap[0] + ap[2] + 1 && y <= ap[1] + ap[3] + 1) continue;
       const i = y * W + x, p = Math.pow((y - H * 0.9) / (H * 0.1), 1.4) * 0.8;
       if (L.px[i] && BAYER4[((y & 3) << 2) | (x & 3)] < p) L.px[i] = mix(L.px[i], black, 0.6);
     }
   ctx.cur = 2;
-  if (cls <= 1) ctx.widget('stick', W / 2, H * 0.905, 8, H - H * 0.905, ctx.race);
+  // (The stick to the right of the scope when the scope is in the middle: the right hand flies, the left has the throttle.)
+  const rd = ctx.dash!.radar, pw = copilot(cls) ? W * 0.85 : W;
+  const sx = rd.cx > pw * 0.35 && rd.cx < pw * 0.65 ? rd.cx + rd.r + 12 : pw * 0.56;
+  if (cls <= 1) ctx.widget('stick', sx, H * 0.905, 8, H - H * 0.905, ctx.race);
   else ctx.widget('yoke', W / 2, H * 0.915, W * 0.12, H - H * 0.915, ctx.race);
   cockpitHullNear(ctx);
   if (cls >= 1) {
@@ -218,13 +236,16 @@ function overhead(ctx: Ctx): void {
   const half = W * [0, 0.2, 0.22, 0.27, 0.24][cls];
   const x0 = Math.round(W / 2 - half), x1 = Math.round(W / 2 + half);
   bevel(L, x0, 2, x1, rb, mix(R[1], R[0], 0.5), mix(R[1], R[3], 0.3), R[0], false, true);
-  const labels = OVERHEAD[ctx.race] ?? OVERHEAD[0];
+  const labels = narrow ? OVERHEAD_NARROW : OVERHEAD;
   const n = narrow ? 4 : 6, step = (x1 - x0 - 8) / n;
+  // Each switch has its lamp, and the lamps read the ship, labelled for what they read: power, boost, engines, fuel,
+  // comms, lock (four on a narrow screen: power, engines, fuel, lock).
+  const sigs = narrow ? [S_PWR, S_ENG, S_FUEL, S_LOCK] : [S_PWR, S_BST, S_ENG, S_FUEL, S_COM, S_LOCK];
   for (let i = 0; i < n; i++) {
     const x = Math.round(x0 + 5 + i * step);
-    ctx.text(labels[i], x, 4, mix(GLOW, R[0], 0.55));
-    switchBank(ctx, x + 2, 11, 1, 1, 5, 20 + i, R[2], R[3]);
-    if (rb > 24) ctx.rlamp(x + 7, 14, i % 2 ? 1 : 3, 300 + i, 0);
+    ctx.text(labels[i], x, 4, mix(GLOW, R[0], 0.3));
+    switchBank(ctx, x + 2, 11, 1, 1, 5, 20 + i, R[2], R[3], 1, false);
+    if (rb > 18) ctx.slamp(x + 7, 12, sigs[i], 2);
   }
   if (rb > 20) {
     vent(L, x0 + 3, rb - 8, 14, 5, ctx.INK, mix(R[1], R[0], 0.4));

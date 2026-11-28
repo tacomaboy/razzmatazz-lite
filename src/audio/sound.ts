@@ -26,7 +26,7 @@ export type SfxName =
   // the bugs (bugs.ts): a telegraph's screech, an acid glob spat and landing, a body bursting
   | 'screech' | 'spit' | 'splat' | 'squish'
   // the pilot's own ship (not positional)
-  | 'lockTick' | 'lockOn' | 'lockLost' | 'boost' | 'shieldDown' | 'shieldUp' | 'hullAlarm'
+  | 'lockTick' | 'lockOn' | 'lockLost' | 'boost' | 'shieldDown' | 'shieldUp' | 'hullAlarm' | 'missileWarn'
   | 'warpCharge' | 'warpJump' | 'warpArrive' | 'warpFail' | 'gateJump'
   | 'dockStart' | 'dockClamp' | 'launch' | 'reentry' | 'boardCut' | 'castOff'
   // story, contracts and money
@@ -172,6 +172,8 @@ const RECIPES: Record<SfxName, (v: Voice) => void> = {
   shieldDown: (v) => { tone(v, 'sawtooth', 820, 90, 0.55, 0.14); hiss(v, 'highpass', 5000, 800, 0.4, 0.08); notes(v, 'square', [440, 330], 0.14, 0.12, 0.07, 0.3); },
   shieldUp: (v) => { tone(v, 'sine', 300, 1250, 0.4, 0.1, 0, 0.05); tone(v, 'sine', 600, 2500, 0.4, 0.04, 0.02, 0.05); },
   hullAlarm: (v) => notes(v, 'square', [880, 660, 880, 660], 0.13, 0.11, 0.1),
+  // A missile coming for her (the cockpit's MSL lamp): a fast high warble, over before the next can start.
+  missileWarn: (v) => notes(v, 'square', [1480, 1180, 1480, 1180, 1480, 1180], 0.055, 0.06, 0.055),
   warpCharge: (v) => {
     const dur = 2.8;
     tone(v, 'sine', 70, 620, dur, 0.16, 0, dur * 0.8);
@@ -258,13 +260,13 @@ const RECIPES: Record<SfxName, (v: Voice) => void> = {
 const GAP: Partial<Record<SfxName, number>> = {
   screech: 0.25, spit: 0.08, splat: 0.06, squish: 0.05,
   laser: 0.05, cannon: 0.07, shieldHit: 0.06, hullHit: 0.06, explode: 0.08, rockHit: 0.08, mine: 0.1, uiMove: 0.03,
-  comm: 0.3, lockTick: 0.12, boost: 1.2, shieldDown: 1, shieldUp: 1, warpFail: 0.5, hullAlarm: 1.2, bCountdown: 0.5, bGun: 0.05, bGunEnemy: 0.06, credits: 0.2, pickup: 0.08, bHurt: 0.12,
+  comm: 0.3, lockTick: 0.12, boost: 1.2, shieldDown: 1, shieldUp: 1, warpFail: 0.5, hullAlarm: 1.2, missileWarn: 1.5, bCountdown: 0.5, bGun: 0.05, bGunEnemy: 0.06, credits: 0.2, pickup: 0.08, bHurt: 0.12,
 };
 /** Where each effect sits in the mix (the samples are all levelled to the same loudness). */
 const MIX: Partial<Record<SfxName, number>> = {
   screech: 0.5, spit: 0.4, splat: 0.4, squish: 0.6,
   laser: 0.42, cannon: 0.6, missile: 0.6, shieldHit: 0.55, hullHit: 0.65, explode: 1, rockHit: 0.45, rockBreak: 0.7, pickup: 0.55, mine: 0.45,
-  lockTick: 0.28, lockOn: 0.4, lockLost: 0.35, boost: 0.45, shieldDown: 0.6, shieldUp: 0.5, hullAlarm: 0.42,
+  lockTick: 0.28, lockOn: 0.4, lockLost: 0.35, boost: 0.45, shieldDown: 0.6, shieldUp: 0.5, hullAlarm: 0.42, missileWarn: 0.4,
   warpCharge: 0.6, warpJump: 0.8, warpArrive: 0.75, warpFail: 0.55, gateJump: 0.8, dockStart: 0.4, dockClamp: 0.7, launch: 0.6, reentry: 0.65,
   boardCut: 0.7, castOff: 0.6, comm: 0.4, objective: 0.55, missionAccept: 0.5, missionDone: 0.55, missionFail: 0.5, credits: 0.45, scan: 0.45, distress: 0.45,
   uiMove: 0.22, uiSelect: 0.32, uiBack: 0.3, uiError: 0.38, uiTab: 0.28, buy: 0.42, sell: 0.42, repair: 0.5, refuel: 0.5, door: 0.45, mapOpen: 0.35, journalOpen: 0.35,

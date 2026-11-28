@@ -375,6 +375,13 @@ export class StackRenderer {
   inside = false;
   /** With `inside`: a box of the model (texels from its pivot: x0, y0, z0, x1, y1, z1) left undrawn, because something finer is drawn there. */
   skip: number[] | null = null;
+  /**
+   * A big model drawn over several frames into the same buffer (ui/cockpit/picture.ts): this draw visits only
+   * every `slices`-th of the texels a whole draw would, from the `slice`-th on; `slices` draws, one with each
+   * `slice`, make the whole draw. Every other draw leaves these at 1 and 0.
+   */
+  slices = 1;
+  slice = 0;
 
   private echoMarks = new Uint32Array(0);
   private echoStamp = 0;
@@ -562,9 +569,11 @@ export class StackRenderer {
     // Level of detail: when several texels share a pixel (a distant capital in the
     // third-person view), splat every 2nd-4th one; the 1-pixel minimum splat fills in.
     const ppt = zoom * s / Math.max(1 + k * oz, nearW);
-    const stride = inside || ppt >= 0.8 ? 1 : ppt >= 0.45 ? 2 : ppt >= 0.24 ? 3 : 4;
+    const lod = inside || ppt >= 0.8 ? 1 : ppt >= 0.45 ? 2 : ppt >= 0.24 ? 3 : 4;
     // Skipped texels leave gaps along the scan order: widen the kept splats to close them.
-    const grow = stride > 1 ? 0.5 + 0.5 * stride : 1;
+    const grow = lod > 1 ? 0.5 + 0.5 * lod : 1;
+    // (A slice of a draw spread over frames visits every slices-th of the texels the whole one would.)
+    const stride = lod * this.slices;
 
     const ortho = k === 0;
     const hw0 = Math.min(halfW * grow, cap), hh0 = Math.min(halfH * grow, cap);
@@ -578,7 +587,7 @@ export class StackRenderer {
     const bx3 = 3 - bx0, bx4 = 5 - bx1, bx5 = 7 - bx2;
     const by3 = 3 - by0, by4 = 5 - by1, by5 = 7 - by2;
     let until = clip ? 0 : count;
-    texels: for (let i = 0; i < count; i += stride) {
+    texels: for (let i = this.slice * lod; i < count; i += stride) {
       if (i >= until) {
         const b = Math.floor(i / CLIP_BLOCK) * 6;
         until = (b / 6 + 1) * CLIP_BLOCK;

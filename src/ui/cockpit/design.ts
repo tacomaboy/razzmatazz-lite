@@ -19,6 +19,9 @@ import type { Kind } from './kit';
 /** A shuttle and a freighter seat a co-pilot beside the pilot. */
 export const copilot = (cls: number): boolean => cls === 1 || cls === 3;
 
+/** A bridge whose scope is on the right (Vex, Morvak): its side consoles' screens are the other way round (cockpit/pages.ts). */
+export const scopeRight = (race: number): boolean => race === 2 || race === 6;
+
 /** A frigate and up get a bridge. */
 export const isBridge = (cls: number): boolean => cls >= 4;
 
@@ -364,7 +367,7 @@ export function dashPlan(race: number, cls: number, Wf: number, H: number, narro
   const W = copilot(cls) ? Math.round(Wf * 0.85) : Wf;
   const X = (u: number) => Math.round(u * W), Y = (v: number) => Math.round(v * H);
   const sw = Math.round(Math.max(52, W * 0.15)), sh = Math.round(H * 0.097), ns = Math.round(Math.min(W * 0.15, H * 0.16));
-  const uh = Math.round(H * 0.028), rr = Math.min(H * 0.075, W * 0.062);
+  const rr = Math.min(H * 0.075, W * 0.062);
   // Haulers sit a little higher over a longer nose: their dash is a little higher too.
   const up = cls >= 2 ? 0.015 : 0;
   const pods: Pod[] = [], slots: Slot[] = [], ann: number[] = [], sw2: number[] = [];
@@ -372,15 +375,19 @@ export function dashPlan(race: number, cls: number, Wf: number, H: number, narro
   const E = (cu: number, cv: number, ru: number, rv: number) => pods.push({ inside: (x, y) => ((x + 0.5 - cu * W) / (ru * W)) ** 2 + ((y + 0.5 - (cv - up) * H) / (rv * H)) ** 2 < 1, x0: (cu - ru) * W, y0: (cv - up - rv) * H, x1: (cu + ru) * W, y1: Math.min(H, (cv - up + rv) * H) });
   const R = (u0: number, v0: number, u1: number, v1: number, rad = 0) => pods.push({ inside: (x, y) => rrIn(x + 0.5, y + 0.5, u0 * W, (v0 - up) * H, u1 * W, (v1 - up) * H + (rad ? rad : 0), rad), x0: u0 * W, y0: (v0 - up) * H, x1: u1 * W, y1: v1 * H });
   const screen = (kind: Kind, x: number, y: number, w: number, h: number) => slots.push({ kind, x: Math.round(x), y: Math.round(y - up * H), w: Math.round(w), h: Math.round(h) });
-  /** The left-hand group: status over a strip; the right-hand: speed over target, and the shield and hull beside them. */
-  const status = (x: number, y: number, w = sw) => { screen('status', x, y, w, sh); screen('hex', x, y + sh + 4, w, uh); ann.push(x, Math.round(y + sh + uh + 9 - up * H), narrow ? 2 : 3); };
-  const flight = (x: number, y: number, side: 1 | -1, w = sw) => {
-    screen('speed', x, y, w, sh * 0.48); screen('target', x, y + sh * 0.56, w, sh * 0.44);
-    const gx = side > 0 ? x + w + 5 : x - 5 - sh * 0.55;
-    if (!narrow) { screen('shield', gx, y, sh * 0.55, sh * 0.55); screen('hull', gx, y + sh * 0.62, sh * 0.55, sh * 0.38); }
-    screen('comms', x, y + sh + 4, w * 0.62, uh);
-    if (!narrow) screen('wire', x + w * 0.62 + 3, y + sh + 4, w * 0.34, uh);
+  // The live dash (docs/dashboards.md): the left screen (SHIP, DMG, WPN) LH tall, the annunciator under it;
+  // the right screen (TGT, COM, CRG) under the speed strip, the pair as tall as the left. `wide`: the right
+  // one takes in the column at its `side` the shield and hull gauges had.
+  const LH = Math.round(H * 0.17), SH = Math.max(4, Math.round(H * 0.02));
+  const status = (x: number, y: number, w = sw, annun = true) => { screen('left', x, y, w, LH); if (annun) ann.push(Math.round(x), Math.round(y + LH + 5 - up * H), narrow ? 2 : 3); };
+  const flight = (x: number, y: number, side: 1 | -1, w = sw, wide = !narrow) => {
+    const ex = wide ? 5 + Math.round(sh * 0.55) : 0, x0 = side > 0 ? x : x - ex;
+    screen('strip', x0, y, w + ex, SH);
+    screen('right', x0, y + SH + 2, w + ex, LH - SH - 2);
   };
+  /** The row under a screen (its annunciator, the nav), and the size a square there may be before the frame's foot. */
+  const under = (y: number) => y + LH + 5;
+  const fit = (y: number, s: number) => Math.max(12, Math.min(s, Math.round(H - 3 - (y - up * H))));
   const nav = (x: number, y: number, s = ns) => screen('nav', x, y, s, s);
   let lip: (x: number) => number;
   let radar = { cx: W / 2, cy: Y(0.93), r: rr };
@@ -390,8 +397,9 @@ export function dashPlan(race: number, cls: number, Wf: number, H: number, narro
       lip = (x) => Y(0.8 - up - 0.1 * Math.max(0, Math.abs(x / W - 0.5) - 0.2) / 0.3);
       P([0, 0.64, 0.3, 0.69, 0.33, 1.02, 0, 1.02]); P([1, 0.64, 0.7, 0.69, 0.67, 1.02, 1, 1.02]);
       P([0.41, 0.865, 0.59, 0.865, 0.62, 1.02, 0.38, 1.02]);
-      status(X(0.03), Y(0.705), sw * 0.95); nav(X(0.03) + sw * 0.95 + 5, Y(0.705));
-      flight(X(0.97) - sw * 0.95, Y(0.705), -1, sw * 0.95);
+      // (The screens in from the frame's edges, so a lean of the head does not take them off it.)
+      status(X(0.045), Y(0.705), sw * 0.95); nav(X(0.045) + sw * 0.95 + 5, Y(0.705), Math.min(ns, X(0.3) - X(0.045) - Math.round(sw * 0.95) - 6));
+      flight(X(0.955) - sw * 0.95, Y(0.705), -1, sw * 0.95);
       sw2.push(X(0.72), Y(0.88), narrow ? 4 : 7);
       radar = { cx: W / 2, cy: Y(0.94 - up), r: Math.min(rr, H * 0.062) };
       break;
@@ -399,8 +407,9 @@ export function dashPlan(race: number, cls: number, Wf: number, H: number, narro
     case 1: { // Nadir: two bolted canisters and a radar puck standing on a bare sill
       lip = () => Y(0.84 - up);
       R(0.02, 0.6, 0.27, 1.05, H * 0.04); R(0.73, 0.6, 0.98, 1.05, H * 0.04); R(0.43, 0.87, 0.57, 1.05, H * 0.03);
-      status(X(0.04), Y(0.64), X(0.21)); nav(X(0.04), Math.min(Y(0.95) - ns, Y(0.64) + sh + uh + 9));
-      ann.length = 0; ann.push(X(0.04) + ns + 4, Y(0.8 - up), 2);
+      // (The left screen on the left canister, the nav beside it, the annunciator under them.)
+      status(X(0.04), Y(0.64), sw);
+      nav(X(0.04) + sw + 4, Y(0.64), Math.max(16, Math.min(ns, X(0.265) - X(0.04) - sw - 4)));
       flight(X(0.75), Y(0.64), 1, X(0.14));
       sw2.push(X(0.75), Y(0.84), narrow ? 4 : 8);
       radar = { cx: W / 2, cy: Y(0.95 - up), r: Math.min(rr, H * 0.055) };
@@ -410,20 +419,22 @@ export function dashPlan(race: number, cls: number, Wf: number, H: number, narro
       lip = (x) => Y((x < W * 0.5 ? 0.8 : 0.84) - up);
       P([0, 0.55, 0.19, 0.59, 0.38, 0.73, 0.45, 0.86, 0.41, 1.02, 0, 1.02]);
       P([0.79, 1.02, 0.83, 0.77, 0.97, 0.66, 1, 0.64, 1, 1.02]);
-      status(X(0.015), Y(0.61), sw * 0.9);
-      flight(X(0.015), Y(0.61) + sh + uh + 22, 1, sw * 0.9);
-      ann.length = 0;
-      radar = { cx: X(0.015) + sw * 0.9 + 8 + rr, cy: Y(0.78 - up), r: rr };
-      nav(X(0.845), Y(0.76), Math.min(ns, X(0.14)));
-      sw2.push(X(0.84), Y(0.93), 3);
+      // (Both screens on the claw, one over the other: the scope beside them.)
+      status(X(0.04), Y(0.61), sw * 0.9, false);
+      flight(X(0.04), under(Y(0.61)), 1, sw * 0.9, false);
+      radar = { cx: X(0.04) + sw * 0.9 + 8 + rr, cy: Y(0.78 - up), r: rr };
+      { const ny = Y(0.76), s = Math.max(12, Math.min(ns, X(0.14), Math.round(H - 21 - ny + up * H))); nav(X(0.845), ny, s);
+        // (The annunciator's four cells, two by two, on the small claw under the map: the map as big as leaves them room.)
+        ann.push(X(0.845), Math.round(ny + s + 3 - up * H), -2); }
+      sw2.push(X(0.94), Y(0.93), 2);
       break;
     }
     case 3: { // Ossar: two armoured blocks either side of the chin window
       lip = (x) => (Math.abs(x / W - 0.5) < 0.17 ? Y(0.88 - up) : Y(0.66 - up));
       P([0, 0.62, 0.28, 0.62, 0.32, 0.66, 0.32, 1.02, 0, 1.02]); P([1, 0.62, 0.72, 0.62, 0.68, 0.66, 0.68, 1.02, 1, 1.02]);
-      status(X(0.025), Y(0.66), sw * 0.95);
-      radar = { cx: X(0.025) + sw * 0.95 + 8 + rr, cy: Y(0.66 - up) + rr + 1, r: rr };
-      flight(X(0.71), Y(0.66), 1, sw * 0.95); screen('compass', X(0.71), Y(0.66) + sh + uh + 10, sw * 0.95, 7);
+      status(X(0.035), Y(0.66), sw * 0.95);
+      radar = { cx: X(0.035) + sw * 0.95 + 8 + rr, cy: Y(0.66 - up) + rr + 1, r: rr };
+      flight(X(0.71), Y(0.66), 1, sw * 0.95, false); screen('compass', X(0.71), under(Y(0.66)), sw * 0.95, 7);
       nav(X(0.975) - ns, Y(0.66) + sh * 0.62 + 6 + Math.round(sh * 0.38), Math.min(ns, Y(0.32) - sh - 4));
       sw2.push(X(0.025), Y(0.92), narrow ? 4 : 8);
       break;
@@ -432,8 +443,9 @@ export function dashPlan(race: number, cls: number, Wf: number, H: number, narro
       lip = (x) => Y(0.82 - up - 0.06 * q(x));
       E(0.15, 0.87, 0.17, 0.27); E(0.85, 0.87, 0.17, 0.27); E(0.5, 0.99, 0.08, 0.1);
       status(X(0.045), Y(0.68), sw * 0.95);
-      flight(X(0.69), Y(0.68), -1, sw * 0.95);
-      nav(X(0.69) + sw * 0.95 + 4 - ns, Y(0.68) + sh + uh + 10, Math.min(ns, Y(0.22)));
+      // (The right screen out on the right lobe, where it swells to hold it.)
+      flight(X(0.745), Y(0.68), 1, sw * 0.95);
+      { const ny = under(Y(0.68)), s = fit(ny, Math.min(ns, Y(0.22))), rx = X(0.745) + sw * 0.95 + (narrow ? 0 : 5 + Math.round(sh * 0.55)); nav(rx - s, ny, s); }
       radar = { cx: W / 2, cy: Y(0.95 - up), r: Math.min(rr, H * 0.05) };
       break;
     }
@@ -441,8 +453,9 @@ export function dashPlan(race: number, cls: number, Wf: number, H: number, narro
       lip = (x) => Y(0.83 - up - 0.36 * Math.abs(x / W - 0.5));
       P([0, 0.58, 0.12, 0.62, 0.3, 0.74, 0.36, 0.86, 0.3, 1.02, 0, 1.02]); P([1, 0.58, 0.88, 0.62, 0.7, 0.74, 0.64, 0.86, 0.7, 1.02, 1, 1.02]);
       P([0.5, 0.86, 0.565, 0.94, 0.5, 1.02, 0.435, 0.94]);
-      status(X(0.02), Y(0.645), sw * 0.9); nav(X(0.2), Y(0.755), Math.min(ns, X(0.1)));
-      flight(X(0.98) - sw * 0.9, Y(0.645), -1, sw * 0.9);
+      const kl = X(narrow ? 0.02 : 0.04);
+      status(kl, Y(0.665), sw * 0.9, false); ann.push(kl + 4, Math.round(under(Y(0.665)) - up * H), narrow ? 2 : 3); nav(X(0.2), Y(0.755), Math.min(ns, X(0.1), cls === 0 ? Y(0.885) - 3 - Y(0.755) : ns));
+      flight(X(narrow ? 0.98 : 0.96) - sw * 0.9, Y(0.665), -1, sw * 0.9);
       radar = { cx: W / 2, cy: Y(0.945 - up), r: Math.min(rr, H * 0.05) };
       sw2.push(X(0.72), Y(0.82), 4);
       break;
@@ -451,8 +464,10 @@ export function dashPlan(race: number, cls: number, Wf: number, H: number, narro
       lip = (x) => Y(0.79 - up + 0.03 * (x / W - 0.5) * 2);
       R(0, 0.58, 0.215, 1.02); P([0.22, 0.73, 0.37, 0.7, 0.38, 1.02, 0.22, 1.02]);
       P([0.7, 0.67, 0.86, 0.66, 0.86, 0.63, 1, 0.63, 1, 1.02, 0.7, 1.02]); R(0.617, 0.83, 0.627, 1.02);
-      status(X(0.012), Y(0.615), X(0.19));
-      flight(X(0.232), Y(0.745), 1, X(0.13)); slots.splice(slots.findIndex((s) => s.kind === 'shield'), 2);
+      // (A television on the crate, a mono monitor on the tilted box.)
+      status(X(0.03), Y(0.615), X(0.175));
+      // (The monitor's top no higher than the pod it stands on reaches into the glass.)
+      flight(X(0.232), Y(0.735) + Math.round(H * 0.02), 1, X(0.13), false);
       nav(X(0.715), Y(0.71)); screen('shield', X(0.715) + ns + 5, Y(0.67), sh * 0.55, sh * 0.55); screen('hull', X(0.715) + ns + 5, Y(0.67) + sh * 0.62, sh * 0.55, sh * 0.38);
       radar = { cx: X(0.622), cy: Y(0.8 - up), r: Math.min(rr, H * 0.06) };
       break;
@@ -462,11 +477,14 @@ export function dashPlan(race: number, cls: number, Wf: number, H: number, narro
       P([0.1, 0.69, 0.13, 0.69, 0.13, 0.66, 0.27, 0.66, 0.27, 0.69, 0.3, 0.69, 0.3, 1.02, 0.1, 1.02]);
       P([0.7, 0.69, 0.73, 0.69, 0.73, 0.66, 0.87, 0.66, 0.87, 0.69, 0.9, 0.69, 0.9, 1.02, 0.7, 1.02]);
       E(0.5, 0.97, 0.075, 0.12);
-      status(X(0.12), Y(0.71), X(0.16)); ann.length = 0;
-      nav(X(0.2) - ns / 2, Y(0.71) + sh + uh + 9);
-      flight(X(0.72), Y(0.71), 1, X(0.16)); slots.splice(slots.findIndex((s) => s.kind === 'shield'), 2);
-      screen('shield', X(0.8) - sh * 0.4, Y(0.71) + sh + uh + 10, sh * 0.8, sh * 0.8);
-      ann.push(X(0.012), Y(0.82), 1); sw2.push(X(0.915), Y(0.82), 2);
+      // (The annunciator under the left screen on its tower; the nav and the shield ring under the right one on its.)
+      // (A shuttle's ROUTE panel and a freighter's quadrant stand under the left tower: their annunciator goes left of it.)
+      const twoSeat = cls === 1 || cls === 3;
+      status(X(0.12), Y(0.71), X(0.16), !twoSeat);
+      if (twoSeat) ann.push(Math.max(4, X(0.1) - 36), Math.round(under(Y(0.71)) - up * H), narrow ? 2 : 3);
+      flight(X(0.72), Y(0.71), 1, X(0.16), false);
+      { const ny = under(Y(0.71)), s = fit(ny, ns); nav(X(0.72), ny, s); screen('shield', X(0.72) + s + 5, ny, Math.min(s, Math.round(sh * 0.8)), Math.min(s, Math.round(sh * 0.8))); }
+      sw2.push(X(0.915), Y(0.82), 2);
       radar = { cx: W / 2, cy: Y(0.955 - up), r: Math.min(rr, H * 0.06) };
       break;
     }
@@ -478,10 +496,20 @@ export function dashPlan(race: number, cls: number, Wf: number, H: number, narro
         const ex = s < 0 ? 0 : W;
         for (const [k, row] of [[0, 0], [1, 0], [2, 0], [0.5, 1], [1.5, 1], [0, 2], [1, 2]]) cell(ex - s * (hs * 0.45 + k * hs), H * (0.71 - up) + row * r * 1.5);
       }
-      status(X(0.02), Y(0.68), sw * 0.95);
-      flight(X(0.98) - sw * 0.95, Y(0.68), -1, sw * 0.95);
-      nav(X(0.02) + hs * 0.5, Y(0.68) + sh + uh + 10, Math.min(ns, Y(0.2)));
-      ann.length = 0;
+      status(X(0.035), Y(0.68), sw * 0.95, false);
+      flight(X(0.965) - sw * 0.95, Y(0.68), -1, sw * 0.95);
+      // (The nav under the left screen, and left of it the annunciator's four cells in a column; where the column is
+      // too tall for the room under the screen, the cells two by two under it, and the nav right of them if a
+      // shuttle's ROUTE panel or a freighter's quadrant leaves it room.)
+      {
+        const ny = under(Y(0.68)), s = fit(ny, Math.min(ns, Y(0.2))), nx = X(0.02) + hs * 0.5, ay = Math.round(ny - up * H);
+        if (ay + 32 <= H - 2) { nav(nx, ny, s); ann.push(nx - 20, ay, -1); }
+        else {
+          const ax = X(0.035), n2 = ax + 37, room = (cls === 1 || cls === 3 ? Math.round(Wf * 0.15) - 3 : W - 4) - n2;
+          ann.push(ax, ay, -2);
+          if (room >= 12) nav(n2, ny, Math.min(s, room));
+        }
+      }
       radar = { cx: W - hs * 1.4, cy: Y(0.92 - up), r: Math.min(rr, r * 0.8) };
       break;
     }

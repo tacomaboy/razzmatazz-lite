@@ -10,6 +10,7 @@ import { hex } from '../../src/render/color';
 import { RACES, CLASSES } from '../../src/game/races';
 import { mulberry32 } from '../../src/core/noise';
 import { seatShots } from './seats';
+import { dashShots } from './dash';
 
 const W = 480, H = 270;
 const fb = new FrameBuffer();
@@ -37,8 +38,9 @@ function space(): void {
 
 const map = { img: new Uint32Array(72 * 72).fill(hex(0x0b1020)), size: 72, px: 30, py: 40, blips: [{ x: 20, y: 22, color: hex(0xf2c14e) }, { x: 50, y: 48, color: hex(0xff4a4a) }, { x: 44, y: 18, color: hex(0x8ab4ff) }] };
 
-// (SEATS=<regexp>: only the seat pictures whose names match, nothing else, and the manifest left as it is.)
-for (let race = 0; race < (process.env.SHEETS_ONLY || process.env.SEATS ? 0 : RACES.length); race++) {
+// (SEATS=<regexp>: only the seat pictures whose names match, nothing else, and the manifest left as it is. DASH=1: only
+// the live dash's stills, tools/gallery/dash.ts.)
+for (let race = 0; race < (process.env.SHEETS_ONLY || process.env.SEATS || process.env.DASH ? 0 : RACES.length); race++) {
   for (const cls of [0, 3, 6, 9]) {
     const c = CLASSES[cls];
     const view: CockpitView = {
@@ -58,6 +60,7 @@ for (let race = 0; race < (process.env.SHEETS_ONLY || process.env.SEATS ? 0 : RA
     });
   }
 }
-seatShots(shots);
-if (!process.env.SEATS) saveManifest('cockpits', shots);
+if (!process.env.DASH) seatShots(shots);
+if (!process.env.SHEETS_ONLY && !process.env.SEATS) dashShots(shots);
+if (!process.env.SEATS && !process.env.DASH) saveManifest('cockpits', shots);
 console.log(`${shots.length} pictures in gallery/cockpits`);

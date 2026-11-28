@@ -28,6 +28,7 @@ import { NEB_RES, NEB_W, Sector } from '../../src/world/sector';
 import { sectorDef } from '../../src/world/surface';
 import { drawCockpit, drawTurretSight, turretSightStatus, type CockpitView } from '../../src/ui/cockpit';
 import { deckPlan } from '../../src/ui/cockpit/design';
+import { dash } from '../../src/ui/cockpit/pages';
 import { RAZZ } from '../../src/ui/scenes/razz';
 import { BPM } from '../../src/audio/music';
 import { W_CANNON, W_MISSILE, W_PLASMA } from '../../src/game/weapons';
@@ -179,7 +180,8 @@ for (let race = 0; race < RACES.length; race++)
   }
 
 // The changing speed pixels follow their screen when the head translates without changing its distance.
-for (const [cls, ymin, ymax, xmin, xmax] of [[0, 0.69, 0.76, 0.8, 0.99], [6, 0.7, 0.78, 0.6, 0.82]]) {
+// (A fighter's: the speed strip over the right screen, docs/dashboards.md; a bridge's: the helm station's speed tape.)
+for (const [cls, ymin, ymax, xmin, xmax] of [[0, 0.69, 0.76, 0.72, 0.99], [6, 0.7, 0.78, 0.6, 0.82]]) {
   const head = { x: 0, y: 0, z: 0, fov: cls >= 5 ? 1.2566 : 1.3963, sun: 0.5, bow: false };
   function speedPixels(x: number): number[] {
     const stop = interior(0, cls, { ...head, x }, 0), moving = interior(0, cls, { ...head, x });
@@ -191,10 +193,23 @@ for (const [cls, ymin, ymax, xmin, xmax] of [[0, 0.69, 0.76, 0.8, 0.99], [6, 0.7
       }
     return changes;
   }
-  const rest = speedPixels(0), lean = speedPixels(0.1);
+  const rest = speedPixels(0), restRects = dash.rects.slice(), lean = speedPixels(0.1), leanRects = dash.rects.slice();
   const shift = rest[0] - lean[0];
   check(rest.length > 10 && shift > 4 && shift < W / 8 && rest.length === lean.length && rest.every((i, k) => i - lean[k] === shift),
     `${CLASSES[cls].key}: the speed readout did not travel with its screen`);
+  // The live dash's screens (docs/dashboards.md) ride their consoles too: where the mouse and a finger find them moves with them.
+  // (A bridge's are on its side consoles, nearer than the station row: they move a little more.) A screen the lean would
+  // take past the frame's edge is held 4 px inside it instead (ui/cockpit/live.ts SLIDE).
+  const dl = restRects[0] - leanRects[0], dr = restRects[4] - leanRects[4];
+  const heldL = leanRects[0] === 4, heldR = leanRects[4] + leanRects[6] === W - 4;
+  check(restRects[2] > 0 && restRects[6] > 0 && (heldR || (dr >= shift - 1 && dr <= shift * 1.6 + 1)) && (heldL || heldR || Math.abs(dl - dr) <= 1),
+    `${CLASSES[cls].key}: the screens' places (for clicks and taps) did not ride their consoles (${restRects[0] - leanRects[0]}, ${restRects[4] - leanRects[4]} against ${shift})`);
+  // However far the head leans, either way, both screens stay inside the frame.
+  for (const x of [-0.3, 0.3]) {
+    interior(0, cls, { ...head, x });
+    const r = dash.rects;
+    check(r[0] >= 4 && r[4] >= 4 && r[0] + r[2] <= W - 4 && r[4] + r[6] <= W - 4, `${CLASSES[cls].key}: with the head leaning ${x} a screen left the frame (${r[0]}..${r[0] + r[2]}, ${r[4]}..${r[4] + r[6]})`);
+  }
 }
 
 // ---- the gunner's turret ---------------------------------------------------------------------------

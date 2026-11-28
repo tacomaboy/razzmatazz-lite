@@ -24,7 +24,7 @@ import { GameMenu, type MenuOptions } from '../../src/ui/gameMenu';
 import { FrameBuffer } from '../../src/render/framebuffer';
 import { Camera } from '../../src/render/camera';
 import { StackRenderer } from '../../src/render/stack';
-import { BRAKE_ANGLE, askToTurn, assistAim, fitScale, flickManeuver, noseError, pointToFly } from '../../src/core/controls';
+import { BRAKE_ANGLE, DOUBLE_GAP, askToTurn, assistAim, fitScale, flickManeuver, noseError, pointToFly } from '../../src/core/controls';
 
 let failures = 0;
 const check = (ok: boolean, msg: string): void => { if (!ok) { failures++; console.error(`FAIL: ${msg}`); } else console.log(`  ok  ${msg}`); };
@@ -58,6 +58,8 @@ const input = new Input(canvas as unknown as HTMLElement);
 input.fbScale = 0.5;
 const pad = new TouchPad();
 pad.live = true;
+// (The cockpit's screens: none on the frame until a case puts some there.)
+pad.screens = new Int16Array(8);
 input.touch = pad;
 let hitBand = -1;
 pad.hit = (_x, y) => hitBand >= 0 && y >= hitBand;
@@ -164,6 +166,22 @@ check(!pad.frame().double, 'one tap on the stick: nothing yet');
 finger('down', 22, 61, 120, 9250);
 finger('up', 22, 61, 120, 9320);
 check(pad.frame().double, 'a double tap on the stick: jink (main.ts calls it, with flares)');
+// A cockpit screen under the stick's side (docs/dashboards.md): a tap there turns its page once no second tap
+// can come; two quick taps are still the jink, and turn nothing.
+pad.screens![0] = 40; pad.screens![1] = 110; pad.screens![2] = 40; pad.screens![3] = 20;
+finger('down', 23, 60, 120, 9600);
+finger('up', 23, 60, 120, 9660);
+f = pad.frame(9.7);
+check(f.page === -1 && !f.double, 'a tap on a cockpit screen: nothing yet');
+f = pad.frame(9.66 + DOUBLE_GAP + 0.02);
+check(f.page === 0 && !f.double, 'then that screen turns its page');
+finger('down', 24, 60, 120, 10100);
+finger('up', 24, 60, 120, 10160);
+finger('down', 25, 61, 120, 10250);
+finger('up', 25, 61, 120, 10310);
+f = pad.frame(10.9);
+check(f.double && f.page === -1, 'two quick taps on it: the jink, and no page');
+pad.screens!.fill(0);
 // Pinch and twist: two fingers landing together on one side.
 finger('down', 30, 60, 100, 10000);
 finger('down', 31, 100, 100, 10100);

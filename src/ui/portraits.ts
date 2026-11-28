@@ -281,6 +281,20 @@ export const RACE_LOOKS: Look[] = [
   { species: 'ixara', skin: 0, hair: 0, hairStyle: 'none', eyes: 0, coat: 0x2a3a3a, trim: 0x5af0d0, extras: [] },
 ];
 
+/**
+ * A story contact's portrait, built on first use and shared: the comm panel (ui/menus.ts) and the cockpit's
+ * COM screen (cockpit/screens.ts) draw the same one, so the face blinks and talks once, wherever it shows.
+ */
+const contactPortraits = new Map<string, Portrait>();
+export function contactPortrait(key: string): Portrait {
+  let p = contactPortraits.get(key);
+  if (!p) {
+    p = new Portrait(CONTACT_LOOKS[key] ?? CONTACT_LOOKS.mara);
+    contactPortraits.set(key, p);
+  }
+  return p;
+}
+
 /** A race's face for one person: the Helios get a skin tone of their own from `seed`, the other races keep theirs. */
 export function personLook(look: Look, seed: number): Look {
   return look.species === 'human' ? { ...look, skin: humanTone(seed) } : look;
@@ -298,6 +312,7 @@ export class Portrait {
   private blinkT = -1;
   private staticT = 0;
   private lastLine = '';
+  private drawnAt = NaN;
   /** This character's voice: the species' pitch, nudged by their colouring so no two sound quite alike. */
   private readonly voice: number;
 
@@ -311,7 +326,12 @@ export class Portrait {
    * @param line   the text being spoken (empty when idle)
    * @param chars  how many characters have been typed so far
    */
-  draw(fb: FrameBuffer, x: number, y: number, border: number, dt: number, time: number, line: string, chars: number): void {
+  draw(fb: FrameBuffer, x: number, y: number, border: number, dt: number, time: number, line: string, chars: number,
+    /** Only inside this box (a cockpit screen too short for the whole bust shows its middle). */
+    cx0 = 0, cy0 = 0, cx1 = Infinity, cy1 = Infinity): void {
+    // (Drawn twice in a frame, the comm panel and the cockpit's COM screen, it lives once: the second draw is dt 0.)
+    if (time === this.drawnAt) dt = 0;
+    this.drawnAt = time;
     // Blink: half-shut, shut, half-shut.
     this.blinkIn -= dt;
     if (this.blinkIn <= 0 && this.blinkT < 0) { this.blinkT = 0; this.blinkIn = 2 + Math.random() * 4; }
@@ -338,12 +358,13 @@ export class Portrait {
     const W = fb.width, H = fb.height, px = fb.color;
     const bg0 = mix(border, 0xff100c0a, 0.82), bg1 = mix(border, 0xff100c0a, 0.9);
     const tear = Math.floor(time * 7) % 23 === 0 ? Math.floor((time * 113) % PH) : -1;
+    // (Clipped short, the shoulders go first: the face is at the top.)
     for (let j = -1; j <= PH; j++) {
       const yy = y + j;
-      if (yy < 0 || yy >= H) continue;
+      if (yy < 0 || yy >= H || yy < cy0 || yy >= cy1) continue;
       for (let i = -1; i <= PW; i++) {
         const xx = x + i;
-        if (xx < 0 || xx >= W) continue;
+        if (xx < 0 || xx >= W || xx < cx0 || xx >= cx1) continue;
         const o = yy * W + xx;
         if (i === -1 || j === -1 || i === PW || j === PH) { px[o] = border; continue; }
         // Background: tinted feed with scanlines.

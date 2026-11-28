@@ -25,7 +25,10 @@ export interface Style {
 export type Kind =
   | 'radar' | 'status' | 'speed' | 'target' | 'data' | 'nav'
   | 'hex' | 'wave' | 'wire' | 'schem' | 'engine' | 'shield' | 'hull' | 'comms' | 'compass' | 'gauge' | 'bars'
-  | 'stick' | 'yoke' | 'throttle' | 'fan' | 'charm' | 'crew' | 'walker' | 'table' | 'steam';
+  | 'stick' | 'yoke' | 'throttle' | 'fan' | 'charm' | 'crew' | 'walker' | 'table' | 'steam'
+  // The live dash (docs/dashboards.md): the two paged screens, the speed strip, the annunciator, the sight's
+  // beat strip and missile lamp, the arm plate, a bridge station's role readout, the hauler boards.
+  | 'left' | 'right' | 'strip' | 'ann' | 'sight' | 'arm' | 'role' | 'route' | 'hold' | 'holdcam' | 'board' | 'quad' | 'armrest' | 'mounts';
 
 /** A live element: a screen or an animated prop drawn into the frame every frame. */
 export interface Widget {
@@ -54,6 +57,8 @@ export interface Lamp {
   ph: number;
   /** 1 = goes red and flashes in alarm; 2 = steady on; 4 = soft pulse. */
   flags: number;
+  /** The signal it shows (cockpit/sig.ts), or -1: a texture lamp (one pixel, dim, never red, ticking on eighths). */
+  sig: number;
 }
 
 /** A glowing pixel whose brightness travels or pulses (veins, crystal edges, cells, sacs). */
@@ -213,8 +218,12 @@ export class Ctx {
   widget(kind: Kind, x: number, y: number, w: number, h: number, a = 0, b = 0): void {
     this.widgets.push({ layer: this.cur, kind, x: Math.round(x), y: Math.round(y), w: Math.round(w), h: Math.round(h), a, b });
   }
-  lamp(x: number, y: number, col: number, per: number, duty: number, ph: number, flags = 0, w = 1): void {
-    this.lamps.push({ layer: this.cur, x: Math.round(x), y: Math.round(y), w, col, per, duty, ph, flags });
+  lamp(x: number, y: number, col: number, per: number, duty: number, ph: number, flags = 0, w = 1, sig = -1): void {
+    this.lamps.push({ layer: this.cur, x: Math.round(x), y: Math.round(y), w, col, per, duty, ph, flags, sig });
+  }
+  /** A lamp that shows a signal (cockpit/sig.ts): its colour and rhythm are the signal's. */
+  slamp(x: number, y: number, sig: number, w = 1): void {
+    this.lamp(x, y, 0, 1, 0, 0, 0, w, sig);
   }
   /** The unlit colour of a glow group. */
   dark(grp: number): number {
@@ -246,6 +255,104 @@ export class Ctx {
     L.rect(x - 1, y + h, x + w + 1, y + h + 1, mix(R[0], hex(0x000000), 0.4));
     L.rect(x, y, x + w, y + h, (xx, yy) => (((xx + yy) & 3) === 0 && h > 6 ? mix(this.SCREEN, this.GLOW, 0.05) : this.SCREEN));
     this.widget(kind, x, y, w, h, a, b);
+  }
+
+  /**
+   * One of the dash's live screens (the paged left and right screens, the speed strip: docs/dashboards.md) set
+   * in the race's own bezel: a gilt lancet arch, a bolted plate, a chitin rim, an armoured visor, a veined lens,
+   * a crystal octagon, a junked television or a mono monitor, a deco cameo over piano keys, a hexagon in comb.
+   * `side`: 0 the left screen, 1 the right (a Morvak dash's two are never the same set).
+   */
+  dashScreen(kind: Kind, x: number, y: number, w: number, h: number, side: number): void {
+    const { L, R, TRIM, GLOW, SCREEN } = this;
+    x = Math.round(x); y = Math.round(y); w = Math.round(w); h = Math.round(h);
+    const x1 = x + w, y1 = y + h, ink = this.INK, strip = kind === 'strip';
+    const frame = (m: number, c: number | ((xx: number, yy: number) => number)) => L.rect(x - m, y - m, x1 + m, y1 + m, c);
+    switch (this.st.motif) {
+      case 'sun': { // gilt, a lancet arch over the glass, a sun boss at its apex
+        frame(2, (xx, yy) => (yy === y - 2 || xx === x - 2 ? mix(TRIM, 0xffffffff, 0.3) : TRIM));
+        if (!strip && w > 20) {
+          const ah = Math.min(5, Math.max(3, Math.round(w * 0.06)));
+          for (let i = 0; i <= w + 3; i++) {
+            const u = Math.abs((i - (w + 3) / 2) / ((w + 3) / 2)), top = Math.round(y - 2 - ah * (1 - Math.sqrt(u)));
+            L.rect(x - 2 + i, top, x - 1 + i, y - 2, (_xx, yy) => (yy === top ? TRIM : mix(R[0], TRIM, 0.15)));
+          }
+          L.disc(x + w / 2, y - 2 - ah, 1.6, mix(TRIM, 0xffffffff, 0.4));
+        }
+        break;
+      }
+      case 'slit': { // a bolted plate, frosted at the glass's corners
+        frame(3, (_xx, yy) => (yy === y - 3 ? mix(R[1], R[3], 0.5) : yy === y1 + 2 ? R[0] : R[1]));
+        for (const [bx, by] of [[x - 2, y - 2], [x1 + 1, y - 2], [x - 2, y1 + 1], [x1 + 1, y1 + 1], [x + (w >> 1), y - 2], [x + (w >> 1), y1 + 1]]) { L.set(bx, by, R[3]); }
+        break;
+      }
+      case 'chitin': { // a ridged chitin rim, two hooks at the top
+        frame(2, (xx, yy) => (((xx + yy) >> 1) % 3 === 0 ? R[3] : R[2]));
+        if (!strip) for (const [hx, s] of [[x - 2, -1], [x1 + 1, 1]] as const) { L.line(hx, y - 1, hx + s * 3, y - 5, 1.6, R[3]); L.set(hx + s * 3, y - 6, mix(R[3], 0xffffffff, 0.3)); }
+        break;
+      }
+      case 'rivet': { // an armoured visor: a heavy frame, its brow striped and riveted
+        frame(3, R[0]);
+        if (!strip) {
+          L.rect(x - 3, y - 6, x1 + 3, y - 2, (xx, yy) => (yy === y - 6 ? R[3] : ((xx + yy) >> 1) & 1 ? hex(0xf2c14e) : hex(0x1a1a1a)));
+          for (let rx = x; rx < x1; rx += 6) L.set(rx, y1 + 1, R[3]);
+        }
+        break;
+      }
+      case 'vine': { // a lens of grown stuff, a vein glowing round it
+        L.fill((xx, yy) => {
+          const dx = Math.max(0, Math.max(x - xx, xx - (x1 - 1))), dy = Math.max(0, Math.max(y - yy, yy - (y1 - 1)));
+          const cx = Math.min(Math.max(xx, x + 3), x1 - 4), cy = Math.min(Math.max(yy, y + 3), y1 - 4);
+          return (dx > 0 || dy > 0 || Math.hypot(xx - cx, yy - cy) > 3.2) && Math.hypot(xx - cx, yy - cy) <= 5.6;
+        }, (xx, yy) => ((xx * 3 + yy) % 7 === 0 ? mix(R[2], TRIM, 0.5) : R[1]), y - 4, y1 + 4);
+        for (let k = 0; k < (w + h) * 2; k += 5) {
+          const p = k % (2 * (w + h));
+          const [gx, gy] = p < w ? [x + p, y - 2] : p < w + h ? [x1 + 1, y + p - w] : p < 2 * w + h ? [x1 - (p - w - h), y1 + 1] : [x - 2, y1 - (p - 2 * w - h)];
+          this.glow(gx, gy, k * 0.21, 1.4, 0);
+        }
+        break;
+      }
+      case 'facet': { // a crystal octagon, its corner facets lit
+        L.fill((xx, yy) => {
+          const dx = Math.min(xx - (x - 3), x1 + 2 - xx), dy = Math.min(yy - (y - 3), y1 + 2 - yy);
+          return dx >= 0 && dy >= 0 && dx + dy >= 3;
+        }, (xx, yy) => ((xx + yy) % 5 === 0 ? mix(R[3], 0xffffffff, 0.4) : mix(R[2], R[3], 0.5)), y - 3, y1 + 3);
+        for (const [cx, cy] of [[x - 1, y - 1], [x1, y - 1], [x - 1, y1], [x1, y1]]) L.set(cx, cy, mix(GLOW, 0xffffffff, 0.5));
+        break;
+      }
+      case 'patch': {
+        if (side === 0) { // a junked television: a brown cabinet, rounded, its knobs below
+          L.fill((xx, yy) => {
+            const cx = Math.min(Math.max(xx, x), x1 - 1), cy = Math.min(Math.max(yy, y), y1 - 1);
+            return Math.hypot(xx - cx, yy - cy) <= 3.5;
+          }, (xx, yy) => ((xx + yy * 3) % 9 === 0 ? hex(0x4a2e18) : hex(0x6a4424)), y - 4, y1 + 4);
+          if (!strip) for (const kx of [x1 - 5, x1 - 11]) { L.disc(kx, y1 + 2, 1.6, hex(0x1a1410)); L.set(kx, y1 + 1, hex(0xc8c0a0)); }
+        } else { // a grey mono monitor, a strip of tape on it
+          frame(2, (_xx, yy) => (yy === y - 2 ? hex(0x9a9a92) : hex(0x6e6e68)));
+          if (!strip) L.rect(x + 2, y1 + 1, x + 10, y1 + 2, hex(0xd8d0a8));
+        }
+        break;
+      }
+      case 'deco': { // a stepped gilt cameo frame, piano keys under it
+        frame(2, (xx, yy) => ((xx === x - 2 || xx === x1 + 1) && (yy < y + 2 || yy > y1 - 3) ? mix(R[0], TRIM, 0.2) : TRIM));
+        L.rect(x - 1, y - 1, x1 + 1, y, mix(TRIM, 0xffffffff, 0.35));
+        if (!strip) for (let kx = x; kx < x1; kx++) { const k = (kx - x) % 4; L.set(kx, y1 + 2, k === 3 ? hex(0x14080e) : hex(0xf0e8d8)); L.set(kx, y1 + 3, k === 3 ? hex(0x14080e) : hex(0xd8ccb8)); }
+        break;
+      }
+      default: { // white enamel, a hexagon's ends, cells round it
+        L.fill((xx, yy) => {
+          const half = (y1 - y + 4) / 2, k = Math.abs(yy + 0.5 - (y + y1) / 2) / half;
+          const e = Math.round(k * 4);
+          return xx >= x - 4 + e && xx < x1 + 4 - e;
+        }, (xx, yy) => ((xx + yy) % 6 === 0 ? mix(R[3], TRIM, 0.3) : R[3]), y - 2, y1 + 2);
+        break;
+      }
+    }
+    // The glass (its picture is drawn live).
+    L.rect(x, y, x1, y1, (xx, yy) => (((xx + yy) & 3) === 0 ? mix(SCREEN, GLOW, 0.05) : SCREEN));
+    L.rect(x, y, x1, y + 1, mix(SCREEN, 0xff000000, 0.4));
+    void ink;
+    this.widget(kind, x, y, w, h, side, 0);
   }
 }
 
@@ -310,7 +417,7 @@ export function dial(ctx: Ctx, cx: number, cy: number, r: number, face: number, 
 }
 
 /** A bank of toggle switches with status lamps above some of them. */
-export function switchBank(ctx: Ctx, x: number, y: number, cols: number, rows: number, pitch: number, seed: number, body: number, lever: number, lampCol = 1): void {
+export function switchBank(ctx: Ctx, x: number, y: number, cols: number, rows: number, pitch: number, seed: number, body: number, lever: number, lampCol = 1, lamps = true): void {
   const { L, R } = ctx;
   for (let r = 0; r < rows; r++)
     for (let c = 0; c < cols; c++) {
@@ -318,7 +425,7 @@ export function switchBank(ctx: Ctx, x: number, y: number, cols: number, rows: n
       L.rect(sx, sy + 2, sx + 3, sy + 5, R[0]);
       L.rect(sx, sy + 2, sx + 3, sy + 3, body);
       L.rect(sx + 1, up ? sy : sy + 2, sx + 2, up ? sy + 3 : sy + 5, lever);
-      if (h32(c + seed * 3, r + 9) > 0.45) ctx.rlamp(sx + 1, sy - 1, h32(c, r + seed) > 0.8 ? 3 : lampCol, seed * 131 + r * 17 + c, 0);
+      if (lamps && h32(c + seed * 3, r + 9) > 0.45) ctx.rlamp(sx + 1, sy - 1, h32(c, r + seed) > 0.8 ? 3 : lampCol, seed * 131 + r * 17 + c, 0);
     }
 }
 
@@ -329,17 +436,19 @@ export function keypad(ctx: Ctx, x: number, y: number, cols: number, rows: numbe
   for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) L.rect(x + c * 3, y + r * 3, x + c * 3 + 2, y + r * 3 + 2, h32(c, r + x) > 0.85 ? ctx.GLOW : key);
 }
 
-/** An annunciator panel: labelled cells, each with a pip lamp. */
-export function annunciator(ctx: Ctx, x: number, y: number, cols: number, labels: string[], seed: number, alarmCells: number[] = []): void {
+/**
+ * The annunciator (docs/dashboards.md): HUL SHD FUL MSL LCK COM in `cols` columns (four cells when `four`),
+ * each cell lit whole by its signal (drawn live: cockpit/screens.ts drawAnn); painted here, its frame.
+ */
+export function annunciator(ctx: Ctx, x: number, y: number, cols: number, four: boolean): void {
   const { L, R } = ctx;
-  const rows = Math.ceil(labels.length / cols), cw = 17, chh = 8;
-  L.rect(x - 1, y - 1, x + cols * cw + 1, y + rows * chh + 1, R[0]);
-  labels.forEach((s, i) => {
+  const n = four ? 4 : 6, rows = Math.ceil(n / cols), cw = 17, chh = 8;
+  L.rect(x - 1, y - 1, x + cols * cw, y + rows * chh, R[0]);
+  for (let i = 0; i < n; i++) {
     const cx = x + (i % cols) * cw, cy = y + Math.floor(i / cols) * chh;
     L.rect(cx, cy, cx + cw - 1, cy + chh - 1, mix(ctx.SCREEN, R[1], 0.3));
-    ctx.text(s.slice(0, 3), cx + 1, cy + 1, mix(ctx.GLOW, ctx.SCREEN, 0.55));
-    ctx.rlamp(cx + cw - 4, cy + 3, alarmCells.includes(i) ? 2 : i % 3 === 0 ? 3 : 1, seed + i * 7, alarmCells.includes(i) ? 1 : 0, 2);
-  });
+  }
+  ctx.widget('ann', x, y, cols * cw - 1, rows * chh - 1, four ? 4 : 6, cols);
 }
 
 /** Scuffs and chipped paint on a plate: light scratches and dark chips at corners. */

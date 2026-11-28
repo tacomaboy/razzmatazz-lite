@@ -5,7 +5,7 @@
  * Near: the side consoles, railing and steps, and the captain's chair with its armrests.
  */
 import { hex, mix } from '../../render/color';
-import { Ctx, Kind, bevel, bezel, h32, keypad, switchBank, vent } from './kit';
+import { Ctx, Kind, bevel, h32, keypad, switchBank, vent } from './kit';
 import { bridgeFlair } from './races';
 import { bridgeHullFar, bridgeHullMid, bridgeHullNear } from './hull';
 import { radial, shadow } from './persp';
@@ -13,6 +13,9 @@ import type { Station } from './design';
 import { BAYER4 } from '../../core/math';
 
 const HEADS = ['round', 'antenna', 'square', 'tendril', 'diamond', 'hood', 'dome'];
+/** Station roles: 0 the helm, 1 gunnery, 2 shields, 3 engines, 4 sensors, 5 the comm (6: the target's picture, ATTACK and FIRE CTL). */
+const ROLE_SEQ = [1, 4, 3, 5, 2, 0];
+const roleOf = (s: Station, i: number): number => (s.kind === 'speed' ? 0 : s.kind === 'target' ? 6 : s.kind === 'status' ? 2 : ROLE_SEQ[i % ROLE_SEQ.length]);
 const STATION: Kind[] = ['hex', 'wave', 'schem', 'comms', 'engine', 'shield', 'hull'];
 
 export interface DeckGeom {
@@ -71,7 +74,10 @@ export function deckMid(ctx: Ctx, g: DeckGeom, saveBase?: () => void): void {
     stationBody(ctx, s);
     const sh = Math.max(6, hh - 11), x = Math.round(x0 + w * 0.08), mw = Math.round(w * 0.5);
     const kind: Kind = s.kind === 'hex' ? STATION[(i * 2 + cls) % STATION.length] : s.kind;
-    ctx.screen(kind, x, y0 + 4, mw, sh);
+    // Each station has its role (docs/dashboards.md): the helm, gunnery, shields, engines, sensors, the comm; its
+    // main screen shows that one thing, a bar, a ring or a tape, live.
+    const role = roleOf(s, i);
+    ctx.screen('role', x, y0 + 4, mw, sh, role);
     const x2 = x + mw + 3, w2 = Math.round(w * 0.2);
     ctx.screen(i % 2 ? 'bars' : kind === 'hex' ? 'wave' : 'hex', x2, y0 + 4, w2, sh);
     const gx = x2 + w2 + 4;
@@ -89,7 +95,7 @@ export function deckMid(ctx: Ctx, g: DeckGeom, saveBase?: () => void): void {
     // (At a station on a raised tier, nearer down the deck, the officer sits at it.)
     const hy = y0 > g.sill + H * 0.07 ? y0 - rr * 0.6 : Math.max(g.sill + rr * 2.7 + 1, Math.min(y0 + rr, g.sill + rr * 3.1));
     chairBack(ctx, hx, hy, rr);
-    ctx.widget('crew', hx, hy, rr, y0 + 5, i, Math.max(0, HEADS.indexOf(ctx.st.head)));
+    ctx.widget('crew', hx, hy, rr, y0 + 5, i, Math.max(0, HEADS.indexOf(ctx.st.head)) | ((role + 1) << 4));
   }
   for (let i = 0; i < lights.length; i += 2) ctx.rlamp(lights[i], lights[i + 1], i % 3 === 0 ? 3 : 1, 400 + i);
   bridgeHullMid(ctx, g);
@@ -255,15 +261,13 @@ function sideConsoles(ctx: Ctx): void {
     vent(L, Math.round(vx), Math.round(H * 0.8), narrow ? 14 : 22, 8, ctx.INK, mix(R[1], R[0], 0.4));
     switchBank(ctx, Math.round(s < 0 ? W * 0.215 : W * 0.7), Math.round(H * 0.85), narrow ? 3 : 5, 2, 5, 90 + (s > 0 ? 1 : 0), R[1], R[3]);
   }
-  const ss = H * 0.15, rx = ctx.deck!.radarLeft ? W * 0.14 : W * 0.86, ny = H * (0.9 - (0.82 - ctx.deck!.sideTop) * 0.3);
-  bezel(ctx, rx, ny, ss / 2 - 2);
-  L.disc(rx, ny, ss / 2, SCREEN);
-  ctx.widget('radar', rx - ss / 2, ny - ss / 2, ss, ss);
-  const ns = Math.min(W * 0.17, H * 0.19);
-  ctx.screen('nav', W - rx - ns / 2, ny - ns / 2, ns, ns);
-  keypad(ctx, Math.round(W * 0.05), Math.round(H * 0.91), 3, 2, mix(R[2], R[3], 0.2), R[0]);
-  ctx.rlamp(W * 0.05 + 12, H * 0.92, 3, 31, 0);
-  ctx.rlamp(W * 0.05 + 14, H * 0.92, 1, 32, 0);
+  // The side consoles' screens (docs/dashboards.md), 0.2 of the width by 0.19 of the height: TAC, DMG, WPN on the
+  // scope's side, NAV, TGT, COM on the other (mirrored on a bridge whose scope is on the right: cockpit/pages.ts).
+  const sw = Math.round(W * 0.2), y0 = Math.round(Math.max(H * top + 2, H * 0.81 - 2)), sh = Math.min(Math.round(H * 0.19), Math.round(H - 2 - y0));
+  // (In from the frame's edges, so a lean of the head or a hit's flinch does not take them off it.)
+  ctx.dashScreen('left', Math.round(W * 0.06), y0, sw, sh, 0);
+  ctx.dashScreen('right', Math.round(W * 0.94) - sw, y0, sw, sh, 1);
+  void SCREEN; void keypad;
 }
 
 /** The top edge of a side console, d in from its inner end (fractions of the width): each race shapes it. */
@@ -324,9 +328,9 @@ function captainChair(ctx: Ctx, cx: number): void {
     const ax = s < 0 ? cx - w * 1.55 : cx + w, aw = w * 0.55;
     bevel(L, ax, H * 0.915, ax + aw, H * 0.955, R[2], mix(R[2], R[3], 0.5), R[0], true);
     L.rect(ax + 1, H * 0.92, ax + aw - 1, H * 0.935, ctx.SCREEN);
-    ctx.rlamp(ax + 2, H * 0.94, s < 0 ? 1 : 3, 500 + s, 0);
-    ctx.rlamp(ax + 4, H * 0.94, 0, 510 + s, 0);
-    ctx.rlamp(ax + 6, H * 0.94, 4, 520 + s, 0);
+    // Live: the left one the master caution and the speed, the right one a beat strip a battery.
+    ctx.cur = 2;
+    ctx.widget('armrest', ax + 1, H * 0.92, aw - 2, Math.max(3, H * 0.015), s < 0 ? 0 : 1);
   }
   L.rect(cx - w, top + H * 0.05, cx + w, top + H * 0.05 + 1, TRIM);
   switch (st.motif) {

@@ -24,7 +24,7 @@ aim-assist cone, saved settings), `src/ui/glyphs.ts` (button pictures in the fon
 | A | the prompt (dock, land, jump, board, take command, descend, climb) |
 | B / X | missile / special (held) |
 | Y | next view (tap); held: a carrier or dreadnought launches the wing |
-| LB / RB | turn the camera left / right (Q / E); a gunner too |
+| LB / RB | turn the camera left / right (Q / E); a gunner too. In a cockpit or on a bridge: the left / right screen's page (docs/dashboards.md) |
 | D-pad up | fast 180 |
 | D-pad left / right | barrel roll left / right |
 | D-pad down | reverse kick |
@@ -32,10 +32,12 @@ aim-assist cone, saved settings), `src/ui/glyphs.ts` (button pictures in the fon
 | BACK tapped | the map (tapped again, or B, closes it) |
 | BACK held | the help (in a session: chat); B, START or BACK close it, LB / RB or the d-pad turn its pages |
 | BACK held + d-pad up / down | zoom in / out |
+| BACK held + d-pad left / right | in a cockpit: the left / right screen back a page (, / .) |
 | START | pause menu |
 
-The d-pad's maneuvers are the helm's: a gunner's d-pad does nothing. Touch is as it was (a flick sideways
-rolls, a double tap jinks).
+The d-pad's maneuvers are the helm's: a gunner's d-pad does nothing. By touch a flick sideways rolls and a
+double tap jinks, as before; in a cockpit a single quick tap on one of the dash's screens turns its page, once
+the moment for a second tap has passed (DOUBLE_GAP), so two quick taps there are still a jink.
 
 **On foot** (boarding, the hive): left stick walks (pushed all the way, or clicked in, runs); right stick
 aims; RT or A fires (no aim: at the nearest crewman in sight); X uses; the d-pad works the hacking panel; B

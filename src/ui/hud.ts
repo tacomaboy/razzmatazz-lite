@@ -47,6 +47,8 @@ export interface HudState {
    * in use, recharging, ready), how far along that is (0..1), and 0..1 how bright READY flashes as it comes back.
    */
   special?: { name: string; color: number; state: 'charge' | 'active' | 'recharge' | 'ready'; frac: number; flash: number } | null;
+  /** A fighter's cockpit shows the special on its ARM / SPC plate (ui/cockpit/hull.ts): no readout floats over its dash. */
+  armPlate?: boolean;
   credits: number; kills: number; wave: number;
   speed: number;
   /** e.g. "HELIOS SHUTTLE" and "3/12". */
@@ -189,7 +191,7 @@ export function drawHud(fb: FrameBuffer, s: HudState): void {
   for (let i = 1; i < s.fuelMax; i++) fillRect(fb, 26 + Math.round((64 * i) / s.fuelMax), H - 23, 1, 3, INK);
   if (s.special) special(fb, s.special, 6, H - 16);
   drawText(fb, `SPD ${Math.round(s.speed)}${s.topSpeed ? '/' + Math.round(s.topSpeed) : ''}  HOLD ${s.hold}`, 6, H - 8, DIM);
-  } else if (s.special && !s.dead) {
+  } else if (s.special && !s.dead && !s.armPlate) {
     // In the cockpit the readout floats over the foot of the dash.
     const w = textWidth(keyHint(`Z ${s.special.name}`, 'flight')) + 24;
     special(fb, s.special, Math.floor((W - w) / 2), H - 15);
@@ -333,7 +335,7 @@ export const HELP_PAGES: { tab: string; rows: [string, string][] }[] = [
   {
     tab: 'VIEW',
     rows: [
-      ['1 2 3 4', 'TOP / ISO / 3RD / COCKPIT'], ['WHEEL', 'ZOOM'], ['C', 'NEXT VIEW'], ['Q / E', 'TURN THE VIEW'], ['O', 'OUTLINES ON / OFF'],
+      ['1 2 3 4', 'TOP / ISO / 3RD / COCKPIT'], ['WHEEL', 'ZOOM'], ['C', 'NEXT VIEW'], ['Q / E', 'TURN THE VIEW; COCKPIT: SCREEN PAGES'], [', / .', 'COCKPIT SCREENS: A PAGE BACK'], ['O', 'OUTLINES ON / OFF'],
       ['RMB DRAG', 'FREE CAMERA (OPTIONS > DISPLAY)'], ['HOME', 'FREE CAMERA BACK TO THE VIEW'],
     ],
   },

@@ -54,6 +54,8 @@ export interface TouchFrame {
   select: { x: number; y: number } | null;
   /** On the deck: where quick taps (and, with a panel open, any finger) landed this frame. */
   spots: { x: number; y: number }[];
+  /** A quick tap on one of the cockpit's screens turns its page (0 the left, 1 the right; -1 none): told once no second tap came (a double tap on the stick is still a jink). */
+  page: number;
 }
 
 /** The right thumb's drag moves the aim this many times as far. */
@@ -101,6 +103,13 @@ export class TouchPad {
   private pinchD = 0;
   private pinchA = 0;
   private select: { x: number; y: number } | null = null;
+  /**
+   * The cockpit's screens this frame (cockpit/pages.ts dash.rects: x, y, w, h each, w 0 for none). A quick tap on
+   * one waits DOUBLE_GAP for a second before it turns the page: two on the stick's side are the jink, as ever.
+   */
+  screens: Int16Array | null = null;
+  private pageAt = -1;
+  private pageT = 0;
   private spots: { x: number; y: number }[] = [];
   private stickMax = 0;
   private stickAngle = 0;
@@ -271,18 +280,34 @@ export class TouchPad {
       if (this.deck) { if (dur <= TAP_TIME && f.moved < this.stickR * 0.35) this.spots.push({ x: f.x0, y: f.y0 }); }
       else if (dur <= FLICK_TIME && this.stickMax >= 0.7) this.flick = this.stickAngle;
       else if (dur <= TAP_TIME && f.moved < this.stickR * 0.35) {
-        if (t - this.lastStickTap <= DOUBLE_GAP) { this.dbl = true; this.lastStickTap = -Infinity; }
-        else this.lastStickTap = t;
+        if (t - this.lastStickTap <= DOUBLE_GAP) { this.dbl = true; this.lastStickTap = -Infinity; this.pageAt = -1; }
+        else {
+          this.lastStickTap = t;
+          const sc = this.screenOf(f.x0, f.y0);
+          if (sc >= 0) { this.pageAt = sc; this.pageT = t; }
+        }
       }
     } else if (f.role === 'aim') {
       if (dur <= TAP_TIME && f.moved < 4) {
-        this.select = this.aimOf(f);
-        if (this.deck) this.spots.push(this.select);
+        const sc = this.deck ? -1 : this.screenOf(f.x0, f.y0);
+        if (sc >= 0) { this.pageAt = sc; this.pageT = t; }
+        else {
+          this.select = this.aimOf(f);
+          if (this.deck) this.spots.push(this.select);
+        }
       }
     } else if (f.role === 'pinch') {
       // The other finger of the pair is done too, until it lifts.
       for (const g of this.fingers.values()) if (g.role === 'pinch') g.role = 'spent';
     }
+  }
+
+  /** Which cockpit screen is at a point (-1: none). */
+  private screenOf(x: number, y: number): number {
+    const r = this.screens;
+    if (!r) return -1;
+    for (let s = 0; s < 2; s++) if (r[s * 4 + 2] > 0 && x >= r[s * 4] && y >= r[s * 4 + 1] && x < r[s * 4] + r[s * 4 + 2] && y < r[s * 4 + 1] + r[s * 4 + 3]) return s;
+    return -1;
   }
 
   /** Let go of everything (the controls left the screen, or the page lost focus). */
@@ -299,8 +324,8 @@ export class TouchPad {
     return { x: Math.max(0, Math.min(this.W - 1, x)), y: Math.max(0, Math.min(this.H - 1, y)) };
   }
 
-  /** What the fingers ask for this frame (the one-off parts are used up). */
-  frame(): TouchFrame {
+  /** What the fingers ask for this frame (the one-off parts are used up). `now`: seconds, as the touches were stamped (a screen's tap turns its page once no second tap can come). */
+  frame(now = Infinity): TouchFrame {
     let stick: TouchFrame['stick'] = null, stickBase: TouchFrame['stickBase'] = null, aim: TouchFrame['aim'] = null;
     const held = new Set<TouchButton>();
     for (const f of this.fingers.values()) {
@@ -318,8 +343,9 @@ export class TouchPad {
     }
     const out: TouchFrame = {
       stick, stickBase, aim, fire: aim !== null, held, taps: this.taps.slice(), flick: this.flick, double: this.dbl,
-      zoom: this.zoom, rotate: this.rot, select: this.select, spots: this.spots.slice(),
+      zoom: this.zoom, rotate: this.rot, select: this.select, spots: this.spots.slice(), page: -1,
     };
+    if (this.pageAt >= 0 && now - this.pageT > DOUBLE_GAP) { out.page = this.pageAt; this.pageAt = -1; }
     this.spots.length = 0;
     this.taps.length = 0;
     this.flick = null;

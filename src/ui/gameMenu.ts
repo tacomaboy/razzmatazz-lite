@@ -115,6 +115,9 @@ export interface MenuOptions {
   dofToggle(): void;
   worldPulse(): boolean;
   worldPulseToggle(): void;
+  /** OPTIONS > DISPLAY > COCKPIT SCREENS: they turn only by hand (docs/dashboards.md). */
+  dashManual?(): boolean;
+  dashManualToggle?(): void;
   /** RAZZ (in a game, not on the title): the look and the skin tone, changed on the spot and saved with the pilot. */
   razzLook(): 'm' | 'f';
   razzLookToggle(): void;
@@ -386,6 +389,7 @@ export class GameMenu {
         { id: 'outlines', label: 'SHIP OUTLINES', value: this.opts.outlines() ? 'ON' : 'OFF' },
         { id: 'dof', label: 'DEPTH OF FIELD', value: this.opts.dof() ? 'ON' : 'OFF', detail: 'BLURS WHAT IS NEARER OR FARTHER THAN YOUR SHIP WHEN ZOOMED IN' },
         { id: 'worldpulse', label: 'WORLD PULSE', value: this.opts.worldPulse() ? 'ON' : 'OFF', detail: 'LIGHTS AND HUD ACCENTS FOLLOW THE BEAT' },
+        { id: 'dashpages', label: 'COCKPIT SCREENS', value: this.opts.dashManual?.() ? 'MANUAL' : 'AUTO', detail: this.opts.dashManual?.() ? 'THE SCREENS TURN ONLY BY HAND: Q AND E, A RIGHT CLICK OR A TAP' : 'THE SCREENS TURN BY THEMSELVES TO A LOCK, A HARD HIT OR A CALL' },
         // (A mouse's: on a touch screen two fingers already turn the view.)
         ...(this.touch ? [] : [{ id: 'freecam', label: 'FREE CAMERA', value: this.opts.freeCam() ? 'ON' : 'OFF', detail: 'RIGHT MOUSE DRAG SWINGS THE VIEW - MIDDLE BUTTON TARGETS' }]),
         { id: 'back', label: 'BACK' },
@@ -636,6 +640,7 @@ export class GameMenu {
         else if (it.id === 'outlines') this.opts.outlinesToggle();
         else if (it.id === 'dof') this.opts.dofToggle();
         else if (it.id === 'worldpulse') this.opts.worldPulseToggle();
+        else if (it.id === 'dashpages') this.opts.dashManualToggle?.();
         else if (it.id === 'freecam') this.opts.freeCamToggle();
         else if (it.id === 'controls') this.opts.controlsStep(d);
         else if (it.id === 'hand') this.opts.leftyToggle();

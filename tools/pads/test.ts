@@ -273,6 +273,18 @@ console.log('flight: BACK (map, help, zoom), LB / RB camera, the d-pad maneuvers
   f = pads.poll([mk(rest)], 3.1, true, input);
   check(!f.backTap, 'and letting the hold go is not the map as well');
   input.endFrame();
+  // BACK held with the d-pad's left or right: a cockpit screen back a page (, and ., docs/dashboards.md), no roll, no map.
+  pads.poll([mk(rest, [B.BACK])], 3.4, true, input);
+  f = pads.poll([mk(rest, [B.BACK, B.LEFT])], 3.5, true, input);
+  check(input.pressed('Comma') && !input.pressed('Period') && f.call === null, 'BACK held, d-pad left: the left screen back a page (,), not a roll');
+  input.endFrame();
+  pads.poll([mk(rest, [B.BACK])], 3.6, true, input);
+  f = pads.poll([mk(rest, [B.BACK, B.RIGHT])], 3.7, true, input);
+  check(input.pressed('Period') && !input.pressed('Comma') && f.call === null, 'BACK held, d-pad right: the right screen back a page (.)');
+  input.endFrame();
+  f = pads.poll([mk(rest)], 3.8, true, input);
+  check(!f.backTap && !input.pressed('KeyM'), 'letting BACK go after paging: no map');
+  input.endFrame();
   let t = 4;
   const names = ['', '', '', '', '', '', '', '', '', '', '', '', 'UP', 'DOWN', 'LEFT', 'RIGHT'];
   for (const [b, kind, dir] of [[B.UP, 'flip', 0], [B.LEFT, 'roll', -1], [B.RIGHT, 'roll', 1], [B.DOWN, 'kick', 0]] as [number, string, number][]) {

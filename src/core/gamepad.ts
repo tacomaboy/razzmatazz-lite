@@ -9,9 +9,10 @@
  *   right stick aim (pulled onto a hostile near it)    RT fire        LT boost
  *   A  the prompt (dock, land, board, jump...)    B missile    X special (held)
  *   Y  change view (a tap); held, a carrier or dreadnought launches her fighter wing
- *   LB / RB turn the camera left / right (Q / E)    L3 journal    R3 next target
+ *   LB / RB turn the camera left / right (Q / E); in a cockpit, the left and right screens' pages    L3 journal    R3 next target
  *   d-pad (the helm's): up fast 180, left / right barrel roll, down reverse kick
- *   BACK: a tap the map, held the help (in a session: chat); held with the d-pad up / down, zoom
+ *   BACK: a tap the map, held the help (in a session: chat); held with the d-pad up / down, zoom; with left / right, a
+ *         cockpit screen back a page (, and .)
  *   START pause
  * On foot aboard a ship:
  *   left stick  walk (pushed all the way, or clicked in, runs)    right stick aim
@@ -314,6 +315,9 @@ export class PadReader {
       const shift = btn(B.BACK);
       if (edge(B.BACK) && shift) { this.backUsed = false; this.backDown = t; }
       if (shift && (now[B.UP] || now[B.DOWN] || now[B.LEFT] || now[B.RIGHT])) { this.backUsed = true; if (now[B.UP] || now[B.DOWN]) out.zoom = now[B.UP] ? 1 : -1; }
+      // (Held with the d-pad's left or right: the cockpit's left or right screen back a page, as , and . do.)
+      if (shift && edge(B.LEFT) && btn(B.LEFT)) keys.tapKey('Comma');
+      if (shift && edge(B.RIGHT) && btn(B.RIGHT)) keys.tapKey('Period');
       if (shift && !this.backUsed && this.backDown >= 0 && t - this.backDown >= PAD_HOLD) { this.backUsed = true; out.backHold = true; }
       if (!now[B.BACK] && this.was[B.BACK] && !this.backUsed && this.backDown >= 0) out.backTap = true;
       if (!now[B.BACK]) this.backDown = -1;

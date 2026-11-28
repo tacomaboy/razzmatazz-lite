@@ -9,6 +9,7 @@
 import { hex, mix } from '../../render/color';
 import { Ctx, bevel, bezel, hazard, switchBank } from './kit';
 import { bridgeHull } from './design';
+import { S_ARC, S_AUTO, S_SPC, S_WNG } from './sig';
 import { radial } from './persp';
 import type { DashGeom } from './dash';
 import type { DeckGeom } from './deck';
@@ -34,9 +35,11 @@ export function cockpitHullNear(ctx: Ctx): void {
   const r = Math.round(H * 0.055), x = W * (cls === 3 ? 0.94 : 0.925), hy = H * (cls === 3 ? 0.86 : 0.8);
   copilotSeat(ctx, x, hy, r);
   ctx.cur = 2;
-  ctx.widget('crew', x, hy, r, H * 1.05, 3 + cls, headOf(ctx));
-  if (cls === 3) ctx.widget('yoke', x, H * 0.95, W * 0.08, H * 0.05, ctx.race);
-  else ctx.widget('stick', x, H * 0.93, 8, H * 0.07, ctx.race);
+  // (A co-pilot: role 8 in the high bits, live.ts crew.)
+  ctx.widget('crew', x, hy, r, H * 1.05, 3 + cls, headOf(ctx) | (9 << 4));
+  // (The co-pilot's control follows the pilot's: b 1.)
+  if (cls === 3) ctx.widget('yoke', x, H * 0.95, W * 0.08, H * 0.05, ctx.race, 1);
+  else ctx.widget('stick', x, H * 0.93, 8, H * 0.07, ctx.race, 1);
 }
 
 const HEADS = ['round', 'antenna', 'square', 'tendril', 'diamond', 'hood', 'dome'];
@@ -64,9 +67,9 @@ function gunsight(ctx: Ctx, g: DashGeom): void {
   const ph = Math.round(H * 0.028), top = Math.round(base - ph - H * 0.11);
   const bw = W * 0.042, tw = W * 0.058;
   const frame = mix(R[0], hex(0x000000), 0.25), edge = mix(R[3], TRIM, 0.45);
-  // The projector housing on the glare shield.
+  // The projector housing on the glare shield; its face carries the beat strip and the missile lamp (live).
   bevel(L, cx - W * 0.05, base - ph, cx + W * 0.05, base + 2, mix(R[1], R[0], 0.3), mix(R[2], R[3], 0.4), R[0], true);
-  L.rect(cx - W * 0.035, base - ph + 2, cx + W * 0.035, base - ph + 3, mix(GLOW, R[0], 0.2));
+  L.rect(cx - W * 0.035, base - ph + 2, cx + W * 0.035, base - ph + 4, mix(R[0], hex(0x000000), 0.5));
   // The combiner's frame: a tilted plate, wider at the top, lit along its edges.
   const yb = base - ph;
   for (const s of [-1, 1]) {
@@ -80,23 +83,40 @@ function gunsight(ctx: Ctx, g: DashGeom): void {
     const e = tw + ((bw - tw) * (y - top)) / (yb - top);
     for (let x = Math.round(cx - e + 2); x < cx + e - 2; x++) if (((x + y) & 3) === 0) ctx.tint(x, y, GLOW, 2);
   }
+  // The pipper is live: it closes as the lock builds and burns red with the lock held in the guns' arc.
   const py = Math.round((top + yb) / 2), pr = Math.max(3, Math.round(H * 0.018));
-  for (let k = 0; k < 24; k++) { const a = (k / 24) * 6.283; ctx.tint(cx + Math.cos(a) * pr, py + Math.sin(a) * pr, GLOW, 10); }
-  for (let d = pr + 2; d < pr + 5; d++) { ctx.tint(cx + d, py, GLOW, 10); ctx.tint(cx - d, py, GLOW, 10); ctx.tint(cx, py + d, GLOW, 10); }
-  ctx.tint(cx, py, hex(0xff4030), 12);
+  ctx.widget('sight', cx, py, Math.round(W * 0.035), base - ph + 2 - py, pr, Math.max(4, Math.round(tw - 3)));
 }
 
-/** The master-arm panel: a guarded switch, the weapon lamps. */
+/**
+ * The ARM / SPEC plate (it stands in for the special's readout that floats over the dash in the other views):
+ * a guarded switch; ARM lit green while the aim is in the guns' arc, amber out of it; SPC with the special's
+ * lamp, and its bar under it (live).
+ */
+/** Where a fighter's ARM / SPC plate is: x0, y0, w, h (the knees' shadow leaves it lit: cockpit/dash.ts). */
+export function armPlate(race: number, W: number, H: number): [number, number, number, number] {
+  // (Clear of each race's left screen, annunciator and nav: a Morvak's under its television, a Dreyne's, Vex's and Ixara's right of the stick.)
+  const at = [0.16, 0.15, 0.6, 0.15, 0.16, 0.16, 0.06, 0.6, 0.6][race] ?? 0.15;
+  // (A Morvak's a little lower, under its annunciator.)
+  ARM[0] = Math.round(W * at); ARM[1] = Math.round(H * (race === 6 ? 0.905 : 0.885)); ARM[2] = Math.round(W * 0.1); ARM[3] = Math.round(H * 0.06);
+  return ARM;
+}
+const ARM: [number, number, number, number] = [0, 0, 0, 0];
+
 function armPanel(ctx: Ctx): void {
   const { L, R, W, H, GLOW } = ctx;
-  const x0 = Math.round(W * 0.15), y0 = Math.round(H * 0.885), w = Math.round(W * 0.1), h = Math.round(H * 0.06);
+  const [x0, y0, w, h] = armPlate(ctx.race, W, H);
   bevel(L, x0, y0, x0 + w, y0 + h, mix(R[1], R[0], 0.4), mix(R[2], R[3], 0.4), R[0], true);
   hazard(L, x0 + 2, y0 + 2, 9, h - 4, hex(0xf2c14e), hex(0x1a1a1a), 2);
   L.rect(x0 + 4, y0 + 4, x0 + 9, y0 + h - 4, RED, true);
-  ctx.text('ARM', x0 + 13, y0 + 2, mix(GLOW, R[0], 0.3));
-  ctx.text('GUN', x0 + 13, y0 + 9, mix(GLOW, R[0], 0.5));
-  ctx.rlamp(x0 + w - 6, y0 + 4, 3, 71, 2, 2);
-  ctx.rlamp(x0 + w - 6, y0 + 11, 1, 72, 0, 2);
+  // (The labels in the race's full glow on the dark face, so they read at a glance.)
+  L.rect(x0 + 12, y0 + 1, x0 + 25, y0 + 14, mix(R[0], hex(0x000000), 0.45));
+  ctx.text('ARM', x0 + 13, y0 + 2, GLOW);
+  ctx.text('SPC', x0 + 13, y0 + 8, GLOW);
+  ctx.slamp(x0 + w - 6, y0 + 3, S_ARC, 2);
+  ctx.slamp(x0 + w - 6, y0 + 9, S_SPC, 2);
+  L.rect(x0 + 13, y0 + h - 3, x0 + w - 3, y0 + h - 1, ctx.SCREEN);
+  ctx.widget('arm', x0 + 13, y0 + h - 3, w - 16, 2, 11 - h);
 }
 
 /** A courier's panel between the seats: the manifest, the route. */
@@ -105,7 +125,8 @@ function courierPanel(ctx: Ctx): void {
   const x0 = Math.round(W * 0.15), y0 = Math.round(H * 0.895), w = Math.round(W * 0.15), h = Math.round(H * 0.065);
   bevel(L, x0, y0, x0 + w, y0 + h, mix(R[1], R[0], 0.4), mix(R[2], R[3], 0.4), R[0], true);
   ctx.text('ROUTE', x0 + 3, y0 + 2, mix(GLOW, R[0], 0.4));
-  ctx.screen('data', x0 + 3, y0 + 9, w - 6, h - 11);
+  // (Where the tracked job goes, and the warp fuel to get there: live.)
+  ctx.screen('route', x0 + 3, y0 + 9, w - 6, h - 11);
 }
 
 /** A transport's cargo board: the hold's bays lit as they are loaded, and the load and trim gauges. */
@@ -115,23 +136,24 @@ function cargoBoard(ctx: Ctx, g: DashGeom): void {
   const x0 = Math.round(W * 0.6), y0 = Math.round(H * 0.885), w = Math.round(W * 0.2), h = Math.round(H * 0.085);
   bevel(L, x0, y0, x0 + w, y0 + h, mix(R[1], R[0], 0.3), mix(R[2], R[3], 0.4), R[0], true);
   ctx.text('HOLD', x0 + 3, y0 + 2, mix(GLOW, R[0], 0.3));
+  // The bays, two rows of six, lit as the hold fills (live: a bay a sixth of a row's share of the hold).
   const cols = 6, cw = Math.floor((w - 30) / cols);
   for (let r = 0; r < 2; r++)
     for (let c = 0; c < cols; c++) {
       const bx = x0 + 3 + c * cw, by = y0 + 9 + r * 6;
       L.rect(bx, by, bx + cw - 1, by + 5, SCREEN);
-      const full = ctx.rnd(c, r) < 0.7;
-      L.rect(bx + 1, by + 1, bx + cw - 2, by + 4, full ? mix(GREEN, R[0], 0.25) : mix(SCREEN, GLOW, 0.15));
     }
-  ctx.rlamp(x0 + 3 + Math.floor(ctx.rnd(9) * cols) * cw + 2, y0 + 11, 3, 81, 0, 2);
+  ctx.widget('hold', x0 + 3, y0 + 9, cols * cw, 11, cols, cw);
+  // The load and trim gauges: the hold's fill, and how it sits.
   const gr = Math.round(Math.min(10, h * 0.42));
   for (const [i, lab] of [[0, 'LD'], [1, 'TR']] as const) {
     const cx = x0 + w - 24 + i * 13, cy = y0 + 4 + gr;
     L.disc(cx, cy, gr / 2 + 2, R[0]);
     L.disc(cx, cy, gr / 2 + 1, SCREEN);
-    ctx.widget('gauge', cx - gr / 2, cy - gr / 2, gr, gr, 4);
+    ctx.widget('gauge', cx - gr / 2, cy - gr / 2, gr, gr, 5 + i);
     ctx.text(lab, cx - 4, cy + gr / 2 + 3, mix(GLOW, R[0], 0.5));
   }
+  void GREEN;
 }
 
 /** The camera on the hold, hung from the cab's roof beam: crates under work lights. */
@@ -145,17 +167,12 @@ function holdCam(ctx: Ctx): void {
   L.rect(x0, y0, x0 + w, y0 + h, SCREEN);
   L.rect(vx - w * 0.18, vy - h * 0.2, vx + w * 0.18, vy + h * 0.2, back);
   for (const [ax, ay] of [[x0, y0], [x0 + w, y0], [x0, y0 + h], [x0 + w, y0 + h]]) L.line(ax, ay, vx + Math.sign(ax - vx) * w * 0.18, vy + Math.sign(ay - vy) * h * 0.2, 1, line);
-  const crate = mix(AMBER, SCREEN, 0.45), edge = mix(AMBER, GLOW, 0.3);
-  for (const [u, v, s] of [[0.18, 0.7, 0.26], [0.36, 0.75, 0.22], [0.66, 0.68, 0.24], [0.8, 0.74, 0.2], [0.26, 0.47, 0.17]]) {
-    const cw = w * s * 0.8, ch = h * s;
-    const cx = x0 + w * u, cy = y0 + h * v;
-    L.rect(cx - cw / 2, cy - ch, cx + cw / 2, cy, crate);
-    L.rect(cx - cw / 2, cy - ch, cx + cw / 2, cy - ch + 1, edge);
-    L.line(cx - cw / 2, cy - ch, cx + cw / 2, cy, 1, mix(crate, SCREEN, 0.4));
-  }
+  void AMBER;
   for (let y = y0; y < y0 + h; y += 2) L.rect(x0, y, x0 + w, y + 1, (x, yy) => mix(L.get(x, yy), SCREEN, 0.25), true);
   ctx.text('CAM', x0 + 2, y0 + 1, mix(GLOW, R[0], 0.2));
-  ctx.rlamp(x0 + w - 4, y0 + 3, 3, 91, 0);
+  // The crates are live: as many stacks as the hold has goods in it, swaying a little as she turns.
+  ctx.widget('holdcam', x0, y0, w, h);
+  ctx.slamp(x0 + w - 4, y0 + 3, S_AUTO);
 }
 
 /** A freighter's co-pilot station: its own console and screens (the engines, the hull's systems) over the co-pilot's knees. */
@@ -181,11 +198,9 @@ function quadrant(ctx: Ctx): void {
   const x0 = Math.round(W * 0.15), y0 = Math.round(H * 0.885), w = Math.round(W * 0.12), h = H - y0;
   bevel(L, x0, y0, x0 + w, y0 + h, mix(R[1], R[0], 0.4), mix(R[2], R[3], 0.4), R[0], true);
   L.rect(x0 + 3, y0 + 4, x0 + w - 3, y0 + 6, hex(0x05050a));
-  for (let i = 0; i < 4; i++) {
-    const lx = x0 + 6 + i * ((w - 12) / 3), ly = y0 + 5 - (i === 1 || i === 2 ? 9 : 6);
-    L.line(lx, y0 + 6, lx, ly, 2, mix(R[0], R[2], 0.4));
-    L.rect(lx - 2, ly - 3, lx + 3, ly + 1, i < 2 ? mix(TRIM, R[0], 0.2) : mix(R[3], R[1], 0.3));
-  }
+  // The four levers are live: the two throttles at the speed commanded, the two boost levers up while it burns.
+  ctx.widget('quad', x0, y0, w, h, ctx.race);
+  void TRIM;
   switchBank(ctx, x0 + 4, y0 + 11, Math.max(2, Math.floor((w - 8) / 5)), 1, 5, 61, R[1], R[3]);
 }
 
@@ -240,10 +255,10 @@ function launchBoards(ctx: Ctx): void {
       const y = y0 + 9 + i * lh;
       ctx.text(`${title[0]}${i + 1}`, x0 + 3, y, mix(GLOW, R[0], 0.45));
       L.rect(x0 + 13, y + 1, x1 - 14, y + lh - 2, ctx.SCREEN);
-      const fill = 0.25 + ctx.rnd(i, title.length) * 0.7;
-      L.rect(x0 + 14, y + 2, x0 + 14 + (x1 - x0 - 29) * fill, y + lh - 3, mix(i === 0 ? GREEN : i === 3 ? RED : AMBER, R[0], 0.3));
-      ctx.lamp(x1 - 8, y + 2, i === 0 ? 2 : i === 3 ? 0 : 1, 1.2 + i * 0.7, i === 0 ? 1 : 0.5, i * 0.3, 0, 2);
     }
+    // The lanes read her wing, live: a fighter a lane, lit as it stands (aloft, ready, readying).
+    ctx.widget('board', x0 + 13, y0 + 9, x1 - x0 - 27, lanes * lh, title === 'LAUNCH' ? 0 : 1, lh);
+    ctx.slamp(x1 - 8, y0 + 3, S_WNG, 2);
   }
 }
 
@@ -255,11 +270,13 @@ export function bridgeHullMid(ctx: Ctx, g: DeckGeom): void {
   if (centre) {
     // A scope on the console's face and its name plate; the battlecruiser's turret lamps under it.
     const r = Math.round(Math.min((centre.y1 - centre.y0) * 0.42, W * 0.03)), sx = centre.x1 - r - 6, sy = centre.y0 + r + 3;
+    // (The target's picture on its scope: docs/dashboards.md.)
     bezel(ctx, sx, sy, r);
     L.disc(sx, sy, r, ctx.SCREEN);
-    ctx.widget('radar', sx - r, sy - r, r * 2, r * 2);
+    ctx.widget('role', sx - r, sy - r, r * 2, r * 2, 6, 1);
     ctx.text(ctx.cls === 7 ? 'FIRE CTL' : 'ATTACK', centre.x0 + 3, centre.y1 + 3, mix(RED, GLOW, 0.3));
-    if (ctx.cls === 7) for (let i = 0; i < 6; i++) ctx.rlamp(centre.x0 + 40 + i * 5, centre.y1 + 4, i % 3 ? 1 : 0, 600 + i, 0, 2);
+    // FIRE CTL's lamps, one a mount (live).
+    if (ctx.cls === 7) { L.rect(centre.x0 + 39, centre.y1 + 3, centre.x1 - 2, centre.y1 + 7, mix(R[0], hex(0x000000), 0.4)); ctx.widget('mounts', centre.x0 + 40, centre.y1 + 4, centre.x1 - centre.x0 - 43, 2); }
     for (let x = centre.x0; x < centre.x1; x += 2) ctx.glow(x, centre.y0 - 1, x * 0.1, 1.6, 1);
   }
   if (plan.well) {

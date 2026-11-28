@@ -145,6 +145,13 @@ export class Ship {
   mounts: Mount[];
   /** Seconds since this ship last took damage (shows its health bar). */
   hitT = 99;
+  /**
+   * The last four hits that reached her hull (World.damage, host and mirror alike): bearing off her nose
+   * (radians, + to starboard) and the world time, in pairs; `hullHitN` counts every one (the cockpit's
+   * damage page, the flinch and the sparks read it: ui/cockpit/fx.ts).
+   */
+  readonly hullHits = new Float32Array(8);
+  hullHitN = 0;
   /** The carrier that launched this fighter, or null. */
   mother: Ship | null = null;
   /** Turret reach multiplier: the biggest hulls carry the longest guns. */
@@ -623,6 +630,8 @@ export interface Message {
   text: string;
   color: number;
   age: number;
+  /** Who said it, when someone did (a hostile's hail, a teammate): the cockpit's COM screen shows them (ui/cockpit/screens.ts). */
+  from?: Ship | string;
 }
 
 const ramp = (...c: number[]) => Uint32Array.from(c.map(hex));
@@ -636,7 +645,7 @@ const DUST = ramp(0xb0a898, 0x8a8276, 0x625c54, 0x46423e);
 const SALVAGE = ramp(0xffffff, 0x9ff8ff, 0x6ff3ff, 0x2a8aa0);
 const MISSILE_SMOKE = ramp(0xffe8a0, 0xc8c8d0, 0x9a9aa8, 0x6c6c7c);
 /** The music's tempo (src/audio/music.ts): beats a second, and a sixteenth in seconds. */
-const BEAT_HZ = BPM / 60;
+export const BEAT_HZ = BPM / 60;
 const SIXTEENTH = 1 / (BEAT_HZ * 4);
 const EIGHTH = SIXTEENTH * 2;
 /**
@@ -671,11 +680,11 @@ const FIXED_PACE: Partial<Record<number, number>> = { [W_LASER]: 2, [W_CANNON]: 
  * sixteenth, an eighth, a beat or two). Never three or six: a pace that does not divide the bar drifts
  * across it, on the beat in one bar and off it in the next.
  */
-function fixedPace(weapon: number): number {
+export function fixedPace(weapon: number): number {
   return FIXED_PACE[weapon] ?? 2 ** clamp(Math.round(Math.log2(FIXED[weapon].cd / SIXTEENTH)), 0, 3);
 }
 /** A light hull's missile rack, held: a missile every this many beats (its reload, to the nearest whole beat: 4 for one rack). */
-function rackBeats(missiles: number): number {
+export function rackBeats(missiles: number): number {
   return Math.max(1, Math.round((2.1 / missiles) * BEAT_HZ));
 }
 /**
@@ -2794,10 +2803,10 @@ export class World implements StoryHost {
   }
 
   /** A line on one pilot's feed. */
-  tell(pilot: Pilot, text: string, color: number): void {
+  tell(pilot: Pilot, text: string, color: number, from?: Ship | string): void {
     // A mirror's own guesses say nothing: the host's line is on its way.
     if (this.hush) return;
-    pilot.messages.push({ text, color, age: 0 });
+    pilot.messages.push(from === undefined ? { text, color, age: 0 } : { text, color, age: 0, from });
     if (pilot.messages.length > 6) pilot.messages.shift();
     this.tap?.told(pilot, text, color);
     // In a session the world's news reaches a pilot aboard a boarded ship too.
@@ -7522,6 +7531,14 @@ export class World implements StoryHost {
     }
   }
 
+  /** A hit that reached her hull, into her ring of the last four (Ship.hullHits): its bearing off her nose and when. */
+  private hullHit(s: Ship, x: number, y: number): void {
+    const k = (s.hullHitN & 3) * 2;
+    s.hullHits[k] = wrapAngle(Math.atan2(x - s.x, y - s.y) - s.heading);
+    s.hullHits[k + 1] = this.time;
+    s.hullHitN++;
+  }
+
   private damage(s: Ship, dmg: number, x: number, y: number, z: number, attacker: Ship | null, pen = 0, gunner: Pilot | null = null): void {
     if (this.mirror) {
       // The host keeps the score; a hit here only shows and sounds.
@@ -7530,7 +7547,7 @@ export class World implements StoryHost {
       sfx(s.shield > 0 ? 'shieldHit' : 'hullHit', { x: s.x, y: s.y, size: s.length });
       // (The host's word says whether this one breaks it: shields.observe sees it go.)
       if (s.shield > 0 && s.shieldMax > 0) this.shields.hit(s, x, y, z, this.time, s.shield / s.shieldMax, false);
-      else s.inst.flash = s.length >= CAPITAL_LEN ? 0.35 : 1;
+      else { s.inst.flash = s.length >= CAPITAL_LEN ? 0.35 : 1; this.hullHit(s, x, y); }
       this.sparks(x, y, z, s.shield > 0 ? 4 : 8, s.shield > 0 ? SHIELD_SPARK : SPARK);
       return;
     }
@@ -7588,6 +7605,7 @@ export class World implements StoryHost {
     if (hadShield && s.shieldMax > 0) this.shields.hit(s, x, y, z, this.time, s.shield / s.shieldMax, s.shield <= 0);
     // (The breaking hit's flash is held down: the shield's shatter is what shows.)
     if (!hadShield || rest > 0) s.inst.flash = s.length >= CAPITAL_LEN || hadShield ? 0.35 : 1;
+    if (rest > 0) this.hullHit(s, x, y);
     s.hull -= rest;
     // With a boarding party aboard she cannot be shot out from under them: she holds together until they are off (or the reactor goes).
     if (s.raid && s.hull < 1) s.hull = 1;
@@ -7629,14 +7647,14 @@ export class World implements StoryHost {
     s.grudgeT = 0;
     if (s.grudge >= 2.5) {
       s.grudge = 0;
-      this.tell(by, `${s.label} RETURNS FIRE`, C.orange);
+      this.tell(by, `${s.label} RETURNS FIRE`, C.orange, s);
       s.provoked = 20;
       s.provokedBy = by;
       s.farT = 0;
       this.adjustStanding(by, s.race, -0.6, '');
       this.callPatrols(s, by);
     } else {
-      if (this.time - s.warnAt > 10) { s.warnAt = this.time; this.tell(by, `${s.label}: WATCH YOUR FIRE`, C.orange); }
+      if (this.time - s.warnAt > 10) { s.warnAt = this.time; this.tell(by, `${s.label}: WATCH YOUR FIRE`, C.orange, s); }
       this.adjustStanding(by, s.race, -0.1, '');
     }
   }
@@ -8399,7 +8417,12 @@ export class World implements StoryHost {
         this.particles.spawn(ox, oy, z, ux + (this.rnd() - 0.5) * 20, uy + (this.rnd() - 0.5) * 20, (this.rnd() - 0.5) * 10, 0.12, 1.6, SPARK, 0, 6);
       // A beam that met a hull: the hit shows where it ends (the host keeps the score).
       const hit = beam ? this.mShips.get(tid) : undefined;
-      if (hit) { hit.inst.flash = hit.length >= CAPITAL_LEN ? 0.35 : 1; this.sparks(x, y, z, 4, SPARK); }
+      if (hit) {
+        hit.inst.flash = hit.length >= CAPITAL_LEN ? 0.35 : 1;
+        this.sparks(x, y, z, 4, SPARK);
+        // (Into her ring of hull hits, as a bolt's does in damage(): a guest's cockpit flinches and scars from beams too.)
+        if (hit.shield <= 0) this.hullHit(hit, x, y);
+      }
     }
     this.bolts.push({
       x, y, z, vx, vy, vz, life: life / 100, dmg: 0, pen: 0, thick: thick === 1, len: len / 1000, owner: s,

@@ -25,6 +25,7 @@ import { outlinePass } from '../../src/render/post';
 import { drawCockpit, drawTurretSight, turretSightStatus, type CockpitView } from '../../src/ui/cockpit';
 import { SeatView, type SeatAim } from '../../src/game/seat';
 import { hex } from '../../src/render/color';
+import { sheetPose } from './dash';
 
 const need = ['helios_fighter', 'helios_shuttle', 'helios_transport', 'helios_cruiser', 'helios_frigate', 'helios_dreadnought', 'vex_cruiser', 'ossar_fighter', 'ossar_freighter', 'ossar_cruiser', 'vex_fighter', 'station_trading'];
 for (const m of need) addVoxelFile(readFileSync(`public/models/${m}.json`, 'utf8'));
@@ -38,9 +39,9 @@ const sun = new SunFx(0, sky);
 stacks.setSun(def.sun.travel[0], def.sun.travel[1], def.sun.travel[2]);
 stacks.light = def.sun.light;
 
-const mk = (race: number, cls: number, m: string, id: number) => new Ship(race, cls, 1, voxelModelTinted(m, RACES[race].color)!, id);
+export const mk = (race: number, cls: number, m: string, id: number) => new Ship(race, cls, 1, voxelModelTinted(m, RACES[race].color)!, id);
 /** Put a ship in the scene and seat her turrets on her, as the world's own step does. */
-function place(s: Ship, x: number, y: number, yaw: number, roll = 0, pitch = 0): Ship {
+export function place(s: Ship, x: number, y: number, yaw: number, roll = 0, pitch = 0): Ship {
   Object.assign(s.inst, { x, y, z: 0, yaw, roll, pitch });
   Object.assign(s, { x, y, z: 0, heading: yaw });
   const t = { x: 0, y: 0, z: 0 };
@@ -52,14 +53,14 @@ function place(s: Ship, x: number, y: number, yaw: number, roll = 0, pitch = 0):
   }
   return s;
 }
-const others = [
+export const others = [
   place(mk(3, 0, 'ossar_fighter', 2), 22, 95, 2.4), place(mk(2, 0, 'vex_fighter', 3), -60, 170, 1.2),
   place(mk(3, 3, 'ossar_freighter', 4), 90, 260, -0.9), place(mk(3, 6, 'ossar_cruiser', 5), -230, 560, 1.3),
 ];
 const station = makeInstance(voxelModelTinted('station_trading', RACES[3].color)!, 9);
 station.scale = 4.5; station.x = 420; station.y = 1250; station.z = -60;
 
-interface Scene {
+export interface Scene {
   name: string; what: string;
   ship: Ship; me: Pilot; mode: number;
   /** The aim, as a bearing off the view (radians) and where the cursor is on screen; and the ship's turn. */
@@ -71,15 +72,25 @@ interface Scene {
   cloak?: boolean;
   /** The hull's attitude for the picture (a bank, or a barrel roll part way): radians, as StackInstance. */
   roll?: number; pitch?: number;
+  /** Let the camera arrive in the seat first (the pose waits), then call `settled` and play the scripted frames (tools/gallery/dash.ts). */
+  settle?: boolean;
+  settled?: () => void;
 }
 
-const helm = { crewOf: null, battery: 0 } as unknown as Pilot;
-function gunner(ship: Ship): Pilot {
+export const helm = { crewOf: null, battery: 0 } as unknown as Pilot;
+export function gunner(ship: Ship): Pilot {
   if (!ship.crew.length) ship.crew = [{ crewOf: ship, battery: B_PORT } as unknown as Pilot];
   return ship.crew[0];
 }
 
 const bolts: Bolt[] = [];
+/**
+ * The live dash's data for a picture (tools/gallery/dash.ts): called on every frame's view before it is drawn, so a
+ * scene can play out (a lock building, a hit landing). Null: the old fixed readings.
+ */
+export type Pose = (v: CockpitView, ship: Ship, frame: number) => void;
+let pose: Pose | null = null, poseFrame = 0;
+export function setPose(p: Pose | null): void { pose = p; poseFrame = 0; }
 type WarpOverlay = (fb: FrameBuffer, view: {
   hx: number; hy: number; ax: number; ay: number; cx: number; cy: number; foreground: ReadonlySet<number>;
 }) => void;
@@ -145,17 +156,26 @@ function render(sc: Scene, W: number, H: number, seat: SeatView, rig: CameraRig,
     turn: sc.turn ?? 0, thrust: 0, roll: 0,
   };
   if (first) view.head = { x: seat.hx / seat.reach, y: seat.hy / seat.reach, z: seat.hz / seat.reach, fov: seat.eye.fov, sun: stacks.lx * cam.rx + stacks.ly * cam.ry + stacks.lz * cam.rz, bow: false };
+  if (pose) pose(view, ship, poseFrame++);
   drawCockpit(fb, view, 1);
 }
 
 /** Run a scene to its last frame. */
-function run(sc: Scene, W: number, H: number, overlay?: WarpOverlay): { seat: SeatView; rig: CameraRig } {
+export function run(sc: Scene, W: number, H: number, overlay?: WarpOverlay): { seat: SeatView; rig: CameraRig } {
   fb.resize(W, H);
   const seat = new SeatView(), rig = new CameraRig(sc.ship);
   rig.setMode(sc.mode);
   bolts.length = 0;
   place(sc.ship, sc.ship.x, sc.ship.y, sc.ship.heading, sc.roll ?? 0, sc.pitch ?? 0);
   const n = sc.frames ?? 90;
+  if (sc.settle) {
+    // (The glide into the seat first, with the old fixed readings; the scripted frames are then the last ones.)
+    const held = pose;
+    pose = null;
+    for (let i = 0; i < 400 && (i < 3 || rig.blending); i++) render(sc, W, H, seat, rig, true);
+    pose = held; poseFrame = 0;
+    sc.settled?.();
+  }
   for (let i = 0; i < n; i++) {
     if (sc.fire && i === n - 2 && seat.mount?.inst) {
       // Two shots just out of the muzzle, as World.fireMount starts them.
@@ -179,6 +199,11 @@ export function warpSeat(kind: 'cockpit' | 'bridge' | 'turret', overlay: WarpOve
   run({ name: '', what: '', ship, me, mode: VIEW_FIRST }, 480, 270, overlay);
   return fb;
 }
+
+export { fb as seatFb };
+
+/** Whether a scene's seat is a gunner's turret (no dash there to pose). */
+const seatKind = (sc: Scene): string => (SeatView.mountOf(sc.ship, sc.me) ? 'turret' : 'helm');
 
 export function seatShots(shots: Shot[]): void {
   const W = 480, H = 270;
@@ -215,16 +240,20 @@ export function seatShots(shots: Shot[]): void {
       ['fighter', 0, 'fighter', false], ['shuttle', 1, 'shuttle', false], ['transport', 2, 'transport', false],
       ['destroyer', 5, 'destroyer', false], ['battlecruiser', 7, 'battlecruiser', false], ['carrier', 8, 'carrier', false],
     ] as const;
+    // (SHEET_POSE=calm|fight|hurt|warp poses the live dash for every seat, tools/gallery/dash.ts; none, the old readings.)
+    const posed = process.env.SHEET_POSE;
     for (const [label, cls, key, crew] of seats) {
       if (pick[0] !== '1' && !pick.includes(label)) continue;
       const sheet = new Uint32Array(w * 3 * h * 3);
       RACES.forEach((r, race) => {
         addVoxelFile(readFileSync(`public/models/${r.key}_${key}.json`, 'utf8'));
         const ship = place(mk(race, cls, `${r.key}_${key}`, 1), 0, 0, 0);
+        if (posed && posed !== 'none') sheetPose(posed, ship);
         run({ name: '', what: '', ship, me: crew ? gunner(ship) : helm, mode: VIEW_FIRST, turn: 0.6, u: 0.4, aimOff: crew ? 0.2 : undefined, frames: 30 }, w, h);
+        setPose(null);
         for (let y = 0; y < h; y++) sheet.set(fb.color.subarray(y * w, y * w + w), ((Math.floor(race / 3) * h + y) * 3 + (race % 3)) * w);
       });
-      savePng('cockpits', `sheet_${label}`, sheet, w * 3, h * 3, 1);
+      savePng('cockpits', `sheet_${label}${posed && posed !== 'fight' && posed !== 'none' ? `_${posed}` : ''}`, sheet, w * 3, h * 3, 1);
     }
   }
   // Fixed to the hull: the bow, turrets and frame hold still while space turns round them.
@@ -267,6 +296,8 @@ export function seatShots(shots: Shot[]): void {
   for (const [w, h] of [[480, 270], [507, 234]]) {
     const out: string[] = [];
     for (const [label, sc] of timed) {
+      // (TIME_POSE=fight: the live dash in a fight while it is timed, tools/gallery/dash.ts; else the old fixed readings.)
+      if (process.env.TIME_POSE && !sc.old && seatKind(sc) !== 'turret') sheetPose(process.env.TIME_POSE, sc.ship);
       const { seat, rig } = run(sc, w, h);
       for (let i = 0; i < 20; i++) render(sc, w, h, seat, rig, true);
       let best = Infinity;
@@ -276,6 +307,7 @@ export function seatShots(shots: Shot[]): void {
         best = Math.min(best, (performance.now() - t0) / N);
       }
       out.push(`${label} ${best.toFixed(2)}`);
+      setPose(null);
     }
     console.log(`${w}x${h} ms/frame: ${out.join(' | ')}`);
   }

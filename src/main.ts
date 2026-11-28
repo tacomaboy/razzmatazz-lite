@@ -58,6 +58,8 @@ import { WEAPONS, W_FLAK, W_MISSILE } from './game/weapons';
 import { TIER_NAMES, arcOf, type Fit } from './game/outfit';
 import { CameraRig, VIEW_FIRST, VIEW_NAMES, VIEW_THIRD } from './game/cameraRig';
 import { drawCockpit, drawTurretSight, turretSightStatus, type CockpitView } from './ui/cockpit';
+import { CockpitFeed } from './ui/cockpit/feed';
+import { clearScreens, dash, pressPage, screenAt } from './ui/cockpit/pages';
 import { SeatView } from './game/seat';
 import { CLASSES, RACES, starterCredits, topSpeed } from './game/races';
 import { loadVoxelModels } from './game/shipModels';
@@ -331,6 +333,8 @@ async function boot(): Promise<void> {
     dof: () => prefs.dof ?? !touchUi, dofToggle: () => { prefs.dof = !(prefs.dof ?? !touchUi); savePrefs(prefs); },
     worldPulse: () => prefs.worldPulse !== false,
     worldPulseToggle: () => { prefs.worldPulse = prefs.worldPulse === false; savePrefs(prefs); },
+    dashManual: () => prefs.dashManual === true,
+    dashManualToggle: () => { prefs.dashManual = prefs.dashManual !== true; savePrefs(prefs); },
     controls: () => PREF_NAMES[prefs.controls],
     controlsStep: (d: number) => { const i = PREF_ORDER.indexOf(prefs.controls); prefs.controls = PREF_ORDER[(i + d + PREF_ORDER.length) % PREF_ORDER.length]; savePrefs(prefs); },
     lefty: () => prefs.lefty, leftyToggle: () => { prefs.lefty = !prefs.lefty; savePrefs(prefs); },
@@ -815,43 +819,30 @@ async function boot(): Promise<void> {
     trench: () => world.practiceTrench(),
   };
 
-  /** What the cockpit or bridge instruments show this frame. */
-  function cockpitView(time: number): CockpitView {
+  /** What the cockpit or bridge instruments show this frame (ui/cockpit/feed.ts: one view, kept and filled). */
+  const feed = new CockpitFeed();
+  const cvHead = { x: 0, y: 0, z: 0, fov: 0, sun: 0, bow: false };
+  function cockpitView(time: number, dt: number, beat: number, special: HudState['special']): CockpitView {
     const me = world.local, pl = me.crewOf ?? me.ship;
-    const range = pl.length >= 120 ? 6000 : 3000;
-    const hs = Math.sin(pl.heading), hc = Math.cos(pl.heading);
-    const blips: CockpitView['blips'] = [];
-    const add = (x: number, y: number, c: number) => {
-      const dx = x - pl.x, dy = y - pl.y;
-      if (Math.abs(dx) > range || Math.abs(dy) > range) return;
-      blips.push({ r: dx * hc - dy * hs, f: dx * hs + dy * hc, c });
-    };
-    for (const st of world.stations) add(st.x, st.y, st.lawful ? hex(RACES[st.def.race].color) : blipColor.pirate);
-    add(world.gate.x, world.gate.y, blipColor.gate);
-    for (const w of world.wrecks) if (world.wreckKnown(w)) add(w.x, w.y, blipColor.wreck);
-    for (const s of world.ships) {
-      if (s === pl || !s.alive || s.stowed || world.veiled(s) === 2) continue;
-      const c = s.pilot ? hex(s.pilot.color) : s.tag ? blipColor.objective : s.mother === pl ? hex(0x6ff3ff) : s.role === ROLE_MERCHANT ? blipColor.merchant : s.role === ROLE_PATROL ? blipColor.patrol : blipColor.pirate;
-      add(s.x, s.y, c);
+    // From the seat: where the head is, so the window frame is drawn in depth, and which side the sun lights it from.
+    let head: CockpitView['head'];
+    if (rig.seat) {
+      cvHead.x = seat.hx / seat.reach; cvHead.y = seat.hy / seat.reach; cvHead.z = seat.hz / seat.reach; cvHead.fov = seat.eye.fov;
+      cvHead.sun = stacks.lx * cam.rx + stacks.ly * cam.ry + stacks.lz * cam.rz;
+      head = cvHead;
     }
-    const lk = me.lock && me.lock.alive ? me.lock : null;
-    return {
-      race: pl.race, cls: pl.cls,
-      speed: pl.speed, top: topSpeed(pl.def),
-      hull: Math.max(0, pl.hull), hullMax: pl.hullMax, shield: pl.shield, shieldMax: pl.shieldMax, boost: pl.boost / pl.boostMax,
-      time,
-      target: lk ? { label: lk.label, dist: Math.hypot(lk.x - pl.x, lk.y - pl.y), hull: Math.max(0, lk.hull / lk.hullMax), shield: lk.shieldMax ? lk.shield / lk.shieldMax : 0 } : null,
-      blips, range,
-      map: cockpitMap,
-      // How she is being flown: the interior's layers shift against each other with it.
-      turn: Math.max(-1, Math.min(1, pl.angVel / Math.max(0.01, pl.def.turn))),
-      thrust: Math.min(1, pl.throttle),
-      roll: pl.inst.roll,
-      // From the seat: where the head is, so the window frame is drawn in depth, and which side the sun lights it from.
-      head: rig.seat ? { x: seat.hx / seat.reach, y: seat.hy / seat.reach, z: seat.hz / seat.reach, fov: seat.eye.fov, sun: stacks.lx * cam.rx + stacks.ly * cam.ry + stacks.lz * cam.rz, bow: false } : undefined,
-    };
+    // (An autopilot has the helm: docking, boarding, the drives, the hive, a descent or climb.)
+    const auto = me.dockSeq.phase !== 0 || me.boardSeq.phase !== 0 || me.hiveSeq.phase !== 0 || me.warp.phase > 0 || world.jump.phase > 0 || world.descent.phase !== 0;
+    const v = feed.fill(world, me, pl, time, dt, beat, prefs.worldPulse !== false, auto, blipColor, special, cockpitMap, head, world.time - missionFrom);
+    // The missile warning sounds as the first one comes in.
+    const inc = v.incoming?.n ?? 0;
+    if (inc > feed.incomingWas && feed.incomingWas === 0 && dt > 0) sfx('missileWarn');
+    feed.incomingWas = inc;
+    return v;
   }
   let cockpitMap: CockpitView['map'] = null;
+  /** The world time she last left port (or came back from a loss): the mission clock. */
+  let missionFrom = 0;
 
   function tick(now: number): void {
     const dtRaw = Math.max(0, Math.min(0.05, (now - last) / 1000));
@@ -1114,11 +1105,15 @@ async function boot(): Promise<void> {
     touch.live = touchOn;
     input.touch = touchOn ? touch : null;
     touch.hit = (x, y) => hitAt(x, y) !== null;
+    // (A quick tap on a cockpit screen turns its page: the touch layer reads where they were last drawn.)
+    touch.screens = dash.rects;
     // (The WING button shows on a carrier or dreadnought, with the launch bay's recharge on it.)
     const wingShip = me.crewOf ? null : me.ship, wingCd = wingShip && wingSize(wingShip.cls) ? Math.ceil(wingShip.wingCd) : -1;
     touch.panel = touchDeck && me.boarding!.busy;
     touch.layout(fb.width, fb.height, { lefty: prefs.lefty, chat: world.multiplayer, context: contextLabel, contextY, muted: sound.muted && music.muted, wing: touchDeck || wingCd < 0 ? '' : wingCd > 0 ? `${wingCd}` : 'WING', deck: touchDeck });
-    const tf: TouchFrame = touch.frame();
+    const tf: TouchFrame = touch.frame(now / 1000);
+    if (tf.page >= 0) { pressPage(tf.page, 1); sfx('uiTab'); }
+    dash.manual = prefs.dashManual === true;
     // Its buttons stand for the keys the game already reads (MAP is M, PAUSE is Esc...).
     touchKeys(touchOn ? tf : null, input, touchHeld);
 
@@ -1227,8 +1222,13 @@ async function boot(): Promise<void> {
       if (input.pressed('Digit3')) rig.setMode(2);
       if (input.pressed('Digit4')) rig.setMode(VIEW_FIRST);
       if (input.pressed('KeyC') || input.pressed('KeyV')) rig.cycle();
-      if (input.pressed('KeyQ')) rig.rotate(-1);
-      if (input.pressed('KeyE')) rig.rotate(1);
+      // In a cockpit (its screens were on the last frame) Q and E turn the left and right screens' pages (a pad's LB and
+      // RB arrive as them), and , and . turn them back (docs/dashboards.md); the camera has no turn to make there.
+      const cockpitUp = dash.rects[2] > 0 || dash.rects[6] > 0;
+      if (input.pressed('KeyQ')) { if (cockpitUp) { pressPage(0, 1); sfx('uiTab'); } else rig.rotate(-1); }
+      if (input.pressed('KeyE')) { if (cockpitUp) { pressPage(1, 1); sfx('uiTab'); } else rig.rotate(1); }
+      if (cockpitUp && input.pressed('Comma')) { pressPage(0, -1); sfx('uiTab'); }
+      if (cockpitUp && input.pressed('Period')) { pressPage(1, -1); sfx('uiTab'); }
       if (input.pressed('KeyM')) world.toggleNav(me);
       if (input.pressed('Enter') || clicked === 'comms') {
         if (world.story.talking) world.story.advance();
@@ -1420,7 +1420,11 @@ async function boot(): Promise<void> {
       // (Held, it keeps the launch order standing: a missile on each beat the launchers may fire on.)
       const missile = (flying || gunning) && (input.pressed('KeyF') || input.down('KeyF') || padF.missile);
       // The middle button picks the ship under the cursor; so does the right one, unless it is the free camera's.
-      const pick = input.mousePressed(1) || (!rig.free && input.mousePressed(2));
+      // (A right click on a cockpit screen turns its page, and picks nothing; a left click never turns one.)
+      // (Only flying or at a gun, and not with the free camera, whose drag the right button is.)
+      const onScreen = (flying || gunning) && !rig.free && input.mousePressed(2) ? screenAt(mx, my) : -1;
+      if (onScreen >= 0) { pressPage(onScreen, 1); sfx('uiTab'); }
+      const pick = input.mousePressed(1) || (!rig.free && input.mousePressed(2) && onScreen < 0);
       if ((flying || gunning) && pick && aimValid) world.selectAt(me, aimX, aimY);
       // T (a pad's right stick click): the next ship in reach, nearest hostile first.
       if ((flying || gunning) && !typing && input.pressed('KeyT')) world.cycleTarget(me);
@@ -1488,7 +1492,7 @@ async function boot(): Promise<void> {
     rig.followSeam(world.trench.active && world.trench.phase === TR_RUN && p.alive && !me.landed ? 0 : null);
     if ((rig.mode === VIEW_FIRST || rig.weight[VIEW_FIRST] > 0) && p.alive && !me.landed) {
       const on = aimOn && aimValid;
-      seat.update(dtRaw, p, me, { x: aimX, y: aimY, valid: on, u: on ? (aimSx / fb.width) * 2 - 1 : 0, v: on ? (aimSy / fb.height) * 2 - 1 : 0 }, stacks, world.bolts);
+      seat.update(dtRaw, p, me, { x: aimX, y: aimY, valid: on, u: on ? (aimSx / fb.width) * 2 - 1 : 0, v: on ? (aimSy / fb.height) * 2 - 1 : 0 }, stacks, world.bolts, world.time);
       rig.seat = seat.eye;
     } else rig.seat = null;
     const params = rig.update(dtRaw, p, fb.height);
@@ -1501,6 +1505,8 @@ async function boot(): Promise<void> {
     // the throttle; the bed of ambience follows where the pilot is.
     sound.listener(p.x, p.y, cam.lrx, cam.lry, cam.lux, cam.luy);
     const flying = p.alive && !me.docked && !me.boarding && !paused;
+    // The mission clock (a Dreyne dash's): it starts again whenever she is in port or lost.
+    if (me.docked || !p.alive) missionFrom = world.time;
     sound.engine(flying ? p.throttle : -1, p.length);
     sound.ambience(me.boarding ? 'ship' : me.docked ? (menu.view === 'bar' ? 'bar' : 'port') : 'space');
     // The music follows the scene: a boarded warship, the bar, a port, a fight, or open space.
@@ -1566,6 +1572,8 @@ async function boot(): Promise<void> {
     if (world.multiplayer && wasAboard && !me.boarding) cutFade = 1;
     wasAboard = me.boarding !== null;
     if (me.boarding) {
+      // (No cockpit screens on the deck: nothing for a right click or a tap to turn.)
+      clearScreens();
       beginUi(ptr);
       me.boarding.draw(fb, stacks, performance.now() / 1000);
       // (The sim's lesson and its announcer over the deck: the hacking panel keeps the screen to itself.)
@@ -1587,6 +1595,7 @@ async function boot(): Promise<void> {
     }
     // Inside a base the scene covers everything: space is not drawn under it.
     if (me.docked && (walk || menu.covers)) {
+      clearScreens();
       beginUi(ptr);
       if (walk) walk.draw(fb, stacks);
       else menu.draw(fb, world, me.docked, stacks, dtRaw, story.talking);
@@ -1899,7 +1908,9 @@ async function boot(): Promise<void> {
     if (lockShip && lockShip.alive && projectPoint(cam, lockShip.x, lockShip.y, lockShip.z, proj)) {
       lockX = proj.sx; lockY = proj.sy; locked = true;
     }
-    const comms = commsRect(fb, world);
+    // (In a cockpit the speaker's face is on its COM screen: the panel is the words alone, between the screens.)
+    const commsCockpit = dash.rects[6] > 0;
+    const comms = commsRect(fb, world, commsCockpit);
     /** By touch the context button does the prompt: its line names the action without the key. */
     // (By touch the context button says it; by pad the prompt's button is drawn: ui/prompts.ts.)
     const say = (line: string): string => (touchLive ? line.replace(/^ENTER - /, '') : keys(line, 'flight'));
@@ -2022,6 +2033,7 @@ async function boot(): Promise<void> {
       docked: false,
       jammed: me.jammed && p.alive,
       cockpit: fpw > 0.9 && p.alive && !me.docked,
+      armPlate: fpw > 0.9 && p.alive && !me.docked && !me.crewOf && p.cls === 0,
       sector: world.sector.name,
       threat: world.sector.def.threat,
       dead: !p.alive, respawnIn: me.deadTimer,
@@ -2054,13 +2066,14 @@ async function boot(): Promise<void> {
         // A gunner has no dash: the turret itself is round them. Only the sight goes over the view.
         drawTurretSight(fb, hex(RACES[pl.race].color), aimOn ? (aimSx / fb.width) * 2 - 1 : 0, aimOn ? (aimSy / fb.height) * 2 - 1 : 0, seat.recoil,
           turretSightStatus(seat.mount, transportBeat ?? world.time * (BPM / 60)));
+        clearScreens();
       } else {
         cockpitMap = { img: gfx.minimap, size: MINI, px: p.x * mm, py: MINI - p.y * mm, blips };
         // A hit on her shield runs across the glass from its side (the interior is painted over it).
         drawGlassRipple(fb, cam, stacks, world.shields, pl, world.time);
-        drawCockpit(fb, cockpitView(t), Math.min(1, (fpw - 0.55) / 0.35));
+        drawCockpit(fb, cockpitView(t, dt, beatsNow, hud.special), Math.min(1, (fpw - 0.55) / 0.35));
       }
-    }
+    } else clearScreens();
     // Shields down: the borders glow red, throbbing every other beat.
     const shieldsDown = pl.alive && !me.docked && !me.boarding && pl.shieldMax > 0 && pl.shield <= pl.shieldMax * 0.01;
     shieldAlarm += ((shieldsDown ? 1 : 0) - shieldAlarm) * (1 - Math.exp(-dtRaw * (shieldsDown ? 5 : 2.5)));
@@ -2074,7 +2087,7 @@ async function boot(): Promise<void> {
     if (!me.docked) {
       if (!world.combatTest) drawObjective(fb, world, cam, t);
       if (world.multiplayer && flightPanels) drawTeammates(fb, world, cam);
-      drawComms(fb, world, t, dtRaw);
+      drawComms(fb, world, t, dtRaw, dash.rects[6] > 0);
       if (sim) drawSimHud(fb, sim, t, !pausedMenu, touchLive ? 12 : 0);
       drawJumpMenu(fb, world);
       if (warp.menu) map.draw(fb, world, t);

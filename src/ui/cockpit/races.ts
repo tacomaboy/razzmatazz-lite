@@ -151,7 +151,8 @@ export function cockpitFlair(ctx: Ctx, g: CockGeom): void {
         const x = W * fx, y = g.lip(x) - 1;
         L.disc(x, y, r + 1, hex(0x3a1008), true);
         L.disc(x, y, r, hex(0x7a3010), true);
-        for (const [ox, oy] of [[0, 0], [1, 0], [0, 1], [-1, 0], [0, -1]]) ctx.glow(x + ox, y + oy, fx * 11, 1.5, 0);
+        // (The sacs swell with the lock: dim, filling as it builds, burning red when it holds.)
+        for (const [ox, oy] of [[0, 0], [1, 0], [0, 1], [-1, 0], [0, -1]]) ctx.glow(x + ox, y + oy, fx * 11, 1.5, 3);
       }
       for (let k = 0; k < 4; k++) L.line(W * 0.055 + k * 5, g.lip(W * 0.055) + 2, W * 0.055 + k * 5 - 3, g.lip(W * 0.055) - 5 - k, 2 - k * 0.3, R[3]);
       break;
@@ -181,7 +182,8 @@ export function cockpitFlair(ctx: Ctx, g: CockGeom): void {
       for (const gx of [0.215, 0.665, 0.285]) {
         const x0 = Math.round(W * gx), y0 = Math.round(g.top + g.band + 3 + (gx === 0.285 ? 0 : 0));
         for (let k = 0; k < 3; k++)
-          for (let r = 0; r < 5; r++) for (let c = 0; c < 3; c++) if (h32(k * 7 + r + gx * 100, c) > 0.55) ctx.glow(x0 + k * 6 + c, y0 + r, (k + r + c) * 0.7 + gx * 20, 2.2, 0);
+          // (Lit as strong as the shields are, flaring as they take a hit.)
+          for (let r = 0; r < 5; r++) for (let c = 0; c < 3; c++) if (h32(k * 7 + r + gx * 100, c) > 0.55) ctx.glow(x0 + k * 6 + c, y0 + r, h32(k * 5 + r, c + gx * 50), 2.2, 4);
       }
       break;
     }
@@ -208,10 +210,12 @@ export function cockpitFlair(ctx: Ctx, g: CockGeom): void {
       L.rect(x - 2, y - 12, x + 3, y - 10, TRIM);
       L.rect(x - 3, y - 4, x - 2, y, hex(0xffe8b0));
       L.rect(x - 5, y + 1, x + 6, y + 2, TRIM);
+      // The mission clock on the right tower: a gilt dial, its hands the time since she launched.
       const fx = Math.round(W * 0.93), fy = lipY(fx) + 5;
       L.disc(fx + 4, fy + 4, 5.2, TRIM, true);
-      L.disc(fx + 4, fy + 4, 4.4, hex(0x200c1a), true);
-      ctx.widget('fan', fx, fy, 9, 9, 1);
+      L.disc(fx + 4, fy + 4, 4.4, hex(0xf0e2c0), true);
+      for (let k = 0; k < 12; k++) L.on(fx + 4 + Math.cos(k * 0.5236) * 3.6, fy + 4 + Math.sin(k * 0.5236) * 3.6, hex(0x5a3a40));
+      ctx.widget('gauge', fx, fy, 9, 9, 9, 0);
       break;
     }
     case 'hex': {
@@ -219,8 +223,9 @@ export function cockpitFlair(ctx: Ctx, g: CockGeom): void {
       for (const [ox, oy] of [[0, 0], [6, 3], [0, 6]]) {
         L.disc(x + ox, y + oy, 3.2, R[1], true);
         L.disc(x + ox, y + oy, 2.2, R[3], true);
-        ctx.glow(x + ox, y + oy, ox * 0.9 + oy, 1.9, 0);
-        ctx.glow(x + ox + 1, y + oy, ox * 0.9 + oy, 1.9, 0);
+        // (The cells wake while the swarm is out, and glow ready when it can be called.)
+        ctx.glow(x + ox, y + oy, ox * 0.9 + oy, 1.9, 5);
+        ctx.glow(x + ox + 1, y + oy, ox * 0.9 + oy, 1.9, 5);
       }
       break;
     }
