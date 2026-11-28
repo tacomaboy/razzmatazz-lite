@@ -57,6 +57,8 @@ export class Pilot {
   razzTone?: number;
   credits = 1500;
   kills = 0;
+  /** A guest's story payouts in hosted campaigns, saved with the pilot (save.ts PilotSave.storyPaid; World.storyPayees). */
+  storyPaid: string[] = [];
   /** Standing with each race, -100..100 (hostile at -50). */
   readonly standing: number[] = RACES.map((_, i) => (i === R_HELIOS ? 20 : 0));
   /** Cargo hold, units per commodity. */

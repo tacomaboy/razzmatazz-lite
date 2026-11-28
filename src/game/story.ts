@@ -1242,6 +1242,14 @@ export function storyPay(b: Beat): number {
  */
 export const RECKONING = 'long_call';
 export const LONG_GAME_LOADED = 20;
+/** In a session: seconds after a pilot of the party launches before a decisive beat that waits asks again (the lift-off). */
+export const RELAUNCH_ASK = 4;
+/** A session's campaign id (Story.campaign): lower-case letters and digits. */
+export const CAMPAIGN_ID = /^[a-z0-9]{1,16}$/;
+/** A new campaign's id. */
+export function newCampaign(): string {
+  return Math.floor(Math.random() * 36 ** 8).toString(36).padStart(8, '0');
+}
 
 /** Seconds as M:SS. */
 export function clockText(s: number): string {
@@ -1255,7 +1263,11 @@ export interface StoryHost {
   spawnStoryShips(kind: Spawn): boolean | void;
   /** Distance from the player to a named station or planet (Infinity if unknown). */
   distanceTo(name: string, kind: 'station' | 'planet'): number;
-  storyReward(credits: number, text: string): void;
+  /**
+   * Pay the beat's credits (or a contact's). `key` names the payout ('beat:<id>', or '<beat>:<reply>'): in a
+   * session a guest is paid each payout of the campaign once (World.storyPayees).
+   */
+  storyReward(credits: number, text: string, key?: string): void;
   /** An objective failed: say so. */
   storyFailed?(text: string): void;
   /** A failed beat's ships leave (a tail that got away, a flagship that ran); a retried beat's withdraw. */
@@ -1340,6 +1352,8 @@ export interface StorySave {
   paid?: string[];
   /** An interlude before beat `id` (its flags and record are as they stand, not as a beat began). */
   interlude?: InterludeSave;
+  /** A session's campaign: its id, under which a guest's record of story payouts is kept (World.storyPayees). */
+  campaign?: string;
 }
 
 export class Story {
@@ -1421,6 +1435,13 @@ export class Story {
   wiredTags: [number, string][] = [];
   /** A guest's copy has had the host's channel at least once. */
   private heard = false;
+  /** A guest's copy: the replies (by their serial) this machine's pilot has picked one of (World.storyVoted). */
+  votedOn = -1;
+  /**
+   * A session's campaign (docs/coop-story.md): an id made when a session starts its story, kept in its save.
+   * A guest is paid each of its payouts once, whatever save the host loads (World.storyPayees). '' alone.
+   */
+  campaign = '';
 
   constructor(private host: StoryHost) {}
 
@@ -1757,7 +1778,10 @@ export class Story {
 
   /** Razz answers; returns the choice so the world can apply its credits and standing. */
   choose(i: number): Choice | null {
-    if (this.mirror) { if (this.mode === 'choice' && this.offered[i]) this.relay?.('vote', i); return null; }
+    if (this.mirror) {
+      if (this.mode === 'choice' && this.offered[i]) { this.relay?.('vote', i); this.votedOn = this.serial; }
+      return null;
+    }
     if (this.il) return this.chooseInterlude(i);
     const b = this.current;
     const c = this.offered[i];
@@ -1796,7 +1820,11 @@ export class Story {
    * on reaching it), and chapter 5 knows what it says. Dying in the hive is no event at all: a retry.
    */
   onEvent(e: 'arrived' | 'lost' | 'abandoned' | 'died' | 'uncovered' | 'vent' | 'woke'): void {
-    const b = this.mirror ? null : this.current;
+    // (A guest's copy only shows the host's story: the host's World decides what happened.)
+    if (this.mirror || !this.active) return;
+    // (The recorder counts whenever it comes out, between chapters too: else the hive's beat could never be met.)
+    if (e === 'uncovered') { this.uncover(); return; }
+    const b = this.current;
     if (!b) return;
     // The Seam (game/trench.ts): the Bellows was hit while it was open, or the cache woke first.
     // (The cache waking is no ending: the ward holds, and Razz can go down again.)
@@ -1805,20 +1833,6 @@ export class Story {
       if (e === 'vent') this.resolve('ok');
       else if (b.decisive) this.retry(b.failText ?? 'THE CACHE WOKE');
       else { this.flags.add('trench:woke'); this.fail(b.failText ?? 'THE CACHE WOKE'); }
-      return;
-    }
-    if (e === 'uncovered') {
-      if (this.flags.has('recorder')) return;
-      // The order with it is proof however it was found. (On the detour, update() settles its beat; off it,
-      // before Locke asked or after it was skipped or lost, the journal records the find.)
-      this.flags.add('recorder');
-      this.flags.add('hive:proof');
-      // Saved at once: a save replays the beat from its start, and the recorder is aboard from now on.
-      for (const f of ['recorder', 'hive:proof']) if (!this.entryFlags.includes(f)) this.entryFlags.push(f);
-      if (!['hive_call', 'hive_wings', 'hive_descent', 'hive_cave'].includes(b.id)) {
-        this.log.splice(this.entryLog, 0, "CUT CORWIN'S RECORDER OUT OF THE HIVE ON LUMEN SHARD.");
-        this.entryLog++;
-      }
       return;
     }
     // (The escort's record says how she was really lost: shot down, or left behind.)
@@ -1834,6 +1848,37 @@ export class Story {
       if (b.decisive) this.retry('YOU WERE SHOT DOWN');
       else this.fail('YOU WERE SHOT DOWN');
     }
+  }
+
+  /**
+   * Corwin's recorder was carried out of the hive. The order with it is proof however it was found. (On the
+   * detour, update() settles its beat; off it, before Locke asked or after it was skipped or lost, or between
+   * chapters, the journal records the find.) After an ending with no interlude to follow, nothing.
+   */
+  private uncover(): void {
+    const b = this.current;
+    if (this.flags.has('recorder') || (!b && !this.il)) return;
+    this.flags.add('recorder');
+    this.flags.add('hive:proof');
+    const rec = "CUT CORWIN'S RECORDER OUT OF THE HIVE ON LUMEN SHARD.";
+    // (Between chapters the flags and record are saved as they stand, and the next beat begins with them.)
+    if (!b) { this.log.push(rec); return; }
+    // Saved at once: a save replays the beat from its start, and the recorder is aboard from now on.
+    for (const f of ['recorder', 'hive:proof']) if (!this.entryFlags.includes(f)) this.entryFlags.push(f);
+    if (!['hive_call', 'hive_wings', 'hive_descent', 'hive_cave'].includes(b.id)) {
+      this.log.splice(this.entryLog, 0, rec);
+      this.entryLog++;
+    }
+  }
+
+  /**
+   * In a session: a pilot of the party launched (World.undock). A decisive beat waiting for READY asks again
+   * shortly, as it does when Razz launches alone (another pilot may have been in flight all along, so the
+   * party's flying never stopped).
+   */
+  relaunched(): void {
+    if (this.mirror || !this.active || this.il) return;
+    if (this.waiting && this.line < 0 && this.askIn < 0) this.askIn = RELAUNCH_ASK;
   }
 
   /**
@@ -2061,7 +2106,7 @@ export class Story {
     } else {
       this.flashOk = true;
       this.flashText = b.title;
-      this.host.storyReward(storyPay(b), `OBJECTIVE COMPLETE: ${b.title}`);
+      this.host.storyReward(storyPay(b), `OBJECTIVE COMPLETE: ${b.title}`, `beat:${b.id}`);
     }
     this.failReason = '';
     const next = b.ending ? undefined : this.pick(o === 'fail' ? b.fail : o === 'captured' ? b.captured ?? b.next : this.go ?? b.next);
@@ -2172,12 +2217,14 @@ export class Story {
       return {
         id: this.id, flags: [...this.flags].filter((f) => !f.startsWith('hull:')), timer: -1, log: [...this.log],
         complete: this.complete, ending: this.ending, paid: [...this.paid], interlude: { ...this.il },
+        ...(this.campaign ? { campaign: this.campaign } : {}),
       };
     }
     const done = this.complete;
     return {
       id: this.id, flags: done ? [...this.flags].filter((f) => !f.startsWith('hull:')) : this.entryFlags.slice(), timer: this.timer,
       log: done ? [...this.log] : this.log.slice(0, this.entryLog), complete: done, ending: this.ending, paid: [...this.paid],
+      ...(this.campaign ? { campaign: this.campaign } : {}),
     };
   }
 
@@ -2194,6 +2241,8 @@ export class Story {
     this.log.length = 0;
     this.paid.clear();
     this.flash = 0;
+    // (A session's campaign goes on under its id; a save without one leaves the id this story has.)
+    if (typeof save?.campaign === 'string' && CAMPAIGN_ID.test(save.campaign)) this.campaign = save.campaign;
     if (save && BEAT[save.id]) {
       for (const f of save.flags ?? []) this.flags.add(f);
       for (const k of save.paid ?? []) this.paid.add(k);

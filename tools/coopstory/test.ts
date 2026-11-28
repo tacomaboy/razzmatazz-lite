@@ -25,9 +25,10 @@ import { Camera } from '../../src/render/camera';
 import { StackRenderer } from '../../src/render/stack';
 import { addVoxelFile } from '../../src/game/shipModels';
 import { buildModels } from '../../src/game/models';
-import { MARA_TO, PARTY_HULL, PARTY_TAG, World, type Controls, type Pilot, type Ship } from '../../src/game/world';
-import { BEAT, storyPay } from '../../src/game/story';
-import { READY_WAIT, VOTE_SECONDS } from '../../src/game/coopStory';
+import { MARA_TO, PARTY_HULL, PARTY_TAG, World, storyMark, type Controls, type Pilot, type Ship } from '../../src/game/world';
+import { BEAT, storyPay, type CoopVotes, type StorySave } from '../../src/game/story';
+import { CoopStory, READY_WAIT, REVOTE_GAP, VOTE_SECONDS } from '../../src/game/coopStory';
+import { coopStatus } from '../../src/ui/menus';
 import { journalEntries } from '../../src/game/quests';
 import { readSave, saveWorld, type SessionSave } from '../../src/game/save';
 import type { StoredPilot } from '../../src/game/keep';
@@ -71,10 +72,11 @@ const save0 = (id: string, flags: string[] = [], log: string[] = []) => ({ id, f
 // ---- the rig: a host World and its HostSession, guests' mirror Worlds, one network, true time -----------
 
 let T = 0;
-interface G { name: string; w: World; s: GuestSession; fly: Partial<Controls>; keep: StoredPilot | null }
+interface G { name: string; w: World; s: GuestSession; fly: Partial<Controls>; keep: StoredPilot | null; key: string }
 interface Rig {
   hw: World; host: HostSession; guests: G[]; keepHulls: boolean;
-  join(name: string): G;
+  /** A guest joins (offering the pilot their machine kept, and their key for it, if given). */
+  join(name: string, kept?: StoredPilot | null, key?: string): G;
   run(sec: number, until?: () => boolean, each?: () => void): number;
   pilot(g: G): Pilot;
 }
@@ -100,11 +102,11 @@ function rig(code: string, save?: SessionSave): Rig {
   const host = new HostSession(hw, net.host(code), { now: () => T + 5000, epoch: () => 0, hulls: [{ race: R_HELIOS, cls: C_FIGHTER }] });
   const r: Rig = {
     hw, host, guests: [], keepHulls: true,
-    join(name) {
+    join(name, kept = null, key = '') {
       const w = new World(models, stacks, { mirror: true });
       const clock = 777 + r.guests.length * 1111;
-      const g: G = { name, w, fly: {}, keep: null, s: null as unknown as GuestSession };
-      g.s = new GuestSession(w, net.join(), { name, hull: 0, now: () => T + clock, kept: null, key: '', onKeep: (s) => { g.keep = s; } });
+      const g: G = { name, w, fly: {}, keep: kept, key, s: null as unknown as GuestSession };
+      g.s = new GuestSession(w, net.join(), { name, hull: 0, now: () => T + clock, kept, key, onKeep: (s, k) => { g.keep = s; if (k) g.key = k; } });
       w.beatClock = () => { const b = g.s.hostBeatAt(T + clock); return Number.isFinite(b) ? b : null; };
       r.guests.push(g);
       return g;
@@ -244,6 +246,10 @@ check(journalEntries(ada.w, ada.w.local)[0].title === journalEntries(hw, H)[0].t
   check(hw.story.line === l0 + 1, `ENTER from two guests on the same line moves the call on once (line ${l0} -> ${hw.story.line})`);
   r.run(0.3);
   sameCall(r, 'and everyone is on the next line');
+  // (net-4) A guest's ask that names no line (a negative or broken serial) moves nothing: one guest cannot blow through a call.
+  const l1 = hw.story.line;
+  for (const bad of [-1, -5, 0.5, NaN, hw.story.serial + 1]) hw.storyNext(A, true, bad);
+  check(hw.story.line === l1, `a guest's ask naming no line, or another, moves nothing (line ${l1} -> ${hw.story.line})`);
 }
 
 // ---- 2. Votes --------------------------------------------------------------------------------------------
@@ -261,6 +267,9 @@ sameCall(r, `the replies are on every screen (${hw.story.choices.map((c) => c.te
   check(!!cv && cv.party === 3 && cv.votes.length === 2 && cv.votes.some((v) => v[0] === H.id && v[1] === 0) && cv.votes.some((v) => v[0] === A.id && v[1] === 1),
     "every screen has each pilot's mark on the reply they picked (BEN sees the host's and ADA's)");
   check(!!cv && cv.left > VOTE_SECONDS - 2 && cv.left <= VOTE_SECONDS, `and the clock, started by the first pick (${cv?.left} s left of ${VOTE_SECONDS})`);
+  // (vote-1) A pilot who has picked has the helm back while the party's count waits; one who has not is still answering.
+  check(!hw.storyPicking(H) && !ada.w.storyPicking(ada.w.local) && ben.w.storyPicking(ben.w.local) && ben.w.story.choosing,
+    'the host and ADA picked: their helms are back while the vote runs; BEN, still to pick, is answering');
   const c0 = credits([H, A, B]);
   vote(r, ben, opts[1]);
   r.run(0.6);
@@ -389,6 +398,9 @@ console.log('The tail, for a party of three:');
     `the shadow has ${k}x a lone pilot's hull and shield (${tail?.hullMax}/${tail?.shieldMax} against ${one?.hullMax}/${one?.shieldMax})`);
   const extra = tagged(hw, PARTY_TAG), want = extraFor([H, A, B]);
   check(extra.length === want && extra.every((s) => s.target === A.ship || s.target === B.ship), `and ${want} more fighters come with it, for the guests (${extra.length})`);
+  // (play-4) They are not the shadow: named apart, and not marked as the objective (radar, map, HUD brackets).
+  check(extra.every((s) => s.label !== tail?.label && !storyMark(s)) && !!tail && storyMark(tail),
+    `the extra fighters are told apart from the shadow (${extra[0]?.label} against ${tail?.label}; only the shadow is marked)`);
   r.run(1.5);
   check(tagged(ada.w, 'tail').length === 1 && tagged(ben.w, PARTY_TAG).length === want, "the guests' screens know the story's ships (their tags came with the channel)");
   check(hw.story.timer > 0 && Math.abs(ada.w.story.timer - hw.story.timer) <= 1.01, `the beat's clock is on every screen (${Math.ceil(hw.story.timer)} s)`);
@@ -448,6 +460,20 @@ console.log('A decisive fight: the ready check, the enforcers for three, the par
   r.run(1);
   check(hw.story.waiting && !hw.story.talking && tagged(hw, 'enforcer').length === 0, 'the fight waits; nothing comes');
   check(ada.w.story.waiting && journalEntries(ben.w, ben.w.local)[0].status === 'DECISIVE', 'every screen shows the beat DECISIVE and who waits');
+  // (vote-6) The host docks to rearm while the guests wait in flight, and launches: the question comes again,
+  // as the journal promises, though the party was never all out of flight.
+  hw.dock(H, kh);
+  r.run(2);
+  check(!hw.story.talking, 'the host docks (the guests fly on): nothing is asked');
+  hw.undock(H);
+  const asked = r.run(12, () => hw.story.talking);
+  check(hw.story.talking && hw.story.waiting, `the host launches: the contact asks again (${asked.toFixed(1)} s)`);
+  talk(r);
+  allVote(r, 'NOT YET.');
+  talk(r);
+  r.run(1);
+  gather();
+  check(hw.story.waiting && !hw.story.talking, 'NOT YET again: it waits');
   // A guest's ENTER in flight hails; everyone READY starts it at once.
   ben.w.storyHail(ben.w.local);
   r.run(0.6);
@@ -526,6 +552,30 @@ console.log("Mara's run, by a guest's convoy:");
     check(!vip.holding, 'ADA (a guest) comes alongside, the host far off: she is under way');
     const gt = ada.w.warpTargets(ada.w.local)[0];
     check(gt?.label === `CONVOY TO ${MARA_TO}` && ada.w.warpFuel(ada.w.local, gt) === 0, `ADA's own nav menu offers ${gt?.label}, no fuel`);
+    {
+      // (play-3) In a session she jumps only to her port: ADA warping to the gate beside her leaves her, on ADA's own fuel.
+      const gate = hw.warpTargets(A).find((q) => q.kind === 'gate')!;
+      const dest = hw.warpTargets(A)[0];
+      A.fuel = 1e4;
+      check(hw.warpFuel(A, gate) > 0 && hw.warpFuel(A, dest) === 0, `beside her, a jump to the gate is ADA's own (${hw.warpFuel(A, gate)} fuel); to ${MARA_TO} it is hers (0)`);
+      hw.startWarp(A, gate);
+      check(A.warp.phase === 1 && A.warp.convoy === null, "ADA's warp to the gate does not take Mara along");
+      hw.breakWarp(A);
+      // (net-1) One convoy at a time: the host takes her first; ADA's jump beside them is ADA's own, and cannot claim her.
+      put(H.ship, vip.x - 400, vip.y);
+      hw.startWarp(H, hw.warpTargets(H)[0]);
+      const fuelA = A.fuel;
+      hw.startWarp(A, dest);
+      check(H.warp.convoy === vip && A.warp.phase === 1 && A.warp.convoy === null && hw.warpFuel(A, dest) > 0,
+        `the host's convoy jump holds her: ADA's, begun after it, is ADA's own (${hw.warpFuel(A, dest)} fuel, not hers)`);
+      hw.breakWarp(A);
+      hw.breakWarp(H);
+      check(A.fuel === fuelA && hw.warpFuel(A, dest) === 0, 'both broken off: she is free for a convoy again');
+      put(H.ship, vip.x + 6000, vip.y + 6000);
+      A.warpCool = 0;
+      A.fuel = A.fuelMax;
+      r.run(0.5);
+    }
     const c0 = credits([H, A, B]);
     if (gt) ada.w.startWarp(ada.w.local, gt);
     r.run(3, () => A.warp.phase > 0);
@@ -589,6 +639,22 @@ console.log('The Spindle: the Seam for the party:');
   r.run(2);
   check(!hw.trench.practice && hw.trench.phase === TR_RUN && ada.w.sectorIndex === TRENCH_SURFACE && ben.w.sectorIndex === TRENCH_SURFACE,
     "the party is down in the Seam together, on the story's run");
+  {
+    // (play-5) With Corwin's recorder aboard his line is in the nav: on a guest's screen, the next barrier ahead of the guest.
+    hw.story.flags.add('hive:proof');
+    r.run(0.3);
+    const me = ada.w.local.ship, hy = ada.w.host.ship.y;
+    const plates = ada.w.trench.layout.barriers.filter((q) => q.kind === 'plate' && q.y > hy + 40).sort((a, c) => a.y - c.y);
+    const ahead = plates[2];
+    const y0 = me.y;
+    if (ahead) me.y = ahead.y - 30;
+    const o = ada.w.objectivePos();
+    check(!!ahead && ada.w.story.flags.has('hive:proof') && o?.label === "CORWIN'S LINE" && o.y === plates[3]?.y,
+      `ADA's waypoint is the gap past ADA's own position (${o?.y} for ${plates[3]?.y}; the host's next is ${plates[0]?.y})`);
+    me.y = y0;
+    hw.story.flags.delete('hive:proof');
+    r.run(0.3);
+  }
   const shoot = (s: Ship): void => {
     hw.bolts.push({ x: TRENCH_X, y: WELL_Y - VENT_R - 2, z: 0, vx: 0, vy: 600, vz: 0, life: 1, dmg: 10, pen: 0, thick: false, len: 0.02, owner: s, core: 0, glow: 0, missile: null, target: null, k: 0 } as any);
   };
@@ -696,6 +762,180 @@ console.log('Saves:');
   const e3 = r3.hw.story.goals.find((g) => g.progress.includes('/600'));
   check(!!r3.hw.story.interlude && r3.hw.story.id === 'deacon_price' && e3?.progress === '400/600', `an interlude's session save resumes the interlude (${e3?.progress})`);
   void eve;
+}
+
+// ---- 15. The review's fixes --------------------------------------------------------------------------------------
+console.log('A guest stranded aboard is still in the fight (play-2):');
+{
+  const party = hw.storyParty();
+  const was = party.map((q) => ({ alive: q.ship.alive, dead: q.deadTimer, boarding: q.boarding }));
+  for (const q of party) if (q !== A) q.deadTimer = 3;
+  A.ship.alive = false;
+  (A as any).boarding = { hive: false };
+  check(party.length === 4 && !hw.partyDown(), "ADA aboard a boarded ship, ADA's own ship shot away: with the rest of the party down, the party is not down (no retry)");
+  (A as any).boarding = null;
+  check(hw.partyDown(), 'ADA not aboard: everyone down is the party down');
+  party.forEach((q, i) => { q.ship.alive = was[i].alive; q.deadTimer = was[i].dead; (q as any).boarding = was[i].boarding; });
+}
+
+console.log("Corwin's recorder carried out between chapters (play-1):");
+{
+  const w = new World(models, stacks);
+  w.story.resume(JSON.parse(JSON.stringify(ilSave!.story)) as StorySave);
+  check(!!w.story.interlude && !w.story.flags.has('recorder'), `an interlude, before ${w.story.id}`);
+  w.story.onEvent('uncovered');
+  const line = "CUT CORWIN'S RECORDER OUT OF THE HIVE ON LUMEN SHARD.";
+  check(w.story.flags.has('recorder') && w.story.flags.has('hive:proof') && w.story.log.includes(line) && w.story.snapshot().flags.includes('recorder'),
+    'the recorder is aboard, in the record, and saved');
+  w.story.skipInterlude();
+  const snap = w.story.snapshot();
+  check(!w.story.interlude && w.story.flags.has('recorder') && snap.flags.includes('recorder') && snap.log.includes(line),
+    `the next chapter (${w.story.id}) begins with it: the hive's beat can still be met`);
+}
+
+console.log("The party's count, on a stand-in world (net-2, net-3, net-5, vote-2, vote-4, vote-5, vote-7):");
+{
+  type Opt = { text: string; credits?: number; act?: string };
+  const P = (id: number): Pilot => ({ id }) as unknown as Pilot;
+  const host = P(1), g1 = P(2), g2 = P(3), g3 = P(4);
+  let party = [host, g1, g2], funds = 5000, said = -1, busy = false, rang = 0;
+  const st = {
+    choosing: false, readyCheck: false, serial: 10, id: 'il0', interlude: null as unknown, coop: null as CoopVotes | null, choices: [] as Opt[],
+    resetFunds(): void { /* */ }, continueStory(): boolean { if (busy) return false; rang++; return true; },
+  };
+  const fw = { story: st, host, storyParty: () => party, funds: () => funds, chooseReply: (i: number) => { said = i; st.choosing = false; } } as unknown as World;
+  const fresh = (choices: Opt[], ready = false): void => { st.choosing = true; st.readyCheck = ready; st.serial++; st.choices = choices; said = -1; };
+  const cs = new CoopStory(fw);
+  const tick = (sec: number): void => { for (let i = 0; i < Math.round(sec * 4); i++) cs.update(0.25); };
+  // The only pilot who had picked leaves: the next first pick starts the clock afresh.
+  fresh([{ text: 'A' }, { text: 'B' }]);
+  cs.vote(g1, 0);
+  tick(17);
+  party = [host, g2];
+  tick(40);
+  cs.vote(host, 1);
+  tick(5);
+  check(said === -1 && st.coop?.left === VOTE_SECONDS - 5, `the only pilot who had picked left: the host's pick, 40 s on, has a whole ${VOTE_SECONDS} s (${st.coop?.left} s left after 5)`);
+  tick(VOTE_SECONDS - 5);
+  check(said === 1, 'and is counted when that clock runs out');
+  // A changed pick comes no faster than REVOTE_GAP.
+  party = [host, g1, g2];
+  fresh([{ text: 'A' }, { text: 'B' }, { text: 'C' }]);
+  const first = cs.vote(g1, 0), again = cs.vote(g1, 1);
+  check(first && !again && !!st.coop?.votes.some((v) => v[0] === g1.id && v[1] === 0), 'a pick changed at once is not taken (each change resends the channel)');
+  tick(REVOTE_GAP + 0.25);
+  check(cs.vote(g1, 1) && !!st.coop?.votes.some((v) => v[0] === g1.id && v[1] === 1), `one changed ${REVOTE_GAP} s later is`);
+  // A payment the host can no longer make is not counted.
+  fresh([{ text: 'BRIBE', credits: -2000 }, { text: 'NO.' }]);
+  funds = 2050;
+  cs.vote(host, 0);
+  cs.vote(g1, 0);
+  funds = 1845;
+  cs.vote(g2, 1);
+  check(said === 1, `two pick a 2000 CR bribe the host could pay, but the host has ${funds} CR when it is counted: the free reply is said`);
+  funds = 5000;
+  // The ready check's countdown: the vote's clock before the host's READY, then the sooner of the host's wait and that clock.
+  fresh([{ text: 'READY.', act: 'ready' }, { text: 'NOT YET.', act: 'wait' }], true);
+  cs.vote(g1, 1);
+  tick(1);
+  const before = coopStatus(true, st.coop!);
+  check(before === `READY CHECK - 0/3 READY - ${VOTE_SECONDS - 1}S`, `before the host's READY every screen has the vote's clock (${before})`);
+  tick(11);
+  cs.vote(host, 0);
+  const hr = st.coop?.hostReady ?? -1;
+  check(hr === VOTE_SECONDS - 12, `the host says READY 12 s in: the screens count ${VOTE_SECONDS - 12} s (the vote's clock), not ${READY_WAIT} (${hr})`);
+  tick(VOTE_SECONDS - 12);
+  check(said === 0, 'and the fight starts when they reach 0');
+  // CONTINUE THE STORY: a majority that comes as the party shrinks, or while the channel is busy, still calls.
+  st.choosing = false;
+  st.readyCheck = false;
+  st.interlude = { contact: 'deacon' };
+  st.id = 'il1';
+  party = [host, g1, g2, g3];
+  cs.goOn(g1);
+  cs.goOn(g2);
+  tick(0.5);
+  check(rang === 0 && st.coop?.cont.length === 2, 'two of four ask (the host not among them): not yet');
+  party = [host, g1, g2];
+  tick(0.5);
+  check(rang === 1 && st.coop?.cont.length === 0, 'a pilot leaves: two of three is a majority, and the contact calls');
+  st.id = 'il2';
+  busy = true;
+  cs.goOn(host);
+  cs.goOn(g1);
+  tick(0.5);
+  check(rang === 1 && st.coop?.cont.length === 2, 'two of three ask while a check-in is on the channel: the call waits for it');
+  busy = false;
+  tick(0.5);
+  check(rang === 2, 'the check-in over, the call comes');
+  // (Asks a pilot then answers NOT YET to a check-in are taken back: their latest word.)
+  st.id = 'il3';
+  busy = true;
+  cs.goOn(host);
+  cs.goOn(g1);
+  fresh([{ text: 'READY.', act: 'ready' }, { text: 'NOT YET.', act: 'wait' }]);
+  cs.vote(host, 1);
+  cs.vote(g1, 1);
+  cs.vote(g2, 0);
+  busy = false;
+  tick(0.5);
+  check(said === 1 && rang === 2 && st.coop?.cont.length === 0, 'the two who asked answer the check-in NOT YET: their asks are dropped, and nothing calls');
+}
+
+console.log("A host's older save and a guest's newer purse (solo-1):");
+{
+  const r6 = rig('STORYF');
+  const dot = r6.join('DOT'), gus = r6.join('GUS');
+  r6.run(1.5);
+  r6.host.launch();
+  r6.run(2);
+  const D = r6.pilot(dot), Gp = r6.pilot(gus);
+  for (const q of [D, Gp]) if (q.docked || q.berthed) r6.hw.undock(q);
+  calm(r6.hw);
+  r6.run(0.5);
+  check(r6.hw.story.id === 'call' && r6.hw.story.talking && !!r6.hw.story.campaign, `a new session, its campaign ${r6.hw.story.campaign}: Mara's call`);
+  const s0 = JSON.parse(JSON.stringify(r6.hw.sessionState())) as SessionSave;
+  const d0 = D.credits, pay = storyPay(BEAT.call);
+  talk(r6);
+  allVote(r6);
+  talk(r6);
+  r6.run(0.5);
+  check(r6.hw.story.flags.has('call:ok') && D.credits === d0 + pay, `the call is done; DOT is paid ${pay} CR`);
+  r6.run(5, () => dot.keep?.pilot.credits === D.credits);
+  const key = `${r6.hw.story.campaign}:beat:call`;
+  check(dot.keep?.pilot.credits === D.credits && !!dot.keep?.pilot.storyPaid?.includes(key), "DOT's machine keeps the pilot, the payout in its record");
+  // The host's session is lost; the host loads the older save (before the call was done); both guests come back.
+  const r7 = rig('STORYF', s0);
+  check(r7.hw.story.campaign === r6.hw.story.campaign && r7.hw.story.id === 'call', 'the older save: the same campaign, the call to play again');
+  const dot2 = r7.join('DOT', dot.keep, dot.key), gus2 = r7.join('GUS', null, gus.key);
+  r7.run(1.5);
+  r7.host.launch();
+  r7.run(2);
+  const D2 = r7.pilot(dot2), G2 = r7.pilot(gus2), gusSaved = s0.pilots.find((q) => q.name === 'GUS')?.credits;
+  check(!!D2 && D2.credits === D.credits && !!G2 && G2.credits === gusSaved,
+    `DOT comes back with the purse DOT's machine kept (${D2?.credits}); GUS, who offers none, as the save had them (${G2?.credits})`);
+  calm(r7.hw);
+  const c0 = credits([r7.hw.host, D2, G2]);
+  talk(r7);
+  allVote(r7);
+  talk(r7);
+  r7.run(0.5);
+  const got = credits([r7.hw.host, D2, G2]).map((c, i) => c - c0[i]);
+  check(r7.hw.story.flags.has('call:ok') && got[0] === pay && got[1] === 0 && got[2] === pay,
+    `the call replayed: the host and GUS are paid again (their purses went back with the save), DOT is not (${got.join(', ')})`);
+}
+
+console.log('The comms and the helm (vote-1):');
+{
+  const sp2 = new World(models, stacks);
+  sp2.story.resume(save0('deacon_meet'));
+  for (let i = 0; i < 40 && !sp2.story.choosing; i++) { sp2.story.chars = 999; sp2.story.advance(); }
+  check(sp2.story.choosing && sp2.storyPicking(sp2.host) && !sp2.storyVoted(sp2.host), 'alone, the comms keeps the helm until the reply is said');
+  const src = readFileSync('src/main.ts', 'utf8');
+  check(/const menuOpen = jump\.menu \|\| warp\.menu \|\| world\.storyPicking\(me\);/.test(src) && /const touchLive = [^;]*!world\.storyPicking\(me\);/.test(src),
+    'main.ts: the helm, guns and touch stick are held only while this pilot is still picking (World.storyPicking)');
+  check(/pickFrom\(story\.choices\.length, story\.choiceSel, 'choice:', !world\.multiplayer\)/.test(src) && /else if \(world\.multiplayer && !commandConfirm && input\.pressed\('Escape'\)\) flightPause\(\);/.test(src),
+    'main.ts: in a session SPACE (the guns) does not say a reply in flight, and ESC opens the menu while picking');
 }
 
 console.log(failures ? `${failures} FAILED` : 'OK');

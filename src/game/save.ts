@@ -65,7 +65,16 @@ export interface PilotSave {
   gear?: Gear;
   /** The layout spread (sector.ts SPREAD) the positions here were written at: the pilot's and their jobs' (older saves have none: 1, from before the spread). */
   layout?: number;
+  /**
+   * A guest's story payouts in hosted campaigns ('<campaign>:beat:<id>', '<campaign>:<beat>:<reply>'), kept with
+   * the purse they went into, so a host's older save replaying a beat does not pay them twice (World.storyPayees).
+   * None is not written.
+   */
+  storyPaid?: string[];
 }
+
+/** The most story payouts a pilot keeps a record of (the oldest go first). */
+export const STORY_PAID_MAX = 200;
 
 /** Within this of a station, planet or the gate (as the layout was, before `k`), a pilot keeps their offset from it rather than having it spread too. */
 const KEEP_NEAR = 3000;

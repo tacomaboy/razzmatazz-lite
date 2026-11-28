@@ -10,7 +10,7 @@
 import type { FrameBuffer } from '../render/framebuffer';
 import type { Input } from '../core/input';
 import type { Ship, Station, WarpTarget, World } from '../game/world';
-import { ROLE_MERCHANT, ROLE_PATROL, ROLE_PIRATE } from '../game/world';
+import { ROLE_MERCHANT, ROLE_PATROL, ROLE_PIRATE, storyMark } from '../game/world';
 import { SECTOR, type PlanetKind } from '../world/sector';
 import { PLANET_MAP_COLOR, buildSectorImage } from '../render/sectorImage';
 import { buildSurfaceImage } from '../render/terrain';
@@ -584,11 +584,11 @@ export class SectorMap {
     // Ships.
     for (const sh of world.ships) {
       if (sh === pl || !sh.alive || sh.stowed || world.veiled(sh) === 2) continue;
-      const c = sh.pilot ? hex(sh.pilot.color) : sh.tag ? GOLD : sh.mother === pl ? CYAN : sh.role === ROLE_MERCHANT ? TRADER : sh.role === ROLE_PATROL ? PATROL : PIRATE;
+      const c = sh.pilot ? hex(sh.pilot.color) : storyMark(sh) ? GOLD : sh.mother === pl ? CYAN : sh.role === ROLE_MERCHANT ? TRADER : sh.role === ROLE_PATROL ? PATROL : PIRATE;
       const x = mx(sh.x), y = my(sh.y);
       // Friends and marked ships as crosses, pirates as clear red blips; the busy traffic (traders,
       // patrols) as faint single dots, so it does not crowd the chart.
-      if (sh.tag || sh.mother === pl || sh.pilot) { put(fb, x, y - 1, c); put(fb, x - 1, y, c); put(fb, x, y, c); put(fb, x + 1, y, c); put(fb, x, y + 1, c); }
+      if (storyMark(sh) || sh.mother === pl || sh.pilot) { put(fb, x, y - 1, c); put(fb, x - 1, y, c); put(fb, x, y, c); put(fb, x + 1, y, c); put(fb, x, y + 1, c); }
       else if (c === PIRATE) { put(fb, x, y, c); put(fb, x + 1, y, c); put(fb, x, y + 1, c); put(fb, x + 1, y + 1, c); }
       else put(fb, x, y, mix(PANEL_BG, c, 0.7));
     }
@@ -816,7 +816,9 @@ export class SectorMap {
     const need = world.warpFuel(world.local, t), short = need > world.local.fuel;
     // Escorting: in convoy range she jumps too, on her drive; out of it the warp is the pilot's own and she is left.
     const esc = world.escortOfPilot(world.local);
-    if (esc && world.convoyShip(world.local)) text(fb, fit("CONVOY JUMP - THE CLIENT'S DRIVE (NO FUEL)", r.w), r.x, r.y + 26, GREEN);
+    if (esc && world.convoyFor(world.local, t)) text(fb, fit("CONVOY JUMP - THE CLIENT'S DRIVE (NO FUEL)", r.w), r.x, r.y + 26, GREEN);
+    // (In a session Mara jumps only to her port: elsewhere the warp is the pilot's own.)
+    else if (esc && world.convoyShip(world.local)) text(fb, fit(`SHE JUMPS ONLY TO ${world.convoyDest(esc)?.def.name ?? 'HER PORT'} - FUEL ${need}`, r.w), r.x, r.y + 26, ORANGE);
     else if (esc) text(fb, fit(`SHE IS OUT OF CONVOY RANGE - FUEL ${need}`, r.w), r.x, r.y + 26, ORANGE);
     else text(fb, fit(`FUEL NEEDED ${need}  ABOARD ${Math.floor(world.local.fuel)}/${world.local.fuelMax}`, r.w), r.x, r.y + 26, short ? ALERT : BODY);
     const why = world.warpBlock(world.local, t);
