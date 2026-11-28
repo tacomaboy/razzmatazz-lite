@@ -350,7 +350,7 @@ export const HELP_PAGES: { tab: string; rows: [string, string][] }[] = [
   },
   {
     tab: 'PORT',
-    rows: [['ENTER', 'DOCK OR TALK (SLOW, NEAR A STATION)'], ['ENTER', 'LAND (SLOW, OVER A PLANET PORT)'], ['CLICK / 1-6', 'GO THROUGH A DOOR'], ['ESC', 'BACK / LAUNCH'], ['J', 'JOURNAL: STORY, CONTRACTS, JOBS']],
+    rows: [['ENTER', 'DOCK OR TALK (SLOW, NEAR A STATION)'], ['ENTER', 'DESCEND (SLOW, OVER A PLANET)'], ['ENTER', 'LAND (SLOW, AT A CITY DOWN THERE)'], ['CLICK / 1-6', 'GO THROUGH A DOOR'], ['ESC', 'BACK / LAUNCH'], ['J', 'JOURNAL: STORY, CONTRACTS, JOBS']],
   },
   {
     tab: 'CO-OP',

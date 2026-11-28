@@ -79,6 +79,17 @@ orbit down to a planet: line up (phase 1), the nose-down dive with re-entry flam
   `updatePrompts`. Only the host can take the party down, the same rule as `requestJump`: a guest is
   told "HOST TAKES THE PARTY DOWN". It also shows on the warp target list (`warpTargets`) as
   "LUMEN SHARD (SURFACE)".
+- **Ports on planets with a surface (fixed 2026-11-28).** Every planet with a port also has a surface,
+  and at first the orbit port's landing circle (0.45r) sat in the middle of the disc and took Enter
+  first, while the warp to "X (PORT)" stopped inside it: players nearly always landed straight into the
+  port's scene and never flew the planet. Now `World.descendsTo` decides: for the host (outside the
+  flight sim) a planet with a surface is gone down to, anywhere over its disc, and its port is its main
+  city on the surface (`buildCities`: `alias`, the same market seed, contracts settled through
+  `portIs`). The nav list and the sector map read "X (SURFACE)" and stop at 0.6r (`planetTarget`);
+  too fast over the disc, the host is told "SLOW DOWN TO DESCEND". A guest, who cannot lead the
+  descent, still lands at the orbit port ("LAND ON X", "X (PORT)"), and is launched and taken down when
+  the host descends. A planet with a port and no surface is landed on from orbit by everyone. The
+  prompt words are `ui/landPrompt.ts`; `tools/planetfix/test.ts` checks it all.
 - **Sequence.** Add `SurfaceSeq` on `Pilot` (phase, t, dur, the same shape as the jump state). Phases 1
   and 2 call the body of `updateLanding` (factor it out as `flyDive(p, d, k)`), so the dive, the
   shrinking `size`, the pitch and the flame sheath are the same code. At k of about 0.75 of the dive

@@ -12,6 +12,7 @@ import type { Input } from '../core/input';
 import type { Ship, Station, WarpTarget, World } from '../game/world';
 import { ROLE_MERCHANT, ROLE_PATROL, ROLE_PIRATE, storyMark } from '../game/world';
 import { SECTOR, type PlanetKind } from '../world/sector';
+import { surfaceDefOf, surfaceIndexOf } from '../world/surface';
 import { PLANET_MAP_COLOR, buildSectorImage } from '../render/sectorImage';
 import { buildSurfaceImage } from '../render/terrain';
 import { STATION_TYPE_NAMES } from '../game/economy';
@@ -246,7 +247,12 @@ function describe(world: World, t: WarpTarget): { icon: Icon; color: number; wha
   for (const st of world.stations)
     if (!st.hidden && at(st.x, st.y)) return { icon: STATION_ICONS[st.def.type], color: stationColor(st), what: `${RACES[st.def.race].name} ${STATION_TYPE_NAMES[st.def.type]}` };
   for (const pl of world.sector.planets)
-    if (at(pl.x, pl.y)) return { icon: DISC_ICON, color: BODY, what: pl.port ? `${KIND_NAMES[pl.kind]} - ${RACES[pl.port.race].name} PORT` : KIND_NAMES[pl.kind] };
+    if (at(pl.x, pl.y)) {
+      // A planet with a surface is flown over (its port is one of its cities); one with only a port is landed on from orbit.
+      const sd = surfaceDefOf(surfaceIndexOf(world.sectorIndex, pl.name)), kind = KIND_NAMES[pl.kind];
+      const what = sd ? (sd.cities.length ? `${kind} - ${sd.cities.length} CITIES` : `${kind} - SURFACE`) : pl.port ? `${kind} - ${RACES[pl.port.race].name} PORT` : kind;
+      return { icon: DISC_ICON, color: BODY, what };
+    }
   for (const w of world.wrecks) if (at(w.x, w.y)) return { icon: WRECK_ICON, color: WRECK, what: w.massive ? 'MASSIVE DERELICT' : 'DERELICT WRECK' };
   const ti = world.titanHere();
   if (ti && t.label === ti.label) return { icon: TITAN_ICON, color: titanColor(ti), what: ti.role >= ROLE_PIRATE ? 'TITAN - HOSTILE FLAGSHIP' : `TITAN - ${RACES[ti.race].name} FLAGSHIP` };
@@ -371,7 +377,8 @@ export class SectorMap {
     }
     if (kind === 'planet') {
       const pl = world.sector.planets[i];
-      return pl ? { label: pl.port ? `${pl.name} (PORT)` : pl.name, x: pl.x, y: pl.y, stop: pl.port ? pl.r * 0.25 : pl.r * 0.6, kind: 'planet' } : null;
+      // (The nav list's own entry: over a planet to go down to, or into a port planet's landing circle.)
+      return pl ? world.planetTarget(world.local, pl) : null;
     }
     if (kind === 'wreck') {
       const w = world.wrecks[i];

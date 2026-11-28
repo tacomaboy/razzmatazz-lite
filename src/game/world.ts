@@ -1955,6 +1955,9 @@ export class World implements StoryHost {
     });
     const n = sd.cities.length;
     this.sayOnBeat(n ? `${sd.planet} - ${n} CITIES ON THE CHART` : `${sd.planet} - NO SETTLEMENTS`, C.cyan);
+    // (The party comes down flying at the main city: the planet's port, where the orbit's trade and contracts are.)
+    const port = sd.cities.find((c) => c.main);
+    if (port) this.sayOnBeat(`${port.name}, ${sd.planet}'S PORT, DEAD AHEAD`, C.cyan);
     this.autosaveSoon = 2.5;
   }
 
@@ -2198,7 +2201,8 @@ export class World implements StoryHost {
     if (cd) out.push({ label: `CONVOY TO ${cd.def.name}`, x: cd.x, y: cd.y, stop: stationStop(cd), kind: 'station' });
     const obj = this.objectivePos();
     if (obj) {
-      const st = this.stations.find((q) => q.def.name === obj.label);
+      // (A planet is the planet, not the hidden port at its middle: the drive stops over its disc.)
+      const st = this.stations.find((q) => q.def.name === obj.label && !q.planet);
       const pl = this.sector.planets.find((q) => q.name === obj.label);
       const stop = st ? stationStop(st) : pl ? planetStop(pl.r) : 900;
       out.push({ label: `OBJECTIVE: ${obj.label}`, x: obj.x, y: obj.y, stop, kind: 'objective' });
@@ -2208,13 +2212,33 @@ export class World implements StoryHost {
     // (On a planet's surface there is no gate; its cities are the stations. The drive will not fold air, but the list is the chart's.)
     if (!this.surface) out.push({ label: 'JUMP GATE', x: this.gate.x, y: this.gate.y, stop: 900, kind: 'gate' });
     for (const st of this.stations) if (st.lawful && !st.planet) out.push({ label: st.city ? `${st.def.name} (CITY)` : st.def.name, x: st.x, y: st.y, stop: stationStop(st), kind: 'station' });
-    // Planets with a surface port: arrive inside the landing zone. One with only a surface: over it, to go down.
-    for (const pl of this.sector.planets) out.push({ label: pl.port ? `${pl.name} (PORT)` : surfaceIndexOf(this.sectorIndex, pl.name) >= 0 ? `${pl.name} (SURFACE)` : pl.name, x: pl.x, y: pl.y, stop: pl.port ? pl.r * 0.25 : planetStop(pl.r), kind: 'planet' });
+    for (const pl of this.sector.planets) out.push(this.planetTarget(pilot, pl));
     for (const w of this.wrecks) if (this.wreckKnown(w)) out.push({ label: w.label, x: w.x, y: w.y, stop: w.half + 450, kind: 'planet' });
     // A titan: the drive drops out well short of her (her guns reach a long way; a hostile one's mass lock stops it anyway).
     const ti = this.titanHere();
     if (ti) out.push({ label: ti.label, x: ti.x, y: ti.y, stop: ti.half + 2600, kind: 'planet' });
     return out;
+  }
+
+  /**
+   * Whether this pilot takes the party down to a planet rather than landing at its port from orbit: a planet with
+   * a surface is flown over, and its port is its main city down there (buildCities: the same port, market and
+   * contracts). The host leads the descent; a guest, who cannot, still lands at the orbit port; the flight sim
+   * has no descent. A planet with a port and no surface is landed on from orbit by everyone.
+   */
+  descendsTo(pilot: Pilot, pl: PlanetDef): boolean {
+    return pilot === this.host && !this.tutorial && !this.surface && surfaceIndexOf(this.sectorIndex, pl.name) >= 0;
+  }
+
+  /**
+   * A planet on the nav list (and the sector map). One the pilot goes down to: "(SURFACE)", stopping well over its
+   * disc, where the descent is offered once she has slowed. One landed on from orbit: "(PORT)", stopping inside the
+   * landing circle. Any other: over it.
+   */
+  planetTarget(pilot: Pilot, pl: PlanetDef): WarpTarget {
+    const land = !!pl.port && !this.descendsTo(pilot, pl);
+    const down = !land && surfaceIndexOf(this.sectorIndex, pl.name) >= 0;
+    return { label: land ? `${pl.name} (PORT)` : down ? `${pl.name} (SURFACE)` : pl.name, x: pl.x, y: pl.y, stop: land ? pl.r * 0.25 : pl.r * 0.6, kind: 'planet' };
   }
 
   /** A hostile ship close enough to stop the drive from spooling (close to the pilot, or to the convoy she jumps with). */
@@ -2959,8 +2983,11 @@ export class World implements StoryHost {
 
   /** Put a pilot back in a sound ship (after being destroyed, with `lose`: at a cost). */
   respawnPilot(pilot: Pilot, lose: boolean): void {
-    // Recover at the last station docked in this sector, else at the sector's gate.
-    const at = pilot.lastDock && pilot.lastDockSector === this.sectorIndex ? pilot.lastDock : this.surface ? this.stations[0] ?? null : null;
+    // Recover at the last station docked in this sector, else at the sector's gate. (Last in port at a city on a
+    // planet of this sector: over that planet, at its port, as when its port was landed on from orbit.)
+    const sdL = surfaceDefOf(pilot.lastDockSector);
+    const over = sdL && sdL.sector === this.sectorIndex && !this.surface ? this.stations.find((s) => s.planet?.name === sdL.planet) ?? null : null;
+    const at = pilot.lastDock && pilot.lastDockSector === this.sectorIndex ? pilot.lastDock : over ?? (this.surface ? this.stations[0] ?? null : null);
     const sdR = surfaceDefOf(this.sectorIndex);
     const name = at ? at.def.name : sdR ? `${sdR.planet} LANDING ZONE` : `${this.sector.name} GATE`;
     if (lose) {
@@ -6618,12 +6645,16 @@ export class World implements StoryHost {
       if (!pilot.docked && !this.jumping(pilot) && pilot.dockSeq.phase === 0) {
         for (const st of this.stations) {
           if (!st.lawful || pilot.standing[st.def.race] <= -50) continue;
+          // (A planet the pilot takes the party down to is not landed on from orbit: its port is its main city down there.)
+          if (st.planet && this.descendsTo(pilot, st.planet)) continue;
           if (Math.hypot(st.x - p.x, st.y - p.y) < st.dockRange && p.speed < 70) pilot.dockPrompt = st;
         }
       }
-      // Over a planet that has a surface, outside its port's landing circle: take the party down. On one: climb out,
-      // once no hostile is close (no escaping a fight with one key), or by holding into the storm wall for two seconds.
+      // Over a planet that has a surface (for the host, anywhere over its disc; for a guest, outside the orbit port's
+      // landing circle): take the party down. On one: climb out, once no hostile is close (no escaping a fight with
+      // one key), or by holding into the storm wall for two seconds.
       pilot.descendPrompt = -1;
+      pilot.descendTooFast = false;
       pilot.climbPrompt = false;
       if (!pilot.berthed && !this.jumping(pilot) && pilot.warp.phase === 0 && !this.tutorial) {
         if (this.surface && this.trench.active) {
@@ -6636,9 +6667,12 @@ export class World implements StoryHost {
           if (pilot === this.host && !this.mirror && pilot.wallHold > 2 && pilot.climbPrompt) { pilot.wallHold = 0; this.startClimb(); }
         } else if (!pilot.dockPrompt) {
           for (const pl of this.sector.planets) {
-            if (Math.hypot(pl.x - p.x, pl.y - p.y) > pl.r * 0.9 || p.speed > 90) continue;
+            if (Math.hypot(pl.x - p.x, pl.y - p.y) > pl.r * 0.9) continue;
             const k = surfaceIndexOf(this.sectorIndex, pl.name);
-            if (k >= 0) pilot.descendPrompt = k;
+            if (k < 0) continue;
+            // (Too fast to go down: told to slow, as at the gate.)
+            if (p.speed > 90) pilot.descendTooFast = true;
+            else pilot.descendPrompt = k;
           }
           // Over the Spindle's hull in GRAXIS's ring, while the Seam is wanted: down onto it.
           if (this.spindleWanted() && this.sectorIndex === 0 && p.speed <= 90 && overSpindle(p.x, p.y)) pilot.descendPrompt = TRENCH_SURFACE;
