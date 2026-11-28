@@ -518,7 +518,7 @@ async function boot(): Promise<void> {
     if (why) titleMenu.notice(why);
   };
   /**
-   * HOST GAME: a sandbox world of this machine's (a new one, or a saved session's: its world, the
+   * HOST GAME: a world of this machine's, the host's campaign for the party (a new one, or a saved session's: its world, the
    * host's pilot, and every friend's pilot waiting for them to join under their name), a code for
    * it, and the lobby while friends join.
    */
@@ -532,7 +532,8 @@ async function boot(): Promise<void> {
     // gives it if it is free, or if this browser still holds its token; else another).
     const mine = ++netTry, code = (saved?.code && normaliseCode(saved.code)) || makeCode();
     const token = was && was.code === code ? was.token : '';
-    const w = new World(models, stacks, { multiplayer: true });
+    // (The host's campaign is the party's: docs/coop-story.md. A new session begins at Mara's call, without the opening.)
+    const w = new World(models, stacks, { multiplayer: true, story: true });
     if (saved) w.loadSession(saved);
     else {
       const st = HULL_CHOICES[hull] ?? HULL_CHOICES[1];
@@ -1185,9 +1186,9 @@ async function boot(): Promise<void> {
         // A contact reached the pilot in port: the conversation plays out over the scene.
         const r = pickFrom(story.choices.length, story.choiceSel, 'choice:');
         story.choiceSel = r.sel;
-        if (r.go) world.chooseReply(r.sel);
+        if (r.go) world.storyPick(me, r.sel);
       } else if (story.talking) {
-        if (input.pressed('Enter') || input.pressed('Space') || clicked === 'comms') story.advance();
+        if (input.pressed('Enter') || input.pressed('Space') || clicked === 'comms') world.storyNext(me);
       } else if (menu.handle(input, world, base, ptr, clicked)) {
         // LAUNCH: Razz walks out and climbs aboard, then the ship lifts off. The walk ends dark,
         // so space comes back through the quick dissolve (a planet's clouds follow it).
@@ -1210,7 +1211,7 @@ async function boot(): Promise<void> {
       // Answer the contact: W/S or 1-3 or a click, ENTER to say it.
       const r = pickFrom(story.choices.length, story.choiceSel, 'choice:');
       story.choiceSel = r.sel;
-      if (r.go) world.chooseReply(r.sel);
+      if (r.go) world.storyPick(me, r.sel);
     } else if (jump.menu) {
       // Route menu at a hub gate.
       const links = world.gate.links;
@@ -1231,7 +1232,7 @@ async function boot(): Promise<void> {
       if (input.pressed('KeyE')) rig.rotate(1);
       if (input.pressed('KeyM')) world.toggleNav(me);
       if (input.pressed('Enter') || clicked === 'comms') {
-        if (world.story.talking) world.story.advance();
+        if (world.story.talking) world.storyNext(me);
         else if (me.gatePrompt) world.requestJump(me);
         // Aboard a friend's warship Enter launches; alongside one with a seat free it joins her crew (a guest asks the host).
         else if (me.crewOf) world.leaveCrew(me);
@@ -1245,7 +1246,7 @@ async function boot(): Promise<void> {
         else if (me.descendPrompt >= 0 && p.alive) world.requestDescend(me);
         else if (world.surface && p.alive) world.requestClimb(me);
         // A decisive fight waiting for Razz: ENTER calls its contact to say READY (story.ts Decisive).
-        else if (p.alive && !world.multiplayer) world.story.hail();
+        else if (p.alive) world.storyHail(me);
       }
       // With friends in the world it does not stop: the menu opens over it and the ship flies on, controls at rest.
       if (!commandConfirm && input.pressed('Escape')) { grabMenuFrame(); pauseMenu.reset(); pauseMenu.crewing = me.crewOf ? `LEAVE ${me.crewOf.pilot ? `${me.crewOf.pilot.name}'S` : 'THE'} CREW IN YOUR ${me.ship.def.name}` : ''; pausedMenu = true; paused = !world.multiplayer; sfx('uiSelect'); }

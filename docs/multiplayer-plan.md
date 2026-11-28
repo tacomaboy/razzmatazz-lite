@@ -659,7 +659,8 @@ Each phase ends playable.
    running. `Boarding` gains several avatars and per-avatar input.
 6. **Co-op story.** Either party "operations" built from the campaign's set pieces (the enforcers, a raid
    on the Ashgrave), or a host-led campaign where the host's choices and the party's mission results
-   steer the new branching story. Decide when we get here.
+   steer the new branching story. Built as the host's campaign, played by the party: party votes on
+   replies, a ready check before decisive fights, full rewards for everyone (docs/coop-story.md).
 
 ## Testing
 
@@ -679,4 +680,4 @@ Each phase ends playable.
 - **Connectivity:** without a TURN relay some friends will not be able to connect.
 - **Privacy:** peer to peer shows players' IP addresses to each other (fine among friends; say so in
   the lobby).
-- Open: how phase 6 (the co-op story) should work.
+- Phase 6 (the co-op story) was decided and built: docs/coop-story.md.

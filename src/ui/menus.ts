@@ -1426,9 +1426,18 @@ export function drawComms(fb: FrameBuffer, world: World, time: number, dt: numbe
       const sel = i === story.choiceSel;
       if (sel || hot) fillRect(fb, px + tx - 2, ry - 1, pw - tx - 4, 9, sel ? SEL : HOVER);
       text(fb, `${i + 1}  ${o.text}`, px + tx, ry + 1, sel ? GOLD : hot ? WHITE : hex(0xb8c0d8));
+      // In a session: a mark in each pilot's colour on the reply they picked (game/coopStory.ts).
+      const marks = (story.coop?.votes ?? []).filter((v) => v[1] === i);
+      marks.forEach((v, k) => {
+        const q = world.pilots.find((p) => p.id === v[0]);
+        fillRect(fb, px + pw - 10 - k * 6, ry + 1, 4, 5, hex(q ? q.color : 0xffffff));
+      });
     });
-    const reply = keys('REPLY: 1-3, W/S + ENTER OR CLICK');
-    text(fb, reply, px + pw - 6 - textWidth(reply), py + ph - 9, DIM);
+    const c = story.coop;
+    const reply = !c ? keys('REPLY: 1-3, W/S + ENTER OR CLICK')
+      : story.readyCheck ? (c.hostReady >= 0 ? `READY CHECK - THE HOST GOES IN ${c.hostReady}S` : `READY CHECK - ${c.votes.filter((v) => v[1] === 0).length}/${c.party} READY`)
+      : c.left >= 0 ? `PARTY VOTE - ${c.votes.length}/${c.party} - ${c.left}S` : keys('PARTY VOTE: 1-3, W/S + ENTER OR CLICK');
+    text(fb, reply, px + pw - 6 - textWidth(reply), py + ph - 9, c ? GOLD : DIM);
   } else if (story.chars >= full.length && Math.floor(time * 2.5) % 2 === 0) text(fb, keys('ENTER >'), px + pw - 32, py + ph - 9, GOLD);
 }
 

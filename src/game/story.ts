@@ -1270,8 +1270,60 @@ export interface StoryHost {
   storyClock?(): boolean;
   /** Credits on hand: a reply that costs money is offered only when Razz can pay. */
   funds?(): number;
+  /** What an interlude counts as earned: in a session, the whole party's credits (any rise in them); else `funds`. */
+  partyFunds?(): number;
   /** What an interlude's goals read: the class of hull flown, system upgrade levels fitted, the hull at 100%. */
   storyKit?(): { cls: number; upgrades: number; repaired: boolean };
+}
+
+/**
+ * The story as a session's host tells its guests (net/session.ts 'st' and 'sc'; docs/coop-story.md): the
+ * record (beat, flags, journal, interlude) when it changes, and the channel (what is said, the replies, the
+ * votes, the clock, the goals, the story's ships' tags) as it goes. A guest's Story takes them as they are.
+ */
+export interface StoryRecord {
+  id: string;
+  flags: string[];
+  log: string[];
+  complete: boolean;
+  ending: string;
+  il: InterludeSave | null;
+  retries: number;
+}
+export interface StoryChannel {
+  line: number;
+  script: string[];
+  mode: 'lines' | 'choice' | 'reply';
+  said: string;
+  /** The replies on offer (their words). */
+  offered: string[];
+  serial: number;
+  ready: boolean;
+  asking: boolean;
+  live: boolean;
+  ilPhase: 'wait' | 'close' | 'call' | 'check';
+  /** Whole seconds on the beat's clock (-1: none), and the kills counted. */
+  timer: number;
+  kills: number;
+  /** The objective flash: its count (a new one shows), whether it was a success, what it says. */
+  flash: [number, number, string];
+  goals: { text: string; done: boolean; progress: string }[];
+  /** The party's votes (game/coopStory.ts). */
+  vote: CoopVotes | null;
+  /** The story's ships here: [ship id on the host, tag]. */
+  tags: [number, string][];
+}
+/** A session's votes as every pilot sees them (game/coopStory.ts). */
+export interface CoopVotes {
+  /** [pilot id, reply index] for each pilot who has picked. */
+  votes: [number, number][];
+  /** Seconds left before the vote is counted (-1: nobody has voted yet). */
+  left: number;
+  /** On a ready check: seconds until the host's READY starts the fight anyway (-1: the host has not said READY). */
+  hostReady: number;
+  /** Pilots who have asked to CONTINUE THE STORY (an interlude), and how many pilots are in the party. */
+  cont: number[];
+  party: number;
 }
 
 /** The story in a saved game. */
@@ -1354,6 +1406,21 @@ export class Story {
 
   /** False in a world that has no story (a multiplayer sandbox): no beat, no contact, nothing to wait for. */
   active = true;
+  /** Counts objective flashes (a guest shows a new one when it changes). */
+  flashSeq = 0;
+  /**
+   * A guest's copy of the host's story (net 'st'/'sc'): it decides nothing. Talking, picking, hailing and
+   * CONTINUE go to the host through `relay`; what is shown is the host's word.
+   */
+  mirror = false;
+  relay: ((what: 'adv' | 'vote' | 'hail' | 'go', i?: number) => void) | null = null;
+  /** In a session: the party's votes on the replies, the ready check and CONTINUE (null in single player). */
+  coop: CoopVotes | null = null;
+  /** A guest's: the goals as the host reads them for the party, and the story's ships' tags. */
+  private wiredGoals: { text: string; done: boolean; progress: string }[] = [];
+  wiredTags: [number, string][] = [];
+  /** A guest's copy has had the host's channel at least once. */
+  private heard = false;
 
   constructor(private host: StoryHost) {}
 
@@ -1384,6 +1451,7 @@ export class Story {
 
   /** An interlude's goals, live: what each asks, whether it is done, and how far along ('420/600', or ''). */
   get goals(): { text: string; done: boolean; progress: string }[] {
+    if (this.mirror) return this.interlude ? this.wiredGoals : [];
     const d = this.interlude, il = this.il;
     if (!d || !il) return [];
     const k = this.host.storyKit?.();
@@ -1401,9 +1469,14 @@ export class Story {
     return g.length > 0 && g.every((x) => x.done);
   }
 
+  /** The party changed (a pilot joined a session, with their own purse): what they brought is not earned. */
+  resetFunds(): void {
+    this.lastFunds = -1;
+  }
+
   /** A contract or side job was finished (an interlude counts them). */
   noteJob(): void {
-    if (this.il) this.il.jobs++;
+    if (this.il && !this.mirror) this.il.jobs++;
   }
 
   /**
@@ -1412,6 +1485,7 @@ export class Story {
    */
   continueStory(): boolean {
     const d = this.interlude;
+    if (this.mirror) { if (!d) return false; this.relay?.('go'); return true; }
     if (!d || (this.line >= 0 && this.ilPhase !== 'close')) return false;
     this.ring(d.call, 'call');
     return true;
@@ -1419,7 +1493,7 @@ export class Story {
 
   /** End the interlude at once and begin the beat it waits before (the tests and the debug console). */
   skipInterlude(): void {
-    if (this.il) this.leave();
+    if (this.il && !this.mirror) this.leave();
   }
 
   get talking(): boolean {
@@ -1448,6 +1522,7 @@ export class Story {
    */
   hail(): boolean {
     if (!this.waiting || this.line >= 0) return false;
+    if (this.mirror) { this.relay?.('hail'); return true; }
     this.openReady();
     return true;
   }
@@ -1459,6 +1534,11 @@ export class Story {
 
   get choices(): Choice[] {
     return this.mode === 'choice' ? this.offered : [];
+  }
+
+  /** The replies on offer are a decisive beat's READY prompt (in a session: a ready check, not a plain vote). */
+  get readyCheck(): boolean {
+    return this.mode === 'choice' && this.asking && !this.il;
   }
 
   /** The line on the channel right now ('' when closed). */
@@ -1611,6 +1691,15 @@ export class Story {
 
   /** Player pressed the talk key: finish the typewriter, or move to the next line. */
   advance(): void {
+    // A guest finishes the line on their own screen, then asks the host for the next (naming the line it saw:
+    // two pilots pressing ENTER on one line move the call on once).
+    if (this.mirror) {
+      if (this.line < 0 || this.mode === 'choice') return;
+      const t = this.script[this.line] ?? '';
+      if (this.chars < t.length) this.chars = t.length;
+      else this.relay?.('adv', this.serial);
+      return;
+    }
     if (this.il) { this.advanceInterlude(); return; }
     const b = this.current;
     if (!b || this.line < 0 || this.mode === 'choice') return;
@@ -1668,6 +1757,7 @@ export class Story {
 
   /** Razz answers; returns the choice so the world can apply its credits and standing. */
   choose(i: number): Choice | null {
+    if (this.mirror) { if (this.mode === 'choice' && this.offered[i]) this.relay?.('vote', i); return null; }
     if (this.il) return this.chooseInterlude(i);
     const b = this.current;
     const c = this.offered[i];
@@ -1692,7 +1782,8 @@ export class Story {
 
   /** A hostile ship went: destroyed, or captured by boarders. `tag` is its story tag ('' for anyone else). */
   onKill(tag: string, how: 'destroyed' | 'captured'): void {
-    const b = this.current;
+    // (A guest's copy only shows the host's story: the host's World decides what happened.)
+    const b = this.mirror ? null : this.current;
     if (!b) return;
     if (b.trigger === 'pirates' && b.spawn && tag === spawnTag(b.spawn)) this.kills++;
     if (b.trigger === 'boss' && tag === 'boss') this.resolve(how === 'captured' ? 'captured' : 'ok');
@@ -1705,7 +1796,7 @@ export class Story {
    * on reaching it), and chapter 5 knows what it says. Dying in the hive is no event at all: a retry.
    */
   onEvent(e: 'arrived' | 'lost' | 'abandoned' | 'died' | 'uncovered' | 'vent' | 'woke'): void {
-    const b = this.current;
+    const b = this.mirror ? null : this.current;
     if (!b) return;
     // The Seam (game/trench.ts): the Bellows was hit while it was open, or the cache woke first.
     // (The cache waking is no ending: the ward holds, and Razz can go down again.)
@@ -1760,6 +1851,7 @@ export class Story {
     if (b.spawn) this.host.storyDismiss?.(spawnTag(b.spawn));
     this.pendingSpawn = b.spawn ?? null;
     this.flash = 3.5;
+    this.flashSeq++;
     this.flashOk = false;
     this.flashText = `${why} - ${b.decisive.waiting}`;
     this.host.storyRetry?.(`${why} - ${b.decisive.waiting}`);
@@ -1767,7 +1859,7 @@ export class Story {
   }
 
   update(dt: number): void {
-    if (!this.active) return;
+    if (!this.active || this.mirror) return;
     this.flash = Math.max(0, this.flash - dt);
     // Between chapters (and after THE LONG GAME): the story waits for Razz.
     if (this.il) { this.updateInterlude(dt); return; }
@@ -1815,7 +1907,7 @@ export class Story {
     if (!d || !BEAT[next] || !this.test(d.if)) return false;
     this.id = next;
     this.il = { by, t: 0, next: d.checkIn, earned: 0, jobs: 0 };
-    this.lastFunds = this.host.funds?.() ?? -1;
+    this.lastFunds = this.host.partyFunds?.() ?? this.host.funds?.() ?? -1;
     this.kills = 0;
     this.timer = -1;
     this.live = false;
@@ -1920,7 +2012,7 @@ export class Story {
     const il = this.il!, d = INTERLUDES[this.id];
     if (!d) { this.leave(); return; }
     if (this.line >= 0) this.chars = Math.min(this.script[this.line].length, this.chars + dt * 55);
-    const f = this.host.funds?.();
+    const f = this.host.partyFunds?.() ?? this.host.funds?.();
     if (f !== undefined && Number.isFinite(f)) {
       if (this.lastFunds >= 0 && f > this.lastFunds) il.earned += f - this.lastFunds;
       this.lastFunds = f;
@@ -1933,12 +2025,12 @@ export class Story {
 
   /** Skip THE LONG GAME's interlude (the tests and the debug console). */
   pickUpLongGame(): void {
-    if (this.complete && this.ending === 'end_escape' && this.il) this.leave();
+    if (!this.mirror && this.complete && this.ending === 'end_escape' && this.il) this.leave();
   }
 
   /** Settle the current beat as if its mission had gone this way (the route tests and the debug console). */
   settle(o: Outcome): void {
-    if (!this.current) return;
+    if (!this.current || this.mirror) return;
     this.line = -1;
     this.mode = 'lines';
     if (o === 'fail') this.fail(this.current.failText ?? 'FAILED');
@@ -1960,6 +2052,7 @@ export class Story {
     this.logNext = null;
     if (rec) this.log.push(rec);
     this.flash = 3.5;
+    this.flashSeq++;
     if (o === 'fail') {
       this.flashOk = false;
       this.flashText = this.failReason || b.title;
@@ -1986,6 +2079,90 @@ export class Story {
     // A chapter's break: the story waits (an interlude sits only between beats, never inside one).
     if (this.pause(next, b.contact)) return;
     this.enter(next);
+  }
+
+  /** The record, as a session's host tells its guests. */
+  record(): StoryRecord {
+    return { id: this.id, flags: [...this.flags], log: [...this.log], complete: this.complete, ending: this.ending, il: this.il ? { ...this.il, t: 0 } : null, retries: this.retries };
+  }
+
+  /** The channel and what goes with it, as a session's host tells its guests (`tags`: the story's ships here). */
+  channel(tags: [number, string][]): StoryChannel {
+    return {
+      line: this.line, script: this.line >= 0 ? this.script.slice() : [], mode: this.mode, said: this.said, offered: this.offered.map((c) => c.text),
+      serial: this.serial, ready: this.ready, asking: this.asking, live: this.live, ilPhase: this.ilPhase,
+      timer: this.timer < 0 ? -1 : Math.ceil(this.timer), kills: this.kills, flash: [this.flashSeq, this.flashOk ? 1 : 0, this.flashText],
+      goals: this.goals, vote: this.coop, tags,
+    };
+  }
+
+  /** A guest's copy takes the host's record (cleaned: it is only shown). */
+  fromRecord(r: StoryRecord): void {
+    if (!r || typeof r !== 'object') return;
+    const strs = (v: unknown, n: number, len: number): string[] => (Array.isArray(v) ? v.slice(0, n).map((x) => String(x).slice(0, len)) : []);
+    this.mirror = true;
+    this.active = true;
+    this.id = BEAT[String(r.id)] ? String(r.id) : START;
+    this.flags.clear();
+    for (const f of strs(r.flags, 400, 60)) this.flags.add(f);
+    this.log.length = 0;
+    this.log.push(...strs(r.log, 200, 400));
+    this.complete = !!r.complete;
+    this.ending = BEAT[String(r.ending)] ? String(r.ending) : '';
+    const il = r.il && typeof r.il === 'object' && INTERLUDES[this.id] ? r.il : null;
+    const n = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) ? v : 0);
+    this.il = il ? { by: CONTACTS[String(il.by)] ? String(il.by) : INTERLUDES[this.id].contact, t: n(il.t), next: n(il.next), earned: n(il.earned), jobs: n(il.jobs), hush: !!il.hush } : null;
+    this.retries = Math.max(0, n(r.retries));
+  }
+
+  /** A guest's copy takes the host's channel: a new line types out here from its start. */
+  fromChannel(c: StoryChannel): void {
+    if (!c || typeof c !== 'object' || !this.mirror) return;
+    const str = (v: unknown, len = 400): string => String(v ?? '').slice(0, len);
+    const num = (v: unknown, d = 0): number => (typeof v === 'number' && Number.isFinite(v) ? v : d);
+    const script = Array.isArray(c.script) ? c.script.slice(0, 64).map((x) => str(x)) : [];
+    const line = Number.isInteger(c.line) && c.line >= 0 && c.line < script.length ? c.line : -1;
+    const serial = num(c.serial);
+    if (serial !== this.serial || line !== this.line) this.chars = 0;
+    this.serial = serial;
+    this.script = script;
+    this.line = line;
+    const mode = c.mode === 'choice' || c.mode === 'reply' ? c.mode : 'lines';
+    if (mode === 'choice' && this.mode !== 'choice') this.choiceSel = 0;
+    this.mode = mode;
+    this.said = str(c.said, 80);
+    this.offered = Array.isArray(c.offered) ? c.offered.slice(0, 8).map((t) => ({ text: str(t, 80), reply: [] })) : [];
+    if (this.choiceSel >= this.offered.length) this.choiceSel = 0;
+    this.ready = !!c.ready;
+    this.asking = !!c.asking;
+    this.live = !!c.live;
+    this.ilPhase = c.ilPhase === 'close' || c.ilPhase === 'call' || c.ilPhase === 'check' ? c.ilPhase : 'wait';
+    this.timer = num(c.timer, -1) >= 0 ? num(c.timer) : -1;
+    this.kills = Math.max(0, num(c.kills));
+    if (Array.isArray(c.flash)) {
+      // (A new objective flash shows here as it does on the host's screen; one from before this guest joined does not.)
+      const seq = num(c.flash[0]);
+      if (seq !== this.flashSeq && this.heard) this.flash = 3.5;
+      this.flashSeq = seq;
+      this.flashOk = c.flash[1] === 1;
+      this.flashText = str(c.flash[2], 80);
+    }
+    this.wiredGoals = Array.isArray(c.goals) ? c.goals.slice(0, 8).map((g) => ({ text: str(g?.text, 80), done: !!g?.done, progress: str(g?.progress, 20) })) : [];
+    const v = c.vote;
+    this.coop = v && typeof v === 'object' && Array.isArray(v.votes) ? {
+      votes: v.votes.slice(0, 8).filter((x) => Array.isArray(x)).map((x) => [num(x[0]) | 0, num(x[1]) | 0] as [number, number]),
+      left: num(v.left, -1), hostReady: num(v.hostReady, -1),
+      cont: Array.isArray(v.cont) ? v.cont.slice(0, 8).map((x) => num(x) | 0) : [], party: Math.max(1, num(v.party, 1)),
+    } : null;
+    this.wiredTags = Array.isArray(c.tags) ? c.tags.slice(0, 64).filter((x) => Array.isArray(x)).map((x) => [num(x[0]) | 0, str(x[1], 12)] as [number, string]) : [];
+    this.heard = true;
+  }
+
+  /** A guest's copy, each frame: the line types out, the flash fades. */
+  mirrorTick(dt: number): void {
+    if (!this.active) return;
+    this.flash = Math.max(0, this.flash - dt);
+    if (this.line >= 0) this.chars = Math.min((this.script[this.line] ?? '').length, this.chars + dt * 55);
   }
 
   /** The story for a saved game: as the current beat began (loading replays it), with its clock as it is now. */
