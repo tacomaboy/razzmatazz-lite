@@ -41,6 +41,10 @@ export const CHANGELOG: ChangelogEntry[] = [
     changed: [
       'Razz\'s skin tone is picked by colour alone, without names.',
     ],
+    fixed: [
+      'Over a planet you can fly, ENTER now takes you down to the surface instead of straight into its port.',
+      'Its port is the main city down there: land at it to trade. Warp to a planet now stops over its surface.',
+    ],
   },
   {
     date: '2026-11-28',
