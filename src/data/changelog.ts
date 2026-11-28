@@ -28,6 +28,13 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    date: '2026-11-28',
+    name: 'itch.io',
+    added: [
+      'Razzmatazz can now be played on itch.io too, multiplayer and the feedback form included.',
+    ],
+  },
+  {
     date: '2026-11-24',
     name: 'Breathers',
     added: [
