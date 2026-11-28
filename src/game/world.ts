@@ -44,7 +44,8 @@ import { FINISH_NAMES, FIN_CHROME, FIN_GOLD, FIN_STOCK } from '../render/metal';
 import { berthAxes, berthClearance, berthGlide, dockColumns, dockPartBounds, type BerthPose, type DockBounds } from './berth';
 import { dockPointsOf, emitParts, makeParts, poseParts, type DockPointDef, type StationPart } from './stationParts';
 import { GOODS, G_CONTRABAND, G_FUEL, G_MINERALS, G_TECH, G_WEAPONS, Market, ST_DEN, ST_MILITARY, ST_MINING, ST_REFINERY, ST_RESEARCH, ST_SENSOR, ST_SHIPYARD, ST_TRADING, generateMissions, type Mission } from './economy';
-import { ALLIES, INTERLUDE_PAY, Story, spawnTag, type Spawn, type StoryHost } from './story';
+import { ALLIES, INTERLUDE_PAY, Story, newCampaign, spawnTag, type Spawn, type StoryChannel, type StoryHost, type StoryRecord } from './story';
+import { CoopStory } from './coopStory';
 import { Tutorial, type Lesson } from './tutorial';
 import { MANEUVER_COST, MANEUVER_DUR, MANEUVER_NAME, type ManeuverKind } from './maneuvers';
 import { SPECIALS, Specials, makeDrone, specialOf, type SpecialDef } from './specials';
@@ -52,7 +53,7 @@ import { ARMORY_MAX, FIXED, MAX_TIER, SIZE_NAMES, TIER_DMG, arcOf, fits, gunName
 import { BOOST_PULSE, TIER_NAMES, UPGRADE_NAMES, cleanUpgrades, shieldRegenOf, upgradePrice, upgradeStats, type Upgrades } from './outfit';
 import { cleanGear, isDefault, rechargeGear, sellsArms, shopGear, type Gear } from './gear';
 import { PILOT_COLORS, Pilot, SCAN_TIME, noseArcFor, type Controls, type Maneuver } from './pilot';
-import { SAVE_VERSION, loadedHull, spreadPilot, type ArcadeScores, type PilotSave, type SaveData, type SessionPilot, type SessionSave } from './save';
+import { SAVE_VERSION, STORY_PAID_MAX, loadedHull, spreadPilot, type ArcadeScores, type PilotSave, type SaveData, type SessionPilot, type SessionSave } from './save';
 import type { PortActions, PortResult, PortVerb } from './port';
 import { Boarding, type BoardWire, type BoardingSetup, type ShipSystem, type Tally } from './boarding';
 import { sfx, type SfxName, type SfxOpts } from '../audio/sound';
@@ -66,6 +67,14 @@ export { Pilot, type Controls } from './pilot';
 export const ROLE_PLAYER = 0, ROLE_MERCHANT = 1, ROLE_PATROL = 2, ROLE_PIRATE = 3, ROLE_BOSS = 4;
 /** Seconds between the story enforcers' waves (keepStoryFight; the balance sim waits as long). */
 export const ENFORCER_GAP = 10;
+/** Story ships sent in for the pilots beyond the first in a session (docs/coop-story.md): they withdraw with the beat's own. */
+export const PARTY_TAG = 'party';
+/** A ship the story marks for the pilot (gold on the radar and map, bracketed on the HUD): tagged, and not one of the party's extra fighters. */
+export const storyMark = (s: { tag: string }): boolean => !!s.tag && s.tag !== PARTY_TAG;
+/** How much more of a story ship there is for each pilot beyond the first in a session (hull and shield). */
+export const PARTY_HULL = 0.4;
+/** Mara's run (story.ts mara_run): where her LANTERN waits, and where she is bound. */
+export const MARA_FROM = 'KESTREL HAVEN', MARA_TO = 'SHIPYARD DELTA';
 /** The reckoning's Ashgrave: her hull and shields as shares of the finale's (patchAshgrave). */
 export const ASH_PATCHED = 0.7;
 /** A bug (bugs.ts): hostile to every hull, at peace with its own kind, nobody's to talk to or take. */
@@ -960,8 +969,9 @@ export class World implements StoryHost {
   /** The pilot this machine shows (camera, HUD, menus, the sounds of their own ship): the host, unless told otherwise. */
   local!: Pilot;
   /**
-   * Several players in one session (phase 2 sets it): no story, every gate route open, and nothing
-   * stops space for one pilot's pause, journal, map or boarding (see `stopped`).
+   * Several players in one session (phase 2 sets it): no story unless it is the host's campaign
+   * (`coopStory`, docs/coop-story.md), every gate route open, and nothing stops space for one pilot's
+   * pause, journal, map or boarding (see `stopped`).
    */
   readonly multiplayer: boolean;
   /**
@@ -1009,6 +1019,9 @@ export class World implements StoryHost {
   private missionIds = new WeakMap<Mission, number>();
   private missionSeq = 0;
   readonly story: Story;
+  /** A session whose story is the host's campaign, played by the party (docs/coop-story.md); its votes. */
+  readonly coopStory: boolean;
+  readonly coop: CoopStory | null = null;
   /** A new game's flight school while it runs (tutorial.ts): this world is then a simulation, thrown away when it ends. */
   tutorial: Tutorial | null = null;
   arcadeScores: ArcadeScores = {};
@@ -1076,10 +1089,11 @@ export class World implements StoryHost {
   constructor(
     readonly models: Models,
     private stacks: StackRenderer,
-    opts: { multiplayer?: boolean; mirror?: boolean } = {},
+    opts: { multiplayer?: boolean; mirror?: boolean; story?: boolean } = {},
   ) {
     this.mirror = !!opts.mirror;
     this.multiplayer = !!opts.multiplayer || this.mirror;
+    this.coopStory = this.multiplayer && !this.mirror && !!opts.story;
     for (let i = 0; i < GN * GN; i++) this.grid.push([]);
     this.shields = new ShieldFx(stacks, (s) => this.shieldShards(s));
     this.bugs = new Bugs(this, {
@@ -1125,8 +1139,12 @@ export class World implements StoryHost {
     this.local = host;
     this.story = new Story(this);
     if (this.multiplayer) {
-      // A sandbox: no story, and nothing for it to unlock.
-      this.story.off();
+      // A sandbox: no story (unless it is the host's campaign, played by the party: docs/coop-story.md), and every
+      // route open either way. A guest's copy of the host's story waits for the host's word (net 'st').
+      // (A new campaign's id: a loaded session's save brings its own. Guests' story payouts are kept under it.)
+      if (this.coopStory) { this.coop = new CoopStory(this); this.story.campaign = newCampaign(); }
+      else this.story.off();
+      if (this.mirror) this.story.relay = (what, i) => this.ask?.('story', what, i ?? 0);
       this.routesOpen.fill(true);
     }
     this.loadSector(0, false);
@@ -1424,6 +1442,8 @@ export class World implements StoryHost {
       ...(isDefault(pilot.gear) ? {} : { gear: { ...pilot.gear } }),
       // The layout its positions are at (save.ts spreadPilot moves them on if it is ever spread again).
       layout: SPREAD,
+      // (A guest's story payouts go with their purse: none is not written.)
+      ...(pilot.storyPaid.length ? { storyPaid: pilot.storyPaid.slice(-STORY_PAID_MAX) } : {}),
     };
   }
 
@@ -1450,6 +1470,7 @@ export class World implements StoryHost {
     pilot.tracked = null;
     pilot.credits = d.credits;
     pilot.kills = d.kills;
+    pilot.storyPaid = Array.isArray(d.storyPaid) ? d.storyPaid.filter((k) => typeof k === 'string').slice(-STORY_PAID_MAX) : [];
     d.standing.forEach((v, i) => { pilot.standing[i] = v; });
     d.cargo.forEach((v, i) => { pilot.cargo[i] = v; });
     d.cargoCost.forEach((v, i) => { pilot.cargoCost[i] = v; });
@@ -1538,7 +1559,7 @@ export class World implements StoryHost {
     this.wreckLoot = new Map(d.wreckLoot);
     this.wreckFound = new Set(d.wreckFound);
     if (this.story.active) this.story.resume(d.story ?? null, d.beat, d.complete);
-    else this.routesOpen.fill(true);
+    if (!this.story.active || this.multiplayer) this.routesOpen.fill(true);
     // Loading the sector puts the host's side jobs back into it (their contracts are already on the books).
     this.loadSector(d.sector, false);
     this.enterPilot(host, d);
@@ -1635,7 +1656,8 @@ export class World implements StoryHost {
   /** Whether the jump route to a sector is open (story progress, as in the original; every route where there is no story). */
   unlocked(i: number): boolean {
     // (The flight sim holds the story, but its routes are the real game's.)
-    return i === 0 || (!this.story.active && !this.tutorial) || this.story.complete || this.story.stage >= SECTORS[i].unlockBeat;
+    // (A session's routes are all open, its story or not.)
+    return i === 0 || this.multiplayer || (!this.story.active && !this.tutorial) || this.story.complete || this.story.stage >= SECTORS[i].unlockBeat;
   }
 
   /**
@@ -2206,11 +2228,15 @@ export class World implements StoryHost {
 
   /** The ship this pilot escorts, while she flies: their contract's freighter, or (the host's) Mara's LANTERN. */
   escortOfPilot(pilot: Pilot): Ship | null {
+    let mara: Ship | null = null;
     for (const s of this.ships) {
       if (!s.alive || s.captured || !this.convoyDest(s)) continue;
-      if (s.escortOf ? this.ownerOf(s.escortOf) === pilot : s.tag === 'vip' && pilot === this.host) return s;
+      // (A pilot's own contract comes first.)
+      if (s.escortOf) { if (this.ownerOf(s.escortOf) === pilot) return s; }
+      // (Mara's LANTERN, in a session: any pilot of the party flies her escort, and may take her to port on a convoy jump.)
+      else if (!mara && s.tag === 'vip' && (pilot === this.host || this.multiplayer)) mara = s;
     }
-    return null;
+    return mara;
   }
 
   /** Where an escorted ship is bound (a guest's copy has no `dest` on the wire: the contract names it). */
@@ -2218,11 +2244,26 @@ export class World implements StoryHost {
     return s.dest ?? (s.escortOf ? this.stations[s.escortOf.target] ?? null : null);
   }
 
-  /** The escorted ship in convoy range of the pilot: a warp now would take her along (docs/convoy.md). */
+  /**
+   * The escorted ship in convoy range of the pilot: a warp now would take her along (docs/convoy.md). Never
+   * while another pilot's convoy jump holds her (one convoy at a time: docs/coop-story.md).
+   */
   convoyShip(pilot: Pilot): Ship | null {
     const s = this.escortOfPilot(pilot), p = pilot.ship;
-    if (!s || !p.alive || pilot.berthed) return null;
+    if (!s || !p.alive || pilot.berthed || this.convoyHeld(s, pilot)) return null;
     return Math.hypot(s.x - p.x, s.y - p.y) <= CONVOY_RANGE + p.half + s.half ? s : null;
+  }
+
+  /**
+   * The ship a warp to `t` takes along: the convoy ship (convoyShip), but in a session Mara's LANTERN only on a
+   * jump to where she is bound (her CONVOY TO entry): a pilot of the party warping elsewhere near her leaves
+   * her to her run. Alone, any warp target takes her, as docs/convoy.md has it.
+   */
+  convoyFor(pilot: Pilot, t: { x: number; y: number } | null): Ship | null {
+    const s = this.convoyShip(pilot);
+    if (!s || !this.multiplayer || s.tag !== 'vip') return s;
+    const d = this.convoyDest(s);
+    return d && t && Math.hypot(t.x - d.x, t.y - d.y) < 5 ? s : null;
   }
 
   /** The ship jumping with this pilot's warp, if it is a convoy jump. (A guest's own copy works it out: the host decides.) */
@@ -2230,12 +2271,12 @@ export class World implements StoryHost {
     const w = pilot.warp;
     if (w.phase === 0) return null;
     if (!this.mirror) return w.convoy?.alive ? w.convoy : null;
-    return w.phase <= 2 ? this.convoyShip(pilot) : null;
+    return w.phase <= 2 ? this.convoyFor(pilot, w.target) : null;
   }
 
-  /** The escorted ship is held by a convoy jump's align, charge or run-up: her own helm waits. */
-  private convoyHeld(s: Ship): boolean {
-    for (const q of this.pilots) if (q.warp.convoy === s && q.warp.phase >= 1 && q.warp.phase <= 3) return true;
+  /** The escorted ship is held by a convoy jump's align, charge or run-up (another pilot's than `but`): her own helm waits. */
+  private convoyHeld(s: Ship, but: Pilot | null = null): boolean {
+    for (const q of this.pilots) if (q !== but && q.warp.convoy === s && q.warp.phase >= 1 && q.warp.phase <= 3) return true;
     return false;
   }
 
@@ -2263,7 +2304,7 @@ export class World implements StoryHost {
     w.free = false;
     w.interdicted = false;
     // Her in convoy range: she jumps with the pilot, on her drive (the client pays).
-    const c = this.convoyShip(pilot);
+    const c = this.convoyFor(pilot, t);
     w.convoy = c;
     this.hear(pilot, 'warpCharge');
     if (c) {
@@ -2292,8 +2333,12 @@ export class World implements StoryHost {
 
   /** Units of fuel a jump to this place burns (none on a convoy jump: the client's drive). */
   warpFuel(pilot: Pilot, t: { x: number; y: number }): number {
-    const p = pilot.ship;
-    if (this.convoyShip(pilot)) return 0;
+    if (this.convoyFor(pilot, t)) return 0;
+    return this.fuelTo(pilot.ship, t);
+  }
+
+  /** Units of fuel the pilot's own drive burns to a place. */
+  private fuelTo(p: Ship, t: { x: number; y: number }): number {
     return Math.max(1, Math.ceil(Math.hypot(t.x - p.x, t.y - p.y) / FUEL_RANGE));
   }
 
@@ -2306,7 +2351,7 @@ export class World implements StoryHost {
     if (this.surface) return 'TOO MUCH AIR - NO WARP ON A PLANET';
     if (Math.hypot(t.x - p.x, t.y - p.y) < t.stop + p.half + 700) return `ALREADY AT ${t.label}`;
     // A convoy jump is on the client's drive: the pilot's cooldown and fuel do not come into it.
-    if (this.convoyShip(pilot)) return '';
+    if (this.convoyFor(pilot, t)) return '';
     if (pilot.warpCool > 0) return `WARP DRIVE COOLING - ${Math.ceil(pilot.warpCool)}S`;
     const need = this.warpFuel(pilot, t);
     if (pilot.fuel < need) return `NOT ENOUGH FUEL - ${need} NEEDED, ${pilot.fuel} ABOARD`;
@@ -2399,7 +2444,8 @@ export class World implements StoryHost {
       if ((bar >= 0 && bar >= (w.exitBar ?? bar)) || w.t >= w.dur + 1 / BEAT_HZ) {
         // A convoy jump is on the client's drive: the pilot's fuel and cooldown are untouched.
         if (!c) {
-          pilot.fuel = Math.max(0, pilot.fuel - this.warpFuel(pilot, t));
+          // (A jump that did not take her is the pilot's own, even if she has come into range since it began.)
+          pilot.fuel = Math.max(0, pilot.fuel - this.fuelTo(p, t));
           pilot.warpCool = 18 + p.cls * 3;
         }
         const dx = t.x - p.x, dy = t.y - p.y, d = Math.hypot(dx, dy) || 1;
@@ -3580,6 +3626,9 @@ export class World implements StoryHost {
     this.hear(pilot, 'launch');
     this.tell(pilot, d.mode === 'planet' ? `LIFTING OFF FROM ${st.def.name}` : `DEPARTING ${st.def.name}`, C.cyan);
     this.hush = hushed;
+    // (In a session another pilot may have been flying all along, so the party's flying never stopped: a decisive
+    // beat waiting for READY asks again anyway. With nobody else up, the story sees the party take off, as alone.)
+    if (this.coopStory && this.storyParty().includes(pilot) && this.storyFlying()) this.story.relaunched();
   }
 
   /** Begin the docking / landing approach to a station or planet port. */
@@ -5642,7 +5691,8 @@ export class World implements StoryHost {
 
   /** An escorted freighter waits for her escort (the pilot who signed for her; Mara's ship for the host): off the station at the start, and whenever they fall behind. */
   private escortHolds(s: Ship, dest: Station): boolean {
-    const pilot = (s.escortOf ? this.ownerOf(s.escortOf) : null) ?? this.host;
+    // (Mara's, in a session: whichever pilot of the party is nearest her.)
+    const pilot = (s.escortOf ? this.ownerOf(s.escortOf) : null) ?? (this.coopStory && s.tag === 'vip' ? this.nearestOfParty(s) : null) ?? this.host;
     const p = pilot.ship;
     const d = p.alive && !pilot.berthed ? Math.hypot(p.x - s.x, p.y - s.y) : Infinity;
     if (s.holding) {
@@ -5745,7 +5795,7 @@ export class World implements StoryHost {
     if (!pilot) return;
     pilot.credits += m.reward;
     // (An interlude between chapters counts the jobs Razz finishes.)
-    if (pilot === this.host) this.story.noteJob();
+    if (this.storyParty().includes(pilot)) this.story.noteJob();
     const race = m.race ?? this.stations[m.giver]?.def.race;
     if (race !== undefined) this.adjustStanding(pilot, race, m.standing, '');
     this.hear(pilot, 'missionDone');
@@ -5818,7 +5868,10 @@ export class World implements StoryHost {
     const c = this.story.choose(i);
     if (!c) return;
     const pilot = this.host;
-    if (c.credits && c.credits > 0) this.storyReward(c.credits, c.credits >= 1000 ? 'PAYMENT FROM THE CONTACT' : 'ADVANCE FROM THE CONTACT');
+    // (In a session the party answered together: every pilot is paid and every pilot's standing moves, a
+    // guest once per campaign: storyPayees.)
+    const payees = (c.credits ?? 0) > 0 || c.standing ? this.storyPayees(`${this.story.id}:${c.text}`) : [];
+    if (c.credits && c.credits > 0) this.payStory(payees, c.credits, c.credits >= 1000 ? 'PAYMENT FROM THE CONTACT' : 'ADVANCE FROM THE CONTACT');
     else if (c.credits) {
       // A payment (the reply is offered only when Razz can make it).
       pilot.credits = Math.max(0, pilot.credits + c.credits);
@@ -5827,8 +5880,128 @@ export class World implements StoryHost {
     }
     if (c.standing) {
       const [race, delta] = c.standing;
-      this.adjustStanding(pilot, race, delta, '');
-      this.tell(pilot, `${RACES[race].name} STANDING ${delta > 0 ? '+' : ''}${delta}`, delta > 0 ? C.green : C.orange);
+      for (const q of payees) {
+        this.adjustStanding(q, race, delta, '');
+        this.tell(q, `${RACES[race].name} STANDING ${delta > 0 ? '+' : ''}${delta}`, delta > 0 ? C.green : C.orange);
+      }
+    }
+  }
+
+  // ---- the story in a session (docs/coop-story.md; game/coopStory.ts counts the votes)
+
+  /** The pilot of the party in flight nearest a ship (null: none in flight). */
+  nearestOfParty(s: Ship): Pilot | null {
+    let best: Pilot | null = null, bd = Infinity;
+    for (const q of this.storyParty()) {
+      if (!q.ship.alive || q.berthed) continue;
+      const d = Math.hypot(q.ship.x - s.x, q.ship.y - s.y);
+      if (d < bd) { bd = d; best = q; }
+    }
+    return best;
+  }
+
+  /**
+   * Every pilot of the party is shot down (waiting to respawn) at once. (A pilot aboard a boarded ship, or down
+   * in the hive, is still in the fight on foot, their own ship shot away or not.)
+   */
+  partyDown(): boolean {
+    return this.storyParty().every((q) => !q.boarding && (!q.ship.alive || q.deadTimer > 0));
+  }
+
+  /**
+   * Who a story payout goes to: the party. In a session a guest is paid each payout of the campaign once (by
+   * `key`, kept with their purse: PilotSave.storyPaid). The host's purse is the session save's, so a loaded save
+   * that replays a beat pays the host again, as alone; a guest who came back with a newer purse of their own
+   * (World.welcome: the copy their machine kept) already has it, and one who came back as the save had them has not.
+   */
+  storyPayees(key?: string): Pilot[] {
+    const party = this.storyParty();
+    if (!this.coopStory || !key) return party;
+    const k = `${this.story.campaign}:${key}`;
+    return party.filter((q) => {
+      if (q === this.host) return true;
+      if (q.storyPaid.includes(k)) return false;
+      q.storyPaid.push(k);
+      if (q.storyPaid.length > STORY_PAID_MAX) q.storyPaid.splice(0, q.storyPaid.length - STORY_PAID_MAX);
+      return true;
+    });
+  }
+
+  /** The pilots the story's party is: everyone flying in the session (Razz alone in single player). */
+  storyParty(): Pilot[] {
+    return this.coopStory ? this.pilots.filter((q) => !q.auto) : [this.host];
+  }
+
+  /** A pilot picks a reply on the channel: in a session a vote (a guest's goes to the host), else Razz's answer. */
+  storyPick(pilot: Pilot, i: number): void {
+    if (this.mirror) this.story.choose(i);
+    else if (this.coop) this.coop.vote(pilot, i);
+    else this.chooseReply(i);
+  }
+
+  /** In a session: this pilot has picked a reply in the vote on the channel now (a guest's screen knows its own pick at once). */
+  storyVoted(pilot: Pilot): boolean {
+    const st = this.story;
+    if (!this.multiplayer || !st.choosing) return false;
+    if (this.mirror && pilot === this.local && st.votedOn === st.serial) return true;
+    return !!st.coop?.votes.some((v) => v[0] === pilot.id);
+  }
+
+  /**
+   * The comms has this pilot's helm and keys: a reply to pick. Alone, until it is said; in a session only until
+   * they have picked (the party's count can take a while, and nothing stops for it).
+   */
+  storyPicking(pilot: Pilot): boolean {
+    return this.story.choosing && !this.storyVoted(pilot);
+  }
+
+  /**
+   * A pilot moves the channel on (ENTER): any pilot of the party may. A guest's own screen finishes the line
+   * first and then asks for the next, naming the line it saw (`serial`): one already moved on is not moved again.
+   */
+  storyNext(pilot: Pilot, remote = false, serial = -1): void {
+    const st = this.story;
+    if (this.mirror) { st.advance(); return; }
+    if (!this.storyParty().includes(pilot)) return;
+    if (remote) {
+      // (A guest's ask names the line they saw: one that names no line, or another, moves nothing.)
+      if (st.line < 0 || !Number.isInteger(serial) || serial !== st.serial) return;
+      st.chars = Math.max(st.chars, st.text.length);
+    }
+    st.advance();
+  }
+
+  /** A pilot hails the contact of a decisive beat that waits (ENTER in flight): the ready check comes again. */
+  storyHail(pilot: Pilot): boolean {
+    if (!this.mirror && !this.storyParty().includes(pilot)) return false;
+    return pilot.ship.alive && this.story.hail();
+  }
+
+  /** CONTINUE THE STORY (the journal, in an interlude): in a session, a vote of the party. */
+  storyContinue(pilot: Pilot): boolean {
+    if (this.coop) return this.coop.goOn(pilot);
+    return this.story.continueStory();
+  }
+
+  /** The story as a session's host tells its guests: its record, and its channel with the story's ships' tags. Null: no story. */
+  storyWire(): { rec: StoryRecord; chan: StoryChannel } | null {
+    if (!this.coopStory || !this.story.active) return null;
+    const tags: [number, string][] = [];
+    for (const s of this.ships) if (s.alive && s.tag && !s.pilot) tags.push([s.inst.id, s.tag]);
+    return { rec: this.story.record(), chan: this.story.channel(tags) };
+  }
+
+  /**
+   * A guest, each frame and as the host's channel comes: the story's ships here take their tags (the HUD's
+   * markers and Mara's convoy read them). Mara's LANTERN is bound where the host's is (her `dest` is not on the
+   * wire): the guest's own nav menu then offers the convoy jump, as it does for a contract's freighter.
+   */
+  mirrorStoryTags(): void {
+    const tags = new Map(this.story.wiredTags);
+    for (const s of this.ships) {
+      if (s.pilot) continue;
+      s.tag = tags.get(s.netId) ?? '';
+      if (s.tag === 'vip' && !s.dest) s.dest = this.stations.find((q) => q.def.name === MARA_TO) ?? null;
     }
   }
 
@@ -5836,8 +6009,46 @@ export class World implements StoryHost {
   // StoryHost
   // ------------------------------------------------------------------------------------------
 
-  /** A beat's ships come for the host (the story is theirs). */
+  /** How much more of a story ship there is for the party (1 alone: PARTY_HULL more for each pilot beyond the first). */
+  get storyScale(): number {
+    return 1 + PARTY_HULL * Math.max(0, this.storyParty().length - 1);
+  }
+
+  /** A story ship made tougher for the party (hull and shield, as they stand: a shield that is out stays out; nothing alone). */
+  private scaleStoryShip(s: Ship): void {
+    const k = this.storyScale;
+    if (k === 1) return;
+    s.hull = Math.round(s.hull * k);
+    s.hullMax = Math.round(s.hullMax * k);
+    s.shield = Math.round(s.shield * k);
+    s.shieldMax = Math.round(s.shieldMax * k);
+  }
+
+  /**
+   * A beat's ships come for the host (the story is theirs); in a session they are tougher for the party
+   * (storyScale), and as many fighters again as an encounter adds for the pilots beyond the first
+   * (partyExtra) come with them, after the other pilots (tagged PARTY_TAG: they withdraw with the beat's own).
+   */
   spawnStoryShips(kind: Spawn): boolean {
+    const ok = this.spawnStoryKind(kind);
+    if (ok && this.coopStory && (kind === 'tail' || kind === 'enforcers' || kind === 'hauler' || kind === 'boss')) {
+      const others = this.storyParty().filter((q) => q !== this.host && q.ship.alive);
+      // (Those still about from the last wave count: never more than partyExtra at once.)
+      const h = this.host.ship, n = this.partyExtra - this.ships.filter((s) => s.alive && s.tag === PARTY_TAG).length;
+      for (let i = 0; i < n; i++) {
+        const a = this.rnd() * TAU, d = 1300 + i * 140;
+        const s = this.placeShip(this.makeShip(R_HELIOS, C_FIGHTER, ROLE_PIRATE), h.x + Math.sin(a) * d, h.y + Math.cos(a) * d, 0);
+        // (Not the beat's own: named apart from the shadow, and no objective's colour on the radar, map or HUD: storyMark.)
+        s.tag = PARTY_TAG;
+        s.label = kind === 'tail' ? 'SHADOW ESCORT (FIGHTER)' : 'COMBINE ESCORT (FIGHTER)';
+        s.committed = true;
+        s.target = others.length ? others[i % others.length].ship : h;
+      }
+    }
+    return ok;
+  }
+
+  private spawnStoryKind(kind: Spawn): boolean {
     const p = this.host.ship;
     const at = (d: number) => {
       const a = this.rnd() * TAU;
@@ -5849,6 +6060,7 @@ export class World implements StoryHost {
       s.tag = 'tail';
       s.label = 'SHADOW (UNKNOWN)';
       s.target = p;
+      this.scaleStoryShip(s);
     } else if (kind === 'enforcers') {
       // In waves: the two fighters (one at a time on EASY and NORMAL, together on HARD and ACE: difficulty.ts
       // pack), then (once they are down) the frigate; on ACE a fighter rides with her (untagged: she does not
@@ -5865,6 +6077,7 @@ export class World implements StoryHost {
         // (Cheap enforcers, as Halvarn says: lighter than their class on the easier levels, difficulty.ts enfHull.)
         s.hullMax = s.hull = Math.round(s.hullMax * this.diff.enfHull);
         s.shieldMax = s.shield = Math.round(s.shieldMax * this.diff.enfHull);
+        this.scaleStoryShip(s);
       });
       if (k >= 2 && this.diff.escort) {
         const [x, y] = at(1400);
@@ -5884,6 +6097,7 @@ export class World implements StoryHost {
       s.label = 'BRIGHTLINE HAULER';
       s.hullMax = s.hull = Math.round(s.hullMax * 1.5);
       s.target = p;
+      this.scaleStoryShip(s);
       const [ex, ey] = at(1300);
       const e = this.placeShip(this.makeShip(R_HELIOS, C_FIGHTER, ROLE_PIRATE), ex, ey, 0);
       e.label = 'COMBINE ESCORT (FIGHTER)';
@@ -5903,7 +6117,7 @@ export class World implements StoryHost {
       }
     } else if (kind === 'vip') {
       // Mara Vann's ship holds off Kestrel Haven until her escort joins her, then runs for Shipyard Delta.
-      const from = this.stations.find((q) => q.def.name === 'KESTREL HAVEN'), to = this.stations.find((q) => q.def.name === 'SHIPYARD DELTA');
+      const from = this.stations.find((q) => q.def.name === MARA_FROM), to = this.stations.find((q) => q.def.name === MARA_TO);
       if (this.sectorIndex !== 0 || !from || !to) return false;
       const a = Math.atan2(to.x - from.x, to.y - from.y);
       const off = from.inst.model.radius * from.inst.scale + 170;
@@ -5926,8 +6140,9 @@ export class World implements StoryHost {
       // unless she is coming back to a fight she left (a surface trip: keepStoryFight), hurt as she was.
       const kept = this.bossKept;
       const s = this.placeAshgrave(x, y, 0, !kept && this.story.flags.has('trench_run:ok') && b?.id === 'ashgrave');
-      if (kept) { s.hull = Math.max(1, Math.round(s.hullMax * kept.hull)); s.shield = Math.round(s.shieldMax * kept.shield); }
       if (b?.id !== 'ashgrave' && !kept) this.patchAshgrave(s);
+      this.scaleStoryShip(s);
+      if (kept) { s.hull = Math.max(1, Math.round(s.hullMax * kept.hull)); s.shield = Math.round(s.shieldMax * kept.shield); }
       s.target = p;
       this.say(kept ? 'THE ASHGRAVE HAS FOUND YOU AGAIN' : 'WARNING: CAPITAL SHIP INBOUND - ASHGRAVE', C.red);
       if (this.bellowsT > 0) this.say(`HER SHIELDS ARE OUT FOR ${Math.round(this.bellowsT)} SECONDS - BOARD HER: CLOSE, SLOW, ALONGSIDE`, C.orange);
@@ -5973,6 +6188,8 @@ export class World implements StoryHost {
       if (this.alliesT > 20) { this.alliesT = 0; this.storyDismiss('ally'); this.say('YOUR ALLIES HEAD HOME', C.green); }
     } else this.alliesT = 0;
     if (b?.spawn !== 'enforcers' && this.ships.some((s) => s.alive && s.tag === 'escort')) this.storyDismiss('escort');
+    // (The party's extra fighters go with the fight they came for: won, lost, retried or moved on.)
+    if (!st.fighting && this.ships.some((s) => s.alive && s.tag === PARTY_TAG)) this.storyDismiss(PARTY_TAG);
     if (!b?.spawn || !st.fighting) return;
     const kind = b.spawn;
     if (kind !== 'tail' && kind !== 'enforcers' && kind !== 'hauler' && kind !== 'boss') return;
@@ -5982,7 +6199,8 @@ export class World implements StoryHost {
       this.keepT = -1;
       return;
     }
-    if (this.surface || this.trench.active || !this.storyFlying()) return;
+    // (They come for the host, the story's own pilot, in a session too: once the host is in open space.)
+    if (this.surface || this.trench.active || !this.storyInFlight(this.host)) return;
     // (The enforcers' next wave gives Razz ten seconds' breath: the shields come back.)
     if (this.keepT < 0) this.keepT = kind === 'enforcers' && st.kills > 0 ? ENFORCER_GAP : 4;
     this.keepT -= dt;
@@ -6017,7 +6235,20 @@ export class World implements StoryHost {
   }
 
   distanceTo(name: string, kind: 'station' | 'planet'): number {
-    const p = this.host.ship;
+    // In a session the party meets an arrival: the nearest pilot in flight counts (a pilot docked there is there).
+    if (this.coopStory) {
+      let best = Infinity;
+      for (const q of this.storyParty()) {
+        if (kind === 'station' && q.docked?.def.name === name) return 0;
+        if (q.ship.alive && q.deadTimer <= 0) best = Math.min(best, this.distanceFrom(q.ship, name, kind));
+      }
+      return best;
+    }
+    return this.distanceFrom(this.host.ship, name, kind);
+  }
+
+  /** Distance from a ship to a named station's docking ring or a planet's approach (Infinity if unknown or out of reach). */
+  private distanceFrom(p: Ship, name: string, kind: 'station' | 'planet'): number {
     if (kind === 'station') {
       const st = this.stations.find((s) => s.def.name === name);
       return st ? Math.max(0, Math.hypot(st.x - p.x, st.y - p.y) - st.dockRange) : Infinity;
@@ -6031,16 +6262,24 @@ export class World implements StoryHost {
     return pl ? Math.hypot(pl.x - p.x, pl.y - p.y) - (pl.r + 380) : Infinity;
   }
 
-  storyReward(credits: number, text: string): void {
-    const pilot = this.host;
-    pilot.credits += credits;
-    this.hear(pilot, text.startsWith('OBJECTIVE') ? 'objective' : 'credits');
-    this.tell(pilot, `${text}  +${credits} CR`, C.gold);
+  /** A beat's pay (or a contact's): every pilot of the party gets all of it (a guest once per payout: storyPayees). */
+  storyReward(credits: number, text: string, key?: string): void {
+    this.payStory(this.storyPayees(key), credits, text);
+  }
+
+  private payStory(payees: Pilot[], credits: number, text: string): void {
+    for (const pilot of payees) {
+      pilot.credits += credits;
+      this.hear(pilot, text.startsWith('OBJECTIVE') ? 'objective' : 'credits');
+      this.tell(pilot, `${text}  +${credits} CR`, C.gold);
+    }
   }
 
   storyFailed(text: string): void {
-    this.hear(this.host, 'missionFail');
-    this.tell(this.host, text, C.red);
+    for (const q of this.storyParty()) {
+      this.hear(q, 'missionFail');
+      this.tell(q, text, C.red);
+    }
   }
 
   /** A failed beat's ships leave: they jump out in a flash (a tail that got away, a flagship that ran). */
@@ -6061,15 +6300,24 @@ export class World implements StoryHost {
 
   /** A decisive beat goes back to waiting for Razz: its ships have withdrawn (storyDismiss), and so do Razz's allies. */
   storyRetry(text: string): void {
-    this.hear(this.host, 'missionFail');
-    this.tell(this.host, text, C.orange);
+    for (const q of this.storyParty()) {
+      this.hear(q, 'missionFail');
+      this.tell(q, text, C.orange);
+    }
     this.storyDismiss('ally');
     this.storyDismiss('escort');
+    this.storyDismiss(PARTY_TAG);
   }
 
-  /** Razz is alive and in flight (not in port, not docking, not boarding, not dead). */
+  /**
+   * Razz is alive and in flight (not in port, not docking, not boarding, not dead): the contact calls then. In a
+   * session, any pilot of the party in flight (the party back in flight after a retry is asked again).
+   */
   storyFlying(): boolean {
-    const pilot = this.host;
+    return this.storyParty().some((q) => this.storyInFlight(q));
+  }
+
+  private storyInFlight(pilot: Pilot): boolean {
     return pilot.ship.alive && pilot.deadTimer <= 0 && !pilot.docked && !pilot.boarding && pilot.dockSeq.phase === 0;
   }
 
@@ -6079,10 +6327,9 @@ export class World implements StoryHost {
     return c >= C_FRIGATE ? 'warship' : c === C_FIGHTER ? 'fighter' : c === C_SHUTTLE ? 'shuttle' : 'transport';
   }
 
-  /** Story clocks run while the host is in flight, not in port or aboard a boarded ship. */
+  /** Story clocks run while the host is in flight, not in port or aboard a boarded ship (in a session: while any pilot of the party is). */
   storyClock(): boolean {
-    const pilot = this.host;
-    return !pilot.docked && !pilot.boarding && pilot.dockSeq.phase === 0;
+    return this.storyParty().some((pilot) => !pilot.docked && !pilot.boarding && pilot.dockSeq.phase === 0);
   }
 
   funds(): number {
@@ -6091,8 +6338,22 @@ export class World implements StoryHost {
 
   /** What an interlude's goals read (story.ts Goal): the hull flown, its system upgrade levels, the hull whole. */
   storyKit(): { cls: number; upgrades: number; repaired: boolean } {
-    const p = this.host.ship;
-    return { cls: p.cls, upgrades: p.upgrades.reduce((a, b) => a + b, 0), repaired: p.hull >= p.hullMax };
+    // (In a session, the party's: every pilot's hull, upgrades and repairs count, so the weakest of them is read.)
+    let cls = Infinity, upgrades = Infinity, repaired = true;
+    for (const q of this.storyParty()) {
+      const p = q.ship;
+      cls = Math.min(cls, p.cls);
+      upgrades = Math.min(upgrades, p.upgrades.reduce((a, b) => a + b, 0));
+      repaired &&= p.hull >= p.hullMax;
+    }
+    return { cls, upgrades, repaired };
+  }
+
+  /** What an interlude counts as earned: the party's credits together (in single player, Razz's). */
+  partyFunds(): number {
+    let sum = 0;
+    for (const q of this.storyParty()) sum += q.credits;
+    return sum;
   }
 
   /**
@@ -6102,7 +6363,7 @@ export class World implements StoryHost {
    */
   private interludeOffers(st: Station): void {
     const d = this.story.interlude;
-    if (!d || this.multiplayer) return;
+    if (!d || this.mirror) return;
     const tag = `${d.offer.who}: `;
     if (st.missions.some((m) => m.title.startsWith(tag))) return;
     for (const kind of ['deliver', 'bounty'] as const) {
@@ -6169,7 +6430,8 @@ export class World implements StoryHost {
     if (this.trench.active && this.trench.phase === TR_RUN) {
       // With Corwin's recorder aboard, the nav marks his line: the way through the next barrier, then the Bellows.
       if (this.story.flags.has('hive:proof') && this.story.current?.trigger === 'trench') {
-        const p = this.host.ship;
+        // (The next barrier ahead of the pilot this machine shows: a guest's own, in a session.)
+        const p = this.local.ship;
         const next = this.trench.layout.barriers.filter((q) => q.y > p.y + 40 && q.kind === 'plate').sort((a, c) => a.y - c.y)[0];
         if (next) return { x: (next.gap[0] + next.gap[1]) / 2, y: next.y, label: "CORWIN'S LINE" };
       }
@@ -6329,6 +6591,8 @@ export class World implements StoryHost {
     for (let i = this.ships.length - 1; i >= 0; i--) if (!this.ships[i].alive && !this.ships[i].pilot) this.ships.splice(i, 1);
     for (let i = this.rocks.length - 1; i >= 0; i--) if (!this.rocks[i].alive) this.rocks.splice(i, 1);
     this.particles.update(dt, () => -1e9);
+    // (The party's votes first: a pilot who just joined has not earned their purse.)
+    this.coop?.update(dt);
     this.story.update(dt);
     if (this.story.active) this.keepStoryFight(dt);
     this.tutorial?.update(dt);
@@ -7137,7 +7401,7 @@ export class World implements StoryHost {
           && this.visits(s.role, dest) && this.startVisit(s, dest)) return;
         s.alive = false; // docked at its destination
         if (s.escortOf) this.completeMission(s.escortOf);
-        if (s.tag === 'vip') { this.tell(this.host, `${s.label} HAS MADE PORT`, C.cyan); this.story.onEvent('arrived'); }
+        if (s.tag === 'vip') { for (const q of this.storyParty()) this.tell(q, `${s.label} HAS MADE PORT`, C.cyan); this.story.onEvent('arrived'); }
         if (s.job && s.lead && !s.job.done && !s.job.failed) {
           s.job.failed = true;
           const owner = this.ownerOf(s.job);
@@ -7681,8 +7945,9 @@ export class World implements StoryHost {
       dead.dockSeq.st = null;
       s.inst.scale = s.scale;
       this.tell(dead, 'YOUR SHIP WAS DESTROYED', C.red);
-      // The host shot down in a story fight: that mission is lost.
-      if (dead === this.host) this.story.onEvent('died');
+      // The host shot down in a story fight: that mission is lost (a decisive one, retried). In a session, only
+      // when the whole party is down at once: a pilot shot down alone respawns and rejoins the fight.
+      if (this.coopStory ? this.partyDown() : dead === this.host) this.story.onEvent('died');
       return;
     }
     // A swarm drone is nobody's prize: no bounty, no grudge, no tally.
@@ -7693,7 +7958,7 @@ export class World implements StoryHost {
     const byPlayer = pilot !== null;
     const hostileShip = s.role >= ROLE_PIRATE;
     if (hostileShip && (byPlayer || s.tag)) this.story.onKill(s.tag, 'destroyed');
-    if (s.tag === 'vip') { this.tell(this.host, `${s.label} WAS LOST`, C.red); this.story.onEvent('lost'); }
+    if (s.tag === 'vip') { for (const q of this.storyParty()) this.tell(q, `${s.label} WAS LOST`, C.red); this.story.onEvent('lost'); }
     if (s.escortOf) {
       const owner = this.ownerOf(s.escortOf);
       s.escortOf.failed = true;
@@ -8646,6 +8911,8 @@ export class World implements StoryHost {
     while (me.messages.length && me.messages[0].age > 4) me.messages.shift();
     for (const st of this.stations) if (!st.city) st.inst.yaw += (st.def.type === ST_DEN ? 0.01 : 0.03) * dt;
     this.rebuildGrid();
+    // (The host's story ships, by the tags its channel gave: a ship that came after the channel has its tag too.)
+    if (this.story.active) this.mirrorStoryTags();
     this.updatePrompts(me, dt);
     this.updateJump(dt);
     me.warpCool = Math.max(0, me.warpCool - dt);
@@ -8656,6 +8923,13 @@ export class World implements StoryHost {
     if (me.selected && (!me.selected.alive || this.veiled(me.selected) === 2)) me.selected = null;
     this.spinGate(dt);
     this.animateStations(dt);
+    // The host's story (a session's campaign): the line types out here, and a new one is a transmission.
+    if (this.story.active) {
+      this.story.mirrorTick(dt);
+      const ck = this.story.line >= 0 ? this.story.serial : -1;
+      if (ck >= 0 && ck !== this.commKey) sfx('comm');
+      this.commKey = ck;
+    }
     // What is left of the host's last correction eases in.
     const c = this.corr, k = 1 - Math.exp(-dt / 0.05);
     own.x += c.x * k; own.y += c.y * k; own.heading = wrapAngle(own.heading + c.h * k);

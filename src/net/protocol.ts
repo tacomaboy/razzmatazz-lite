@@ -21,7 +21,9 @@
  *                                                          World.shipRef), 'command' (prize ref, confirmation flag), 'bd' (aboard:
  *                                                          'use' with what and which, 'hackOk' or 'hackFail' with the lock),
  *                                                          'wing' (L: a carrier or dreadnought launches her fighter wing),
- *                                                          'hive' (Enter over a hive's mouth: land there and go in on foot)
+ *                                                          'hive' (Enter over a hive's mouth: land there and go in on foot),
+ *                                                          'story' ('adv' the next line, 'vote' and a reply's number, 'hail' a
+ *                                                          decisive beat's contact, 'go' CONTINUE THE STORY in an interlude)
  *   {t:'ping', c}                              unreliable  clock sync (clock.ts)
  *
  * Host to guest
@@ -43,6 +45,7 @@ import type { Controls } from '../game/pilot';
 import type { ManeuverKind } from '../game/maneuvers';
 import type { BoardEvent, BoardWire } from '../game/boarding';
 import type { PilotSave } from '../game/save';
+import type { StoryChannel, StoryRecord } from '../game/story';
 import type { BoltWire, DockWire, MissionsWire, OwnWire, PickupWire, PilotWire, PortWire, RockWire, SectorWire, ShipWire } from '../game/world';
 
 /** 19: the sector wire carries the host's difficulty (difficulty.ts; guests see it in OPTIONS, the host's rules); 18: ship state carries prize eligibility and command requests carry confirmation (take command from aboard); 17: a light hull too wide for a pad takes a berth (a mirror decides it again on undock), and a hull's boarding deck is held to 1.4x the plain one, so both sides must build them alike; the pilot wire carries a separate thruster level alongside engines; 16: ship snapshots carry an active maneuver's effect timing, including the kick and jink; 15: a boarder's own place on the deck comes in hundredths (it was tenths); 14: a pilot's key (sent with 'pv', offered in the hello) is needed to have a benched pilot back; 13: the sector wire carries the descent (desc), and sectors past 99 are surfaces. */
@@ -61,7 +64,10 @@ import type { BoltWire, DockWire, MissionsWire, OwnWire, PickupWire, PilotWire, 
 // apart and the barrier 2.5 times as far out, so a host and a guest must agree on the layout (and on warp fuel per unit).
 //     Also in 26: charging points on boarded decks and in the hive (game/charge.ts: new furniture both sides must build
 //     alike), and a guest holding USE at one rides as foot-control flag 16.
-export const PROTOCOL = 26;
+// 27: the story in a session (docs/coop-story.md, game/coopStory.ts): the host's campaign is the party's. Its record ('st': beat,
+// flags, journal, interlude) and its channel ('sc': lines, replies, the party's votes and ready check, clock, goals, the story's
+// ships' tags) go to every guest; a guest asks 'story' with 'adv' (next line), 'vote' (a reply), 'hail' (READY again) or 'go' (CONTINUE).
+export const PROTOCOL = 27;
 export const MAX_PILOTS = 4;
 /** Snapshots a second. */
 export const SNAP_HZ = 20;
@@ -171,6 +177,8 @@ export type Event =
   | ['b', ...BoardEvent]                  // something happened aboard (Boarding.mirrorEvent)
   | ['fx', string, ...number[]]           // a special's effect to show and sound (Specials.show): its kind and a few numbers
   | ['W', SectorWire]                     // the world's news: wave, wrecks found, the gate jump
+  | ['st', StoryRecord]                   // the host's story: its beat, flags, journal and interlude (when they change)
+  | ['sc', StoryChannel]                  // and its channel: what is said, the replies and the party's votes, the clock, the goals
   | ['go']                                // the host launched
   | ['end', string];                      // the session is over
 

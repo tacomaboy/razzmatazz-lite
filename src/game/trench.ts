@@ -315,7 +315,7 @@ export class Trench {
     const run = (TRENCH_LEN + WELL_R) / Math.max(20, slow * 0.8);
     const need = Math.ceil((run / BAR_S) * 1.35) + 10;
     // (Corwin's recorder knows the Seam: on the story's run with it aboard, his line is in the nav and the clock has eight bars more.)
-    const corwin = !this.w.multiplayer && this.w.story.current?.trigger === 'trench' && this.w.story.flags.has('hive:proof') ? 8 : 0;
+    const corwin = !this.w.mirror && this.w.story.active && this.w.story.current?.trigger === 'trench' && this.w.story.flags.has('hive:proof') ? 8 : 0;
     return Math.ceil(Math.max(this.tune.bars, need) / 4) * 4 + corwin;
   }
 
@@ -337,7 +337,7 @@ export class Trench {
     this.lastBeat = Math.floor(this.h.beat());
     this.lastBar = Math.floor(this.h.beat() / 4);
     this.scrape.clear();
-    this.storyRun = !this.w.multiplayer && this.w.story.current?.trigger === 'trench';
+    this.storyRun = !this.w.mirror && this.w.story.active && this.w.story.current?.trigger === 'trench';
     this.storyTry = this.w.story.retries;
     this.w.say(`THE CACHE WAKES IN ${this.barsLeft} BARS`, hex(0xff7a3a));
   }

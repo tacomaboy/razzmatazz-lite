@@ -21,7 +21,7 @@ import { WEAPONS } from './weapons';
 import { ARMORY_MAX, MAX_TIER, cleanUpgrades, type Fit } from './outfit';
 import { cleanGear } from './gear';
 import { FIN_CHROME, FIN_GOLD } from '../render/metal';
-import { SESSION_SLOTS, readSession, readable, type PilotSave, type SessionSave, type SessionSlot } from './save';
+import { SESSION_SLOTS, STORY_PAID_MAX, readSession, readable, type PilotSave, type SessionSave, type SessionSlot } from './save';
 
 /**
  * A pilot as a host last sent it, and when (the host's clock, ms since 1970); and the keys hosts gave
@@ -203,6 +203,8 @@ export function cleanPilot(raw: unknown): PilotSave | null {
     ...(isInt(d.razzTone, 0, 63) ? { razzTone: d.razzTone } : {}),
     // The layout spread its positions were written at (none: from before the spread; save.ts spreadPilot).
     ...(typeof d.layout === 'number' && Number.isFinite(d.layout) && d.layout >= 0.1 && d.layout <= 100 ? { layout: d.layout } : {}),
+    // The hosted campaigns' story payouts this purse has had (World.storyPayees).
+    ...(Array.isArray(d.storyPaid) ? { storyPaid: d.storyPaid.filter((k): k is string => typeof k === 'string').slice(-STORY_PAID_MAX).map((k) => k.slice(0, 120)) } : {}),
   };
 }
 
