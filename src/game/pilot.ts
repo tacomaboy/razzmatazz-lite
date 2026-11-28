@@ -112,6 +112,8 @@ export class Pilot {
   gateTooFast = false;
   /** Over a planet with a surface: its pseudo-sector (World.startDescent; -1: none). On a surface: whether they may climb out (no hostile close). */
   descendPrompt = -1;
+  /** Over a planet with a surface but moving too fast to go down (the HUD says to slow, as gateTooFast does). */
+  descendTooFast = false;
   climbPrompt = false;
   /** Seconds the pilot has held into the storm wall (two climb the party out). */
   wallHold = 0;

@@ -68,6 +68,7 @@ import { TouchPad, deckColumn, deckTouch, touchKeys, type TouchButton, type Touc
 import { B as PB, deckPad, padKind, padName, type PadMode, type PadSettings } from './core/gamepad';
 import { PadLayer } from './ui/padLayer';
 import { keys, setMenuExtras, setPromptDevice } from './ui/prompts';
+import { landPrompt } from './ui/landPrompt';
 import { KICKS } from './core/rumble';
 import { PREF_NAMES, PREF_ORDER, askToTurn, assistAim, assistCone, classicStick, cleanPad, fitScale, flickManeuver, loadPrefs, noseError, padFlick, pointToFly, savePrefs } from './core/controls';
 import { fullscreenOnce, lockLandscape, safeInsets } from './core/screen';
@@ -1903,6 +1904,8 @@ async function boot(): Promise<void> {
     /** By touch the context button does the prompt: its line names the action without the key. */
     // (By touch the context button says it; by pad the prompt's button is drawn: ui/prompts.ts.)
     const say = (line: string): string => (touchLive ? line.replace(/^ENTER - /, '') : keys(line, 'flight'));
+    // What Enter does at a port or over a planet (the prompt line and the touch button's word).
+    const land = landPrompt(me, world.host);
     // One prompt line sits just above the comms panel (or the bottom HUD); the feed stacks above it.
     const promptY = comms ? comms.y - 9 : fb.height - 62;
     const flightPanels = !me.docked && !pausedMenu && !journal.open && !jump.menu && !warp.menu && (!showHelp || chat !== null);
@@ -2094,13 +2097,15 @@ async function boot(): Promise<void> {
         // Near the Ashgrave: what boarding her still needs (shields down, close, slow).
         else if (world.boardHint(me)) drawPrompt(fb, world.boardHint(me)!, hex(0xff9a4a), promptY);
         else if (me.scanning > 0) drawPrompt(fb, `SCANNING ${Math.round(me.scanning * 100)}% - HOLD STILL`, hex(0x6ff3ff), promptY);
-        else if (me.dockPrompt) drawPrompt(fb, say(me.dockPrompt.planet ? `ENTER - LAND ON ${me.dockPrompt.def.name}` : me.dockPrompt.city ? `ENTER - LAND AT ${me.dockPrompt.def.name}` : `ENTER - DOCK AT ${me.dockPrompt.def.name}`), undefined, promptY);
-        else if (me.descendPrompt >= 0) drawPrompt(fb, say(me !== world.host ? `${world.host.name} TAKES THE PARTY DOWN` : `ENTER - DESCEND TO ${surfaceDefOf(me.descendPrompt)?.planet ?? ''}`), hex(0x8fd0ff), promptY);
+        // Dock at a station, land at a city or (from orbit) on a port planet, or over a planet with a surface go down (ui/landPrompt.ts).
+        else if (land && !land.hint) drawPrompt(fb, say(land.line), land.color, promptY);
         else if (world.surface && world.descent.phase === 0) drawPrompt(fb, say(me !== world.host ? `${world.host.name} TAKES THE PARTY UP` : me.climbPrompt ? 'ENTER - CLIMB TO ORBIT' : 'HOSTILES CLOSE - NO CLIMB'), hex(0x4a8aa0), promptY);
-        // Escorting, with her in convoy range and the drive free: her drive will carry the pair of you (docs/convoy.md).
-        else if (world.convoyShip(me) && !world.massLocked(me)) {
-          const ct = world.warpTargets(me)[0];
+        else {
+          // Escorting, with her in convoy range and the drive free: her drive will carry the pair of you (docs/convoy.md).
+          const ct = world.convoyShip(me) && !world.massLocked(me) ? world.warpTargets(me)[0] : null;
           if (ct && ct.label.startsWith('CONVOY') && !world.warpBlock(me, ct)) drawPrompt(fb, touchLive ? `MAP - ${ct.label}` : keys(`M - ${ct.label}`, 'flight'), hex(0x8fe08a), promptY);
+          // Over a planet with a surface, too fast to go down: told to slow (as at the gate).
+          else if (land) drawPrompt(fb, land.line, land.color, promptY);
         }
       }
       // A gunner can always go back to their own ship.
@@ -2143,8 +2148,7 @@ async function boot(): Promise<void> {
       else if (me.commandPrompt) contextLabel = 'TAKE COMMAND';
       else if (me.boardPrompt) contextLabel = 'BOARD';
       else if (me.hivePrompt) contextLabel = 'LAND';
-      else if (me.dockPrompt) contextLabel = me.dockPrompt.planet || me.dockPrompt.city ? 'LAND' : 'DOCK';
-      else if (me.descendPrompt >= 0) contextLabel = me === world.host ? 'DESCEND' : '';
+      else if (land && !land.hint) contextLabel = land.button;
       else if (world.surface && world.descent.phase === 0) contextLabel = me === world.host && me.climbPrompt ? 'CLIMB' : '';
     }
     contextY = comms ? Math.max(30, promptY - 14) : promptY + 10;
