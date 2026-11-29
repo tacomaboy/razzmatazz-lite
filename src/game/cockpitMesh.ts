@@ -11,11 +11,25 @@ export interface Face {
   glass: number;
   ink: number;
   screen: number;
+  /** One face of a closed solid, its normal outward: not drawn while it faces away from the eye. */
+  cull?: boolean;
+  /** (game/cockpit3d.ts: a still face's glow from the screens and the lamps, worked out once.) */
+  spill?: number;
+  lampF?: number[];
 }
 export type Model = Face[];
-const at = (a: Vec, b: Vec, t: number): Vec => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
 
-function face(mesh: Model, points: readonly Vec[], color: number, glass = 0, ink = 0, screen = -1): void {
+/** Make the faces from `from` on one closed solid round `c`: each normal turned outward, and culled facing away. */
+export function solid(mesh: Model, from: number, c: Vec): void {
+  for (let i = from; i < mesh.length; i++) {
+    const f = mesh[i], n = f.normal;
+    if ((f.center[0]-c[0])*n[0] + (f.center[1]-c[1])*n[1] + (f.center[2]-c[2])*n[2] < 0) f.normal = [-n[0], -n[1], -n[2]];
+    f.cull = true;
+  }
+}
+export const at = (a: Vec, b: Vec, t: number): Vec => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
+
+export function face(mesh: Model, points: readonly Vec[], color: number, glass = 0, ink = 0, screen = -1): void {
   const [a, b, c] = points;
   const x = b[0] - a[0], y = b[1] - a[1], z = b[2] - a[2];
   const u = c[0] - a[0], v = c[1] - a[1], w = c[2] - a[2];
@@ -26,23 +40,24 @@ function face(mesh: Model, points: readonly Vec[], color: number, glass = 0, ink
   mesh.push({ points, center, normal: [nx / len, ny / len, nz / len], color, glass, ink, screen });
 }
 
-function join(mesh: Model, a: readonly Vec[], b: readonly Vec[], colors: readonly number[]): void {
+export function join(mesh: Model, a: readonly Vec[], b: readonly Vec[], colors: readonly number[]): void {
   for (let i = 0; i < a.length; i++) {
     const j = (i + 1) % a.length;
     face(mesh, [a[i], a[j], b[j], b[i]], colors[i % colors.length]);
   }
 }
 
-function block(mesh: Model, x: number, y: number, z: number, w: number, h: number, d: number, c: number, edge = c, ink = 0): void {
+export function block(mesh: Model, x: number, y: number, z: number, w: number, h: number, d: number, c: number, edge = c, ink = 0): void {
   const plane = (z: number): Vec[] => [[x-w,y+h,z],[x+w,y+h,z],[x+w,y-h,z],[x-w,y-h,z]];
-  const a = plane(z-d), b = plane(z+d);
+  const a = plane(z-d), b = plane(z+d), from = mesh.length;
   face(mesh, a, c, 0, ink);
   join(mesh, a, b, [edge, c]);
   face(mesh, b, c);
+  solid(mesh, from, [x, y, z]);
 }
 
 /** Rectangular extrusion with a brass cap down its cabin-facing edge. */
-function rib(mesh: Model, a: Vec, b: Vec, width: number, depth: number, c: number, stripe = GOLD): void {
+export function rib(mesh: Model, a: Vec, b: Vec, width: number, depth: number, c: number, stripe = GOLD): void {
   const dx = b[0] - a[0], dy = b[1] - a[1], len = Math.hypot(dx, dy) || 1;
   const x = -dy / len * width, y = dx / len * width;
   const ring = (p: Vec): Vec[] => [[p[0]-x,p[1]-y,p[2]-depth],[p[0]+x,p[1]+y,p[2]-depth],
@@ -55,6 +70,31 @@ function rib(mesh: Model, a: Vec, b: Vec, width: number, depth: number, c: numbe
     const line = (p: Vec, t: number): Vec => [p[0]+x*t,p[1]+y*t,p[2]-depth-.003];
     face(mesh, [line(a,.45),line(b,.45),line(b,.68),line(a,.68)], stripe);
   }
+}
+
+/** Ship detail: dark seams, light bevels, gilt studs and inlays, laid a hair proud of a face. */
+export const SEAM = 0x3a2a24, BEVEL = 0xeadcb8, GILT = 0xf2c14e;
+/** A point of a four-cornered face (u along its first edge, v down its second), `lift` off it toward the eye's side. */
+function onQuad(q: readonly Vec[], u: number, v: number, lift: number): Vec {
+  const a = at(q[0], q[1], u), b = at(q[3], q[2], u), p = at(a, b, v);
+  const e1 = [q[1][0]-q[0][0], q[1][1]-q[0][1], q[1][2]-q[0][2]], e2 = [q[3][0]-q[0][0], q[3][1]-q[0][1], q[3][2]-q[0][2]];
+  let n = [e1[1]*e2[2]-e1[2]*e2[1], e1[2]*e2[0]-e1[0]*e2[2], e1[0]*e2[1]-e1[1]*e2[0]];
+  const l = Math.hypot(n[0], n[1], n[2]) || 1;
+  n = n.map(c => c / l);
+  // (Toward the eye, at the origin.)
+  if (n[0]*p[0] + n[1]*p[1] + n[2]*p[2] > 0) n = n.map(c => -c);
+  return [p[0] + n[0]*lift, p[1] + n[1]*lift, p[2] + n[2]*lift];
+}
+/** A strip on a four-cornered face, u0..u1 along it and v0..v1 down it. */
+export function strip(mesh: Model, q: readonly Vec[], u0: number, u1: number, v0: number, v1: number, color: number, lift = .006): void {
+  face(mesh, [onQuad(q,u0,v0,lift), onQuad(q,u1,v0,lift), onQuad(q,u1,v1,lift), onQuad(q,u0,v1,lift)], color);
+}
+/** A gilt stud on a face (a small proud block, its top lit). */
+function stud(mesh: Model, q: readonly Vec[], u: number, v: number, r = .022, color = GILT): void {
+  // (One small proud square: from the seat a stud is a pixel or two.)
+  const e = Math.hypot(q[1][0]-q[0][0], q[1][1]-q[0][1], q[1][2]-q[0][2]), f = Math.hypot(q[3][0]-q[0][0], q[3][1]-q[0][1], q[3][2]-q[0][2]);
+  const du = r / e, dv = r / f;
+  face(mesh, [onQuad(q,u-du,v-dv,.01), onQuad(q,u+du,v-dv,.01), onQuad(q,u+du,v+dv,.01), onQuad(q,u-du,v+dv,.01)], color);
 }
 
 function lancet(mesh: Model, left: readonly Vec[], width: number, depth: number, c: number): void {
@@ -76,12 +116,23 @@ function lectern(mesh: Model, side: number): void {
     p(-w+.12,-h,d),p(w-.12,-h,d),p(w,-h+.13,d),p(w,h-.13,d),
     p(w-.12,h,d),p(-w+.12,h,d),p(-w,h-.13,d),p(-w,-h+.13,d),
   ];
-  const back = rim(.92,.71,.43), outer = rim(.90,.68,-.05), bevel = rim(.82,.59,-.18);
+  // The screen's glass (half across, half down the slope), and the rings round it.
+  const SW = .86, SH = .58;
+  const back = rim(SW+.18,SH+.21,.43), outer = rim(SW+.16,SH+.18,-.05), bevel = rim(SW+.08,SH+.09,-.18);
   join(mesh, outer, back, [STONE, IRON, BRONZE]);
+  // The housing's sides: a seam down the middle of each, a gilt bead along its front edge, studs down it.
+  for (let k = 0; k < 8; k++) {
+    const q = [outer[k], outer[(k+1)%8], back[(k+1)%8], back[k]];
+    strip(mesh, q, 0, 1, .02, .07, k % 2 ? GOLD : BEVEL, .005);
+    if (k % 2 === 0) {
+      strip(mesh, q, .48, .52, .1, 1, SEAM, .005);
+      for (const u of [.2, .8]) stud(mesh, q, u, .3, .02);
+    }
+  }
   join(mesh, outer, bevel, [IVORY, GOLD, STONE]);
   const inner = [
-    p(-.71,-.47,-.18),p(.71,-.47,-.18),p(.71,-.47,-.18),p(.71,.47,-.18),
-    p(.71,.47,-.18),p(-.71,.47,-.18),p(-.71,.47,-.18),p(-.71,-.47,-.18),
+    p(-SW,-SH,-.18),p(SW,-SH,-.18),p(SW,-SH,-.18),p(SW,SH,-.18),
+    p(SW,SH,-.18),p(-SW,SH,-.18),p(-SW,SH,-.18),p(-SW,-SH,-.18),
   ];
   // Long rim faces share the inset edge with the four small corner facets.
   for (let i = 0; i < 8; i++) {
@@ -89,13 +140,13 @@ function lectern(mesh: Model, side: number): void {
     face(mesh, i % 2 ? [bevel[i], bevel[j], inner[i]] : [bevel[i], bevel[j], inner[j], inner[i]], i === 0 ? GOLD : BRONZE);
   }
   const screen = (d: number): Vec[] => {
-    const l = side > 0 ? -.71 : .71, r = -l;
-    return [p(l,-.47,d),p(r,-.47,d),p(r,.47,d),p(l,.47,d)];
+    const l = side > 0 ? -SW : SW, r = -l;
+    return [p(l,-SH,d),p(r,-SH,d),p(r,SH,d),p(l,SH,d)];
   };
   join(mesh, screen(-.18), screen(-.13), [DARK, IRON]);
   face(mesh, screen(-.13), DARK, 0, 0, side > 0 ? 1 : 0);
-  for (const u of [-.66, -.32, .32, .66]) {
-    const a = p(u,.53,-.217);
+  for (const u of [-SW+.06, -SW*.45, SW*.45, SW-.06]) {
+    const a = p(u,SH+.045,-.217);
     block(mesh, a[0], a[1], a[2], .025, .018, .014, GOLD, BRONZE);
   }
 }
@@ -138,6 +189,13 @@ export function buildHelios(): Model {
     const floor = ([x,y,z]: Vec): Vec => [x,y-2.0,z-.86];
     rib(mesh, a, b, .047, .080, BRONZE);
     face(mesh, [a,b,down(b),down(a)], i === 4 ? BRONZE : IVORY);
+    if (i !== 4) {
+      // The shelf's plating: seams across with a bevel of light beside each, a gilt inlay along it, studs by the lip.
+      const q = [a, b, down(b), down(a)], long = Math.hypot(b[0]-a[0], b[2]-a[2]) > 1;
+      for (const u of long ? [.34, .67] : [.5]) { strip(mesh, q, u - .008, u + .008, .1, 1, SEAM); strip(mesh, q, u + .008, u + .022, .1, 1, BEVEL); }
+      strip(mesh, q, 0, 1, .56, .6, GOLD);
+      for (let k = 0; k < (long ? 6 : 3); k++) stud(mesh, q, (k + .5) / (long ? 6 : 3), .2, .018);
+    }
     face(mesh, [down(a),down(b),floor(b),floor(a)], i === 4 ? IRON : BRONZE);
     if (i === 2 || i === 6) {
       const d0 = at(down(a),floor(a),.11), d1 = at(down(b),floor(b),.11);
@@ -146,8 +204,6 @@ export function buildHelios(): Model {
   }
   for (const side of [-1, 1]) {
     lectern(mesh, side);
-    block(mesh,side*.93,-1.42,1.94,.10,.17,.08,IRON,GOLD);
-    for (let i = 0; i < 3; i++) block(mesh,side*.93,-1.32-i*.060,1.85,.052,.011,.012,BRONZE,GOLD);
     const top: Vec[] = [[side*2.40,-.93,2.17],[side*4.70,-.71,2.53],[side*4.25,-1.21,1.34],[side*2.37,-1.26,1.40]];
     face(mesh, top, BRONZE);
     const bottom = top.map(([x,y,z]): Vec => [x,y-.66,z]);
@@ -159,10 +215,14 @@ export function buildHelios(): Model {
     face(mesh,[on(.08,.16),on(.67,.16),on(.64,.83),on(.08,.83)],STONE);
     rib(mesh,on(.09,.16),on(.675,.16),.013,.019,GOLD,0);
     for (let i = 0; i < 5; i++) rib(mesh,on(.19+i*.08,.34),on(.19+i*.08,.61),.021,.017,DARK,0);
-    for (let i = 0; i < 3; i++) {
+    for (let i = 0; i < 4; i++) {
       const [x,y,z] = on(.17+i*.12,.73);
-      block(mesh,x,y,z,.034,.025,.011,IRON,GOLD,i === 0 ? 0xffbf70 : 0);
+      block(mesh,x,y,z,.034,.025,.011,IRON,GOLD,[0xffbf70, 0x8ee8a0, 0, 0xff7a5a][i]);
     }
+    // The panel's studs at its corners, a seam across it.
+    const panel = [on(.08,.16),on(.67,.16),on(.64,.83),on(.08,.83)];
+    for (const [u, v] of [[.05,.08],[.95,.08],[.95,.92],[.05,.92]]) stud(mesh, panel, u, v, .022);
+    strip(mesh, panel, .02, .98, .84, .87, SEAM, .008);
   }
 
   // Recessed round sun-dish, with a wide gold annulus round its phosphor.
@@ -181,71 +241,46 @@ export function buildHelios(): Model {
     block(mesh,x,y,z-.038,.032,.018,.009,DARK,BRONZE,i + 1);
   }
 
-  // Bases are bolted down while the handles and gloves pivot above them.
-  block(mesh,.48,-1.57,1.70,.20,.10,.18,DARK,BRONZE);
-  block(mesh,-1.58,-1.49,1.64,.28,.065,.29,DARK,GOLD);
-  for (const x of [-1.82,-1.31]) rib(mesh,[x,-1.405,1.42],[x,-1.405,1.91],.022,.018,BRONZE);
-  // Combiner glass above a little projector, with a phosphor pipper on the same plane.
-  block(mesh,0,-1.025,2.94,.19,.055,.17,DARK,GOLD);
-  for (const side of [-1, 1]) {
-    rib(mesh,[side*.24,-1.07,2.94],[side*.31,-.75,3.03],.026,.031,BRONZE);
-  }
-  const aim = (x: number, y: number): Vec => [x,y,3.0+(y+.86)*.31];
-  const pane = [aim(-.30,-.88),aim(.30,-.88),aim(.34,.38),aim(.24,.54),aim(-.24,.54),aim(-.34,.38)];
-  face(mesh,pane,0x74d0cd,.084);
-  for (let i = 1; i < pane.length; i++) {
-    const a = pane[i], b = pane[(i+1)%pane.length];
-    const inset = (p: Vec): Vec => [p[0]*.951,p[1]*.977-.004,p[2]-.009];
-    face(mesh,[a,b,inset(b),inset(a)],0x9ceed7,i === 3 ? .52 : .29);
-  }
-  const mark = (x: number, y: number, w: number, h: number, alpha: number): void => {
-    face(mesh,[aim(x-w,y-h),aim(x+w,y-h),aim(x+w,y+h),aim(x-w,y+h)].map(p => [p[0],p[1],p[2]-.004]),0x9ceed7,alpha);
-  };
-  mark(0,.288,.019,.018,.85);
-  mark(-.125,.288,.04,.011,.72);
-  mark(.125,.288,.04,.011,.72);
-  mark(0,.157,.011,.031,.57);
   // Set the furniture and sight inside the bow, with the canopy ribs farther from the eye.
   for (const f of mesh.slice(furnitureStart)) {
     f.points = f.points.map(cabinScale);
     f.center = cabinScale(f.center);
   }
+  combiner(mesh);
   return mesh;
 }
 
-function grip(mesh: Model, stick: boolean): void {
-  if (stick) {
-    block(mesh,0,.18,0,.051,.24,.045,IRON,BRONZE);
-    block(mesh,0,.44,0,.088,.096,.074,DARK,IRON);
-    block(mesh,-.02,.505,-.073,.034,.023,.011,0x975e46);
-  } else {
-    block(mesh,0,.11,0,.037,.15,.047,IRON,BRONZE);
-    block(mesh,0,.255,0,.145,.047,.064,DARK,GOLD);
+/**
+ * The gunsight's combiner (cabin frame, final units): a small lancet of clear glass on the glare shield's lip, leaning
+ * back, round the nose's line. The sight is drawn at infinity on that line (game/cockpit3d.ts), so its middle is seen on
+ * the glass as far off the glass's middle as the head is off its rest (up to 0.2 across and 0.08 down in a hard turn,
+ * game/seat.ts): at rest the glass frames the ring with room to spare, and the ring's middle stays on it at full lean.
+ */
+export const COMBINER = { z: 1.64, lean: .17, hw: .29, bot: .19, spring: .50, apex: .70 };
+const onGlass = (x: number, y: number, d = 0): Vec => [x, y, COMBINER.z + (y - COMBINER.bot) * COMBINER.lean + d];
+/** The combiner glass's outline, round from its lower left. */
+export const COMBINER_GLASS: readonly Vec[] = (() => {
+  const { hw, bot, spring, apex } = COMBINER, out: Vec[] = [onGlass(-hw, bot), onGlass(hw, bot)];
+  // (A pointed arch: each side an arc from where it springs to the point.)
+  const n = 6, rise = apex - spring, r = (hw * hw + rise * rise) / (2 * hw);
+  for (let i = 0; i <= n; i++) { const y = spring + rise * i / n, x = hw - r + Math.sqrt(Math.max(0, r * r - (y - spring) ** 2)); out.push(onGlass(i === n ? 0 : x, y)); }
+  for (let i = n - 1; i >= 0; i--) { const y = spring + rise * i / n, x = hw - r + Math.sqrt(Math.max(0, r * r - (y - spring) ** 2)); out.push(onGlass(-x, y)); }
+  return out;
+})();
+/** The projector's face toward the pilot (its beat strip), cabin frame. */
+export const PROJECTOR: Vec = [0, -.535, 1.47];
+
+function combiner(mesh: Model): void {
+  const g = COMBINER_GLASS, n = g.length;
+  // The projector on the lip: a dark box with a gilt top edge and the lens window on top.
+  block(mesh, 0, -.545, 1.555, .105, .03, .085, DARK, GOLD);
+  block(mesh, 0, -.508, 1.56, .07, .008, .05, 0x3b2f2a, GOLD, 0x8a6a3a);
+  // Two slender gilt posts from the projector's ends up to the glass's foot.
+  for (const side of [-1, 1]) rib(mesh, [side * .085, -.52, 1.58], [side * (COMBINER.hw - .015), COMBINER.bot + .01, 1.62], .0075, .008, BRONZE, 0);
+  // A hair of gilt round the glass (its frame), a little thicker along its foot.
+  for (let i = 0; i < n; i++) {
+    const a = g[i], b = g[(i + 1) % n], w = i === 0 ? .013 : .0085;
+    const ex = b[0] - a[0], ey = b[1] - a[1], l = Math.hypot(ex, ey) || 1, nx = ey / l * w, ny = -ex / l * w;
+    face(mesh, [a, b, [b[0] + nx, b[1] + ny, b[2] - .002], [a[0] + nx, a[1] + ny, a[2] - .002]], i === 0 ? BRONZE : GOLD);
   }
-  const y = stick ? .385 : .235, side = stick ? 1 : -1;
-  // The fingers overlap the grip. The wrist and cuff reach down toward the lap.
-  block(mesh,side*.093,y,-.05,.079,.097,.065,GLOVE,KNUCKLE);
-  block(mesh,side*.115,y-.015,-.12,.044,.046,.012,0x774c45,GLOVE);
-  for (let i = 0; i < 4; i++) {
-    const f = y+.052-i*.034;
-    block(mesh,side*(.013+i*.006),f,-.076,.066,.014,.032,KNUCKLE,GLOVE);
-  }
-  block(mesh,side*.048,y+.072,.012,.063,.028,.04,GLOVE,KNUCKLE);
-  const wrist: Vec[] = [[side*.03,y-.06,-.105],[side*.15,y-.045,-.12],[side*.16,y-.048,.01],[side*.045,y-.059,.019]];
-  const cuff = wrist.map(([x,h,z]): Vec => [x*1.24+side*.12,h-.212,z-.13]);
-  const sleeve = cuff.map(([x,h,z]): Vec => [x*1.29+side*.12,h-.29,z-.15]);
-  join(mesh,wrist,cuff,[GLOVE,KNUCKLE,DARK]);
-  join(mesh,cuff,sleeve,[IRON,DARK,GLOVE]);
-  join(mesh,cuff,cuff.map(([x,h,z]): Vec => [x+side*.025,h-.042,z-.022]),[GOLD,BRONZE,BRONZE]);
 }
-
-export const buildControl = (stick: boolean): Model => {
-  const mesh: Model = [];
-  grip(mesh,stick);
-  for (const f of mesh) {
-    f.points = f.points.map(cabinScale);
-    f.center = cabinScale(f.center);
-  }
-  return mesh;
-};
-

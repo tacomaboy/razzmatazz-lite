@@ -27,7 +27,7 @@ import { SeatView, type SeatAim } from '../../src/game/seat';
 import { hex } from '../../src/render/color';
 import type { Vec } from '../../src/render/mesh';
 import { drawGlassRipple, ShieldFx } from '../../src/render/shieldFx';
-import { Cockpit3d, hasCockpitMesh } from '../../src/game/cockpit3d';
+import { BOW_CUT, Cockpit3d, hasCockpitMesh } from '../../src/game/cockpit3d';
 import { sheetPose } from './dash';
 
 const need = ['helios_fighter', 'helios_shuttle', 'helios_transport', 'helios_cruiser', 'helios_frigate', 'helios_dreadnought', 'vex_cruiser', 'ossar_fighter', 'ossar_freighter', 'ossar_cruiser', 'vex_fighter', 'station_trading'];
@@ -134,7 +134,12 @@ function render(sc: Scene, W: number, H: number, seat: SeatView, rig: CameraRig,
   if (first) {
     ship.spT = sc.cloak ? 1 : 0;
     stacks.ghostPhase = sc.cloak ? 2 : 0;
-    seat.drawOwn(stacks, ship);
+    // (The scripted dash's clock, tools/gallery/dash.ts: a fresh shield hit this frame lights the bow too.)
+    const poseTime = 12.3 + (pose ? poseFrame / 60 : 0);
+    if (sc.shieldHit) { shields.shells.clear(); shields.hit(ship, ship.x + 20, ship.y + 2, ship.z + 3, poseTime - .037, .62, false); }
+    const fineBow = !sc.painted && seat.kind === 'helm' && hasCockpitMesh(ship.race, ship.cls);
+    seat.drawOwn(stacks, ship, fineBow ? BOW_CUT : null);
+    if (fineBow) cockpit.drawBow(seat, ship, stacks, shields, poseTime);
     ship.spT = 0;
   } else if (sc.mode !== VIEW_FIRST) { stacks.draw(ship.inst); for (const m of ship.mounts) if (m.inst) stacks.draw(m.inst); }
   outlinePass(fb, cam);
@@ -179,12 +184,21 @@ function render(sc: Scene, W: number, H: number, seat: SeatView, rig: CameraRig,
   else drawCockpit(fb, view, 1);
 }
 
-/** Time the same full frame path without PNG encoding, after the camera has settled. */
-export function timeSeat(sc: Scene, w: number, h: number): number {
+/**
+ * Time the same full frame path without PNG encoding, after the camera has settled. `turning`: her hull swings a
+ * little every frame (the world, the sun on the cockpit and its light all move), else she holds still.
+ */
+export function timeSeat(sc: Scene, w: number, h: number, turning = false): number {
   const { seat, rig } = run(sc, w, h);
+  const s = sc.ship, heading = s.heading, x = s.x, y = s.y;
   const start = performance.now();
-  for (let i = 0; i < 60; i++) render(sc, w, h, seat, rig, true);
-  return (performance.now() - start) / 60;
+  for (let i = 0; i < 60; i++) {
+    if (turning) place(s, x, y, heading + (i + 1) * 0.012, sc.roll ?? 0, sc.pitch ?? 0);
+    render(sc, w, h, seat, rig, true);
+  }
+  const ms = (performance.now() - start) / 60;
+  if (turning) place(s, x, y, heading, sc.roll ?? 0, sc.pitch ?? 0);
+  return ms;
 }
 
 /** Run a scene to its last frame. */

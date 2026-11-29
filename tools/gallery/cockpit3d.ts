@@ -5,18 +5,21 @@ import type { Vec } from '../../src/render/mesh';
 import { resetFx } from '../../src/ui/cockpit/fx';
 import { dash, pageOf, P_COM, P_TGT, resetDash } from '../../src/ui/cockpit/pages';
 import { poser } from './dash';
+import { cockpitStats } from '../../src/game/cockpit3d';
 import { helm, mk, others, place, run, seatFb, setPose, timeSeat, type Scene } from './seats';
 
-const set = 'cockpit3d', w = 480, h = 270;
+// SET=<folder> writes to gallery/<folder>; POSES=<regexp> picks poses; NO_BEFORE=1 skips the painted references; NO_TIME=1 skips timing.
+const set = process.env.SET ?? 'cockpit3d', w = 480, h = 270;
+const only = process.env.POSES ? new RegExp(process.env.POSES) : null;
 const ship = place(mk(0, 0, 'helios_fighter', 1), 0, 0, 0);
 const behind: Vec = [.54, .76, -.36], low: Vec = [.80, -.59, -.11];
 const poses: Scene[] = [
-  { name: 'rest', what: 'Level flight past a station and a ship, sun behind and to port.' },
-  { name: 'bank-lock', what: 'Hard left bank, an enemy fighter ahead and its live target picture on the right.', roll: -.93, turn: -1, u: -.75 },
-  { name: 'shield-hit', what: 'A fresh starboard shield ripple throws blue light across the cockpit.', shieldHit: true },
-  { name: 'sun-low', what: 'A low port sun rakes across the console bevels and canopy ribs.', sun: low },
-  { name: 'lean', what: 'The pilot leans right and down, shifting the furniture against the bow and sky.', turn: 1, u: 1, v: 1 },
-  { name: 'comm', what: 'Mara Vann calls and her live portrait appears on the right screen.' },
+  { name: 'rest', what: 'level flight, the head at rest, the sun high behind on the left, a trading station ahead and a ship off the nose.' },
+  { name: 'bank-lock', what: 'banked hard left in a turn, an enemy fighter close ahead being locked.', roll: -.93, turn: -1, u: -.75 },
+  { name: 'shield-hit', what: 'level flight, the head at rest; a shot hits her shield forward on the starboard side this frame.', shieldHit: true },
+  { name: 'sun-low', what: 'level flight, the head at rest, the sun low ahead on the left.', sun: low },
+  { name: 'lean', what: 'a hard right turn with the aim to the right: the head leaned right and down.', turn: 1, u: 1, v: 1 },
+  { name: 'comm', what: 'level flight, the head at rest, a story contact calling on the comm.' },
 ].map(sc => ({ ship, me: helm, mode: VIEW_FIRST, frames: 48, sun: behind, ...sc, settle: true, settled: () => { resetFx(); resetDash(); } }));
 
 function prepare(sc: Scene): void {
@@ -41,16 +44,21 @@ const hit = new Float32Array([1.47, .037]);
 const shots: Shot[] = [];
 let rest: Uint32Array | undefined;
 for (const sc of poses) {
-  for (const painted of [true, false]) {
+  if (only && !only.test(sc.name)) continue;
+  for (const painted of process.env.NO_BEFORE ? [false] : [true, false]) {
     prepare(sc);
     const { seat } = run({ ...sc, painted }, w, h);
     const name = (painted ? 'before-' : '') + sc.name;
     savePng(set, name, seatFb.color, w, h, 1);
     savePng(set, name + '@3x', seatFb.color, w, h, 3);
     const tags = { pose: sc.name, cockpit: painted ? 'painted' : 'polygon' };
-    const what = (painted ? 'Painted reference. ' : 'Helios polygon cockpit. ') + sc.what;
-    shots.push({ name, what, tags }, { name: name + '@3x', what, tags: { ...tags, scale: 3 } });
+    // (Neutral: what the pose is, never what the judge should find in it. The judge sees the 3x pictures.)
+    const what = "First person from the pilot's seat of a Helios fighter (the solar empire: warm gold and ivory metal, pointed arches), with " +
+      (painted ? 'the painted cockpit (2D layers over the 3D view): ' : 'the cockpit drawn as 3D geometry round the eye: ') + sc.what +
+      " The pilot flies and aims through the window, over the ship's own bow.";
+    shots.push({ name: name + '@3x', what, tags: { ...tags, scale: 3 } });
     if (!painted) {
+      if (process.env.RECTS) console.log(name, 'screens at', Array.from(dash.rects).join(' '), 'head', seat.hx.toFixed(3), seat.hy.toFixed(3), seat.hz.toFixed(3));
       if (dash.rects[2] < 50 || dash.rects[6] < 50 || dash.rects[3] < 30 || dash.rects[7] < 30)
         throw new Error(name + ': display glass is too small or clipped');
       if ((sc.name === 'comm' && pageOf(1) !== P_COM) || (sc.name === 'bank-lock' && pageOf(1) !== P_TGT))
@@ -66,14 +74,22 @@ for (const sc of poses) {
   }
 }
 saveManifest(set, shots);
-for (const sc of poses.slice(0, 2)) {
-  const times = [Infinity, Infinity];
-  for (let i = 0; i < 5; i++) for (const n of i % 2 ? [1, 0] : [0, 1]) {
-    prepare(sc);
-    times[n] = Math.min(times[n], timeSeat({ ...sc, painted: n === 0 }, w, h));
+// Frame time: the best of RUNS (default 5) runs of 60 frames, painted and polygon alternating, held still and turning.
+const runs = Number(process.env.RUNS ?? 5);
+for (const sc of process.env.NO_TIME ? [] : poses.slice(0, 2))
+  for (const turning of [false, true]) {
+    const times = [Infinity, Infinity];
+    for (let i = 0; i < runs; i++) for (const n of i % 2 ? [1, 0] : [0, 1]) {
+      prepare(sc);
+      times[n] = Math.min(times[n], timeSeat({ ...sc, painted: n === 0 }, w, h, turning));
+    }
+    console.log(sc.name + (turning ? ', turning' : ', held still') + ' ms/frame, painted ' + times[0].toFixed(2) + ' / polygon ' + times[1].toFixed(2) + ' (+' + (times[1] - times[0]).toFixed(2) + ')');
+    if (process.env.STATS) {
+      const S = cockpitStats, n = Math.max(1, S.frames);
+      console.log('  cockpit share, ms/frame: bow ' + (S.bow / n).toFixed(3) + ', screens ' + (S.screens / n).toFixed(3) + ', controls ' + (S.controls / n).toFixed(3) + ', cabin ' + (S.cabin / n).toFixed(3) + ', displays ' + (S.displays / n).toFixed(3) + ', glass+sight+rim ' + (S.sight / n).toFixed(3));
+    }
+    for (const k of Object.keys(cockpitStats) as (keyof typeof cockpitStats)[]) cockpitStats[k] = 0;
   }
-  console.log(sc.name + ' ms/frame, painted ' + times[0].toFixed(2) + ' / polygon ' + times[1].toFixed(2));
-}
 setPose(null);
 console.log('OK: wrote ' + shots.length + ' pictures to gallery/' + set);
 

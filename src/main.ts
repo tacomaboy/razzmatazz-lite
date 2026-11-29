@@ -27,7 +27,7 @@ import { drawBarrier, drawShieldAlarm } from './render/barrier';
 import { drawManeuverEcho, drawManeuverFx, maneuverFx, maneuverLight } from './render/maneuverFx';
 import { drawSpecialFx } from './render/specialFx';
 import { drawGlassRipple, drawShields } from './render/shieldFx';
-import { Cockpit3d, hasCockpitMesh } from './game/cockpit3d';
+import { BOW_CUT, Cockpit3d, hasCockpitMesh } from './game/cockpit3d';
 import { SPECIALS } from './game/specials';
 import { wingSize } from './game/titans';
 import { drawWarp } from './render/warp';
@@ -1689,7 +1689,10 @@ async function boot(): Promise<void> {
     }
     // From the seat: the ship the eye is aboard, drawn from inside (and a gunner's own turret round them).
     const seated = eyeInHull && rig.seat !== null && pl0.alive && !me.landed;
-    if (seated) seat.drawOwn(stacks, pl0);
+    // (A Helios fighter's helm: her cockpit is built in real 3D, and her bow under its glass finer than her hull's nose.)
+    const fineBow = seated && seat.kind === 'helm' && hasCockpitMesh(pl0.race, pl0.cls);
+    if (seated) seat.drawOwn(stacks, pl0, fineBow ? BOW_CUT : null);
+    if (fineBow) cockpitMesh.drawBow(seat, pl0, stacks, world.shields, world.time);
 
     const pl = p;
     let hx = fb.width / 2, hy = fb.height / 2, shipPx = 40;

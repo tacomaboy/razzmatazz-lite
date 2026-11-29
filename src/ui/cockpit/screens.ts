@@ -63,6 +63,15 @@ function lookOf(race: number, side: number, st: Style): Look {
   return l;
 }
 
+/**
+ * A screen's dark glass and its grain (game/cockpit3d.ts fills the glass round a picture laid on a 3D face with
+ * them): texel (x, y) is `glass2` where (x + y) % 4 is 0, else `glass`, as the picture's own glass is drawn.
+ */
+export function screenGlass(race: number, side: number, st: Style): { glass: number; glass2: number; rows: boolean } {
+  const L = lookOf(race, side, st);
+  return { glass: L.glass, glass2: L.glass2, rows: L.pic === 3 };
+}
+
 // ---- drawing, clipped to the glass ---------------------------------------------------------------------
 
 let O = new Uint32Array(0), OW = 0, OH = 0;

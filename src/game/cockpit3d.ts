@@ -1,7 +1,10 @@
 import type { Camera } from '../render/camera';
-import { hex, mix, shade } from '../render/color';
+import { hex, mix } from '../render/color';
 import { FrameBuffer } from '../render/framebuffer';
-import { MeshRaster, type MeshVertex } from '../render/mesh';
+import { CABIN_ID, MeshRaster, type MeshVertex, type Vec } from '../render/mesh';
+
+/** The id the pilot's hands and the controls carry in the framebuffer (tools/mp/views.ts: never over a screen's picture). */
+export const HAND_ID = CABIN_ID + 2;
 import { SHIELD_FX, type ShieldFx } from '../render/shieldFx';
 import type { StackRenderer } from '../render/stack';
 import { cracks, HELIOS_STYLE, type CockpitView } from '../ui/cockpit';
@@ -9,43 +12,153 @@ import { fx, trackFx } from '../ui/cockpit/fx';
 import type { Widget } from '../ui/cockpit/kit';
 import { clearScreens, dash, dashSeat, tickPages } from '../ui/cockpit/pages';
 import { pictureFrame } from '../ui/cockpit/picture';
-import { drawRadar, drawScreen } from '../ui/cockpit/screens';
+import { drawRadar, drawScreen, screenGlass } from '../ui/cockpit/screens';
+import { drawWidgetAt } from '../ui/cockpit/live';
 import type { SeatView } from './seat';
 import type { Ship } from './world';
-import { buildControl, buildHelios, cabinScale, DARK, LAMPS, RADAR_W, SCREEN_H, SCREEN_LIGHTS, SCREEN_W, type Model } from './cockpitMesh';
+import { buildHelios, cabinScale, COMBINER_GLASS, DARK, LAMPS, PROJECTOR, SCREEN_LIGHTS, type Face, type Model } from './cockpitMesh';
+import { buildControls, stickPose, throttlePose, type ControlPose } from './cockpitGloves';
+import { buildBow } from './cockpitBow';
+export { BOW_CUT } from './cockpitBow';
 
 const hull = buildHelios();
 const solid = hull.filter(f => !f.glass);
 const glass = hull.filter(f => f.glass);
-const stick = buildControl(true), throttle = buildControl(false);
+const controls = buildControls();
+const bow = buildBow();
+/** How far ahead of the eye her bow is recorded, at the nearest (past every piece of the cabin). */
+const BOW_NEAR = 1.8;
 const base: Model = solid.filter(f => f.screen < 0);
 const displays: Model = solid.filter(f => f.screen >= 0);
 const uv: readonly (readonly [number, number])[] = [[0,0],[1,0],[1,1],[0,1]];
 const AMBER = hex(0xffc77b);
-const BLUE = hex(0x74b9ff);
 const FIRE = hex(0xffac64);
+/** The shield's flash: saturated cyan, and the white-cyan of its rim. */
+const CYAN = hex(0x46d2ff), RIM = hex(0xd8fbff);
+const cyanAt = (f: number): number => f <= 1 ? mix(hex(0x06202e), CYAN, Math.max(0, f)) : mix(CYAN, hex(0xa6f2ff), Math.min(1, (f - 1) * 2));
+
+/**
+ * Shade toward warm umber (red kept longest, blue lost first) under 1, toward warm white over it: the cabin's shade is
+ * umber and amber-brown, never the world's night blue (render/color.ts shade), which turns tan grey and gold olive.
+ */
+export function warmShade(c: number, f: number): number {
+  // (Written by the local coding model, qwen3-coder-next, to this file's spec.)
+  if (f === 1) return (c | 0xff000000) >>> 0;
+  
+  let r = c & 255;
+  let g = (c >> 8) & 255;
+  let b = (c >> 16) & 255;
+  
+  if (f < 1) {
+    // Darken toward warm umber
+    const f08 = f ** 0.8;
+    const f10 = f ** 1.0;
+    const f13 = f ** 1.3;
+    r = Math.round(r * f08);
+    g = Math.round(g * f10);
+    b = Math.round(b * f13);
+    
+    // Mix 12% toward umber (52, 34, 20) scaled by (1 - f)
+    const scale = 0.12 * (1 - f);
+    r = r + (52 - r) * scale;
+    g = g + (34 - g) * scale;
+    b = b + (20 - b) * scale;
+  } else {
+    // Brighten toward warm white (255, 244, 222)
+    const scale = Math.min(1, (f - 1) * 0.85);
+    r = r + (255 - r) * scale;
+    g = g + (244 - g) * scale;
+    b = b + (222 - b) * scale;
+  }
+  
+  // Clamp and return
+  r = Math.min(255, Math.max(0, Math.round(r)));
+  g = Math.min(255, Math.max(0, Math.round(g)));
+  b = Math.min(255, Math.max(0, Math.round(b)));
+  
+  return (0xff000000 | (b << 16) | (g << 8) | r) >>> 0;
+}
+/** The radar's dark phosphor glass. */
+const RADAR_GLASS = hex(0x21170c);
 const screenLights = SCREEN_LIGHTS.map(cabinScale), lampLights = LAMPS.map(cabinScale);
 const clamp = (f: number): number => Math.max(0, Math.min(1, f));
 const band = (f: number): number => Math.round(f * 12) / 12;
 
+/**
+ * The helm's rest view, for which the cabin is laid out: 80 degrees of field over 270 rows, so a unit of the
+ * cabin `z` ahead of the eye is F_REF / z pixels. The pictures' sizes are given at it and scale with the real one.
+ */
+export const F_REF = 270 / (2 * Math.tan(40 * Math.PI / 180));
+/** Each main screen's picture (pixels at F_REF), and the radar's disc. */
+export const PIC_W = 88, PIC_H = 48, RADAR_D = 45;
+/** The glass round a picture filled with its own grain (texels each side of it). */
+const GRAIN_X = 26, GRAIN_Y = 20;
+
+/**
+ * Where each display's picture is pinned (cabin frame): the point of its glass seen at the middle of the largest
+ * picture-shaped rectangle that fits in the glass from the rest eye. Laid on the screen pixel for pixel round
+ * wherever that point is seen, the picture keeps every pixel (3 x 5 lettering whole) while its glass, toed in toward the
+ * pilot, keeps its perspective round it.
+ */
+function pinOf(f: Face, aspect: number): Vec {
+  const P = f.points.map(p => [F_REF * p[0] / p[2], -F_REF * p[1] / p[2]]);
+  const inside = (x: number, y: number): boolean => {
+    let s = 0;
+    for (let i = 0; i < P.length; i++) {
+      const a = P[i], b = P[(i + 1) % P.length];
+      const c = Math.sign((b[0] - a[0]) * (y - a[1]) - (b[1] - a[1]) * (x - a[0]));
+      if (!c) continue;
+      if (!s) s = c; else if (c !== s) return false;
+    }
+    return true;
+  };
+  let cx0 = 0, cy0 = 0;
+  for (const p of P) { cx0 += p[0] / P.length; cy0 += p[1] / P.length; }
+  let best = -1, bx = cx0, by = cy0;
+  for (let dx = -10; dx <= 10; dx += .5) for (let dy = -8; dy <= 8; dy += .5) {
+    const x = cx0 + dx, y = cy0 + dy;
+    let lo = 0, hi = 200;
+    for (let k = 0; k < 24; k++) {
+      const m = (lo + hi) / 2, h = m * aspect;
+      if (inside(x - m, y - h) && inside(x + m, y - h) && inside(x + m, y + h) && inside(x - m, y + h)) lo = m; else hi = m;
+    }
+    if (lo > best) { best = lo; bx = x; by = y; }
+  }
+  // (The ray from the eye through that pixel, onto the glass's plane.)
+  const [a, b, c] = f.points, n = f.normal;
+  const dir: Vec = [bx / F_REF, -by / F_REF, 1];
+  const t = (n[0]*a[0] + n[1]*a[1] + n[2]*a[2]) / (n[0]*dir[0] + n[1]*dir[1] + n[2]*dir[2]);
+  void b; void c;
+  return [dir[0] * t, dir[1] * t, dir[2] * t];
+}
+const pins: Vec[] = [];
+for (const f of displays) pins[f.screen] = pinOf(f, f.screen === 2 ? 1 : PIC_H / PIC_W);
+
+/** Where the cockpit's time goes (ms, summed over the frames drawn since the last reset): tools/gallery/cockpit3d.ts. */
+export const cockpitStats = { frames: 0, bow: 0, screens: 0, controls: 0, cabin: 0, displays: 0, sight: 0 };
+
 export function hasCockpitMesh(race: number, cls: number): boolean { return race === 0 && cls === 0; }
 
-const widgets: Widget[] = [0, 1].map(i => ({
-  layer: 1, kind: i ? 'right' : 'left', x: 0, y: 0, w: SCREEN_W, h: SCREEN_H, a: 0, b: 0,
-}));
-
-/** The Helios cabin is bolted to the helm's rest pose. The eye is free to move independently. */
+/** The cabin is bolted to the helm's rest pose. The eye is free to move independently. */
 export class Cockpit3d {
   private fb: FrameBuffer;
   private cam: Camera;
   private raster: MeshRaster;
+  /** The two screens' textures (a picture with its glass's grain round it) and the radar's disc. */
   private textures: FrameBuffer[];
+  private widgets: Widget[] = [0, 1].map(i => ({ layer: 1, kind: i ? 'right' : 'left', x: 0, y: 0, w: PIC_W, h: PIC_H, a: 0, b: 0 }));
+  /** The glass round each picture (flat, past its texture). */
+  private glassInk = [0, 0, 0];
   private trans = new Float64Array(12);
-  private verts: MeshVertex[] = Array.from({ length: 8 }, () => ({ x: 0, y: 0, z: 0, u: 0, v: 0 }));
+  private verts: MeshVertex[] = Array.from({ length: 32 }, () => ({ x: 0, y: 0, z: 0, u: 0, v: 0 }));
   private sun = [0, 0, 0];
   private flash = [0, 0, 0];
   private blast = [0, 0, 0];
   private flashPower = 0;
+  /** The fill light: more under a sun high over her deck. */
+  private fill = .5;
+  /** Lighting her bow (outside the canopy), not the cabin. */
+  private outdoor = false;
   private blastPower = 0;
   private localEye = [0, 0, 0];
   private blastAt = -Infinity;
@@ -54,16 +167,30 @@ export class Cockpit3d {
   private axes = new Array<number>(9);
   private lamps = new Uint32Array(4);
   private fade = 1;
+  private pose: ControlPose = { dx: 0, dy: 0, dz: 0, roll: 0, pitch: 0 };
+  /** Where the combiner's glass is seen this frame (stamped with stampN), and the pixels under the pipper. */
+  private stamp = new Uint16Array(0);
+  private stampN = 0;
+  private keep = new Uint32Array(0);
+  private sightWidget: Widget = { layer: 1, kind: 'sight', x: 0, y: 0, w: 0, h: 0, a: 0, b: 0 };
+  /** The hull's nose (world), the ship's axes. */
+  private hullAxes = new Array<number>(9);
+  private scr = [0, 0];
+  private seatBasis = new Array<number>(9);
+  /** The last frame's sight (tools/mp/views.ts): where the ring's middle was seen, and whether on the combiner's glass. */
+  readonly probe = { ringX: 0, ringY: 0, ringOn: false };
+
+  /** A screen's picture as it was drawn this frame (tools/mp/views.ts): its texture and where in it the picture is. */
+  picture(side: number): { tex: FrameBuffer; x: number; y: number; w: number; h: number } {
+    const s = this.widgets[side];
+    return { tex: this.textures[side], x: s.x, y: s.y, w: s.w, h: s.h };
+  }
 
   constructor(fb: FrameBuffer, cam: Camera) {
     this.fb = fb;
     this.cam = cam;
     this.raster = new MeshRaster(fb, cam);
-    this.textures = Array.from({ length: 3 }, (_, i) => {
-      const tex = new FrameBuffer();
-      tex.resize(i === 2 ? RADAR_W : SCREEN_W, i === 2 ? RADAR_W : SCREEN_H);
-      return tex;
-    });
+    this.textures = [0, 1, 2].map(() => new FrameBuffer());
   }
 
   explosion(x: number, y: number, z: number, now: number, strength: number): void {
@@ -73,11 +200,33 @@ export class Cockpit3d {
     this.blastStrength = strength;
   }
 
-  draw(v: CockpitView, seat: SeatView, ship: Ship, stacks: StackRenderer, shields: ShieldFx, now: number, fade = 1): void {
-    clearScreens();
-    if (fade <= 0 || this.cam.k <= 0) return;
-    this.fade = fade;
+  /** The pictures' sizes for this framebuffer: the cabin is seen larger or smaller with the rows, and so are they. */
+  private sizeTextures(scale: number): void {
+    const w = Math.max(40, Math.round(PIC_W * scale)), h = Math.max(24, Math.round(PIC_H * scale));
+    const d = Math.max(21, Math.round(RADAR_D * scale) | 1);
+    for (let i = 0; i < 2; i++) {
+      const s = this.widgets[i];
+      s.x = GRAIN_X; s.y = GRAIN_Y; s.w = w; s.h = h;
+      if (this.textures[i].width !== w + 2 * GRAIN_X || this.textures[i].height !== h + 2 * GRAIN_Y) this.textures[i].resize(w + 2 * GRAIN_X, h + 2 * GRAIN_Y);
+    }
+    if (this.textures[2].width !== d) this.textures[2].resize(d, d);
+  }
+
+  /** A cabin point (cabin frame) where it is seen this frame: screen x, y in `scr`. False when behind the eye. */
+  private project(p: Vec): boolean {
+    const t = this.trans, cam = this.cam;
+    const x = t[0]*p[0]+t[3]*p[1]+t[6]*p[2]+t[9], y = t[1]*p[0]+t[4]*p[1]+t[7]*p[2]+t[10], z = t[2]*p[0]+t[5]*p[1]+t[8]*p[2]+t[11];
+    const w = 1 + cam.k * z;
+    if (w <= cam.k * .05) return false;
+    this.scr[0] = cam.cx + cam.zoom * x / w;
+    this.scr[1] = cam.cy - cam.zoom * y / w;
+    return true;
+  }
+
+  /** The cabin's frame this frame: the transform into the camera, the eye in the cabin, the scene's light on it. */
+  private frame(seat: SeatView, ship: Ship, stacks: StackRenderer, shields: ShieldFx, now: number): void {
     const B = seat.basis;
+    for (let i = 0; i < 9; i++) this.seatBasis[i] = B[i];
     const ex = seat.hx, ey = seat.hy, ez = seat.hz - seat.recoil * .04 * seat.reach;
     const cam = this.cam, t = this.trans;
     const ox = seat.eye.x - B[0] * ex - B[3] * ey - B[6] * ez - cam.tx;
@@ -94,36 +243,199 @@ export class Cockpit3d {
     const eyeX = cam.eyeX - cam.tx - ox, eyeY = cam.eyeY - cam.ty - oy, eyeZ = cam.eyeZ - cam.tz - oz;
     for (let i = 0; i < 3; i++) this.localEye[i] = B[3*i]*eyeX + B[3*i+1]*eyeY + B[3*i+2]*eyeZ;
     this.direction(this.sun, B, stacks.lx, stacks.ly, stacks.lz);
+    const A = stacks.axes(ship.inst, this.hullAxes);
+    this.fill = .44 + .2 * Math.max(0, stacks.lx * A[6] + stacks.ly * A[7] + stacks.lz * A[8]);
     this.shieldLight(seat, ship, stacks, shields, now);
     this.blastPower = now >= this.blastAt ? this.blastStrength * clamp(1 - (now - this.blastAt) / .22) : 0;
     if (this.blastPower) this.direction(this.blast, B, this.blastPos[0] - seat.eye.x, this.blastPos[1] - seat.eye.y, this.blastPos[2] - seat.eye.z);
+  }
 
+  /**
+   * Her bow under the glass (game/cockpitBow.ts), drawn with her hull right after it (SeatView.drawOwn leaves her nose
+   * out: BOW_CUT), with her hull's id, depth tested with the world, in the outdoor light: nothing out there throws the
+   * light back into the shade, so it takes half the cabin's fill and a harder sun, and its facets stand apart in any
+   * light. Always whole, also while the view glides into the seat (dithered as her hull is when she is cloaked).
+   */
+  drawBow(seat: SeatView, ship: Ship, stacks: StackRenderer, shields: ShieldFx, now: number): void {
+    if (this.cam.k <= 0) return;
+    this.frame(seat, ship, stacks, shields, now);
+    this.fade = ship.cloaked ? .35 : 1;
+    this.outdoor = true;
+    const t0 = performance.now();
+    this.raster.id = ship.inst.id;
+    this.raster.minDepth = BOW_NEAR - 1 / this.cam.k;
+    this.drawModel(bow);
+    cockpitStats.bow += performance.now() - t0;
+    this.raster.minDepth = -Infinity;
+    this.raster.id = CABIN_ID;
+    this.outdoor = false;
+  }
+
+  draw(v: CockpitView, seat: SeatView, ship: Ship, stacks: StackRenderer, shields: ShieldFx, now: number, fade = 1): void {
+    clearScreens();
+    if (fade <= 0 || this.cam.k <= 0) return;
+    this.fade = fade;
+    this.frame(seat, ship, stacks, shields, now);
+
+    const S = cockpitStats;
+    let t0 = performance.now(), t1 = t0;
+    S.frames++;
     if (fade >= 1) {
       dashSeat(v.cls, false, this.fb.width < 340);
       tickPages(v.dt ?? 0);
       trackFx(v, this.fb.width, this.fb.height);
       pictureFrame();
       if (fx.crackN) cracks(this.fb);
+      this.sizeTextures(this.fb.height / (2 * Math.tan(seat.eye.fov / 2)) / F_REF);
       for (let i = 0; i < 2; i++) {
-        const tex = this.textures[i];
-        tex.color.fill(hex(DARK));
-        drawScreen(tex, widgets[i], v, HELIOS_STYLE, i, 0, 0, false, false);
+        const tex = this.textures[i], g = screenGlass(v.race, i, HELIOS_STYLE), tw = tex.width, c = tex.color;
+        // (The glass round the picture in the picture's own grain, so the two are one glass.)
+        for (let y = 0, k = 0; y < tex.height; y++)
+          for (let x = 0; x < tw; x++, k++) c[k] = (g.rows && !(y & 1)) || !((x + y) & 3) ? g.glass2 : g.glass;
+        this.glassInk[i] = g.glass;
+        drawScreen(tex, this.widgets[i], v, HELIOS_STYLE, i, 0, 0, false, false);
       }
-      const radar = this.textures[2], r = (RADAR_W - 1) / 2;
+      const radar = this.textures[2], r = (radar.width - 1) / 2;
       radar.color.fill(0);
-      drawRadar(radar, v, r, r, r - 1, hex(0x865d38), hex(0xffc66b), hex(0x24180a));
+      drawRadar(radar, v, r, r, r - .5, hex(0x865d38), hex(0xffc66b), hex(0x24180a));
     }
+    t1 = performance.now(); S.screens += t1 - t0; t0 = t1;
     this.lamps[0] = hex(v.shield > 0 ? 0x9edec8 : 0x713926);
     this.lamps[1] = hex(v.boost > .1 ? 0xffd580 : 0x735334);
     this.lamps[2] = hex(v.lock?.done ? 0xff7f59 : 0x754535);
     this.lamps[3] = hex(v.comm ? 0xffd580 : 0x789781);
     const steer = Math.max(-1, Math.min(1, v.steer ?? v.turn ?? 0));
     const set = Math.max(-1, Math.min(1.2, (v.set ?? v.speed) / Math.max(1, v.top)));
-    this.drawModel(stick, .26, -.81, .90, -steer * .34, -(v.thrust ?? 0) * .21);
-    this.drawModel(throttle, -.83, -.74, .82 + set * .074, 0, set * .46 - .2);
+    const P = this.pose;
+    this.raster.id = HAND_ID;
+    stickPose(steer, v.thrust ?? 0, P);
+    this.drawModel(v.firing ? controls.stickFire : controls.stick, P.dx, P.dy, P.dz, P.roll, P.pitch);
+    throttlePose(set, P);
+    this.drawModel(controls.throttle, P.dx, P.dy, P.dz, P.roll, P.pitch);
+    this.drawModel(controls.fixed);
+    this.raster.id = CABIN_ID;
+    t1 = performance.now(); S.controls += t1 - t0; t0 = t1;
     this.drawModel(base);
-    this.drawModel(displays);
+    t1 = performance.now(); S.cabin += t1 - t0; t0 = t1;
+    this.drawDisplays();
+    t1 = performance.now(); S.displays += t1 - t0; t0 = t1;
     this.drawModel(glass);
+    this.sight(v, ship, stacks);
+    this.rim();
+    S.sight += performance.now() - t0;
+  }
+
+  /**
+   * The gunsight on the combiner: the glass is clear (space stays its own black through it; what is brighter than the
+   * sky takes a faint tint of the sight's light, as a combiner's coating does), and on it, at infinity on the nose's
+   * line (where the guns point, so it does not move as the head does), a dotted ring with four ticks and the live
+   * pipper (it closes as the lock builds and burns red with the lock held in the guns' arc), clipped to the glass.
+   * The projector's face under it shows the beat strip.
+   */
+  private sight(v: CockpitView, ship: Ship, stacks: StackRenderer): void {
+    const fb = this.fb, W = fb.width, H = fb.height, n = W * H, R = this.raster;
+    if (this.stamp.length !== n) { this.stamp = new Uint16Array(n); this.stampN = 0; }
+    if (++this.stampN > 65000) { this.stamp.fill(0); this.stampN = 1; }
+    const mark = this.stampN, st = this.stamp, V = this.verts, t = this.trans, g = COMBINER_GLASS;
+    for (let i = 0; i < g.length; i++) {
+      const [x, y, z] = g[i], p = V[i];
+      p.x = t[0]*x+t[3]*y+t[6]*z+t[9]; p.y = t[1]*x+t[4]*y+t[7]*z+t[10]; p.z = t[2]*x+t[5]*y+t[8]*z+t[11];
+    }
+    R.stamp = st; R.stampValue = mark;
+    for (let i = 1; i < g.length - 1; i++) R.triangle(V[0], V[i], V[i + 1], 0);
+    R.stamp = null;
+    const color = fb.color, glow = hex(HELIOS_STYLE.glow), cam = this.cam;
+    // (Only the glass's box on the screen is looked at.)
+    let bx0 = W, by0 = H, bx1 = 0, by1 = 0;
+    for (let i = 0; i < g.length; i++) {
+      const p = V[i], w = 1 + cam.k * p.z;
+      if (w <= 0) { bx0 = 0; by0 = 0; bx1 = W; by1 = H; break; }
+      const sx = cam.cx + cam.zoom * p.x / w, sy = cam.cy - cam.zoom * p.y / w;
+      bx0 = Math.min(bx0, sx); bx1 = Math.max(bx1, sx); by0 = Math.min(by0, sy); by1 = Math.max(by1, sy);
+    }
+    bx0 = Math.max(0, Math.floor(bx0) - 1); by0 = Math.max(0, Math.floor(by0) - 1);
+    bx1 = Math.min(W - 1, Math.ceil(bx1) + 1); by1 = Math.min(H - 1, Math.ceil(by1) + 1);
+    let x0 = W, y0 = H, x1 = 0, y1 = 0;
+    for (let y = by0; y <= by1; y++) for (let x = bx0, i = y * W + bx0; x <= bx1; x++, i++) {
+      if (st[i] !== mark) continue;
+      const c = color[i];
+      if ((c & 255) * 3 + ((c >> 8) & 255) * 6 + ((c >> 16) & 255) > 560) color[i] = mix(c, glow, .1);
+      if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
+    }
+    this.probe.ringOn = false;
+    if (x1 < x0 || this.fade < 1) return;
+    // The nose's line at infinity: her nose (world) in the cabin's frame, then the camera's.
+    const A = stacks.axes(ship.inst, this.hullAxes), B = this.trans;
+    const nx = A[3], ny = A[4], nz = A[5];
+    const S = this.seatBasis;
+    const lx = S[0]*nx + S[1]*ny + S[2]*nz, ly = S[3]*nx + S[4]*ny + S[5]*nz, lz = S[6]*nx + S[7]*ny + S[8]*nz;
+    const cx = B[0]*lx + B[3]*ly + B[6]*lz, cy = B[1]*lx + B[4]*ly + B[7]*lz, cz = B[2]*lx + B[5]*ly + B[8]*lz;
+    if (cz <= .05) return;
+    const bx = cam.cx + cam.zoom * cx / (cam.k * cz), by = cam.cy - cam.zoom * cy / (cam.k * cz);
+    {
+      const px = Math.round(bx), py = Math.round(by), P = this.probe;
+      P.ringX = bx; P.ringY = by; P.ringOn = px >= 0 && py >= 0 && px < W && py < H && st[py * W + px] === mark;
+    }
+    const r = Math.round(H * .056);
+    const put = (x: number, y: number, a: number): void => {
+      x = Math.round(x); y = Math.round(y);
+      if (x < 0 || y < 0 || x >= W || y >= H) return;
+      const i = y * W + x;
+      if (st[i] === mark) color[i] = mix(color[i], glow, a);
+    };
+    for (let k = 0; k < 72; k++) { const a = k / 72 * Math.PI * 2; if (k % 6 < 4) put(bx + Math.cos(a) * r, by + Math.sin(a) * r, k % 6 < 2 ? .6 : .38); }
+    for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) for (let d = r + 2; d < r + 6; d++) put(bx + dx * d, by + dy * d, .55);
+    // The pipper (the live sight widget), kept to the glass: what it drew off the glass is put back.
+    const pr = Math.max(3, Math.round(H * .018)), box = pr + 7;
+    const kx0 = Math.max(0, Math.round(bx) - box), ky0 = Math.max(0, Math.round(by) - box);
+    const kx1 = Math.min(W, Math.round(bx) + box + 1), ky1 = Math.min(H, Math.round(by) + box + 1);
+    const kw = Math.max(0, kx1 - kx0), kh = Math.max(0, ky1 - ky0);
+    if (this.keep.length < kw * kh) this.keep = new Uint32Array(kw * kh);
+    for (let y = 0; y < kh; y++) for (let x = 0; x < kw; x++) this.keep[y * kw + x] = color[(ky0 + y) * W + kx0 + x];
+    let sy = by + r + 30, sw = 8;
+    if (this.project(PROJECTOR)) { sy = this.scr[1]; sw = Math.max(6, Math.round(H * .03)); }
+    const s = this.sightWidget;
+    s.x = Math.round(bx); s.y = Math.round(by); s.w = sw; s.h = Math.round(sy - by); s.a = pr;
+    // (The beat strip goes on the projector's face only when that is where it is seen.)
+    if (!this.project(PROJECTOR)) s.h = 9999;
+    drawWidgetAt(fb, v, s, HELIOS_STYLE);
+    for (let y = 0; y < kh; y++) for (let x = 0; x < kw; x++) {
+      const i = (ky0 + y) * W + kx0 + x;
+      if (st[i] !== mark) color[i] = this.keep[y * kw + x];
+    }
+  }
+
+  /**
+   * The screens and the radar: each picture laid on its glass pixel for pixel, its top left where its pin is seen this
+   * frame, clipped to the glass (the bezel and the housing in front of it hide the rest as the head moves).
+   */
+  private drawDisplays(): void {
+    const R = this.raster, live = this.fade >= 1;
+    for (const f of displays) {
+      const i = f.screen, tex = this.textures[i];
+      if (!live) { if (i < 2) this.drawFace(f, hex(DARK)); continue; }
+      if (!this.project(pins[i])) continue;
+      const w = i < 2 ? this.widgets[i].w : tex.width, h = i < 2 ? this.widgets[i].h : tex.height;
+      const x = Math.round(this.scr[0] - w / 2), y = Math.round(this.scr[1] - h / 2);
+      R.pinX = i < 2 ? x - GRAIN_X : x;
+      R.pinY = i < 2 ? y - GRAIN_Y : y;
+      this.drawFace(f, i < 2 ? this.glassInk[i] : RADAR_GLASS, tex);
+      R.pinX = R.pinY = NaN;
+      if (i < 2) { dash.rects[i * 4] = x; dash.rects[i * 4 + 1] = y; dash.rects[i * 4 + 2] = w; dash.rects[i * 4 + 3] = h; }
+    }
+  }
+
+  /** One face as it stands (no light: a display's glass). */
+  private drawFace(f: Face, color: number, texture?: FrameBuffer): void {
+    const t = this.trans, V = this.verts;
+    for (let i = 0; i < f.points.length; i++) {
+      const [x,y,z] = f.points[i], p = V[i];
+      p.x = t[0]*x+t[3]*y+t[6]*z+t[9];
+      p.y = t[1]*x+t[4]*y+t[7]*z+t[10];
+      p.z = t[2]*x+t[5]*y+t[8]*z+t[11];
+      p.u = uv[i & 3][0]; p.v = uv[i & 3][1];
+    }
+    for (let i = 1; i < f.points.length-1; i++) this.raster.triangle(V[0], V[i], V[i+1], color, texture, 0, this.fade);
   }
 
   private direction(out: number[], b: number[], x: number, y: number, z: number): void {
@@ -146,38 +458,100 @@ export class Cockpit3d {
     }
   }
 
-  private light(color: number, x: number, y: number, z: number, nx: number, ny: number, nz: number): number {
+  /**
+   * A face's colour in the scene's light (cabin frame: its centre and normal). The level: the fill (the light the cabin
+   * throws back on itself, more under a sun high over her deck), a step up as soon as the sun reaches the face and more
+   * full on, a little sky on faces turned up; in banded steps, shaded warm (cabin3d's warmShade). Then the screens' and
+   * lamps' glow on the faces near them, the shield's flash from its side, a blast's fire.
+   */
+  private light(color: number, x: number, y: number, z: number, nx: number, ny: number, nz: number, still: Face | null = null): number {
     const eye = this.localEye;
     if ((eye[0]-x)*nx + (eye[1]-y)*ny + (eye[2]-z)*nz < 0) { nx = -nx; ny = -ny; nz = -nz; }
-    const dot = (d: number[]): number => Math.max(0, nx*d[0] + ny*d[1] + nz*d[2]);
-    let out = shade(hex(color), band(.62 + .54*dot(this.sun) + .12*Math.max(0,ny)));
-    let spill = 0;
-    for (const p of screenLights) {
-      const dx = p[0]-x, dy = p[1]-y, dz = p[2]-z;
-      const d2 = dx*dx + dy*dy + dz*dz;
-      spill += (.23 + Math.max(0, (nx*dx+ny*dy+nz*dz) / Math.sqrt(d2 + .02))) * .075 / (.19 + d2);
+    const S = this.sun, sd = nx*S[0] + ny*S[1] + nz*S[2];
+    const lv = this.outdoor ? this.fill * .55 + (sd > 0 ? .2 + .62*sd : 0) + .05*Math.max(0, ny) : this.fill + (sd > 0 ? .14 + .5*sd : 0) + .08*Math.max(0, ny);
+    let fl = 0;
+    if (this.flashPower) {
+      // The shield's flash: what stands on the hit's side takes it outright, more as it faces the hit; the middle a
+      // little; the far side nothing.
+      const F = this.flash, d = Math.hypot(x, y, z) || 1;
+      const side = clamp(((x*F[0] + y*F[1] + z*F[2]) / d + .12) / .45);
+      fl = clamp(this.flashPower * 1.9 * side * side * (.5 + .5*Math.max(0, nx*F[0] + ny*F[1] + nz*F[2])));
     }
-    for (let i = 0; i < lampLights.length; i++) {
-      const p = lampLights[i], dx = p[0]-x, dy = p[1]-y, dz = p[2]-z, d2 = dx*dx+dy*dy+dz*dz;
-      const f = Math.round(.015 / (.08+d2) * 24) / 24;
-      if (f) out = mix(out, this.lamps[i], f);
+    let out = warmShade(hex(color), band(lv));
+    if (this.outdoor) {
+      if (fl > .04) out = mix(out, cyanAt(Math.min(1.08, band(lv * .8 + .3))), band(.9 * fl));
+      return out;
     }
+    // (The screens' and lamps' glow on a face: where they are does not move, so a still face's is worked out once.)
+    let spill = still?.spill ?? -1, lampF = still?.lampF;
+    if (spill < 0 || !lampF) {
+      spill = 0;
+      for (const p of screenLights) {
+        const dx = p[0]-x, dy = p[1]-y, dz = p[2]-z;
+        const d2 = dx*dx + dy*dy + dz*dz;
+        spill += (.23 + Math.max(0, (nx*dx+ny*dy+nz*dz) / Math.sqrt(d2 + .02))) * .075 / (.19 + d2);
+      }
+      lampF = lampLights.map(p => { const dx = p[0]-x, dy = p[1]-y, dz = p[2]-z; return Math.round(.015 / (.08 + dx*dx+dy*dy+dz*dz) * 24) / 24; });
+      if (still) { still.spill = spill; still.lampF = lampF; }
+    }
+    for (let i = 0; i < lampF.length; i++) if (lampF[i]) out = mix(out, this.lamps[i], lampF[i]);
     if (spill > .043) out = mix(out, AMBER, Math.min(.31, band(spill)));
-    if (this.flashPower) out = mix(out, BLUE, band(this.flashPower * (.22 + .74*dot(this.flash))));
-    if (this.blastPower) out = mix(out, FIRE, band(this.blastPower * (.14 + .5*dot(this.blast))));
+    // (Two levels up, in saturated cyan.)
+    if (fl > .04) out = mix(out, cyanAt(Math.min(1.08, band(lv * .8 + .3))), band(.9 * fl));
+    if (this.blastPower) {
+      const B = this.blast;
+      out = mix(out, FIRE, band(this.blastPower * (.14 + .5*Math.max(0, nx*B[0] + ny*B[1] + nz*B[2]))));
+    }
     return out;
+  }
+
+  /**
+   * Under a strong shield flash, a rim of its white-cyan light two pixels wide along every edge of the cabin that faces
+   * the hit (on the screen, the side it came from), on the hit's side of the cockpit.
+   */
+  private rim(): void {
+    const k = this.flashPower * 1.9;
+    if (k < .15 || this.fade < 1) return;
+    const F = this.flash, t = this.trans;
+    // (The hit's way on the screen.)
+    const sx = t[0]*F[0] + t[3]*F[1] + t[6]*F[2], sy = -(t[1]*F[0] + t[4]*F[1] + t[7]*F[2]);
+    const rx = Math.abs(sx) > .3 ? Math.sign(sx) : 0, ry = Math.abs(sy) > .45 ? Math.sign(sy) : 0;
+    if (!rx && !ry) return;
+    const fb = this.fb, W = fb.width, H = fb.height, ids = fb.ids, depth = fb.depth, color = fb.color;
+    const a = Math.min(.9, k), step = rx + ry * W, E = 1 / this.cam.k;
+    for (let y = 1; y < H - 1; y++) {
+      for (let x = 1; x < W - 1; x++) {
+        const i = y * W + x;
+        if (ids[i] !== CABIN_ID && ids[i] !== HAND_ID) continue;
+        // (Only on the hit's side of the screen, fading out toward its middle.)
+        const s = clamp(((rx * (x / W - .5) + ry * (y / H - .5)) + .08) / .3);
+        if (s <= 0) continue;
+        const j = i + step;
+        // (An edge: past it the world, or its own parts a good step farther off.)
+        if ((ids[j] === CABIN_ID || ids[j] === HAND_ID) && depth[j] + E < (depth[i] + E) * 1.06) continue;
+        color[i] = mix(color[i], RIM, a * s);
+        const b = i - step;
+        if (ids[b] === CABIN_ID || ids[b] === HAND_ID) color[b] = mix(color[b], RIM, a * s * .6);
+      }
+    }
   }
 
   private drawModel(model: Model, dx = 0, dy = 0, dz = 0, roll = 0, pitch = 0): void {
     const cr = Math.cos(roll), sr = Math.sin(roll), cp = Math.cos(pitch), sp = Math.sin(pitch);
-    const t = this.trans, V = this.verts, moving = dx !== 0;
+    const t = this.trans, V = this.verts, moving = dx !== 0 || dy !== 0 || dz !== 0 || roll !== 0 || pitch !== 0;
+    const E = this.localEye;
     for (const f of model) {
-      const [cx,cy,cz] = f.center, [nx,ny,nz] = f.normal;
+      let [cx,cy,cz] = f.center, [nx,ny,nz] = f.normal;
+      if (moving) {
+        let h = cy*cr+cx*sr;
+        cx = cx*cr-cy*sr+dx; cy = h*cp-cz*sp+dy; cz = h*sp+cz*cp+dz;
+        h = ny*cr+nx*sr;
+        nx = nx*cr-ny*sr; ny = h*cp-nz*sp; nz = h*sp+nz*cp;
+      }
+      // (A closed solid's faces turned away from the eye are behind its others.)
+      if (f.cull && (E[0]-cx)*nx + (E[1]-cy)*ny + (E[2]-cz)*nz < 0) continue;
       const color = f.glass ? hex(f.color) : f.ink >= 1 && f.ink <= 4 ? this.lamps[f.ink-1] : f.ink ? hex(f.ink)
-        : f.color === 0 ? 0 : this.light(f.color, cx*cr-cy*sr+dx, (cy*cr+cx*sr)*cp-cz*sp+dy, (cy*cr+cx*sr)*sp+cz*cp+dz,
-          nx*cr-ny*sr, (ny*cr+nx*sr)*cp-nz*sp, (ny*cr+nx*sr)*sp+nz*cp);
-      const texture = f.screen >= 0 && this.fade >= 1 ? this.textures[f.screen] : undefined;
-      if (!texture && f.screen === 2) continue;
+        : f.color === 0 ? 0 : this.light(f.color, cx, cy, cz, nx, ny, nz, moving ? null : f);
       for (let i = 0; i < f.points.length; i++) {
         let [x,y,z] = f.points[i];
         if (moving) {
@@ -188,12 +562,10 @@ export class Cockpit3d {
         p.x = t[0]*x+t[3]*y+t[6]*z+t[9];
         p.y = t[1]*x+t[4]*y+t[7]*z+t[10];
         p.z = t[2]*x+t[5]*y+t[8]*z+t[11];
-        if (texture) { p.u = uv[i][0]; p.v = uv[i][1]; }
       }
-      const rect = texture && f.screen < 2 ? dash.rects : undefined;
       for (let i = 1; i < f.points.length-1; i++)
-        this.raster.triangle(V[0], V[i], V[i+1], color, texture, f.glass, this.fade, rect, f.screen * 4);
+        this.raster.triangle(V[0], V[i], V[i+1], color, undefined, f.glass, this.fade);
     }
   }
-}
 
+}

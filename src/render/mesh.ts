@@ -9,15 +9,37 @@ interface ClipVertex extends MeshVertex { sx: number; sy: number; q: number; uq:
 const vertex = (): ClipVertex => ({ x: 0, y: 0, z: 0, u: 0, v: 0, sx: 0, sy: 0, q: 0, uq: 0, vq: 0 });
 const BAYER = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5];
 
+/** The id the cockpit's own pixels carry in the framebuffer (the world's instances have theirs; 65001 is a hull scene's). */
+export const CABIN_ID = 65000;
+
 /** Camera-space triangles on the same target-relative depth plane as the voxel renderer. */
 export class MeshRaster {
   private poly = [vertex(), vertex(), vertex(), vertex()];
-  private box = new Int32Array(4);
+  /**
+   * A picture laid pixel for pixel (ui: a screen's picture): its top-left corner on the framebuffer. With a texture
+   * and a pin, texel (x - pinX, y - pinY) is the pixel's, so its lettering keeps every pixel whatever the face's
+   * perspective; outside the picture the face's own colour. NaN: the texture is sampled in perspective by its UVs.
+   */
+  pinX = NaN; pinY = NaN;
+  /** The id written with every opaque pixel. */
+  id = CABIN_ID;
+  /**
+   * Stamp mode: when `stamp` is set, a triangle writes nothing but `stampValue` into it where it passes the depth
+   * test (the combiner's glass: where the sight may be drawn).
+   */
+  stamp: Uint16Array | null = null;
+  stampValue = 1;
+  /**
+   * The nearest depth an opaque pixel records (camera space, as FrameBuffer.depth): her bow is drawn with her hull and
+   * tested against the world as it is, but recorded no nearer than the cabin's farthest furniture, so the cabin drawn
+   * after it always stands in front of it (it is seen in the gaps: over the dash, between the screens).
+   */
+  minDepth = -Infinity;
 
   constructor(private fb: FrameBuffer, private cam: Camera) {}
 
   triangle(a: MeshVertex, b: MeshVertex, c: MeshVertex, color: number,
-    texture?: MeshTexture, glass = 0, fade = 1, rect?: Int16Array, offset = 0): void {
+    texture?: MeshTexture, glass = 0, fade = 1): void {
     const cam = this.cam;
     if (cam.k <= 0) return;
     // Cockpit parts sit closer than the exterior's three-unit near plane.
@@ -52,21 +74,11 @@ export class MeshRaster {
       p.uq = p.u * q;
       p.vq = p.v * q;
     }
-    this.box[0] = this.fb.width; this.box[1] = this.fb.height; this.box[2] = this.box[3] = 0;
-    for (let i = 1; i < n - 1; i++) this.fill(this.poly[0], this.poly[i], this.poly[i + 1], color, texture, glass, fade, !!rect);
-    if (rect && this.box[2] > this.box[0]) {
-      const [x0, y0, x1, y1] = this.box;
-      const w = rect[offset + 2];
-      const x = w ? Math.min(x0, rect[offset]) : x0;
-      const y = w ? Math.min(y0, rect[offset + 1]) : y0;
-      rect[offset + 2] = Math.max(x1, rect[offset] + w) - x;
-      rect[offset + 3] = Math.max(y1, rect[offset + 1] + rect[offset + 3]) - y;
-      rect[offset] = x; rect[offset + 1] = y;
-    }
+    for (let i = 1; i < n - 1; i++) this.fill(this.poly[0], this.poly[i], this.poly[i + 1], color, texture, glass, fade);
   }
 
   private fill(a: ClipVertex, b: ClipVertex, c: ClipVertex, color: number,
-    tex: MeshTexture | undefined, glass: number, fade: number, bounds: boolean): void {
+    tex: MeshTexture | undefined, glass: number, fade: number): void {
     if (a.sy > b.sy) { const p = a; a = b; b = p; }
     if (b.sy > c.sy) { const p = b; b = c; c = p; }
     if (a.sy > b.sy) { const p = a; a = b; b = p; }
@@ -83,13 +95,16 @@ export class MeshRaster {
     // bottom edges are exclusive, so a pair of transparent triangles blends once.
     const qx = ((b.q-a.q)*acy - (c.q-a.q)*aby) / area;
     const qy = (abx*(c.q-a.q) - acx*(b.q-a.q)) / area;
-    const ux = tex ? ((b.uq-a.uq)*acy - (c.uq-a.uq)*aby) / area : 0;
-    const uy = tex ? (abx*(c.uq-a.uq) - acx*(b.uq-a.uq)) / area : 0;
-    const vx = tex ? ((b.vq-a.vq)*acy - (c.vq-a.vq)*aby) / area : 0;
-    const vy = tex ? (abx*(c.vq-a.vq) - acx*(b.vq-a.vq)) / area : 0;
+    const pinned = !!tex && this.pinX === this.pinX;
+    const uv = !!tex && !pinned;
+    const ux = uv ? ((b.uq-a.uq)*acy - (c.uq-a.uq)*aby) / area : 0;
+    const uy = uv ? (abx*(c.uq-a.uq) - acx*(b.uq-a.uq)) / area : 0;
+    const vx = uv ? ((b.vq-a.vq)*acy - (c.vq-a.vq)*aby) / area : 0;
+    const vy = uv ? (abx*(c.vq-a.vq) - acx*(b.vq-a.vq)) / area : 0;
     const long = acx / acy, upper = abx / aby, lower = (c.sx-b.sx) / (c.sy-b.sy);
     const invK = 1 / this.cam.k;
-    const dc = fb.depth, out = fb.color, ids = fb.ids;
+    const dc = fb.depth, out = fb.color, ids = fb.ids, id = this.id, stamp = this.stamp, sv = this.stampValue;
+    const px = this.pinX | 0, py = this.pinY | 0, zmin = this.minDepth;
     for (let y = y0; y < y1; y++) {
       const h = y + .5 - a.sy;
       const longX = a.sx + long * h;
@@ -99,11 +114,30 @@ export class MeshRaster {
       const s = x0 + .5 - a.sx;
       let q = a.q + s*qx + h*qy;
       let i = y*w + x0;
+      if (stamp) {
+        for (let x = x0; x < x1; x++, i++, q += qx) if (q * (dc[i] + invK) > invK) stamp[i] = sv;
+        continue;
+      }
       if (!tex && !glass && fade === 1) {
         for (let x = x0; x < x1; x++, i++, q += qx) {
           if (q * (dc[i] + invK) > invK) {
-            dc[i] = (1/q - 1) * invK; out[i] = color; ids[i] = 0;
+            const d = (1/q - 1) * invK;
+            dc[i] = d > zmin ? d : zmin; out[i] = color; ids[i] = id;
           }
+        }
+        continue;
+      }
+      if (pinned) {
+        // (The picture's own pixels: texel = pixel - pin. Outside it, the face's colour.)
+        const tw = tex!.width, th = tex!.height, tc = tex!.color, ty = y - py;
+        const row = ty >= 0 && ty < th ? ty * tw : -1;
+        for (let x = x0; x < x1; x++, i++, q += qx) {
+          if (fade < 1 && BAYER[((y & 3) << 2) | (x & 3)] >= fade * 16) continue;
+          if (q * (dc[i] + invK) <= invK) continue;
+          const tx = x - px;
+          const ink = row >= 0 && tx >= 0 && tx < tw ? tc[row + tx] || color : color;
+          if (!ink) continue;
+          dc[i] = (1/q - 1) * invK; out[i] = ink; ids[i] = id;
         }
         continue;
       }
@@ -120,11 +154,7 @@ export class MeshRaster {
           if (!ink) continue;
         }
         if (glass) out[i] = mix(out[i], ink, glass);
-        else { dc[i] = (1/q - 1) * invK; out[i] = ink; ids[i] = 0; }
-        if (bounds) {
-          this.box[0] = Math.min(this.box[0], x); this.box[1] = Math.min(this.box[1], y);
-          this.box[2] = Math.max(this.box[2], x + 1); this.box[3] = Math.max(this.box[3], y + 1);
-        }
+        else { const d = (1/q - 1) * invK; dc[i] = d > zmin ? d : zmin; out[i] = ink; ids[i] = id; }
       }
     }
   }

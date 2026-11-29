@@ -360,9 +360,11 @@ export class SeatView {
 
   /**
    * Draw what only this seat sees, in place of the ship's own instance: her hull from on board (finer
-   * round the eye), her turrets, and for a gunner their own turret in its three pieces.
+   * round the eye), her turrets, and for a gunner their own turret in its three pieces. `cut`: a box of
+   * her hull (texels from her pivot) left undrawn, because something finer is drawn in its place (the
+   * Helios fighter's bow from her cockpit built in 3D: game/cockpit3d.ts drawBow).
    */
-  drawOwn(stacks: StackRenderer, ship: Ship): void {
+  drawOwn(stacks: StackRenderer, ship: Ship, cut: readonly number[] | null = null): void {
     const keep = { near: stacks.near, cap: stacks.splatMax };
     const m = this.mount, ts = m?.inst ? m.inst.scale : 0;
     // The crew sees the same shifting dither as other ships, with more of the hull visible for orientation.
@@ -381,9 +383,12 @@ export class SeatView {
     if (d) {
       const h = (this.hull ??= makeInstance(d.model, ship.inst.id));
       Object.assign(h, ship.inst, { model: d.model, scale: ship.inst.scale / d.n, flash: 0, ghost: 0 });
+      // (The detail's texels are the hull's, d.n to one.)
+      stacks.skip = cut && cut.map((c) => c * d.n);
       draw(h);
+      stacks.skip = null;
       if (d.skip) { stacks.skip = d.skip; draw(ship.inst); stacks.skip = null; }
-    } else draw(ship.inst);
+    } else { stacks.skip = cut ? cut.slice() : null; draw(ship.inst); stacks.skip = null; }
     if (m && m.inst) {
       const spec = WEAPONS[m.weapon];
       const t = seatTurret(spec.turret, RACES[ship.race].color, spec.glow ?? 0x6ff3ff);

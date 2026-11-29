@@ -218,6 +218,30 @@ export function drawLive(fb: FrameBuffer, v: CockpitView, b: Built, st: Style, o
   OX = 0; OY = 0;
   sparks();
 }
+
+/**
+ * One widget drawn by itself into `fb` where it says (game/cockpit3d.ts: the gunsight's pipper on a cockpit built in
+ * real 3D). Nothing else of the interior is drawn: no lamps, glows or sparks.
+ */
+export function drawWidgetAt(fb: FrameBuffer, v: CockpitView, s: Widget, st: Style): void {
+  OUT = fb.color; OW = fb.width; OH = fb.height; FB = fb; T = v.time; OX = 0; OY = 0;
+  P = palFor(v.race, st);
+  ST = st;
+  BEAT = v.beat ?? v.time * (BPM / 60);
+  PULSE = v.pulse !== false;
+  DT = v.dt ?? 0;
+  BRIDGE = v.cls >= 4;
+  ALARM = v.hull < v.hullMax * 0.3;
+  SLIDE[0] = SLIDE[1] = SLIDE[2] = 0;
+  CLIP = null;
+  widget(s, v);
+}
+
+/** The hit side's sparks alone (cockpit/fx.ts), over a frame drawn some other way (a cockpit in real 3D). */
+export function drawSparks(fb: FrameBuffer): void {
+  OUT = fb.color; OW = fb.width; OH = fb.height; OX = 0; OY = 0; CLIP = null;
+  sparks();
+}
 /** How far in from the frame's edge a screen always stays, and how far each screen (left, right) and the annunciator slid in this frame. */
 const EDGE = 4, SLIDE = [0, 0, 0];
 
