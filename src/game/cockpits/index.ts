@@ -1,6 +1,7 @@
-import { C_FIGHTER, C_SHUTTLE, C_TRANSPORT, R_HELIOS, R_NADIR } from '../races';
+import { C_FIGHTER, C_SHUTTLE, C_TRANSPORT, R_HELIOS, R_NADIR, R_VEX } from '../races';
 import { heliosFighter, heliosShuttle, heliosTransport } from './helios';
 import { nadirFighter, nadirShuttle, nadirTransport } from './nadir';
+import { vexFighter, vexShuttle, vexTransport } from './vex';
 import type { CockpitDesign } from './kit';
 
 export const cockpitSeats: readonly (readonly [race: number, cls: number, design: CockpitDesign])[] = [
@@ -10,6 +11,9 @@ export const cockpitSeats: readonly (readonly [race: number, cls: number, design
   [R_NADIR, C_FIGHTER, nadirFighter],
   [R_NADIR, C_SHUTTLE, nadirShuttle],
   [R_NADIR, C_TRANSPORT, nadirTransport],
+  [R_VEX, C_FIGHTER, vexFighter],
+  [R_VEX, C_SHUTTLE, vexShuttle],
+  [R_VEX, C_TRANSPORT, vexTransport],
 ];
 
 const designs = new Map<number, Map<number, CockpitDesign>>();
