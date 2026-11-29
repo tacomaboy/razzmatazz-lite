@@ -666,6 +666,19 @@ for (const drive of ['jump', 'warp', 'override'] as const) {
     }
     check(left > 1500 && right > 1500 && top < H3 * 0.7, `both gloved hands are a good size at rest (left ${left}, right ${right} pixels; the highest at row ${top})`);
   }
+  // Firing changes the grip near the right index finger even with the stick and head held still.
+  frame({ set: .45 });
+  const gripAtRest = image.color.slice(), restIds = image.ids.slice();
+  frame({ set: .45, fire: true });
+  let trigger = 0, throttle = 0;
+  for (let y = 0; y < H3; y++) for (let x = 0; x < W3; x++) {
+    const i = y * W3 + x;
+    if (image.ids[i] !== HAND_ID && restIds[i] !== HAND_ID) continue;
+    if (image.color[i] === gripAtRest[i]) continue;
+    if (x < W3 / 2) throttle++;
+    else if (y < H3 * .77) trigger++;
+  }
+  check(trigger >= 5 && throttle === 0, `the right index and trigger move when firing (${trigger} grip pixels, ${throttle} throttle pixels)`);
   check(handX[2] - handX[0] > 2, `the stick follows the steer (the right hand ${(handX[2] - handX[0]).toFixed(1)} pixels from full left to full right)`);
 
   // A shield hit from the right lights the right of the cabin, not the left: cyan, and as light.

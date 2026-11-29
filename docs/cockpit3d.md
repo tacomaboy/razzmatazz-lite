@@ -87,22 +87,20 @@ get the same. Codex built the jewel row to a brief; the local model (qwen3-coder
 
 ## Hands and controls
 
-`cockpitGloves.ts`. Fighter side-stick style: the stick stands at the right console's inboard edge (pivot 1.17, -0.70,
-0.92), the throttle at the left's (-1.2, -0.70, 0.92), both outside the screens' pictures, so the hands can be big:
-everything is drawn 2.0 times its built size about the pivots (pass 4 had 1.4 and the hands under the screens, some 30
-rows of the bottom). Eight-sided prisms throughout. The stick: ribbed rubber boot, shaft, gold collar, dark grip leaning
-forward with a gilt ring and a head, the hat, a red trigger on the inboard front. The throttle is the stick's twin
-mirrored (`mirrored()`), a lever straight out of its quadrant (gilt rails and ticks) with the same grip and an amber boost
-button where the trigger is: both hands then read as the same gloved fist round a grip. The gloves are ivory leather:
-each finger a separate prism with a lighter top and an umber underside, a gilt stud on each knuckle, the thumb over the
-grip, a gold cuff, the plum sleeve with an orange piping out of the frame.
+The Helios fighter's right hand grips the side stick and the left grips the throttle. Both controls pivot outside the
+screens. Their geometry is drawn at twice its built size about each pivot so the hands are legible at 480 × 270.
+The stick keeps its ribbed boot, collar, hat and red trigger. The throttle has a quadrant and an amber boost button.
 
-`Cockpit3d.outline()` inks them round, as a pixel artist would: a dark pixel at every edge where a glove or a grip stands
-in front of what is behind it (the cabin, the world, or its own parts a step farther off), which also draws the dark
-line between each two fingers. The stick tilts with steer (0.22 rad) and pulls back with thrust; the index finger curls
-onto the trigger while firing; the throttle swings forward with the speed asked for (-0.25 to +0.25 rad).
-`test:views` checks no hand pixel lands in a picture or an instrument's picture in 27 poses, that the stick follows the steer, and that both hands
-are a good size (over 1500 pixels each at rest, reaching above row 189).
+The dark brown leather in `cockpitGloves.ts` is built from rounded cross-sections. Each finger curves through its
+knuckles and tapers to a rounded tip. The thumb hooks across the near side of the grip, and the palm narrows into a
+wrist with a seam and a raised cuff. The dark blue-gray flight-suit sleeves run back and down toward the pilot.
+In `cockpit3d.ts`, the leather and sleeves use broad highlights and a soft reflected rim based on the angle to the
+eye. They also pick up light from the sun, shield impacts and blasts.
+
+The stick tilts with steer and pulls back with thrust. The right index finger curls onto the trigger while firing,
+and the throttle and left hand sweep with the requested speed. `test:views` checks that the hands clear the screen
+and instrument pictures in all 27 poses, occupy enough pixels to read at rest, follow steering and show the trigger
+squeeze independently of the throttle.
 
 ## The gunsight
 
@@ -233,7 +231,6 @@ bow, flash or screens: they are the world outside (the station's noisy pixels, t
 ## Next
 
 - The instruments' pictures could scale with the framebuffer (the annunciator's cells are fixed at 17 x 8 today).
-- The hands could use a wrist that bends and a thumb on the hat; under the shield's flash the right glove washes pale.
 - A shadow pass for a sun from the side front (bands across the dash) if a pose ever has one.
 - The canopy panes' tint costs 0.3 ms for a faint tint; a cheaper glass (or none on the small panes) would pay for more.
 - To model the others: a race is a palette and shade, a window outline, housing shapes and bezel motif, hand and glove

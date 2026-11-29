@@ -18,7 +18,7 @@ import { drawWidgetAt } from '../ui/cockpit/live';
 import type { SeatView } from './seat';
 import type { Ship } from './world';
 import { buildHelios, cabinScale, COMBINER_GLASS, DARK, LAMPS, PLACARDS, PROJECTOR, SCREEN_LIGHTS, type Face, type Model } from './cockpitMesh';
-import { buildControls, stickPose, throttlePose, type ControlPose } from './cockpitGloves';
+import { buildControls, stickPose, throttlePose, type ControlFace, type ControlPose } from './cockpitGloves';
 import { buildBow } from './cockpitBow';
 import { buildInstruments, FIRST_INSTRUMENT, INSTRUMENTS } from './cockpitInstruments';
 import { armFace } from './cockpitArm';
@@ -189,7 +189,6 @@ export class Cockpit3d {
   /** Where the combiner's glass is seen this frame (stamped with stampN), and the pixels under the pipper. */
   private stamp = new Uint16Array(0);
   private stampN = 0;
-  private edges = new Uint32Array(0);
   private keep = new Uint32Array(0);
   private sightWidget: Widget = { layer: 1, kind: 'sight', x: 0, y: 0, w: 0, h: 0, a: 0, b: 0 };
   /** The hull's nose (world), the ship's axes. */
@@ -366,8 +365,6 @@ export class Cockpit3d {
     this.drawDisplays();
     this.placards();
     t1 = performance.now(); S.displays += t1 - t0; t0 = t1;
-    this.outline();
-    S.controls += performance.now() - t0; t0 = performance.now();
     this.drawModel(glass);
     this.sight(v, ship, stacks);
     this.rim();
@@ -633,24 +630,17 @@ export class Cockpit3d {
     return out;
   }
 
-  /**
-   * The hands and controls inked round: a dark pixel at every edge where a glove or a grip stands in front of what is
-   * behind it (the cabin, the world, or its own parts a step farther off: the dark line between two fingers), so the
-   * ivory glove reads against the tan dash, as a pixel artist would draw it.
-   */
-  private outline(): void {
-    const fb = this.fb, W = fb.width, H = fb.height, ids = fb.ids, depth = fb.depth, color = fb.color, E = 1 / this.cam.k;
-    const ink = hex(0x24140e);
-    const y0 = Math.floor(H * .4), edge = this.edges.length >= W * H ? this.edges : (this.edges = new Uint32Array(W * H));
-    let n = 0;
-    // (An edge: a neighbour that is not a hand and lies behind, or is a hand a step farther off.)
-    const behind = (i: number, j: number, d: number): boolean => ids[j] !== HAND_ID ? depth[j] > depth[i] : depth[j] + E > d;
-    for (let y = y0; y < H - 1; y++) for (let i = y * W + 1, end = y * W + W - 1; i < end; i++) {
-      if (ids[i] !== HAND_ID) continue;
-      const d = (depth[i] + E) * 1.035;
-      if (behind(i, i - 1, d) || behind(i, i + 1, d) || behind(i, i - W, d) || behind(i, i + W, d)) edge[n++] = i;
-    }
-    for (let k = 0; k < n; k++) color[edge[k]] = mix(color[edge[k]], ink, .78);
+  /** Broad highlights curve over the leather, with a little reflected light at grazing angles. */
+  private softLight(color: number, nx: number, ny: number, nz: number, facing: number): number {
+    const key = Math.max(0, .67 * ny - .74 * nz);
+    const edge = 1 - clamp(facing);
+    const sun = this.sun;
+    const direct = Math.max(0, nx * sun[0] + ny * sun[1] + nz * sun[2]);
+    let out = mix(hex(color), hex(0x131117), .54 * (1 - key));
+    out = mix(out, hex(0xa49799), .24 * key * key + .32 * edge * edge + .10 * direct);
+    if (this.flashPower) out = mix(out, RIM, this.flashPower * .38 * Math.max(0, nx * this.flash[0] + ny * this.flash[1] + nz * this.flash[2]));
+    if (this.blastPower) out = mix(out, FIRE, this.blastPower * (.12 + .28 * Math.max(0, nx * this.blast[0] + ny * this.blast[1] + nz * this.blast[2])));
+    return out;
   }
 
   /**
@@ -717,7 +707,7 @@ export class Cockpit3d {
     }
   }
 
-  private drawModel(model: Model, dx = 0, dy = 0, dz = 0, roll = 0, pitch = 0): void {
+  private drawModel(model: ControlFace[], dx = 0, dy = 0, dz = 0, roll = 0, pitch = 0): void {
     const cr = Math.cos(roll), sr = Math.sin(roll), cp = Math.cos(pitch), sp = Math.sin(pitch);
     const t = this.trans, V = this.verts, moving = dx !== 0 || dy !== 0 || dz !== 0 || roll !== 0 || pitch !== 0;
     const E = this.localEye;
@@ -730,8 +720,10 @@ export class Cockpit3d {
         nx = nx*cr-ny*sr; ny = h*cp-nz*sp; nz = h*sp+nz*cp;
       }
       // (A closed solid's faces turned away from the eye are behind its others.)
-      if (f.cull && (E[0]-cx)*nx + (E[1]-cy)*ny + (E[2]-cz)*nz < 0) continue;
+      const ex = E[0]-cx, ey = E[1]-cy, ez = E[2]-cz, facing = ex*nx + ey*ny + ez*nz;
+      if (f.cull && facing < 0) continue;
       const color = f.glass ? hex(f.color) : f.ink >= 1 && f.ink <= 8 ? this.lamps[f.ink-1] : f.ink ? hex(f.ink)
+        : f.soft ? this.softLight(f.color, nx, ny, nz, facing / Math.sqrt(ex*ex + ey*ey + ez*ez))
         : f.color === 0 ? 0 : this.light(f.color, cx, cy, cz, nx, ny, nz, f);
       for (let i = 0; i < f.points.length; i++) {
         let [x,y,z] = f.points[i];

@@ -6,17 +6,14 @@
  * game/cockpit3d.ts with a ControlPose: every point p is turned by `roll` about +z (x toward y), then by `pitch` about
  * +x (y toward z), then moved by (dx, dy, dz). Faces are lit by the cabin's light from their normals (either side).
  *
- * Read at 480 x 270, a hand is some 30 pixels across, so it is drawn for that: an ivory leather glove whose fingers are
- * separate bands round the grip (a pixel of the dark grip between each two), a lighter top on each finger, a gilt stud
- * on each knuckle, the thumb over the grip's head, a gold cuff and the plum sleeve of her flight suit. The hands sit
- * under the screens and never over their pictures (tools/mp/views.ts checks it, the head leaned either way).
- *
- * The pieces' shapes started as Codex's (the ribbed boot, the slotted quadrant), reworked here for the read.
+ * The soft parts are built in the control's frame, so the curled fingers stay wrapped around the grip as it moves.
  */
-import { face, join, solid, type Model } from './cockpitMesh';
+import { face, join, solid, type Face, type Model } from './cockpitMesh';
 import type { Vec } from '../render/mesh';
 
 export interface ControlPose { dx: number; dy: number; dz: number; roll: number; pitch: number }
+export interface ControlFace extends Face { soft?: true }
+
 export interface Controls {
   /** The stick with the right hand on it, the index finger resting on the trigger. */
   stick: Model;
@@ -28,10 +25,7 @@ export interface Controls {
   fixed: Model;
 }
 
-// The glove: ivory leather (the Helios ivory), its fingers' tops lighter, the shade under them umber; gilt studs, a gold cuff.
-const GLOVE = 0xcdb894, GLOVE_TOP = 0xf2e6cc, GLOVE_LIT = 0xfff6e2, GLOVE_DK = 0x5e4a36;
-const STUD = 0xf2c14e, CUFF = 0xd3a04d, CUFF_DK = 0x7a5428;
-const SLEEVE = 0x5a3448, SLEEVE_DK = 0x3a2030, PIPE = 0xf26725;
+const LEATHER = 0x503730, SEAM = 0x352725, CUFF = 0x3d2b27, SLEEVE = 0x252b3a;
 const GRIP = 0x2a201c, GRIP_LT = 0x4a3a32, IRON = 0x4c4448, RUBBER = 0x1a1618, RUBBER_LT = 0x2e282c;
 const GOLD = 0xd3a04d, GOLD_LT = 0xf2c14e, BRONZE = 0x725035, DARK = 0x2e2531, RED = 0xd23a2a;
 
@@ -75,40 +69,49 @@ function prism(mesh: Model, a: Vec, b: Vec, up: Vec, w: number, h: number, taper
   solid(mesh, from, [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2]);
 }
 
-/** Faces for a finger or a thumb: lit top, the glove's sides, the shade under it. */
-const FINGER = [GLOVE_TOP, GLOVE_TOP, GLOVE, GLOVE, GLOVE_DK, GLOVE, GLOVE, GLOVE_TOP];
-const PALM = [GLOVE_TOP, GLOVE, GLOVE, GLOVE_DK, GLOVE_DK, GLOVE_DK, GLOVE, GLOVE];
+type Joint = readonly [center: Vec, width: number, height: number];
 
-/** A finger through its joints (a polyline), each segment a prism; a gilt stud on its first knuckle when asked. */
-function finger(mesh: Model, pts: readonly Vec[], up: Vec, w: number, h: number, stud = true): void {
-  for (let i = 1; i < pts.length; i++) {
-    const k = 1 - (i - 1) * .1;
-    prism(mesh, pts[i - 1], pts[i], up, w * k, h * k, i === pts.length - 1 ? .8 : .93, i === pts.length - 1 ? [GLOVE_LIT, GLOVE_TOP, GLOVE, GLOVE, GLOVE_DK, GLOVE, GLOVE, GLOVE_TOP] : FINGER, GLOVE, i === pts.length - 1 ? 3 : 1);
+/** Shared rings follow the joints, so the leather bends without gaps or flat end faces at the knuckles. */
+function leather(mesh: ControlFace[], path: Joint[], up: Vec, color: number, sides = 8): void {
+  const rings = path.map(([p, w, h], i) => {
+    const d = unit(sub(path[Math.min(i + 1, path.length - 1)][0], path[Math.max(0, i - 1)][0]));
+    const v = unit(along(up, d, -dot(up, d))), u = cross(v, d);
+    return Array.from({ length: sides }, (_, j) => {
+      const a = (j + .5) * Math.PI * 2 / sides;
+      return along(along(p, u, Math.sin(a) * w), v, Math.cos(a) * h);
+    });
+  });
+  const from = mesh.length;
+  for (let i = 1; i < rings.length; i++) {
+    const start = mesh.length;
+    join(mesh, rings[i - 1], rings[i], [color]);
+    solid(mesh, start, along(path[i - 1][0], sub(path[i][0], path[i - 1][0]), .5));
   }
-  if (stud) {
-    const s = along(pts[0], up, h * .95);
-    prism(mesh, along(s, unit(sub(pts[1], pts[0])), -.006), along(s, unit(sub(pts[1], pts[0])), .006), up, .0075, .004, 1, [STUD, STUD, CUFF, CUFF, CUFF_DK, CUFF, CUFF, STUD], CUFF);
-  }
+  // The small tips close off the fingers. At the wrist the adjoining part overlaps the opening.
+  const last = path.length - 1;
+  face(mesh, rings[last], color);
+  solid(mesh, mesh.length - 1, path[last - 1][0]);
+  for (let i = from; i < mesh.length; i++) mesh[i].soft = true;
 }
 
-/** The wrist from the hand back to a gold cuff, then the plum sleeve (an orange piping along it) out of the frame. */
-function arm(mesh: Model, wrist: Vec, cuff: Vec, elbow: Vec, up: Vec): void {
-  const d = unit(sub(elbow, cuff)), c1 = along(cuff, d, .028), c2 = along(cuff, d, .036);
-  prism(mesh, wrist, cuff, up, .036, .03, 1.05, PALM, GLOVE, 0);
-  prism(mesh, cuff, c1, up, .043, .036, 1, [GOLD_LT, GOLD_LT, CUFF, CUFF, CUFF_DK, CUFF, CUFF, GOLD_LT], CUFF, 1);
-  prism(mesh, c1, c2, up, .046, .039, 1, [CUFF_DK, CUFF_DK, CUFF_DK, CUFF_DK, CUFF_DK, CUFF_DK, CUFF_DK, CUFF_DK], CUFF_DK, 0);
-  prism(mesh, c2, elbow, up, .047, .04, 1.25, [SLEEVE, SLEEVE, SLEEVE, SLEEVE_DK, SLEEVE_DK, SLEEVE_DK, SLEEVE, PIPE], SLEEVE_DK, 1);
+/** Rounded fingertips taper down to a small last ring beyond the final joint. */
+function finger(mesh: ControlFace[], pts: Vec[], sizes: number[], up: Vec): void {
+  const last = pts[pts.length - 1], d = unit(sub(last, pts[pts.length - 2]));
+  const r = sizes[sizes.length - 1];
+  const path = pts.map((p, i): Joint => [p, sizes[i], sizes[i] * .88]);
+  path.push([along(last, d, r * .72), r * .63, r * .56], [along(last, d, r * .97), r * .19, r * .17]);
+  leather(mesh, path, up, LEATHER);
 }
 
 /**
  * The stick (in its own frame: the pivot at the origin, y up its shaft, z forward): a ribbed rubber boot, the shaft, a
  * gold collar, the dark grip leaning a little forward with a gilt ring under its head, the red trigger at the front, the
  * hat on top; the right hand round the grip, its four fingers round the grip's front and inboard side (the pilot sees
- * them stacked down its left side, a dark line between each two), the thumb over the head, the index finger on the
- * trigger (`fire`: squeezing it, the trigger back).
+ * them stacked down its left side), the thumb across its near side, and the index finger on the trigger. While firing,
+ * the index finger curls in as the trigger moves back.
  */
 function buildStick(fire: boolean, throttle = false): Model {
-  const mesh: Model = [];
+  const mesh: ControlFace[] = [];
   // The boot: four ribs, narrowing upward, dark and darker (the throttle: its lever straight up out of the quadrant).
   let prev = 0;
   for (let i = 0; i < (throttle ? 0 : 4); i++) {
@@ -131,23 +134,50 @@ function buildStick(fire: boolean, throttle = false): Model {
   if (throttle) prism(mesh, [-.024, .185, .046], [-.024, .197, .052], [-1, 0, 0], .011, .008, .9, [0xffb04a, 0xffb04a, 0xd07a20, 0xd07a20, 0x8a4a18, 0xd07a20, 0xd07a20, 0xffb04a], 0xffb04a, 3);
   else prism(mesh, [-.024, .185, tz - .008], [-.024, .197, tz + .002], [-1, 0, 0], .011, .007, .9, [RED, RED, RED, 0x8a2018, 0x8a2018, 0x8a2018, RED, RED], RED, 3);
 
-  // The right hand. The heel and the back of the hand on the grip's right.
-  const Y = [0, 1, 0] as const;
-  prism(mesh, [.034, .115, -.006], [.038, .2, .008], [1, 0, -.2], .03, .026, .95, PALM, GLOVE_TOP);
-  // Four fingers right round the grip, front, inboard side and back to the pilot's side, where the pilot sees their
-  // ends stacked down the grip (a dark line between each two): index on top, little finger at the bottom. The index
-  // reaches forward along the inboard side to the trigger (`fire`: curled onto it).
+  // The palm broadens out of the wrist into the proximal knuckles. Its back faces the pilot.
+  const Y: Vec = [0, 1, 0], back: Vec = [.65, 0, -1];
+  leather(mesh, [
+    [[-.008, .078, -.065], .029, .022],
+    [[.004, .092, -.058], .034, .025],
+    [[.023, .126, -.041], .042, .030],
+    [[.030, .151, -.024], .048, .034],
+    [[.031, .166, -.003], .045, .033],
+    [[.028, .168, .024], .030, .019],
+  ], Y, LEATHER, 12);
+  // Four fingers curl around the front and inboard side of the grip. The tips curl back toward the pilot.
   for (let i = 0; i < 4; i++) {
-    const y = .19 - i * .025 - (i ? .004 : 0), idx = i === 0;
-    const pts: Vec[] = idx
-      ? fire ? [[.03, y, .014], [.004, y, .04], [-.03, y, .03], [-.032, y - .004, .05]] : [[.03, y, .014], [.004, y, .04], [-.032, y + .002, .03], [-.036, y + .004, .062]]
-      : [[.03, y, .014], [.004, y, .04], [-.031, y, .016], [-.034, y, -.014], [-.01, y, -.034]];
-    finger(mesh, pts, Y, .0105, .0105, !idx);
+    const y = .19 - i * .024 - (i ? .004 : 0);
+    const pts: Vec[] = i === 0
+      ? [[.035, y, .005], [.014, y + .004, .031], [-.014, y + .004, .043],
+        [-.031, y + .002, .035], [-.031, y + (fire ? -.004 : .003), fire ? .044 : .054]]
+      : [[.035, y, .006], [.013, y + .002, .033 - i * .004], [-.017, y, .034 - i * .005],
+        [-.032, y - .001, .013], [-.032, y - .003, -.012], [-.016, y - .003, -.029]];
+    const r = .012 - i * .0007;
+    finger(mesh, pts, pts.map((_, j) => r * (j < 2 ? 1 : 1 - (j - 1) * .07)), Y);
   }
-  // The thumb over the grip's head, round its pilot's side.
-  finger(mesh, [[.034, .198, -.016], [.012, .218, -.03], [-.014, .222, -.02]], [-.3, 1, 0], .012, .011, false);
-  // The wrist, the cuff and the sleeve, back, down and out to the right, out of the frame.
-  arm(mesh, [.036, .14, -.022], [.064, .095, -.1], [.17, -.12, -.33], [-.3, 1, 0]);
+  // The thumb comes across the back of the grip, lower than the hat.
+  finger(mesh, [[.031, .151, -.040], [.024, .181, -.048], [.004, .199, -.046], [-.017, .201, -.036], [-.026, .195, -.025]],
+    [.024, .020, .015, .012, .010], [-.3, 1, 0]);
+
+  // A seam along the back of the glove and a cuff with a narrow rolled edge.
+  leather(mesh, [
+    [[.005, .096, -.087], .0023, .0018],
+    [[.014, .106, -.081], .0025, .0020],
+    [[.023, .117, -.069], .0025, .0020],
+    [[.035, .141, -.057], .0023, .0018],
+  ], back, SEAM, 6);
+  leather(mesh, [
+    [[.000, .084, -.062], .033, .026],
+    [[-.008, .075, -.068], .036, .029],
+    [[-.023, .060, -.080], .037, .031],
+    [[-.029, .053, -.087], .035, .028],
+  ], Y, CUFF, 10);
+  leather(mesh, [
+    [[-.023, .059, -.082], .034, .028],
+    [[-.081, .002, -.116], .042, .033],
+    [[-.139, -.050, -.156], .050, .041],
+    [[-.244, -.152, -.232], .059, .049],
+  ], Y, SLEEVE, 10);
   return mesh;
 }
 
