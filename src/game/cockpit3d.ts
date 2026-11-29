@@ -4,11 +4,9 @@ import { ADVANCE, glyphBits, textWidth } from '../ui/font';
 import { FrameBuffer } from '../render/framebuffer';
 import { CABIN_ID, MeshRaster, type MeshVertex, type Vec } from '../render/mesh';
 
-/** The id the pilot's hands and the controls carry in the framebuffer (tools/mp/views.ts: never over a screen's picture). */
-export const HAND_ID = CABIN_ID + 2;
 import { SHIELD_FX, type ShieldFx } from '../render/shieldFx';
 import type { StackRenderer } from '../render/stack';
-import { cracks, HELIOS_STYLE, type CockpitView } from '../ui/cockpit';
+import { cracks, type CockpitView } from '../ui/cockpit';
 import { fx, trackFx } from '../ui/cockpit/fx';
 import type { Widget } from '../ui/cockpit/kit';
 import { clearScreens, dash, dashSeat, tickPages } from '../ui/cockpit/pages';
@@ -17,90 +15,26 @@ import { drawAnn, drawRadar, drawScreen, drawStrip, planOpts, screenGlass } from
 import { drawWidgetAt } from '../ui/cockpit/live';
 import type { SeatView } from './seat';
 import type { Ship } from './world';
-import { buildHelios, cabinScale, COMBINER_GLASS, DARK, LAMPS, PLACARDS, PROJECTOR, SCREEN_LIGHTS, type Face, type Model } from './cockpitMesh';
-import { buildControls, stickPose, throttlePose, type ControlFace, type ControlPose } from './cockpitGloves';
-import { buildBow } from './cockpitBow';
-import { buildInstruments, FIRST_INSTRUMENT, INSTRUMENTS } from './cockpitInstruments';
+import type { Face, Model } from './cockpitMesh';
+import { F_REF, type CockpitDesign, type CockpitGeometry } from './cockpits/kit';
+import { stickPose, throttlePose, type ControlFace, type ControlPose } from './cockpitGloves';
+import { FIRST_INSTRUMENT } from './cockpitInstruments';
 import { armFace } from './cockpitArm';
-import { JEWELS } from './cockpitJewels';
 import { BPM } from '../audio/music';
 import { LAMP_COL } from '../ui/cockpit/screens';
 import { sigCol, sigLevel } from '../ui/cockpit/sig';
-export { BOW_CUT } from './cockpitBow';
+/** The framebuffer id of the pilot's hands and controls. */
+export const HAND_ID = CABIN_ID + 2;
 
-const hull = buildHelios();
-buildInstruments(hull);
-const solid = hull.filter(f => !f.glass);
-const glass = hull.filter(f => f.glass);
-const controls = buildControls();
-const bow = buildBow();
-/** How far ahead of the eye her bow is recorded, at the nearest (past every piece of the cabin). */
-const BOW_NEAR = 1.8;
-const base: Model = solid.filter(f => f.screen < 0);
-const displays: Model = solid.filter(f => f.screen >= 0);
 const uv: readonly (readonly [number, number])[] = [[0,0],[1,0],[1,1],[0,1]];
-const AMBER = hex(0xffc77b);
 const FIRE = hex(0xffac64);
 /** The shield's flash: saturated cyan, and the white-cyan of its rim. */
 const CYAN = hex(0x30e0ff), RIM = hex(0xd8fbff);
-/** A raking sun's rim on the edges turned to it: warm white. */
-const SUN_RIM = hex(0xfff0c8);
 const cyanAt = (f: number): number => f <= 1 ? mix(hex(0x06202e), CYAN, Math.max(0, f)) : mix(CYAN, hex(0x9af4ff), Math.min(1, (f - 1) * 2));
 
-/**
- * Shade toward warm umber (red kept longest, blue lost first) under 1, toward warm white over it: the cabin's shade is
- * umber and amber-brown, never the world's night blue (render/color.ts shade), which turns tan grey and gold olive.
- */
-export function warmShade(c: number, f: number): number {
-  // (Written by the local coding model, qwen3-coder-next, to this file's spec.)
-  if (f === 1) return (c | 0xff000000) >>> 0;
-  
-  let r = c & 255;
-  let g = (c >> 8) & 255;
-  let b = (c >> 16) & 255;
-  
-  if (f < 1) {
-    // Darken toward warm umber
-    const f08 = f ** 0.8;
-    const f10 = f ** 1.0;
-    const f13 = f ** 1.3;
-    r = Math.round(r * f08);
-    g = Math.round(g * f10);
-    b = Math.round(b * f13);
-    
-    // Mix 12% toward umber (52, 34, 20) scaled by (1 - f)
-    const scale = 0.12 * (1 - f);
-    r = r + (52 - r) * scale;
-    g = g + (34 - g) * scale;
-    b = b + (20 - b) * scale;
-  } else {
-    // Brighten toward warm white (255, 244, 222)
-    const scale = Math.min(1, (f - 1) * 0.85);
-    r = r + (255 - r) * scale;
-    g = g + (244 - g) * scale;
-    b = b + (222 - b) * scale;
-  }
-  
-  // Clamp and return
-  r = Math.min(255, Math.max(0, Math.round(r)));
-  g = Math.min(255, Math.max(0, Math.round(g)));
-  b = Math.min(255, Math.max(0, Math.round(b)));
-  
-  return (0xff000000 | (b << 16) | (g << 8) | r) >>> 0;
-}
-/** The radar's dark phosphor glass. */
-const RADAR_GLASS = hex(0x21170c);
-const screenLights = SCREEN_LIGHTS.map(cabinScale), lampLights = LAMPS.map(cabinScale);
 const clamp = (f: number): number => Math.max(0, Math.min(1, f));
 const band = (f: number): number => Math.round(f * 12) / 12;
 
-/**
- * The helm's rest view, for which the cabin is laid out: 80 degrees of field over 270 rows, so a unit of the
- * cabin `z` ahead of the eye is F_REF / z pixels. The pictures' sizes are given at it and scale with the real one.
- */
-export const F_REF = 270 / (2 * Math.tan(40 * Math.PI / 180));
-/** Each main screen's picture (pixels at F_REF), and the radar's disc. */
-export const PIC_W = 88, PIC_H = 48, RADAR_D = 45;
 /** The glass round a picture filled with its own grain (texels each side of it). */
 const GRAIN_X = 26, GRAIN_Y = 20;
 
@@ -135,33 +69,55 @@ function pinOf(f: Face, aspect: number): Vec {
     if (lo > best) { best = lo; bx = x; by = y; }
   }
   // (The ray from the eye through that pixel, onto the glass's plane.)
-  const [a, b, c] = f.points, n = f.normal;
+  const [a] = f.points, n = f.normal;
   const dir: Vec = [bx / F_REF, -by / F_REF, 1];
   const t = (n[0]*a[0] + n[1]*a[1] + n[2]*a[2]) / (n[0]*dir[0] + n[1]*dir[1] + n[2]*dir[2]);
-  void b; void c;
   return [dir[0] * t, dir[1] * t, dir[2] * t];
 }
-const pins: Vec[] = [];
-for (const f of displays) {
-  const ins = INSTRUMENTS[f.screen - FIRST_INSTRUMENT];
-  pins[f.screen] = pinOf(f, ins ? ins.h / ins.w : f.screen === 2 ? 1 : PIC_H / PIC_W);
+interface PreparedCockpit extends CockpitGeometry {
+  style: CockpitDesign['style'];
+  pictureSize: CockpitDesign['pictureSize'];
+  base: Model;
+  glass: Model;
+  displays: Model;
+  pins: Vec[];
 }
-/** The small instruments' glass round their pictures (the picture's own ground). */
-const INST_GLASS = hex(HELIOS_STYLE.screen);
+
+const prepared = new WeakMap<CockpitDesign, PreparedCockpit>();
+function prepare(design: CockpitDesign): PreparedCockpit {
+  const existing = prepared.get(design);
+  if (existing) return existing;
+  const geometry = design.build();
+  // Spill is cached on faces by the renderer. Keep it local if seats share a piece of geometry.
+  const base = geometry.cabin.filter(f => !f.glass && f.screen < 0).map(f => ({ ...f }));
+  const glass = geometry.cabin.filter(f => f.glass);
+  const displays = geometry.cabin.filter(f => !f.glass && f.screen >= 0);
+  const pins: Vec[] = [];
+  const [w, h] = design.pictureSize;
+  for (const f of displays) {
+    const ins = geometry.instruments[f.screen - FIRST_INSTRUMENT];
+    pins[f.screen] = pinOf(f, ins ? ins.h / ins.w : f.screen === 2 ? 1 : h / w);
+  }
+  const { stick, stickFire, throttle, fixed } = geometry.controls;
+  const copy = (model: ControlFace[]): ControlFace[] => model.map(f => ({ ...f }));
+  const controls = { ...geometry.controls, stick: copy(stick), stickFire: copy(stickFire), throttle: copy(throttle), fixed: copy(fixed) };
+  const result = { ...geometry, controls, style: design.style, pictureSize: design.pictureSize, base, glass, displays, pins };
+  prepared.set(design, result);
+  return result;
+}
 
 /** Where the cockpit's time goes (ms, summed over the frames drawn since the last reset): tools/gallery/cockpit3d.ts. */
 export const cockpitStats = { frames: 0, bow: 0, screens: 0, instruments: 0, controls: 0, cabin: 0, displays: 0, sight: 0 };
-
-export function hasCockpitMesh(race: number, cls: number): boolean { return race === 0 && cls === 0; }
 
 /** The cabin is bolted to the helm's rest pose. The eye is free to move independently. */
 export class Cockpit3d {
   private fb: FrameBuffer;
   private cam: Camera;
   private raster: MeshRaster;
+  private design!: PreparedCockpit;
   /** The two screens' textures (a picture with its glass's grain round it) and the radar's disc. */
   private textures: FrameBuffer[];
-  private widgets: Widget[] = [0, 1].map(i => ({ layer: 1, kind: i ? 'right' : 'left', x: 0, y: 0, w: PIC_W, h: PIC_H, a: 0, b: 0 }));
+  private widgets: Widget[] = [0, 1].map(i => ({ layer: 1, kind: i ? 'right' : 'left', x: 0, y: 0, w: 0, h: 0, a: 0, b: 0 }));
   /** The glass round each picture (flat, past its texture). */
   private glassInk = [0, 0, 0];
   private trans = new Float64Array(12);
@@ -182,7 +138,7 @@ export class Cockpit3d {
   private blastPos = [0, 0, 0];
   private blastStrength = 0;
   private axes = new Array<number>(9);
-  /** The lamps' colours this frame: inks 1..4 the radar's, 5..7 the jewel row's (game/cockpitJewels.ts). */
+  /** Live status lamp colours in slots 1 through 4, and signal jewel colours in slots 5 through 8. */
   private lamps = new Uint32Array(8);
   private fade = 1;
   private pose: ControlPose = { dx: 0, dy: 0, dz: 0, roll: 0, pitch: 0 };
@@ -198,16 +154,22 @@ export class Cockpit3d {
   /** The last frame's sight (tools/mp/views.ts): where the ring's middle was seen, and whether on the combiner's glass. */
   readonly probe = { ringX: 0, ringY: 0, ringOn: false, ringWhole: false };
   /** Where each small instrument's picture was laid this frame (tools/mp/views.ts): x, y, w, h (w 0: not drawn). */
-  readonly instRects = new Int16Array(INSTRUMENTS.length * 4);
+  private instrumentRects = new Int16Array(0);
+  get instRects(): Int16Array { return this.instrumentRects; }
+  get instruments(): CockpitGeometry['instruments'] { return this.design?.instruments ?? []; }
+  readonly radarRect = new Int16Array(4);
   private instWidget: Widget = { layer: 1, kind: 'ann', x: 0, y: 0, w: 0, h: 0, a: 0, b: 0 };
   /** Each small instrument's glass colour round its picture. */
-  private instInk = INSTRUMENTS.map(() => INST_GLASS);
+  private instInk: number[] = [];
 
   /** A screen's picture as it was drawn this frame (tools/mp/views.ts): its texture and where in it the picture is. */
   picture(side: number): { tex: FrameBuffer; x: number; y: number; w: number; h: number } {
     const s = this.widgets[side];
     return { tex: this.textures[side], x: s.x, y: s.y, w: s.w, h: s.h };
   }
+
+  /** The radar's pinned texture, including its transparent corners. */
+  get radarPicture(): FrameBuffer { return this.textures[2]; }
 
   /** A small instrument's picture as it was drawn this frame (tools/mp/views.ts). */
   instrument(k: number): FrameBuffer { return this.textures[FIRST_INSTRUMENT + k]; }
@@ -217,7 +179,19 @@ export class Cockpit3d {
     this.cam = cam;
     this.raster = new MeshRaster(fb, cam);
     this.textures = [0, 1, 2].map(() => new FrameBuffer());
-    for (const ins of INSTRUMENTS) {
+  }
+
+  private use(design: CockpitDesign): void {
+    const cabin = prepare(design);
+    if (this.design === cabin) return;
+    this.design = cabin;
+    this.textures.length = FIRST_INSTRUMENT;
+    this.instrumentRects = new Int16Array(cabin.instruments.length * 4);
+    this.instInk = cabin.instruments.map(() => hex(cabin.style.screen));
+    // The largest convex pane sets the size of the vertex scratch space.
+    const n = Math.max(cabin.combiner.length, ...cabin.cabin.map(f => f.points.length), ...cabin.bow.map(f => f.points.length));
+    while (this.verts.length < n) this.verts.push({ x: 0, y: 0, z: 0, u: 0, v: 0 });
+    for (const ins of cabin.instruments) {
       const t = new FrameBuffer();
       t.resize(ins.w, ins.h);
       this.textures.push(t);
@@ -233,8 +207,9 @@ export class Cockpit3d {
 
   /** The pictures' sizes for this framebuffer: the cabin is seen larger or smaller with the rows, and so are they. */
   private sizeTextures(scale: number): void {
-    const w = Math.max(40, Math.round(PIC_W * scale)), h = Math.max(24, Math.round(PIC_H * scale));
-    const d = Math.max(21, Math.round(RADAR_D * scale) | 1);
+    const [pw, ph] = this.design.pictureSize;
+    const w = Math.max(Math.min(pw, 40), Math.round(pw * scale)), h = Math.max(Math.min(ph, 24), Math.round(ph * scale));
+    const d = Math.max(21, Math.round(this.design.radar.diameter * scale) | 1);
     for (let i = 0; i < 2; i++) {
       const s = this.widgets[i];
       s.x = GRAIN_X; s.y = GRAIN_Y; s.w = w; s.h = h;
@@ -282,29 +257,32 @@ export class Cockpit3d {
   }
 
   /**
-   * Her bow under the glass (game/cockpitBow.ts), drawn with her hull right after it (SeatView.drawOwn leaves her nose
-   * out: BOW_CUT), with her hull's id, depth tested with the world, in the outdoor light: nothing out there throws the
+   * The fine bow under the glass, drawn with her hull right after it (SeatView.drawOwn leaves her nose
+   * out using the design's cut box), with her hull's id, depth tested with the world, in the outdoor light: nothing out there throws the
    * light back into the shade, so it takes half the cabin's fill and a harder sun, and its facets stand apart in any
    * light. Always whole, also while the view glides into the seat (dithered as her hull is when she is cloaked).
    */
-  drawBow(seat: SeatView, ship: Ship, stacks: StackRenderer, shields: ShieldFx, now: number): void {
+  drawBow(design: CockpitDesign, seat: SeatView, ship: Ship, stacks: StackRenderer, shields: ShieldFx, now: number): void {
     if (this.cam.k <= 0) return;
+    this.use(design);
     this.frame(seat, ship, stacks, shields, now);
     this.fade = ship.cloaked ? .35 : 1;
     this.outdoor = true;
     const t0 = performance.now();
     this.raster.id = ship.inst.id;
-    this.raster.minDepth = BOW_NEAR - 1 / this.cam.k;
-    this.drawModel(bow);
+    this.raster.minDepth = this.design.bowNear - 1 / this.cam.k;
+    this.drawModel(this.design.bow);
     cockpitStats.bow += performance.now() - t0;
     this.raster.minDepth = -Infinity;
     this.raster.id = CABIN_ID;
     this.outdoor = false;
   }
 
-  draw(v: CockpitView, seat: SeatView, ship: Ship, stacks: StackRenderer, shields: ShieldFx, now: number, fade = 1): void {
+  draw(design: CockpitDesign, v: CockpitView, seat: SeatView, ship: Ship, stacks: StackRenderer, shields: ShieldFx, now: number, fade = 1): void {
     clearScreens();
     if (fade <= 0 || this.cam.k <= 0) return;
+    this.use(design);
+    const d = this.design;
     this.fade = fade;
     this.frame(seat, ship, stacks, shields, now);
 
@@ -319,58 +297,59 @@ export class Cockpit3d {
       if (fx.crackN) cracks(this.fb);
       this.sizeTextures(this.fb.height / (2 * Math.tan(seat.eye.fov / 2)) / F_REF);
       for (let i = 0; i < 2; i++) {
-        const tex = this.textures[i], g = screenGlass(v.race, i, HELIOS_STYLE), tw = tex.width, c = tex.color;
+        const tex = this.textures[i], g = screenGlass(v.race, i, this.design.style), tw = tex.width, c = tex.color;
         // (The glass round the picture in the picture's own grain, so the two are one glass.)
         for (let y = 0, k = 0; y < tex.height; y++)
           for (let x = 0; x < tw; x++, k++) c[k] = (g.rows && !(y & 1)) || !((x + y) & 3) ? g.glass2 : g.glass;
         this.glassInk[i] = g.glass;
         // (Her plan at a whole-number scale: crisp, not averaged to mush.)
         planOpts.crisp = true;
-        drawScreen(tex, this.widgets[i], v, HELIOS_STYLE, i, 0, 0, false, false);
+        drawScreen(tex, this.widgets[i], v, this.design.style, i, 0, 0, false, false);
         planOpts.crisp = false;
       }
       const radar = this.textures[2], r = (radar.width - 1) / 2;
       radar.color.fill(0);
-      drawRadar(radar, v, r, r, r - .5, hex(0x865d38), hex(0xffc66b), hex(0x24180a));
+      drawRadar(radar, v, r, r, r - .5, d.radar.grid, d.radar.mark, d.radar.glass);
       t1 = performance.now(); S.screens += t1 - t0; t0 = t1;
       this.paintInstruments(v);
       t1 = performance.now(); S.instruments += t1 - t0; t0 = t1;
     }
     t1 = performance.now(); S.screens += t1 - t0; t0 = t1;
-    this.lamps[0] = hex(v.shield > 0 ? 0x9edec8 : 0x713926);
-    this.lamps[1] = hex(v.boost > .1 ? 0xffd580 : 0x735334);
-    this.lamps[2] = hex(v.lock?.done ? 0xff7f59 : 0x754535);
-    this.lamps[3] = hex(v.comm ? 0xffd580 : 0x789781);
+    this.lamps[0] = d.statusLamps[0][v.shield > 0 ? 1 : 0];
+    this.lamps[1] = d.statusLamps[1][v.boost > .1 ? 1 : 0];
+    this.lamps[2] = d.statusLamps[2][v.lock?.done ? 1 : 0];
+    this.lamps[3] = d.statusLamps[3][v.comm ? 1 : 0];
+    this.lamps.fill(0, 4);
     {
       // The jewel row: each lamp its signal's colour and rhythm (cockpit/sig.ts), a dim glass of it when quiet.
-      const beat = v.beat ?? v.time * (BPM / 60), dark = hex(0x1a120a), glow = hex(HELIOS_STYLE.glow);
-      for (const j of JEWELS) {
+      const beat = v.beat ?? v.time * (BPM / 60), dark = hex(0x1a120a), glow = hex(this.design.style.glow);
+      for (const j of d.jewels) {
         const sv = v.sig ? v.sig[j.sig] : 0, lv = sigLevel(sv, v.time, beat, v.pulse !== false), c = LAMP_COL[sigCol(sv)] || glow;
         this.lamps[j.ink - 1] = lv > 0 ? mix(mix(dark, c, .25), c, lv) : mix(dark, c, .25);
       }
     }
     const steer = Math.max(-1, Math.min(1, v.steer ?? v.turn ?? 0));
     const set = Math.max(-1, Math.min(1.2, (v.set ?? v.speed) / Math.max(1, v.top)));
-    const P = this.pose;
+    const P = this.pose, controls = d.controls;
     this.raster.id = HAND_ID;
-    stickPose(steer, v.thrust ?? 0, P);
+    stickPose(steer, v.thrust ?? 0, P, controls.stickPivot);
     this.drawModel(v.firing ? controls.stickFire : controls.stick, P.dx, P.dy, P.dz, P.roll, P.pitch);
-    throttlePose(set, P);
+    throttlePose(set, P, controls.throttlePivot);
     this.drawModel(controls.throttle, P.dx, P.dy, P.dz, P.roll, P.pitch);
     this.drawModel(controls.fixed);
     this.raster.id = CABIN_ID;
     t1 = performance.now(); S.controls += t1 - t0; t0 = t1;
-    this.drawModel(base);
+    this.drawModel(d.base);
     t1 = performance.now(); S.cabin += t1 - t0; t0 = t1;
     this.drawDisplays();
     this.placards();
     t1 = performance.now(); S.displays += t1 - t0; t0 = t1;
-    this.drawModel(glass);
+    this.drawModel(d.glass);
     this.sight(v, ship, stacks);
     this.rim();
     // (A sun from the side or ahead rims what faces it; one from behind the seat does not.)
     const S2 = this.sun, raking = clamp((S2[2] + .35) / .5) * clamp(1 - Math.abs(S2[1]) * .6);
-    if (raking > .05) this.rim(S2, .85 * raking, SUN_RIM, false);
+    if (raking > .05) this.rim(S2, .85 * raking, d.light.sunRim, false);
     this.impact();
     S.sight += performance.now() - t0;
   }
@@ -386,7 +365,7 @@ export class Cockpit3d {
     const fb = this.fb, W = fb.width, H = fb.height, n = W * H, R = this.raster;
     if (this.stamp.length !== n) { this.stamp = new Uint16Array(n); this.stampN = 0; }
     if (++this.stampN > 65000) { this.stamp.fill(0); this.stampN = 1; }
-    const mark = this.stampN, st = this.stamp, V = this.verts, t = this.trans, g = COMBINER_GLASS;
+    const mark = this.stampN, st = this.stamp, V = this.verts, t = this.trans, g = this.design.combiner;
     for (let i = 0; i < g.length; i++) {
       const [x, y, z] = g[i], p = V[i];
       p.x = t[0]*x+t[3]*y+t[6]*z+t[9]; p.y = t[1]*x+t[4]*y+t[7]*z+t[10]; p.z = t[2]*x+t[5]*y+t[8]*z+t[11];
@@ -394,7 +373,7 @@ export class Cockpit3d {
     R.stamp = st; R.stampValue = mark;
     for (let i = 1; i < g.length - 1; i++) R.triangle(V[0], V[i], V[i + 1], 0);
     R.stamp = null;
-    const color = fb.color, glow = hex(HELIOS_STYLE.glow), cam = this.cam;
+    const color = fb.color, glow = hex(this.design.style.glow), cam = this.cam;
     // (Only the glass's box on the screen is looked at.)
     let bx0 = W, by0 = H, bx1 = 0, by1 = 0;
     for (let i = 0; i < g.length; i++) {
@@ -448,12 +427,12 @@ export class Cockpit3d {
     if (this.keep.length < kw * kh) this.keep = new Uint32Array(kw * kh);
     for (let y = 0; y < kh; y++) for (let x = 0; x < kw; x++) this.keep[y * kw + x] = color[(ky0 + y) * W + kx0 + x];
     let sy = by + r + 30, sw = 8;
-    if (this.project(PROJECTOR)) { sy = this.scr[1]; sw = Math.max(6, Math.round(H * .03)); }
+    if (this.project(this.design.projector)) { sy = this.scr[1]; sw = Math.max(6, Math.round(H * .03)); }
     const s = this.sightWidget;
     s.x = Math.round(bx); s.y = Math.round(by); s.w = sw; s.h = Math.round(sy - by); s.a = pr;
     // (The beat strip goes on the projector's face only when that is where it is seen.)
-    if (!this.project(PROJECTOR)) s.h = 9999;
-    drawWidgetAt(fb, v, s, HELIOS_STYLE);
+    if (!this.project(this.design.projector)) s.h = 9999;
+    drawWidgetAt(fb, v, s, this.design.style);
     for (let y = 0; y < kh; y++) for (let x = 0; x < kw; x++) {
       const i = (ky0 + y) * W + kx0 + x;
       if (st[i] !== mark) color[i] = this.keep[y * kw + x];
@@ -466,9 +445,8 @@ export class Cockpit3d {
    */
   private placards(): void {
     if (this.fade < 1) return;
-    for (const { at, text } of PLACARDS) this.engrave(at, text, hex(0x3a2414), hex(0xe0bd80));
-    // (The jewel row's labels on its bronze plate: cut and filled with light paint, a dark edge under them.)
-    for (const { at, label } of JEWELS) this.engrave(at, label, hex(0xf0d8a0), hex(0x2a1a10));
+    for (const { at, text, ink, bevel } of this.design.placards) this.engrave(at, text, ink, bevel);
+    for (const { at, label, inkColor, bevel } of this.design.jewels) this.engrave(at, label, inkColor, bevel);
   }
 
   /** Letters cut into the cabin's metal at a point (only on cabin pixels: a hand in front hides them), a bevel under each. */
@@ -502,22 +480,22 @@ export class Cockpit3d {
    * strip (screens.ts drawStrip).
    */
   private paintInstruments(v: CockpitView): void {
-    const s = this.instWidget;
-    for (let k = 0; k < INSTRUMENTS.length; k++) {
-      const ins = INSTRUMENTS[k], tex = this.textures[FIRST_INSTRUMENT + k];
+    const s = this.instWidget, instruments = this.design.instruments, glass = hex(this.design.style.screen);
+    for (let k = 0; k < instruments.length; k++) {
+      const ins = instruments[k], tex = this.textures[FIRST_INSTRUMENT + k];
       s.x = 0; s.y = 0; s.w = tex.width; s.h = tex.height; s.a = 0; s.b = 0;
-      tex.color.fill(INST_GLASS);
-      this.instInk[k] = INST_GLASS;
+      tex.color.fill(glass);
+      this.instInk[k] = glass;
       switch (ins.kind) {
-        case 'ann': s.kind = 'ann'; s.a = 6; s.b = 3; drawAnn(tex, s, v, HELIOS_STYLE, 0, 0); break;
+        case 'ann': s.kind = 'ann'; s.a = 6; s.b = 3; drawAnn(tex, s, v, this.design.style, 0, 0); break;
         case 'strip': {
           s.kind = 'strip';
-          drawStrip(tex, s, v, HELIOS_STYLE, 0, 0);
-          this.instInk[k] = screenGlass(v.race, 1, HELIOS_STYLE).glass;
+          drawStrip(tex, s, v, this.design.style, 0, 0);
+          this.instInk[k] = screenGlass(v.race, 1, this.design.style).glass;
           break;
         }
-        case 'nav': s.kind = 'nav'; drawWidgetAt(tex, v, s, HELIOS_STYLE); break;
-        case 'arm': armFace(tex, v, hex(HELIOS_STYLE.glow)); this.instInk[k] = tex.color[0]; break;
+        case 'nav': s.kind = 'nav'; drawWidgetAt(tex, v, s, this.design.style); break;
+        case 'arm': armFace(tex, v, this.design.style, hex(ins.ground ?? this.design.style.screen)); this.instInk[k] = tex.color[0]; break;
       }
     }
   }
@@ -525,10 +503,11 @@ export class Cockpit3d {
   private drawDisplays(): void {
     const R = this.raster, live = this.fade >= 1;
     this.instRects.fill(0);
-    for (const f of displays) {
+    this.radarRect.fill(0);
+    for (const f of this.design.displays) {
       const i = f.screen, tex = this.textures[i];
-      if (!live) { if (i !== 2) this.drawFace(f, hex(DARK)); continue; }
-      if (!this.project(pins[i])) continue;
+      if (!live) { if (i !== 2) this.drawFace(f, this.design.displayOff); continue; }
+      if (!this.project(this.design.pins[i])) continue;
       if (i >= FIRST_INSTRUMENT) {
         const k = i - FIRST_INSTRUMENT, w = tex.width, h = tex.height;
         const x = Math.round(this.scr[0] - w / 2), y = Math.round(this.scr[1] - h / 2);
@@ -542,9 +521,10 @@ export class Cockpit3d {
       const x = Math.round(this.scr[0] - w / 2), y = Math.round(this.scr[1] - h / 2);
       R.pinX = i < 2 ? x - GRAIN_X : x;
       R.pinY = i < 2 ? y - GRAIN_Y : y;
-      this.drawFace(f, i < 2 ? this.glassInk[i] : RADAR_GLASS, tex);
+      this.drawFace(f, i < 2 ? this.glassInk[i] : this.design.radar.ground, tex);
       R.pinX = R.pinY = NaN;
       if (i < 2) { dash.rects[i * 4] = x; dash.rects[i * 4 + 1] = y; dash.rects[i * 4 + 2] = w; dash.rects[i * 4 + 3] = h; }
+      else { this.radarRect[0] = x; this.radarRect[1] = y; this.radarRect[2] = w; this.radarRect[3] = h; }
     }
   }
 
@@ -585,7 +565,7 @@ export class Cockpit3d {
   /**
    * A face's colour in the scene's light (cabin frame: its centre and normal). The level: the fill (the light the cabin
    * throws back on itself, more under a sun high over her deck), a step up as soon as the sun reaches the face and more
-   * full on, a little sky on faces turned up; in banded steps, shaded warm (cabin3d's warmShade). Then the screens' and
+   * full on, a little sky on faces turned up; in banded steps, shaded in the design's palette. Then the screens' and
    * lamps' glow on the faces near them, the shield's flash from its side, a blast's fire.
    */
   private light(color: number, x: number, y: number, z: number, nx: number, ny: number, nz: number, still: Face | null = null): number {
@@ -601,7 +581,7 @@ export class Cockpit3d {
       const side = clamp(((x*F[0] + y*F[1] + z*F[2]) / d + .12) / .45);
       fl = clamp(this.flashPower * 2.4 * side * Math.sqrt(side) * (.55 + .45*Math.max(0, nx*F[0] + ny*F[1] + nz*F[2])));
     }
-    let out = warmShade(hex(color), band(lv));
+    let out = this.design.light.shade(hex(color), band(lv));
     if (this.outdoor) {
       if (fl > .04) out = mix(out, cyanAt(Math.min(1.35, band(lv) + .35)), band(fl));
       return out;
@@ -610,16 +590,16 @@ export class Cockpit3d {
     let spill = still?.spill ?? -1, lampF = still?.lampF;
     if (spill < 0 || !lampF) {
       spill = 0;
-      for (const p of screenLights) {
+      for (const p of this.design.screenLights) {
         const dx = p[0]-x, dy = p[1]-y, dz = p[2]-z;
         const d2 = dx*dx + dy*dy + dz*dz;
         spill += (.23 + Math.max(0, (nx*dx+ny*dy+nz*dz) / Math.sqrt(d2 + .02))) * .075 / (.19 + d2);
       }
-      lampF = lampLights.map(p => { const dx = p[0]-x, dy = p[1]-y, dz = p[2]-z; return Math.round(.015 / (.08 + dx*dx+dy*dy+dz*dz) * 24) / 24; });
+      lampF = this.design.lampLights.map(p => { const dx = p[0]-x, dy = p[1]-y, dz = p[2]-z; return Math.round(.015 / (.08 + dx*dx+dy*dy+dz*dz) * 24) / 24; });
       if (still) { still.spill = spill; still.lampF = lampF; }
     }
     for (let i = 0; i < lampF.length; i++) if (lampF[i]) out = mix(out, this.lamps[i], lampF[i]);
-    if (spill > .043) out = mix(out, AMBER, Math.min(.31, band(spill)));
+    if (spill > .043) out = mix(out, this.design.light.spill, Math.min(.31, band(spill)));
     // (A flash, not a tint: toward a saturated cyan some four levels brighter than the face stood, all the way on
     // the faces nearest the hit and turned to it.)
     if (fl > .04) out = mix(out, cyanAt(Math.min(1.35, band(lv) + .35)), band(fl));

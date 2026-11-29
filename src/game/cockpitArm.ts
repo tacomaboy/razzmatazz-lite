@@ -1,7 +1,8 @@
 import { BPM } from '../audio/music';
 import { hex, mix } from '../render/color';
 import type { FrameBuffer } from '../render/framebuffer';
-import { HELIOS_STYLE, type CockpitView } from '../ui/cockpit';
+import type { CockpitView } from '../ui/cockpit';
+import type { Style } from '../ui/cockpit/kit';
 import { drawWidgetAt } from '../ui/cockpit/live';
 import { LAMP_COL } from '../ui/cockpit/screens';
 import { S_ARC, S_SPC, sigCol, sigLevel } from '../ui/cockpit/sig';
@@ -14,8 +15,8 @@ const LAMPS = [S_ARC, S_SPC], LAMP_Y = [2, 8];
  * and SPC in the race's glow, their lamps (the guns' arc, the special), the special's live bar with RDY / ON / CHG.
  * (Written by the local coding model, qwen3-coder-next, to a spec.)
  */
-export function armFace(tex: FrameBuffer, v: CockpitView, glow: number): void {
-  const dark = hex(0x120c06);
+export function armFace(tex: FrameBuffer, v: CockpitView, style: Style, dark: number): void {
+  const glow = hex(style.glow);
   tex.color.fill(dark);
   drawText(tex, 'ARM', 1, 1, glow);
   drawText(tex, 'SPC', 1, 7, glow);
@@ -31,5 +32,5 @@ export function armFace(tex: FrameBuffer, v: CockpitView, glow: number): void {
     }
   }
   // (The bar under both rows; its word, RDY / ON / CHG, beside SPC.)
-  drawWidgetAt(tex, v, { layer: 1, kind: 'arm', x: 4, y: tex.height - 3, w: tex.width - 6, h: 2, a: -5, b: 0 }, HELIOS_STYLE);
+  drawWidgetAt(tex, v, { layer: 1, kind: 'arm', x: 4, y: tex.height - 3, w: tex.width - 6, h: 2, a: -5, b: 0 }, style);
 }

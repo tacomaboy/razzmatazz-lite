@@ -362,7 +362,7 @@ export class SeatView {
    * Draw what only this seat sees, in place of the ship's own instance: her hull from on board (finer
    * round the eye), her turrets, and for a gunner their own turret in its three pieces. `cut`: a box of
    * her hull (texels from her pivot) left undrawn, because something finer is drawn in its place (the
-   * Helios fighter's bow from her cockpit built in 3D: game/cockpit3d.ts drawBow).
+   * registered cockpit design's bow: game/cockpit3d.ts drawBow).
    */
   drawOwn(stacks: StackRenderer, ship: Ship, cut: readonly number[] | null = null): void {
     const keep = { near: stacks.near, cap: stacks.splatMax };

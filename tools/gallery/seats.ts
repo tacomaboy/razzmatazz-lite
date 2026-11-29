@@ -27,7 +27,8 @@ import { SeatView, type SeatAim } from '../../src/game/seat';
 import { hex } from '../../src/render/color';
 import type { Vec } from '../../src/render/mesh';
 import { drawGlassRipple, ShieldFx } from '../../src/render/shieldFx';
-import { BOW_CUT, Cockpit3d, hasCockpitMesh } from '../../src/game/cockpit3d';
+import { Cockpit3d } from '../../src/game/cockpit3d';
+import { cockpitDesign } from '../../src/game/cockpits';
 import { sheetPose } from './dash';
 
 const need = ['helios_fighter', 'helios_shuttle', 'helios_transport', 'helios_cruiser', 'helios_frigate', 'helios_dreadnought', 'vex_cruiser', 'ossar_fighter', 'ossar_freighter', 'ossar_cruiser', 'vex_fighter', 'station_trading'];
@@ -137,9 +138,9 @@ function render(sc: Scene, W: number, H: number, seat: SeatView, rig: CameraRig,
     // (The scripted dash's clock, tools/gallery/dash.ts: a fresh shield hit this frame lights the bow too.)
     const poseTime = 12.3 + (pose ? poseFrame / 60 : 0);
     if (sc.shieldHit) { shields.shells.clear(); shields.hit(ship, ship.x + 20, ship.y + 2, ship.z + 3, poseTime - .037, .62, false); }
-    const fineBow = !sc.painted && seat.kind === 'helm' && hasCockpitMesh(ship.race, ship.cls);
-    seat.drawOwn(stacks, ship, fineBow ? BOW_CUT : null);
-    if (fineBow) cockpit.drawBow(seat, ship, stacks, shields, poseTime);
+    const fineBow = !sc.painted && seat.kind === 'helm' ? cockpitDesign(ship.race, ship.cls) : undefined;
+    seat.drawOwn(stacks, ship, fineBow?.bowCut ?? null);
+    if (fineBow) cockpit.drawBow(fineBow, seat, ship, stacks, shields, poseTime);
     ship.spT = 0;
   } else if (sc.mode !== VIEW_FIRST) { stacks.draw(ship.inst); for (const m of ship.mounts) if (m.inst) stacks.draw(m.inst); }
   outlinePass(fb, cam);
@@ -180,7 +181,8 @@ function render(sc: Scene, W: number, H: number, seat: SeatView, rig: CameraRig,
     shields.hit(ship, ship.x + 20, ship.y + 2, ship.z + 3, now - .037, .62, false);
     drawGlassRipple(fb, cam, stacks, shields, ship, now);
   }
-  if (first && !sc.painted && hasCockpitMesh(ship.race, ship.cls)) cockpit.draw(view, seat, ship, stacks, shields, now);
+  const design = first && !sc.painted ? cockpitDesign(ship.race, ship.cls) : undefined;
+  if (design) cockpit.draw(design, view, seat, ship, stacks, shields, now);
   else drawCockpit(fb, view, 1);
 }
 
