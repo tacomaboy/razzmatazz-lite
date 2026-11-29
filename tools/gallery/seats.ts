@@ -25,6 +25,9 @@ import { outlinePass } from '../../src/render/post';
 import { drawCockpit, drawTurretSight, turretSightStatus, type CockpitView } from '../../src/ui/cockpit';
 import { SeatView, type SeatAim } from '../../src/game/seat';
 import { hex } from '../../src/render/color';
+import type { Vec } from '../../src/render/mesh';
+import { drawGlassRipple, ShieldFx } from '../../src/render/shieldFx';
+import { Cockpit3d, hasCockpitMesh } from '../../src/game/cockpit3d';
 import { sheetPose } from './dash';
 
 const need = ['helios_fighter', 'helios_shuttle', 'helios_transport', 'helios_cruiser', 'helios_frigate', 'helios_dreadnought', 'vex_cruiser', 'ossar_fighter', 'ossar_freighter', 'ossar_cruiser', 'vex_fighter', 'station_trading'];
@@ -33,9 +36,13 @@ for (const m of need) addVoxelFile(readFileSync(`public/models/${m}.json`, 'utf8
 const fb = new FrameBuffer();
 const cam = new Camera();
 const stacks = new StackRenderer(fb, cam);
+const cockpit = new Cockpit3d(fb, cam);
+const shields = new ShieldFx(stacks);
 const def = SECTORS[0];
 const sky = new Backdrop(def.sky.seed, def.sun, def.sky.hues);
 const sun = new SunFx(0, sky);
+const poseSuns = new Map<Vec, SunFx>();
+let viewSun = sun;
 stacks.setSun(def.sun.travel[0], def.sun.travel[1], def.sun.travel[2]);
 stacks.light = def.sun.light;
 
@@ -64,7 +71,12 @@ export interface Scene {
   name: string; what: string;
   ship: Ship; me: Pilot; mode: number;
   /** The aim, as a bearing off the view (radians) and where the cursor is on screen; and the ship's turn. */
-  aimOff?: number; u?: number; turn?: number;
+  aimOff?: number; u?: number; v?: number; turn?: number;
+  /** Matched reference with today's painter and the same view of the exterior. */
+  painted?: boolean;
+  /** Sun ray travel and an optional fresh shield hit from starboard. */
+  sun?: Vec;
+  shieldHit?: boolean;
   /** Frames to run before the picture (the head and the pan settle), and whether the guns fire on the last. */
   frames?: number; fire?: boolean;
   /** Draw the old way: no seat, the painted interior alone (for the before picture and the comparison). */
@@ -97,7 +109,7 @@ type WarpOverlay = (fb: FrameBuffer, view: {
 function render(sc: Scene, W: number, H: number, seat: SeatView, rig: CameraRig, step: boolean, overlay?: WarpOverlay): void {
   const { ship, me } = sc;
   const first = sc.mode === VIEW_FIRST && !sc.old;
-  const aim: SeatAim = { x: 0, y: 0, valid: false, u: sc.u ?? 0, v: 0 };
+  const aim: SeatAim = { x: 0, y: 0, valid: false, u: sc.u ?? 0, v: sc.v ?? 0 };
   if (first) {
     if (sc.aimOff !== undefined) {
       const a = seat.eye.yaw + sc.aimOff;
@@ -130,8 +142,8 @@ function render(sc: Scene, W: number, H: number, seat: SeatView, rig: CameraRig,
   if (first) seat.drawShots(fb, cam, ship, stacks);
   sky.drawSky(fb, cam);
   sky.drawStars(fb, cam, 1.5);
-  sun.drawBody(fb, cam, 1.5);
-  sun.drawGlare(fb, cam, 1.5);
+  viewSun.drawBody(fb, cam, 1.5);
+  viewSun.drawGlare(fb, cam, 1.5);
   if (overlay) {
     // Match flight's old projected origins and its new first-person vanishing point.
     const v = { sx: 0, sy: 0, zc: 0, scale: 0 };
@@ -157,12 +169,35 @@ function render(sc: Scene, W: number, H: number, seat: SeatView, rig: CameraRig,
   };
   if (first) view.head = { x: seat.hx / seat.reach, y: seat.hy / seat.reach, z: seat.hz / seat.reach, fov: seat.eye.fov, sun: stacks.lx * cam.rx + stacks.ly * cam.ry + stacks.lz * cam.rz, bow: false };
   if (pose) pose(view, ship, poseFrame++);
-  drawCockpit(fb, view, 1);
+  const now = view.time;
+  if (first && sc.shieldHit) {
+    shields.shells.clear();
+    shields.hit(ship, ship.x + 20, ship.y + 2, ship.z + 3, now - .037, .62, false);
+    drawGlassRipple(fb, cam, stacks, shields, ship, now);
+  }
+  if (first && !sc.painted && hasCockpitMesh(ship.race, ship.cls)) cockpit.draw(view, seat, ship, stacks, shields, now);
+  else drawCockpit(fb, view, 1);
+}
+
+/** Time the same full frame path without PNG encoding, after the camera has settled. */
+export function timeSeat(sc: Scene, w: number, h: number): number {
+  const { seat, rig } = run(sc, w, h);
+  const start = performance.now();
+  for (let i = 0; i < 60; i++) render(sc, w, h, seat, rig, true);
+  return (performance.now() - start) / 60;
 }
 
 /** Run a scene to its last frame. */
 export function run(sc: Scene, W: number, H: number, overlay?: WarpOverlay): { seat: SeatView; rig: CameraRig } {
   fb.resize(W, H);
+  stacks.setSun(...(sc.sun ?? def.sun.travel));
+  viewSun = sun;
+  if (sc.sun) {
+    let light = poseSuns.get(sc.sun);
+    if (!light) poseSuns.set(sc.sun, light = new SunFx(0, sky, sc.sun));
+    viewSun = light;
+  }
+  shields.shells.clear();
   const seat = new SeatView(), rig = new CameraRig(sc.ship);
   rig.setMode(sc.mode);
   bolts.length = 0;

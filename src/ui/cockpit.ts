@@ -38,8 +38,10 @@ import { clearScreens, dashSeat, tickPages } from './cockpit/pages';
 import { fx, trackFx } from './cockpit/fx';
 import { pictureFrame } from './cockpit/picture';
 
+export const HELIOS_STYLE: Style = { ramp: [0x5a4a34, 0x9a8a68, 0xcfc3a4, 0xf2eadb], trim: 0xf2c14e,
+  glow: 0xffb850, screen: 0x24180a, motif: 'sun', head: 'round' };
 const STYLES: Style[] = [
-  { ramp: [0x5a4a34, 0x9a8a68, 0xcfc3a4, 0xf2eadb], trim: 0xf2c14e, glow: 0xffb850, screen: 0x24180a, motif: 'sun', head: 'round' }, // Helios
+  HELIOS_STYLE,
   { ramp: [0x101018, 0x1e1e28, 0x30303e, 0x4c4c5e], trim: 0x8a8aa6, glow: 0xb8d4f0, screen: 0x080a12, motif: 'slit', head: 'round' }, // Nadir
   { ramp: [0x24080c, 0x461018, 0x701c26, 0xa83434], trim: 0xff8a3a, glow: 0xffb030, screen: 0x180406, motif: 'chitin', head: 'antenna' }, // Vex
   { ramp: [0x34302a, 0x544c42, 0x786c5e, 0x9a8e7e], trim: 0xc89a4a, glow: 0x4ad8e0, screen: 0x08181a, motif: 'rivet', head: 'square' }, // Ossar
@@ -602,7 +604,7 @@ export function drawCockpit(fb: FrameBuffer, v: CockpitView, alpha: number): voi
 const PLACE = { x: 0, y: 0 };
 
 /** Cracks across the glass (cockpit/fx.ts): each a star of thin pale lines, a kink in each; drawn before the frame, which covers them. */
-function cracks(fb: FrameBuffer): void {
+export function cracks(fb: FrameBuffer): void {
   const W = fb.width, H = fb.height, out = fb.color, pale = hex(0xe8f0ff);
   const blend = (x: number, y: number, t: number): void => {
     x = Math.round(x); y = Math.round(y);

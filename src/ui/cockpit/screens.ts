@@ -182,11 +182,13 @@ function tabs(L: Look, side: number, x: number, y: number, w: number): void {
  * A screen widget: `side` 0 the left, 1 the right. (ox, oy): the layer's offset this frame. Its place goes in
  * dash.rects for the mouse and the touch layer.
  */
-export function drawScreen(fb: FrameBuffer, s: Widget, v: CockpitView, st: Style, side: number, ox: number, oy: number, bridge: boolean): void {
+export function drawScreen(fb: FrameBuffer, s: Widget, v: CockpitView, st: Style, side: number, ox: number, oy: number, bridge: boolean, register = true): void {
   begin(fb, v);
   const L = lookOf(v.race, side, st);
   const x = s.x + ox, y = s.y + oy, w = s.w, h = s.h;
-  dash.rects[side * 4] = x; dash.rects[side * 4 + 1] = y; dash.rects[side * 4 + 2] = w; dash.rects[side * 4 + 3] = h;
+  if (register) {
+    dash.rects[side * 4] = x; dash.rects[side * 4 + 1] = y; dash.rects[side * 4 + 2] = w; dash.rects[side * 4 + 3] = h;
+  }
   clipGlass(x, y, w, h, L.shape);
   let page = pageOf(side);
   // (A narrow dash's right screen has no COM page: a call shows on TGT, unless a hostile is locked.)

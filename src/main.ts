@@ -27,6 +27,7 @@ import { drawBarrier, drawShieldAlarm } from './render/barrier';
 import { drawManeuverEcho, drawManeuverFx, maneuverFx, maneuverLight } from './render/maneuverFx';
 import { drawSpecialFx } from './render/specialFx';
 import { drawGlassRipple, drawShields } from './render/shieldFx';
+import { Cockpit3d, hasCockpitMesh } from './game/cockpit3d';
 import { SPECIALS } from './game/specials';
 import { wingSize } from './game/titans';
 import { drawWarp } from './render/warp';
@@ -248,6 +249,7 @@ async function boot(): Promise<void> {
   const rig = new CameraRig(world.local.ship);
   // The first-person seat (docs/views-3d.md): the helm's station on the real hull, or a gunner's turret.
   const seat = new SeatView();
+  const cockpitMesh = new Cockpit3d(fb, cam);
   const input = new Input(canvas);
   // Touch and game controllers (docs/mobile-plan.md): the touch flight controls, a pad's reader, the settings.
   const touch = new TouchPad();
@@ -262,15 +264,25 @@ async function boot(): Promise<void> {
   // The rumble that follows the sounds: the pilot's own shots (stronger on the beat), missiles, boost, the
   // shield going down, explosions near by (by how near), the warp and gate drives, docking clamps.
   sound.watch = (name, o) => {
-    if (input.source !== 'pad' || !padL.rumble.motor) return;
+    const padRumble = input.source === 'pad' && padL.rumble.motor;
+    if (!padRumble && name !== 'explode') return;
     const me = world.local, s = me.crewOf ?? me.ship, t = performance.now();
     const d = o.x === undefined || o.y === undefined ? 0 : Math.hypot(o.x - s.x, o.y - s.y);
+    if (name === 'explode') {
+      const reach = 450 + (o.size ?? 20) * 4;
+      if (d < reach) {
+        const power = 1 - d / reach;
+        if (padRumble) padL.rumble.kick(KICKS.blast(power), t);
+        if (hasCockpitMesh(s.race, s.cls) && o.x !== undefined && o.y !== undefined)
+          cockpitMesh.explosion(o.x, o.y, 0, world.time, power);
+      }
+      return;
+    }
     const R = padL.rumble;
     if (name === 'laser' || name === 'cannon') { if (o.x !== undefined && d < 30 + s.length) R.kick(o.at !== undefined ? KICKS.shotBeat : KICKS.shot, t); }
     else if (name === 'missile') { if (d < 40 + s.length) R.kick(KICKS.missile, t); }
     else if (name === 'boost') R.kick(KICKS.boost, t);
     else if (name === 'shieldDown') R.kick(KICKS.shieldDown, t);
-    else if (name === 'explode') { const reach = 450 + (o.size ?? 20) * 4; if (d < reach) R.kick(KICKS.blast(1 - d / reach), t); }
     else if (name === 'warpJump' || name === 'warpArrive' || name === 'gateJump') R.kick(KICKS.warpPulse, t);
     else if (name === 'dockClamp') R.kick(KICKS.landing, t);
     else if (name === 'bHurt') R.kick(KICKS.hit(0.35), t);
@@ -2033,7 +2045,7 @@ async function boot(): Promise<void> {
       docked: false,
       jammed: me.jammed && p.alive,
       cockpit: fpw > 0.9 && p.alive && !me.docked,
-      armPlate: fpw > 0.9 && p.alive && !me.docked && !me.crewOf && p.cls === 0,
+      armPlate: fpw > 0.9 && p.alive && !me.docked && !me.crewOf && p.cls === 0 && !hasCockpitMesh(p.race, p.cls),
       sector: world.sector.name,
       threat: world.sector.def.threat,
       dead: !p.alive, respawnIn: me.deadTimer,
@@ -2069,9 +2081,14 @@ async function boot(): Promise<void> {
         clearScreens();
       } else {
         cockpitMap = { img: gfx.minimap, size: MINI, px: p.x * mm, py: MINI - p.y * mm, blips };
-        // A hit on her shield runs across the glass from its side (the interior is painted over it).
+        // Put the shield ripple behind the cockpit frame.
         drawGlassRipple(fb, cam, stacks, world.shields, pl, world.time);
-        drawCockpit(fb, cockpitView(t, dt, beatsNow, hud.special), Math.min(1, (fpw - 0.55) / 0.35));
+        const view = cockpitView(t, dt, beatsNow, hud.special);
+        const fade = Math.min(1, (fpw - 0.55) / 0.35);
+        if (hasCockpitMesh(pl.race, pl.cls)) {
+          if (rig.seat) cockpitMesh.draw(view, seat, pl, stacks, world.shields, world.time, fade);
+          else clearScreens();
+        } else drawCockpit(fb, view, fade);
       }
     } else clearScreens();
     // Shields down: the borders glow red, throbbing every other beat.

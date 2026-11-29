@@ -230,8 +230,9 @@ export class SunFx {
   /**
    * @param sectorIndex  which sector's star (index into SECTORS)
    * @param sky          the sector's backdrop: the black hole's lens samples it for sky it cannot read off the screen
+   * @param travel       optional ray direction for a posed gallery scene
    */
-  constructor(sectorIndex: number, sky?: Backdrop) {
+  constructor(sectorIndex: number, sky?: Backdrop, travel?: readonly [number, number, number]) {
     const si = Math.max(0, Math.min(SPECS.length - 1, sectorIndex | 0));
     const sun = SECTORS[Math.min(SECTORS.length - 1, si)].sun; // (a surface asks for its parent sector's star)
     this.spec = SPECS[si];
@@ -239,13 +240,16 @@ export class SunFx {
     this.sky = sky ?? null;
     const s = this.spec;
     // Bearing from the light (the star is where the light comes from), elevation from the table.
-    const lx = -sun.travel[0], ly = -sun.travel[1];
+    const ray = travel ?? sun.travel;
+    const lx = -ray[0], ly = -ray[1];
     const hl = Math.hypot(lx, ly) || 1;
-    const ce = Math.cos(s.elev * DEG), se = Math.sin(s.elev * DEG);
+    const elev = travel ? Math.atan2(-ray[2], hl) : s.elev * DEG;
+    const ce = Math.cos(elev), se = Math.sin(elev);
     // (The star stands off the spread layout as far, for its size, as it did off the first one.)
     const dist = s.dist * SPREAD;
-    this.px = SECTOR / 2 + (lx / hl) * ce * dist;
-    this.py = SECTOR / 2 + (ly / hl) * ce * dist;
+    const center = travel ? 0 : SECTOR / 2;
+    this.px = center + (lx / hl) * ce * dist;
+    this.py = center + (ly / hl) * ce * dist;
     this.pz = se * dist;
     this.ramp = Uint32Array.from(s.ramp.map(hex));
     const rgb = (h: number) => [(h >> 16) & 255, (h >> 8) & 255, h & 255];

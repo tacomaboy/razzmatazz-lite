@@ -14,6 +14,8 @@ import { readFileSync } from 'node:fs';
 import '../gallery/common';
 import { FrameBuffer } from '../../src/render/framebuffer';
 import { Camera, NEAR_DIST } from '../../src/render/camera';
+import { MeshRaster } from '../../src/render/mesh';
+import { hasCockpitMesh } from '../../src/game/cockpit3d';
 import { hex, mix, SHADE_LEVELS } from '../../src/render/color';
 import { StackCanvas, StackModel, StackRenderer, makeInstance } from '../../src/render/stack';
 import { addVoxelFile, voxelModelTinted, voxelSource } from '../../src/game/shipModels';
@@ -510,5 +512,46 @@ for (const drive of ['jump', 'warp', 'override'] as const) {
   }
 }
 
+{
+  const view = new Camera(), image = new FrameBuffer();
+  view.k = .1; view.zoom = 1; view.cx = view.cy = 16;
+  image.resize(32, 32);
+  const mesh = new MeshRaster(image, view);
+  const point = (sx: number, sy: number, z: number, u = 0, v = 0) => ({
+    x: (sx - 16) * (1 + .1 * z), y: (16 - sy) * (1 + .1 * z), z, u, v,
+  });
+  const warm = hex(0xee9955), cool = hex(0x3388ff), dark = hex(0x120c22);
+  const pixel = 9 * image.width + 14;
+  const flat = (z: number, c: number, glass = 0): void => {
+    mesh.triangle(point(4.5, 4.5, z), point(24.5, 4.5, z), point(4.5, 24.5, z), c, undefined, glass);
+  };
+
+  image.beginFrame();
+  flat(-9.95, warm);
+  check(!image.depth.some(Number.isFinite), 'a polygon entirely behind the cabin near plane is clipped');
+  mesh.triangle({ x: 0, y: .1, z: -9.97, u: 0, v: 0 }, point(25, 26, -9), point(5, 26, -9), warm);
+  const depths = image.depth.filter(Number.isFinite);
+  check(depths.length > 50 && depths.every(z => z >= -9.92001 && z <= -8.99999), 'near clipping leaves only the visible polygon with valid depth');
+
+  image.beginFrame();
+  image.depth[pixel] = -8;
+  image.color[pixel] = dark;
+  flat(-7, warm);
+  check(image.color[pixel] === dark && image.depth[pixel] === -8, 'the polygon respects existing world depth');
+  flat(-9, warm);
+  flat(-8.5, cool);
+  check(image.color[pixel] === warm && image.depth[pixel] === -9, 'closer opaque geometry wins in either order');
+  flat(-9.5, cool, .25);
+  check(image.color[pixel] === mix(warm, cool, .25) && image.depth[pixel] === -9, 'combiner glass tints the surface and retains its depth');
+  image.beginFrame();
+  mesh.triangle(point(4.5, 4.5, -9), point(24.5, 4.5, -8, 1), point(4.5, 24.5, -9, 0, 1), dark,
+    { width: 5, height: 1, color: new Uint32Array([dark, warm, cool, dark, dark]) });
+  // Half the projected distance toward the farther vertex is only a third of the texture distance.
+  check(image.color[pixel] === warm && Math.abs(image.depth[pixel] + 8.666667) < 1e-5, 'instruments use perspective-correct texture coordinates and depth');
+  for (let race = 0; race < RACES.length; race++)
+    for (let cls = 0; cls < CLASSES.length; cls++)
+      check(hasCockpitMesh(race, cls) === (race === 0 && cls === 0), 'only the Helios fighter uses a polygon cockpit');
+}
+
 if (failed) { console.log(`${failed} checks failed`); process.exit(1); }
-console.log('OK: the first-person seats sit where they should, at rest the interior is the painted one, and the other views are left alone.');
+console.log('OK: the first-person seats sit where they should, the painted interiors and other views are left alone, and the Helios mesh clips, textures and depth-tests correctly.');
