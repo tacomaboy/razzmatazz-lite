@@ -1,5 +1,5 @@
 /**
- * The Helios fighter's flight controls and the pilot's gloved hands on them, as polygons (docs/cockpit3d.md).
+ * The flight controls and the pilot's gloved hands on them, as polygons (docs/cockpit3d.md).
  *
  * Frame: the eye's rest position is the origin; x to the pilot's right, y up, z forward (world units, the same as
  * game/cockpitMesh.ts after cabinScale). Each moving assembly is built round its own pivot at the origin and drawn by
@@ -15,26 +15,25 @@ export interface ControlPose { dx: number; dy: number; dz: number; roll: number;
 export interface ControlFace extends Face { soft?: true }
 
 export interface Controls {
+  stickPivot: Vec;
+  throttlePivot: Vec;
   /** The stick with the right hand on it, the index finger resting on the trigger. */
-  stick: Model;
+  stick: ControlFace[];
   /** The same, the index finger squeezing the trigger (drawn while the guns fire). */
-  stickFire: Model;
+  stickFire: ControlFace[];
   /** The throttle lever with the left hand on it. */
-  throttle: Model;
+  throttle: ControlFace[];
   /** What stays still: the stick's boot plate, the throttle's quadrant (identity pose). */
-  fixed: Model;
+  fixed: ControlFace[];
 }
 
 const LEATHER = 0x503730, SEAM = 0x352725, CUFF = 0x3d2b27, SLEEVE = 0x252b3a;
 const GRIP = 0x2a201c, GRIP_LT = 0x4a3a32, IRON = 0x4c4448, RUBBER = 0x1a1618, RUBBER_LT = 0x2e282c;
 const GOLD = 0xd3a04d, GOLD_LT = 0xf2c14e, BRONZE = 0x725035, DARK = 0x2e2531, RED = 0xd23a2a;
 
-/** The stick's pivot (its boot on the floor), the throttle's axle (in its quadrant). */
-export const STICK: Vec = [1.17, -.70, .92];
-export const THROTTLE: Vec = [-1.2, -.70, .92];
 /** The hands and controls are drawn this much larger than they were built (about a hand's size against the screens). */
 const K = 2.0;
-const grown = (m: Model): Model => {
+const grown = (m: ControlFace[]): ControlFace[] => {
   for (const f of m) {
     f.points = f.points.map((q): Vec => [q[0] * K, q[1] * K, q[2] * K]);
     f.center = [f.center[0] * K, f.center[1] * K, f.center[2] * K];
@@ -110,7 +109,7 @@ function finger(mesh: ControlFace[], pts: Vec[], sizes: number[], up: Vec, fulln
  * them stacked down its left side), the thumb up the near edge of that side, and the index finger on the trigger. While firing,
  * the index finger curls in as the trigger moves back.
  */
-function buildStick(fire: boolean, throttle = false): Model {
+function buildStick(fire: boolean, throttle = false): ControlFace[] {
   const mesh: ControlFace[] = [];
   // The boot: four ribs, narrowing upward, dark and darker (the throttle: its lever straight up out of the quadrant).
   let prev = 0;
@@ -192,7 +191,7 @@ function buildStick(fire: boolean, throttle = false): Model {
 }
 
 /** The throttle is built in stick coordinates, then mirrored (x to -x) for the pilot's left hand. */
-function mirrored(m: Model): Model {
+function mirrored(m: ControlFace[]): ControlFace[] {
   for (const f of m) {
     f.points = f.points.map((q): Vec => [-q[0], q[1], q[2]]).reverse();
     f.center = [-f.center[0], f.center[1], f.center[2]];
@@ -201,9 +200,10 @@ function mirrored(m: Model): Model {
   return m;
 }
 
-export function buildControls(): Controls {
-  const fixed: Model = [];
-  const [sx, sy, sz] = STICK, [tx, ty, tz] = THROTTLE;
+/** Pivots in cabin units. An optional hardware recolor leaves the human gloves and sleeves untouched. */
+export function buildControls(stickPivot: Vec, throttlePivot: Vec, hardware?: (color: number) => number): Controls {
+  const fixed: ControlFace[] = [];
+  const [sx, sy, sz] = stickPivot, [tx, ty, tz] = throttlePivot;
   // The stick's floor plate: bronze, a gold rim, the boot's dark well.
   prism(fixed, [sx, sy - .03 * K, sz], [sx, sy - .008 * K, sz], [0, 0, 1], .085 * K, .072 * K, .96, [GOLD_LT, GOLD_LT, GOLD, GOLD, BRONZE, BRONZE, GOLD, GOLD_LT], BRONZE, 3);
   // The throttle's quadrant: a dark box, a bronze rail each side of its slot with a gold edge, gold ticks along it,
@@ -217,20 +217,23 @@ export function buildControls(): Controls {
     }
   }
   prism(fixed, [tx - .03, ty + .025, tz + .14], [tx + .03, ty + .025, tz + .14], [0, 1, 0], .012, .016, 1, [GOLD_LT, GOLD_LT, GOLD, GOLD, BRONZE, GOLD, GOLD, GOLD_LT], GOLD, 3);
-  return { stick: grown(buildStick(false)), stickFire: grown(buildStick(true)), throttle: grown(mirrored(buildStick(false, true))), fixed };
+  const stick = grown(buildStick(false)), stickFire = grown(buildStick(true)), throttle = grown(mirrored(buildStick(false, true)));
+  if (hardware) for (const model of [stick, stickFire, throttle, fixed])
+    for (const f of model) if (!f.soft) f.color = hardware(f.color);
+  return { stickPivot, throttlePivot, stick, stickFire, throttle, fixed };
 }
 
 /** Positive steer tips the stick's top to the pilot's right; thrust tips it back a little. */
-export function stickPose(steer: number, pull: number, out: ControlPose): ControlPose {
-  [out.dx, out.dy, out.dz] = STICK;
+export function stickPose(steer: number, pull: number, out: ControlPose, pivot: Vec): ControlPose {
+  [out.dx, out.dy, out.dz] = pivot;
   out.roll = -steer * .22;
   out.pitch = -pull * .12;
   return out;
 }
 
 /** The throttle sweeps forward about its axle from full reverse (-1) to boost (1.2). */
-export function throttlePose(set: number, out: ControlPose): ControlPose {
-  [out.dx, out.dy, out.dz] = THROTTLE;
+export function throttlePose(set: number, out: ControlPose, pivot: Vec): ControlPose {
+  [out.dx, out.dy, out.dz] = pivot;
   out.roll = 0;
   out.pitch = -.25 + (set + 1) * (.5 / 2.2);
   return out;

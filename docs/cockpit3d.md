@@ -1,6 +1,6 @@
 # Helios fighter polygon cockpit
 
-The Helios fighter's helm (race 0, class 0, the only seat changed) is drawn as polygon geometry round the pilot's eye,
+The Helios fighter's helm (race 0, class 0, the seat currently registered) is drawn as polygon geometry round the pilot's eye,
 through the real camera, depth tested with the world. Every other seat keeps the painted interior (`test:views` checks
 them to the pixel). The mesh draws after the scenery, own hull and shield ripple and before the HUD; her fine bow draws
 with her hull.
@@ -13,14 +13,12 @@ side consoles, the radar ring in the middle, the warm tan and gold, the open vie
 
 ## Files
 
-- `src/game/cockpitMesh.ts`: the cabin's faces (canopy, glazing, dash, housings, consoles, radar dish, lamps,
-  combiner) and the face helpers (`face`, `join`, `block`, `rib`, `strip`, `solid`).
-- `src/game/cockpitInstruments.ts`: the small instruments' plates, hoods, bezels and glass (`INSTRUMENTS`, laid out
-  from the rest eye); `src/game/cockpitJewels.ts`: the jewel-lamp row; `src/game/cockpitArm.ts`: the ARM / SPC plate's picture.
-- `src/game/cockpitGloves.ts`: the stick, the throttle and the gloved hands on them (pivots, poses).
-- `src/game/cockpitBow.ts`: her fine bow (`buildBow`, `BOW_CUT`).
-- `src/game/cockpit3d.ts`: per frame: the cabin's frame, the light, the screens' pictures, the controls' poses, the
-  sight, the flash's rim; `drawBow`; `warmShade`; `cockpitStats` (where the time goes).
+- `src/game/cockpits/helios.ts` holds the Helios fighter's geometry, materials, instrument layout and fine bow.
+- `src/game/cockpits/index.ts` selects the design by race and class.
+- `src/game/cockpits/kit.ts` exports the design types and builders from `cockpitMesh.ts`, `cockpitInstruments.ts`,
+  `cockpitJewels.ts` and `cockpitGloves.ts`. The ARM / SPC picture lives in `cockpitArm.ts`.
+- `src/game/cockpit3d.ts` draws the cabin, pinned pictures, moving controls, combiner, shield flash, sun rim and bow.
+  `cockpitStats` records the time spent in each pass.
 - `src/render/mesh.ts`: the polygon rasteriser (near clip, 1/w depth, UV or pinned textures, stamps, `minDepth`).
 - Changed: `src/game/seat.ts` (`drawOwn`'s `cut`), `src/main.ts` (the bow with her hull), `src/ui/cockpit/screens.ts`
   (`screenGlass`), `src/ui/cockpit/live.ts` (`drawWidgetAt`, `drawSparks`), `tools/gallery/seats.ts`,
@@ -120,7 +118,7 @@ point that low would cut the ring's top even at rest. The glass was made taller 
 
 ## Placards and console detail
 
-Engraved gilt placards above the screens and under the radar (`PLACARDS` in cockpitMesh.ts: SHIP, TACT, RDR), lettered by
+Engraved gilt placards above the screens and under the radar (`PLACARDS` in `cockpits/helios.ts`: SHIP, TACT, RDR), lettered by
 `Cockpit3d.placards()` in the game's 3 x 5 font, dark with a light bevel under each letter, only on cabin pixels (a hand
 in front hides it). The side consoles carry inset bevelled panels, vent slots, toggle switches, lamps and a gilt sun-crest
 plate; caution stripes by the throttle. Gilt studs now sit only in even rows along the dash lip (the scattered ones on
@@ -152,7 +150,7 @@ open faces are gone). Codex built these to a spec.
 
 ## Her bow
 
-`cockpitBow.ts`: her hull's nose (two coarse texels of gold) is left out of her hull from the seat (`SeatView.drawOwn`'s
+`cockpits/helios.ts`: her hull's nose (two coarse texels of gold) is left out of her hull from the seat (`SeatView.drawOwn`'s
 `cut`, `BOW_CUT`, A's numbers: the same hull and seat) and a fine one drawn in its place with her hull, with her hull's id,
 depth tested with the world: a pointed arch in section (ridge, upper facet, lower facet, chamfer, each lit by the sun on
 its own, so a lit side and a shaded side), gold plating with dark seams across and a bevel of light aft of each (widened
@@ -184,7 +182,7 @@ the combiner at rest and in a hard turn either way; her fine bow shows gold over
 (27 poses: head at rest and leaned either way, stick over either way and firing, throttle back, cruising, boosting); both
 hands a good size at rest; the stick follows the steer; a shield hit from the right brightens the right third by more
 than 20 levels and blues it, and leaves the left; a low sun changes the cabin and rims the edges turned to it; and, as
-before, near clipping, depth, glass, perspective-correct sampling, the Helios-only selection and every other seat to the
+before, near clipping, depth, glass, perspective-correct sampling, the race/class selection and every other seat to the
 pixel. The comm still is taken at frame 96, once the COM page has typed its line out.
 
 Frame time, 480 x 270, the gallery's scene, best of five 60-frame runs, painted and polygon alternating; "turning": her
@@ -236,6 +234,66 @@ bow, flash or screens: they are the world outside (the station's noisy pixels, t
 - The instruments' pictures could scale with the framebuffer (the annunciator's cells are fixed at 17 x 8 today).
 - A shadow pass for a sun from the side front (bands across the dash) if a pose ever has one.
 - The canopy panes' tint costs 0.3 ms for a faint tint; a cheaper glass (or none on the small panes) would pay for more.
-- To model the others: a race is a palette and shade, a window outline, housing shapes and bezel motif, hand and glove
-  colours; a hull is a layout (screen places, stick or yoke), a combiner sized to its seat's lean, and a fine bow in its
-  livery (its own `BOW_CUT`).
+
+## Making a new cockpit
+
+Give each fighter, shuttle and transport a cabin designed for its own hull and race. Start with the per-race glazing,
+dash and bridge notes in [design.ts](../src/ui/cockpit/design.ts) and the race descriptions and class definitions in
+[races.ts](../src/game/races.ts). Shape the canopy, instrument furniture and trim around that language and the
+purpose of the hull. Ships are metal. Use seams, bevels, fasteners and vents in the plating. Keep stone, brick and
+masonry out of the cabin.
+
+The pilot is always human and wears the same leather gloves. Toe the main screen housings in toward the pilot and
+leave enough room on their keystone glass for the pictures at their native pixel size. Keep a clear forward opening
+over the ship's own bow. The aim ring should fit on the combiner at full lean, and the controls should clear every
+display through their travel.
+
+### Assemble the seat
+
+Import from `src/game/cockpits/kit.ts`. Geometry uses right, up and forward in world units from the helm's rest eye.
+Use convex, planar faces. The rest-view layout is 480 x 270 at 80 degrees and `F_REF` gives its focal length in pixels.
+
+- `face`, `join`, `solid`, `block`, `slab` and `consoleShell` build the metalwork from the design's outlines.
+  Use `ribPath` or `rib` for the canopy frame and `pane` for glazing. `strip`, `stud`, `vent`, `lamp` and
+  `placardPlate` add trim and fittings. A placard anchor supplies its engraved text and two letter colours.
+- `screenHousing` takes a mapping from across/down/depth to the toed-in housing's 3D coordinates. Tag the main
+  display faces 0 and 1 and use `radarDish` for display 2. Set the main picture size and radar diameter for the seat.
+  The renderer fits the pin once and draws the live pictures at one texel per pixel with parallax.
+- Put the annunciator, ARM / SPC / RDY, NAV and speed strip anywhere they fit with `instrumentWindow`. Supply a
+  `plane` and an `Instrument` with its centre in pixels relative to the rest view's centre. Positive y is down.
+  Tag each glass face with `FIRST_INSTRUMENT + index` in the design's instrument list. `jewelLamp` uses the same
+  placement convention. Reserve inks 1 through 4 for status lamps and use 5 through 8 for signal jewels.
+- `buildControls(stickPivot, throttlePivot)` places the human hands and their controls. An optional paint function
+  recolours the hardware. `combinerFrame` frames a convex outline whose first edge is the foot. Its inverse
+  projection callback takes normalized right/up coordinates and returns a point on the glass. Return the outline
+  and the projector anchor in the design so the renderer can clip the sight and place the beat strip.
+- Build the bow's facets and livery from the target hull's geometry. `bowTransform` turns hull coordinates relative
+  to the eye into cabin coordinates using the helm's tip from `seat.ts`. `bowPlating` adds parallel section facets
+  and strips. For tapered sections project their own vertices and use `face`. Supply `bowCut` in hull texels
+  relative to the hull pivot and choose `bowNear` so the bow depth stays behind the cabin.
+- Supply a screen style and packed light colours using `hex()`. `shadeTable` caches a race's shade function at the
+  renderer's twelve bands per unit of light. The renderer applies screen and lamp spill, the directional shield
+  flash and the raking sun rim with the seat's geometry.
+
+### Register and check it
+
+Create `src/game/cockpits/<race>.ts` and export a `CockpitDesign` for each seat. The design supplies its screen
+style, main picture size and bow cut, plus a `build()` function for its cabin, bow, controls, display and sight
+anchors, and lighting. Add a `[R_RACE, C_CLASS, design]` entry to `cockpits/index.ts` for each exported seat.
+The renderer builds each registered design on first use. Other seats use the painted cockpit.
+
+```sh
+npx rolldown tools/gallery/cockpit3d.ts --file .gallery/cockpit3d.mjs --platform node
+RACE=3 CLS=2 node .gallery/cockpit3d.mjs
+npm run test:views
+```
+
+The example selects the Ossar transport and writes to `gallery/cockpit3d/3-2/`. In PowerShell set
+`$env:RACE = '3'` and `$env:CLS = '2'` before running Node. With neither selector, the gallery keeps its default
+Helios fighter and output folder. The six poses have the same manifest format. A registered seat also gets painted
+references, while an unregistered seat shows its current painted cabin.
+
+The views suite iterates the registry. It checks the live pictures at rest, hand clearance through 27 poses, the
+ring at full lean, a directional shield hit, a visible fine bow, low-sun lighting and the 4 ms cabin-and-hull
+budget at 480 ? 270. Use the gallery's frame timings for the cost of the full scene. Inspect the 1x stills for
+legibility and the 3x views for geometry where the head has moved.

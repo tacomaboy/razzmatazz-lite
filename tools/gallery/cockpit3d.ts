@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { saveManifest, savePng, type Shot } from './common';
 import { VIEW_FIRST } from '../../src/game/cameraRig';
 import { hex } from '../../src/render/color';
@@ -5,15 +6,28 @@ import type { Vec } from '../../src/render/mesh';
 import { resetFx } from '../../src/ui/cockpit/fx';
 import { dash, pageOf, P_COM, P_TGT, resetDash } from '../../src/ui/cockpit/pages';
 import { poser } from './dash';
+import { cockpitDesign } from '../../src/game/cockpits';
+import { addVoxelFile } from '../../src/game/shipModels';
+import { C_FIGHTER, CLASSES, R_HELIOS, RACES } from '../../src/game/races';
 import { cockpitStats } from '../../src/game/cockpit3d';
 import { helm, mk, others, place, run, seatFb, setPose, timeSeat, type Scene } from './seats';
 import { buildSectorImage } from '../../src/render/sectorImage';
 import { Sector, SECTORS } from '../../src/world/sector';
 
-// SET=<folder> writes to gallery/<folder>; POSES=<regexp> picks poses; NO_BEFORE=1 skips the painted references; NO_TIME=1 skips timing.
-const set = process.env.SET ?? 'cockpit3d', w = 480, h = 270;
+// SET=<folder> overrides the gallery folder; POSES=<regexp> picks poses.
+const selected = process.env.RACE !== undefined || process.env.CLS !== undefined;
+const race = Number(process.env.RACE ?? R_HELIOS), cls = Number(process.env.CLS ?? C_FIGHTER);
+if (!Number.isInteger(race) || !Number.isInteger(cls) || !RACES[race] || !CLASSES[cls])
+  throw new Error(`Invalid cockpit seat RACE=${race} CLS=${cls}`);
+const design = cockpitDesign(race, cls);
+const set = process.env.SET ?? (selected ? `cockpit3d/${race}-${cls}` : 'cockpit3d'), w = 480, h = 270;
 const only = process.env.POSES ? new RegExp(process.env.POSES) : null;
-const ship = place(mk(0, 0, 'helios_fighter', 1), 0, 0, 0);
+const isHeliosFighter = race === R_HELIOS && cls === C_FIGHTER;
+const model = `${RACES[race].key}_${CLASSES[cls].key}`;
+if (!isHeliosFighter) addVoxelFile(readFileSync(`public/models/${model}.json`, 'utf8'));
+const ship = place(mk(race, cls, model, 1), 0, 0, 0);
+const seatName = isHeliosFighter ? 'Helios fighter (the solar empire: warm gold and ivory metal, pointed arches)' :
+  `${RACES[race].name} ${CLASSES[cls].name.toLowerCase()}`;
 const behind: Vec = [.54, .76, -.36], low: Vec = [.80, -.59, -.11];
 const poses: Scene[] = [
   { name: 'rest', what: 'level flight, the head at rest, the sun high behind on the left, a trading station ahead and a ship off the nose.' },
@@ -51,28 +65,30 @@ const shots: Shot[] = [];
 let rest: Uint32Array | undefined;
 for (const sc of poses) {
   if (only && !only.test(sc.name)) continue;
-  for (const painted of process.env.NO_BEFORE ? [false] : [true, false]) {
+  for (const reference of design && !process.env.NO_BEFORE ? [true, false] : [false]) {
+    const painted = reference || !design;
     prepare(sc);
     const { seat } = run({ ...sc, painted }, w, h);
-    const name = (painted ? 'before-' : '') + sc.name;
+    const name = (reference ? 'before-' : '') + sc.name;
     savePng(set, name, seatFb.color, w, h, 1);
     savePng(set, name + '@3x', seatFb.color, w, h, 3);
     const tags = { pose: sc.name, cockpit: painted ? 'painted' : 'polygon' };
     // (Neutral: what the pose is, never what the judge should find in it. The judge sees the 3x pictures.)
-    const what = "First person from the pilot's seat of a Helios fighter (the solar empire: warm gold and ivory metal, pointed arches), with " +
+    const what = "First person from the pilot's seat of a " + seatName + ", with " +
       (painted ? 'the painted cockpit (2D layers over the 3D view): ' : 'the cockpit drawn as 3D geometry round the eye: ') + sc.what +
       " The pilot flies and aims through the window, over the ship's own bow.";
     shots.push({ name: name + '@3x', what, tags: { ...tags, scale: 3 } });
-    if (!painted) {
+    if (!painted && design) {
       if (process.env.RECTS) console.log(name, 'screens at', Array.from(dash.rects).join(' '), 'head', seat.hx.toFixed(3), seat.hy.toFixed(3), seat.hz.toFixed(3));
-      if (dash.rects[2] < 50 || dash.rects[6] < 50 || dash.rects[3] < 30 || dash.rects[7] < 30)
+      if (dash.rects[2] < design.pictureSize[0] || dash.rects[6] < design.pictureSize[0] ||
+          dash.rects[3] < design.pictureSize[1] || dash.rects[7] < design.pictureSize[1])
         throw new Error(name + ': display glass is too small or clipped');
       if ((sc.name === 'comm' && pageOf(1) !== P_COM) || (sc.name === 'bank-lock' && pageOf(1) !== P_TGT))
         throw new Error(name + ': right display is on the wrong page');
       if (sc.name === 'rest') rest = seatFb.color.slice();
       if (sc.name === 'lean' && (seat.hx <= .1 || seat.hy >= -.06))
         throw new Error('lean: the seat did not move right and down');
-      if ((sc.name === 'sun-low' || sc.name === 'shield-hit') && rest) {
+      if (isHeliosFighter && (sc.name === 'sun-low' || sc.name === 'shield-hit') && rest) {
         const lit = seatFb.color.reduce((n, c, i) => n + Number(i > w * 180 && c !== rest![i]), 0);
         if (lit < 3000) throw new Error(name + ': cabin did not react to light');
       }
@@ -82,7 +98,7 @@ for (const sc of poses) {
 saveManifest(set, shots);
 // Frame time: the best of RUNS (default 5) runs of 60 frames, painted and polygon alternating, held still and turning.
 const runs = Number(process.env.RUNS ?? 5);
-for (const sc of process.env.NO_TIME ? [] : poses.slice(0, 2))
+for (const sc of process.env.NO_TIME || !design ? [] : poses.slice(0, 2))
   for (const turning of [false, true]) {
     const times = [Infinity, Infinity];
     for (let i = 0; i < runs; i++) for (const n of i % 2 ? [1, 0] : [0, 1]) {

@@ -12,11 +12,13 @@
  */
 import { readFileSync } from 'node:fs';
 import '../gallery/common';
+import { run as runSeat, seatFb } from '../gallery/seats';
 import { FrameBuffer } from '../../src/render/framebuffer';
 import { Camera, NEAR_DIST } from '../../src/render/camera';
 import { MeshRaster } from '../../src/render/mesh';
-import { BOW_CUT, Cockpit3d, HAND_ID, hasCockpitMesh } from '../../src/game/cockpit3d';
-import { INSTRUMENTS } from '../../src/game/cockpitInstruments';
+import { Cockpit3d, HAND_ID } from '../../src/game/cockpit3d';
+import { cockpitDesign, cockpitSeats } from '../../src/game/cockpits';
+import { heliosFighter } from '../../src/game/cockpits/helios';
 import { CABIN_ID } from '../../src/render/mesh';
 import { ShieldFx } from '../../src/render/shieldFx';
 import { hex, mix, SHADE_LEVELS } from '../../src/render/color';
@@ -25,7 +27,7 @@ import { addVoxelFile, voxelModelTinted, voxelSource } from '../../src/game/ship
 import { B_PORT, B_STARBOARD, Ship, World, gunnerOf, mountReload, type Bolt, type Mount, type Pilot } from '../../src/game/world';
 import { buildModels } from '../../src/game/models';
 import { CameraRig, VIEW_FIRST, VIEW_ISO, VIEW_THIRD, VIEW_TOP } from '../../src/game/cameraRig';
-import { C_FREIGHTER, CLASSES, RACES } from '../../src/game/races';
+import { C_FIGHTER, C_FREIGHTER, C_TRANSPORT, CLASSES, RACES } from '../../src/game/races';
 import { SeatView, type SeatAim } from '../../src/game/seat';
 import { projectPoint } from '../../src/render/particles';
 import { NebulaGas } from '../../src/render/nebula';
@@ -33,7 +35,8 @@ import { NEB_RES, NEB_W, Sector } from '../../src/world/sector';
 import { sectorDef } from '../../src/world/surface';
 import { drawCockpit, drawTurretSight, turretSightStatus, type CockpitView } from '../../src/ui/cockpit';
 import { deckPlan } from '../../src/ui/cockpit/design';
-import { dash } from '../../src/ui/cockpit/pages';
+import { dash, resetDash } from '../../src/ui/cockpit/pages';
+import { resetFx } from '../../src/ui/cockpit/fx';
 import { RAZZ } from '../../src/ui/scenes/razz';
 import { BPM } from '../../src/audio/music';
 import { W_CANNON, W_MISSILE, W_PLASMA } from '../../src/game/weapons';
@@ -552,24 +555,47 @@ for (const drive of ['jump', 'warp', 'override'] as const) {
     { width: 5, height: 1, color: new Uint32Array([dark, warm, cool, dark, dark]) });
   // Half the projected distance toward the farther vertex is only a third of the texture distance.
   check(image.color[pixel] === warm && Math.abs(image.depth[pixel] + 8.666667) < 1e-5, 'instruments use perspective-correct texture coordinates and depth');
-  for (let race = 0; race < RACES.length; race++)
-    for (let cls = 0; cls < CLASSES.length; cls++)
-      check(hasCockpitMesh(race, cls) === (race === 0 && cls === 0), 'only the Helios fighter uses a polygon cockpit');
 }
 
-// ---- the Helios fighter's cockpit in real 3D (game/cockpit3d.ts, docs/cockpit3d.md) ----------------------------------
-{
+check(cockpitSeats.length === new Set(cockpitSeats.map(([race, cls]) => race + '/' + cls)).size, '3D cockpit registry has unique seat keys');
+for (let race = 0; race < RACES.length; race++)
+  for (let cls = 0; cls < CLASSES.length; cls++) {
+    const entry = cockpitSeats.find(([r, c]) => r === race && c === cls);
+    check(cockpitDesign(race, cls) === entry?.[2], '3D cockpit lookup matches the registered seat');
+  }
+
+// An unregistered light hull should match a frame with the painted path forced on.
+for (let race = 0; race < RACES.length; race++)
+  for (let cls = C_FIGHTER; cls <= C_TRANSPORT; cls++) {
+    if (cockpitDesign(race, cls)) continue;
+    const sc = { name: '', what: '', ship: ship(race, cls), me: helm, mode: VIEW_FIRST, frames: 3 };
+    resetFx(); resetDash();
+    runSeat({ ...sc, painted: true }, W, H);
+    const painted = seatFb.color.slice();
+    resetFx(); resetDash();
+    runSeat(sc, W, H);
+    check(painted.every((c, i) => c === seatFb.color[i]), `${race}/${cls} keeps its painted cockpit pixel for pixel`);
+  }
+
+// ---- all registered 3D cockpits (docs/cockpit3d.md) ------------------------------------------------
+for (const [race, cls, design] of cockpitSeats) {
+  check(!!RACES[race] && cls >= C_FIGHTER && cls <= C_TRANSPORT && Number.isInteger(cls), `valid small-ship cockpit key ${race}/${cls}`);
+  const name = RACES[race].name + ' ' + CLASSES[cls].name;
+  const test = (ok: boolean, what: string): void => check(ok, name + ': ' + what);
+  const helios = design === heliosFighter;
   const W3 = 480, H3 = 270, image = new FrameBuffer(), eye = new Camera(), world = new StackRenderer(image, eye);
   image.resize(W3, H3);
   world.setSun(0.54, 0.76, -0.36);
   const cockpit = new Cockpit3d(image, eye), shields = new ShieldFx(world);
-  const s = ship(0, 0);
+  const s = ship(race, cls);
   const SPACE = 0xff140a08;
+  const fine = new Uint8Array(W3 * H3);
+  let redraw: () => void;
   /** One frame from the helm: `turn` and `u` lean the head (a hard turn and the aim off to a side), as in flight. */
-  const frame = (o: { turn?: number; u?: number; steer?: number; set?: number; fire?: boolean; hit?: boolean; sun?: [number, number, number] } = {}): SeatView => {
+  const frame = (o: { turn?: number; u?: number; v?: number; steer?: number; set?: number; fire?: boolean; hit?: boolean; measureBow?: boolean; sun?: [number, number, number] } = {}): SeatView => {
     const seat = new SeatView();
     s.angVel = (o.turn ?? 0) * s.def.turn;
-    for (let i = 0; i < 120; i++) seat.update(1 / 60, s, helm, { x: 0, y: 0, valid: false, u: o.u ?? 0, v: 0 }, world, []);
+    for (let i = 0; i < 120; i++) seat.update(1 / 60, s, helm, { x: 0, y: 0, valid: false, u: o.u ?? 0, v: o.v ?? 0 }, world, []);
     world.setSun(...(o.sun ?? [0.54, 0.76, -0.36]));
     const rig = new CameraRig(s);
     rig.setMode(VIEW_FIRST);
@@ -578,13 +604,19 @@ for (const drive of ['jump', 'warp', 'override'] as const) {
     eye.update(W3, H3);
     shields.shells.clear();
     if (o.hit) shields.hit(s, s.x + 20, s.y + 2, s.z + 3, 12.3 - 0.037, 0.62, false);
-    image.beginFrame();
-    image.color.fill(SPACE);
-    seat.drawOwn(world, s, BOW_CUT);
-    cockpit.drawBow(seat, s, world, shields, 12.3);
-    const v = view(0, 0, { x: seat.hx / seat.reach, y: seat.hy / seat.reach, z: seat.hz / seat.reach, fov: seat.eye.fov, sun: 0, bow: false });
+    const v = view(race, cls, { x: seat.hx / seat.reach, y: seat.hy / seat.reach, z: seat.hz / seat.reach, fov: seat.eye.fov, sun: 0, bow: false });
     v.steer = o.steer ?? 0; v.set = (o.set ?? 0.45) * v.top; v.firing = !!o.fire;
-    cockpit.draw(v, seat, s, world, shields, 12.3);
+    redraw = () => {
+      image.beginFrame();
+      image.color.fill(SPACE);
+      seat.drawOwn(world, s, design.bowCut);
+      const coarse = o.measureBow ? image.color.slice() : null;
+      cockpit.drawBow(design, seat, s, world, shields, 12.3);
+      if (coarse) for (let i = 0; i < fine.length; i++)
+        fine[i] = Number(image.ids[i] === s.inst.id && image.color[i] !== coarse[i]);
+      cockpit.draw(design, v, seat, s, world, shields, 12.3);
+    };
+    redraw();
     return seat;
   };
   const inInstrument = (x: number, y: number): boolean => {
@@ -597,6 +629,12 @@ for (const drive of ['jump', 'warp', 'override'] as const) {
     return x >= r[k] && y >= r[k + 1] && x < r[k] + r[k + 2] && y < r[k + 1] + r[k + 3];
   };
 
+  const inRadar = (x: number, y: number): boolean => {
+    const r = cockpit.radarRect, w = r[2], radius = (w - 1) / 2;
+    const dx = x - r[0] - radius, dy = y - r[1] - radius;
+    return w > 0 && dx * dx + dy * dy <= radius * radius;
+  };
+
   // The pictures land pixel for pixel: at rest every pixel of each screen's picture is on the screen as drawn.
   frame();
   for (const side of [0, 1]) {
@@ -604,104 +642,131 @@ for (const drive of ['jump', 'warp', 'override'] as const) {
     let same = 0;
     for (let y = 0; y < pic.h; y++) for (let x = 0; x < pic.w; x++)
       same += Number(image.color[(r[side * 4 + 1] + y) * W3 + r[side * 4] + x] === pic.tex.color[(pic.y + y) * pic.tex.width + pic.x + x]);
-    check(r[side * 4 + 2] === pic.w && r[side * 4 + 3] === pic.h, `3D cockpit: screen ${side}'s picture is laid at its own size (${r[side * 4 + 2]} x ${r[side * 4 + 3]} for ${pic.w} x ${pic.h})`);
-    check(same === pic.w * pic.h, `3D cockpit: screen ${side}'s picture lands pixel for pixel at rest (${pic.w * pic.h - same} pixels differ)`);
+    test(r[side * 4 + 2] === pic.w && r[side * 4 + 3] === pic.h, `3D cockpit: screen ${side}'s picture is laid at its own size (${r[side * 4 + 2]} x ${r[side * 4 + 3]} for ${pic.w} x ${pic.h})`);
+    test(same === pic.w * pic.h, `3D cockpit: screen ${side}'s picture lands pixel for pixel at rest (${pic.w * pic.h - same} pixels differ)`);
+  }
+  {
+    const [x0, y0, w, h] = cockpit.radarRect, tex = cockpit.radarPicture;
+    const radius = (w - 1) / 2;
+    let diff = 0, drawn = 0;
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      const c = tex.color[y * w + x];
+      // The bezel can mask the outer edge. Compare the picture inside its lip.
+      if (c && Math.hypot(x - radius, y - radius) <= radius - 2) {
+        drawn++;
+        diff += Number(image.color[(y0 + y) * W3 + x0 + x] !== c);
+      }
+    }
+    test(drawn > 0 && diff === 0, `the radar lands pixel for pixel at rest (${diff} of ${drawn} pixels differ)`);
   }
   // The small instruments (game/cockpitInstruments.ts) land pixel for pixel at rest too, every one of them, clear of the
   // main screens' pictures.
-  for (let k = 0; k < INSTRUMENTS.length; k++) {
+  for (let k = 0; k < cockpit.instruments.length; k++) {
     const tex = cockpit.instrument(k), r = cockpit.instRects, x0 = r[k * 4], y0 = r[k * 4 + 1];
     let same = 0;
     for (let y = 0; y < tex.height; y++) for (let x = 0; x < tex.width; x++)
       same += Number(image.color[(y0 + y) * W3 + x0 + x] === tex.color[y * tex.width + x]);
-    check(r[k * 4 + 2] === tex.width && same === tex.width * tex.height, `3D cockpit: the ${INSTRUMENTS[k].kind} instrument's picture lands pixel for pixel at rest (${tex.width * tex.height - same} of ${tex.width * tex.height} pixels differ)`);
+    test(r[k * 4 + 2] === tex.width && same === tex.width * tex.height, `3D cockpit: the ${cockpit.instruments[k].kind} instrument's picture lands pixel for pixel at rest (${tex.width * tex.height - same} of ${tex.width * tex.height} pixels differ)`);
     let over = 0;
     for (let y = y0; y < y0 + tex.height; y++) for (let x = x0; x < x0 + tex.width; x++) if (inRect(0, x, y) || inRect(1, x, y)) over++;
-    check(over === 0, `3D cockpit: the ${INSTRUMENTS[k].kind} instrument is clear of the main screens' pictures`);
+    test(over === 0, `3D cockpit: the ${cockpit.instruments[k].kind} instrument is clear of the main screens' pictures`);
   }
   // The ring at infinity on the nose's line is framed by the combiner's glass at rest.
-  check(cockpit.probe.ringOn, 'the gunsight ring is on the combiner glass at rest');
+  test(cockpit.probe.ringOn, 'the gunsight ring is on the combiner glass at rest');
 
-  // Her bow shows over the dash, between the screens: her hull's id, gold, where the coarse nose was.
-  {
-    let bow = 0;
+  // Count pixels put there by the fine bow pass that survive the cabin drawn over it.
+  frame({ measureBow: true });
+  let bow = 0;
+  for (let y = 0; y < H3; y++) for (let x = 0; x < W3; x++) {
+    const i = y * W3 + x;
+    if (fine[i] && image.ids[i] === s.inst.id) bow++;
+  }
+  test(bow >= 20, `the fine bow is visible above the dash (${bow} pixels)`);
+  if (helios) {
+    let gold = 0;
     for (let y = 115; y < 175; y++) for (let x = 205; x < 275; x++) {
       const i = y * W3 + x, c = image.color[i];
-      if (image.ids[i] === s.inst.id && (c & 255) > ((c >> 16) & 255) + 40) bow++;
+      if (fine[i] && image.ids[i] === s.inst.id && (c & 255) > ((c >> 16) & 255) + 40) gold++;
     }
-    check(bow > 1500, `her fine bow shows over the dash (${bow} gold pixels of her hull between the screens)`);
+    test(gold > 1500, `the bow keeps its gold between the screens (${gold} pixels)`);
   }
 
   // No hand or control covers a screen's picture, the head at rest and leaned into a hard turn either way, the stick
   // over either way, the trigger squeezed, the throttle back, at cruise and boosting. The stick follows the steer.
   const handX: number[] = [], throttleX: number[] = [];
-  for (const [turn, u] of [[0, 0], [-1, -0.75], [1, 1]])
+  for (const [turn, u, v] of [[0, 0, 0], [-1, -1, 1], [1, 1, 1]])
     for (const steer of [-1, 0, 1])
       for (const set of [-1, 0.45, 1.2]) {
-        frame({ turn, u, steer, set, fire: steer !== 0 });
+        frame({ turn, u, v, steer, set, fire: steer !== 0 });
         let over = 0, sx = 0, n = 0, tx = 0, tn = 0;
         for (let y = 0; y < H3; y++) for (let x = 0; x < W3; x++) {
           if (image.ids[y * W3 + x] !== HAND_ID) continue;
-          if (inRect(0, x, y) || inRect(1, x, y) || inInstrument(x, y)) over++;
+          if (inRect(0, x, y) || inRect(1, x, y) || inInstrument(x, y) || inRadar(x, y)) over++;
           if (x > W3 / 2) { sx += x; n++; }
           else { tx += x; tn++; }
         }
-        check(over === 0, `no hand covers a screen's picture or an instrument's (turn ${turn}, steer ${steer}, throttle ${set}: ${over} pixels)`);
+        test(over === 0, `no hand covers a screen's picture or an instrument's (turn ${turn}, steer ${steer}, throttle ${set}: ${over} pixels)`);
         // Every instrument is drawn, whole on the frame, however far the head leans.
-        for (let k = 0; k < INSTRUMENTS.length; k++) {
+        for (let k = 0; k < cockpit.instruments.length; k++) {
           const r = cockpit.instRects;
-          check(r[k * 4 + 2] > 0 && r[k * 4] >= 0 && r[k * 4 + 1] >= 0 && r[k * 4] + r[k * 4 + 2] <= W3 && r[k * 4 + 1] + r[k * 4 + 3] <= H3, `the ${INSTRUMENTS[k].kind} instrument is whole on the frame (turn ${turn}, steer ${steer}, throttle ${set})`);
+          test(r[k * 4 + 2] > 0 && r[k * 4] >= 0 && r[k * 4 + 1] >= 0 && r[k * 4] + r[k * 4 + 2] <= W3 && r[k * 4 + 1] + r[k * 4 + 3] <= H3, `the ${cockpit.instruments[k].kind} instrument is whole on the frame (turn ${turn}, steer ${steer}, throttle ${set})`);
         }
         if (turn === 0 && set === 0.45) handX[steer + 1] = sx / Math.max(1, n);
         if (turn === 0 && steer === 0) throttleX.push(tx / Math.max(1, tn));
         // The ring's middle stays on the combiner's glass however far a hard turn leans the head.
-        if (set === 0.45 && steer === 0) check(cockpit.probe.ringOn && cockpit.probe.ringWhole, `the whole gunsight ring stays on the combiner glass (turn ${turn}, aim ${u})`);
+        if (set === 0.45 && steer === 0) test(cockpit.probe.ringOn && cockpit.probe.ringWhole, `the whole gunsight ring stays on the combiner glass (turn ${turn}, aim ${u})`);
       }
-  check(throttleX[0] + 2 < throttleX[1] && throttleX[1] + 2 < throttleX[2],
-    `the left hand follows the throttle from reverse to cruise to boost (${throttleX.map(x => x.toFixed(1)).join(', ')} px)`);
-  // The hands are big enough to read as hands (pass 4's sat some 30 rows low under the screens and read as blocks).
-  {
-    frame();
-    let left = 0, right = 0, top = H3;
-    for (let y = 0; y < H3; y++) for (let x = 0; x < W3; x++) {
-      if (image.ids[y * W3 + x] !== HAND_ID) continue;
-      if (x < W3 / 2) left++; else right++;
-      top = Math.min(top, y);
+  if (helios) {
+    test(throttleX[0] + 2 < throttleX[1] && throttleX[1] + 2 < throttleX[2],
+      `the left hand follows the throttle from reverse to cruise to boost (${throttleX.map(x => x.toFixed(1)).join(', ')} px)`);
+    // The hands are big enough to read as hands (pass 4's sat some 30 rows low under the screens and read as blocks).
+    {
+      frame();
+      let left = 0, right = 0, top = H3;
+      for (let y = 0; y < H3; y++) for (let x = 0; x < W3; x++) {
+        if (image.ids[y * W3 + x] !== HAND_ID) continue;
+        if (x < W3 / 2) left++; else right++;
+        top = Math.min(top, y);
+      }
+      test(left > 1500 && right > 1500 && top < H3 * 0.7, `both gloved hands are a good size at rest (left ${left}, right ${right} pixels; the highest at row ${top})`);
     }
-    check(left > 1500 && right > 1500 && top < H3 * 0.7, `both gloved hands are a good size at rest (left ${left}, right ${right} pixels; the highest at row ${top})`);
+    // The thumbs were shortened by the user's call (2026-11-29): they no longer reach the grip bands' inboard ends,
+    // so the old "thumb over the inboard grip" pixel probe is gone; the hand-size check above still covers the gloves.
+    // Firing changes the grip near the right index finger even with the stick and head held still.
+    frame({ set: .45 });
+    const gripAtRest = image.color.slice(), restIds = image.ids.slice();
+    frame({ set: .45, fire: true });
+    let trigger = 0, throttle = 0;
+    for (let y = 0; y < H3; y++) for (let x = 0; x < W3; x++) {
+      const i = y * W3 + x;
+      if (image.ids[i] !== HAND_ID && restIds[i] !== HAND_ID) continue;
+      if (image.color[i] === gripAtRest[i]) continue;
+      if (x < W3 / 2) throttle++;
+      else if (y < H3 * .77) trigger++;
+    }
+    test(trigger >= 5 && throttle === 0, `the right index and trigger move when firing (${trigger} grip pixels, ${throttle} throttle pixels)`);
+    test(handX[2] - handX[0] > 2, `the stick follows the steer (the right hand ${(handX[2] - handX[0]).toFixed(1)} pixels from full left to full right)`);
+
   }
-  // The thumbs were shortened by the user's call (2026-11-29): they no longer reach the grip bands' inboard ends,
-  // so the old "thumb over the inboard grip" pixel probe is gone; the hand-size check above still covers the gloves.
-  // Firing changes the grip near the right index finger even with the stick and head held still.
-  frame({ set: .45 });
-  const gripAtRest = image.color.slice(), restIds = image.ids.slice();
-  frame({ set: .45, fire: true });
-  let trigger = 0, throttle = 0;
-  for (let y = 0; y < H3; y++) for (let x = 0; x < W3; x++) {
-    const i = y * W3 + x;
-    if (image.ids[i] !== HAND_ID && restIds[i] !== HAND_ID) continue;
-    if (image.color[i] === gripAtRest[i]) continue;
-    if (x < W3 / 2) throttle++;
-    else if (y < H3 * .77) trigger++;
-  }
-  check(trigger >= 5 && throttle === 0, `the right index and trigger move when firing (${trigger} grip pixels, ${throttle} throttle pixels)`);
-  check(handX[2] - handX[0] > 2, `the stick follows the steer (the right hand ${(handX[2] - handX[0]).toFixed(1)} pixels from full left to full right)`);
 
   // A shield hit from the right lights the right of the cabin, not the left: cyan, and as light.
   {
     frame();
     const calm = image.color.slice();
     frame({ hit: true });
-    let rUp = 0, rBlue = 0, lUp = 0, rn = 0, ln = 0;
+    let rUp = 0, rBlue = 0, lUp = 0, rCyan = 0, lCyan = 0, rn = 0, ln = 0;
+    const cyan = (c: number): number => (((c >> 16) & 255) + ((c >> 8) & 255)) / 2 - (c & 255);
     const lum = (c: number): number => 0.3 * (c & 255) + 0.55 * ((c >> 8) & 255) + 0.15 * ((c >> 16) & 255);
     for (let y = 140; y < H3; y++) for (let x = 0; x < W3; x++) {
       const i = y * W3 + x;
       if (image.ids[i] !== CABIN_ID) continue;
-      if (x > W3 * 0.7) { rUp += lum(image.color[i]) - lum(calm[i]); rBlue += ((image.color[i] >> 16) & 255) - ((calm[i] >> 16) & 255); rn++; }
-      else if (x < W3 * 0.3) { lUp += Math.abs(lum(image.color[i]) - lum(calm[i])); ln++; }
+      const shift = cyan(image.color[i]) - cyan(calm[i]);
+      if (x > W3 * 0.7) { rUp += lum(image.color[i]) - lum(calm[i]); rBlue += ((image.color[i] >> 16) & 255) - ((calm[i] >> 16) & 255); rCyan += shift; rn++; }
+      else if (x < W3 * 0.3) { lUp += Math.abs(lum(image.color[i]) - lum(calm[i])); lCyan += shift; ln++; }
     }
     rUp /= Math.max(1, rn); rBlue /= Math.max(1, rn); lUp /= Math.max(1, ln);
-    check(rUp > 20 && rBlue > 50 && lUp < 4, `a shield hit from the right floods the right of the cabin with cyan light (right +${rUp.toFixed(1)} brighter, +${rBlue.toFixed(0)} bluer; left ${lUp.toFixed(1)})`);
+    test(rCyan / Math.max(1, rn) > lCyan / Math.max(1, ln) + 8, 'the shield flash casts cyan light on the struck side');
+    if (helios) test(rUp > 20 && rBlue > 50 && lUp < 4, `a shield hit from the right floods the right of the cabin with cyan light (right +${rUp.toFixed(1)} brighter, +${rBlue.toFixed(0)} bluer; left ${lUp.toFixed(1)})`);
   }
 
   // A low sun from the left changes the cabin: faces turned to it light up, the rest fall into shade.
@@ -709,15 +774,29 @@ for (const drive of ['jump', 'warp', 'override'] as const) {
     frame();
     const rest = image.color.slice();
     frame({ sun: [0.80, -0.59, -0.11] });
-    let changed = 0;
-    for (let i = W3 * 140; i < W3 * H3; i++) if ((image.ids[i] === CABIN_ID || image.ids[i] === HAND_ID) && image.color[i] !== rest[i]) changed++;
-    check(changed > 20000, `a low sun changes the cabin's light (${changed} pixels)`);
+    let changed = 0, cabin = 0;
+    for (let i = 0; i < W3 * H3; i++) if (image.ids[i] === CABIN_ID || image.ids[i] === HAND_ID) {
+      cabin++;
+      if (image.color[i] !== rest[i]) changed++;
+    }
+    test(changed > cabin * .1, `a low sun changes the cabin's light (${changed} pixels)`);
     // Its warm rim along the edges turned to it: more of the cabin near white than under the high sun behind.
     const hot = (c: Uint32Array): number => { let n = 0; for (let i = 0; i < W3 * H3; i++) if (image.ids[i] === CABIN_ID && (c[i] & 255) > 225 && ((c[i] >> 8) & 255) > 205) n++; return n; };
     const now = hot(image.color), was = hot(rest);
-    check(now > was + 300, `a low sun rims the edges turned to it in warm light (${now} near-white cabin pixels, ${was} under the sun behind)`);
+    if (helios) test(now > was + 300, `a low sun rims the edges turned to it in warm light (${now} near-white cabin pixels, ${was} under the sun behind)`);
   }
+
+  // Warm the geometry and texture caches, then time the same rest frame without camera settling.
+  frame();
+  for (let i = 0; i < 30; i++) redraw!();
+  let best = Infinity;
+  for (let run = 0; run < 3; run++) {
+    const start = performance.now();
+    for (let i = 0; i < 45; i++) redraw!();
+    best = Math.min(best, (performance.now() - start) / 45);
+  }
+  test(best < 4, `the cabin and own hull fit the 4 ms frame budget (${best.toFixed(2)} ms)`);
 }
 
 if (failed) { console.log(`${failed} checks failed`); process.exit(1); }
-console.log('OK: the first-person seats sit where they should, the painted interiors and other views are left alone, and the Helios mesh clips, textures and depth-tests correctly.');
+console.log('OK: the first-person seats sit where they should, the painted interiors and other views are left alone, and every registered cockpit passes the mesh and frame checks.');

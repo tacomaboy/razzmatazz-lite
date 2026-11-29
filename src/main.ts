@@ -27,7 +27,8 @@ import { drawBarrier, drawShieldAlarm } from './render/barrier';
 import { drawManeuverEcho, drawManeuverFx, maneuverFx, maneuverLight } from './render/maneuverFx';
 import { drawSpecialFx } from './render/specialFx';
 import { drawGlassRipple, drawShields } from './render/shieldFx';
-import { BOW_CUT, Cockpit3d, hasCockpitMesh } from './game/cockpit3d';
+import { Cockpit3d } from './game/cockpit3d';
+import { cockpitDesign, hasCockpitMesh } from './game/cockpits';
 import { SPECIALS } from './game/specials';
 import { wingSize } from './game/titans';
 import { drawWarp } from './render/warp';
@@ -1773,9 +1774,9 @@ async function boot(): Promise<void> {
     // From the seat: the ship the eye is aboard, drawn from inside (and a gunner's own turret round them).
     const seated = eyeInHull && rig.seat !== null && pl0.alive && !me.landed;
     // (A Helios fighter's helm: her cockpit is built in real 3D, and her bow under its glass finer than her hull's nose.)
-    const fineBow = seated && seat.kind === 'helm' && hasCockpitMesh(pl0.race, pl0.cls);
-    if (seated) seat.drawOwn(stacks, pl0, fineBow ? BOW_CUT : null);
-    if (fineBow) cockpitMesh.drawBow(seat, pl0, stacks, world.shields, world.time);
+    const fineBow = seated && seat.kind === 'helm' ? cockpitDesign(pl0.race, pl0.cls) : undefined;
+    if (seated) seat.drawOwn(stacks, pl0, fineBow?.bowCut ?? null);
+    if (fineBow) cockpitMesh.drawBow(fineBow, seat, pl0, stacks, world.shields, world.time);
 
     const pl = p;
     let hx = fb.width / 2, hy = fb.height / 2, shipPx = 40;
@@ -2171,8 +2172,9 @@ async function boot(): Promise<void> {
         drawGlassRipple(fb, cam, stacks, world.shields, pl, world.time);
         const view = cockpitView(t, dt, beatsNow, hud.special);
         const fade = Math.min(1, (fpw - 0.55) / 0.35);
-        if (hasCockpitMesh(pl.race, pl.cls)) {
-          if (rig.seat) cockpitMesh.draw(view, seat, pl, stacks, world.shields, world.time, fade);
+        const design = cockpitDesign(pl.race, pl.cls);
+        if (design) {
+          if (rig.seat) cockpitMesh.draw(design, view, seat, pl, stacks, world.shields, world.time, fade);
           else clearScreens();
         } else drawCockpit(fb, view, fade);
       }
