@@ -139,10 +139,11 @@ function buildStick(fire: boolean, throttle = false): Model {
   const wrist: Vec = throttle ? [.001, .079, -.066] : [-.008, .078, -.065];
   leather(mesh, [
     [wrist, .029, .022],
-    [[.008, .096, -.057], .034, .025],
-    [[.023, .126, -.041], .042, .030],
-    [[.030, .151, -.024], .048, .034],
-    [[.031, .166, -.003], .045, .033],
+    // (Widened about 15% across the hand at the user's request: the body of the hand read too narrow.)
+    [[.008, .096, -.057], .038, .027],
+    [[.023, .126, -.041], .049, .033],
+    [[.030, .151, -.024], .056, .037],
+    [[.031, .166, -.003], .052, .036],
     [[.028, .168, .024], .030, .019],
   ], Y, LEATHER, 12);
   // Four fingers curl around the front and inboard side of the grip. The tips curl back toward the pilot.
