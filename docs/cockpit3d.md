@@ -91,16 +91,19 @@ The Helios fighter's right hand grips the side stick and the left grips the thro
 screens. Their geometry is drawn at twice its built size about each pivot so the hands are legible at 480 × 270.
 The stick keeps its ribbed boot, collar, hat and red trigger. The throttle has a quadrant and an amber boost button.
 
-The dark brown leather in `cockpitGloves.ts` is built from rounded cross-sections. Each finger curves through its
-knuckles and tapers to a rounded tip. The thumb hooks across the near side of the grip, and the palm narrows into a
-wrist with a seam and a raised cuff. The dark blue-gray flight-suit sleeves run back and down toward the pilot.
+The dark brown leather in `cockpitGloves.ts` is built from rounded cross-sections. The fingers meet with a shallow
+crease between their knuckle bumps and taper as they curl around the grip. Both thumbs rise from the inboard edge of
+the palm and run along the pilot-facing side of the grip, clear of the curled fingers on the forward side. The stick
+thumb rests at the left edge of the grip head beside the hat, while the throttle thumb hooks around the inboard side
+of its handle. The throttle wrist angles into its raised cuff. Both blue-gray sleeves run back and down toward the pilot.
 In `cockpit3d.ts`, the leather and sleeves use broad highlights and a soft reflected rim based on the angle to the
 eye. They also pick up light from the sun, shield impacts and blasts.
 
 The stick tilts with steer and pulls back with thrust. The right index finger curls onto the trigger while firing,
 and the throttle and left hand sweep with the requested speed. `test:views` checks that the hands clear the screen
-and instrument pictures in all 27 poses, occupy enough pixels to read at rest, follow steering and show the trigger
-squeeze independently of the throttle.
+and instrument pictures in all 27 poses and occupy enough pixels to read at rest. It also checks that the right hand
+follows steering, the left hand follows reverse, cruise and boost, and firing moves the trigger finger independently
+of the throttle. At rest it checks for visible thumb leather over the inboard edge of each grip.
 
 ## The gunsight
 

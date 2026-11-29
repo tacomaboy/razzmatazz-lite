@@ -634,16 +634,17 @@ for (const drive of ['jump', 'warp', 'override'] as const) {
 
   // No hand or control covers a screen's picture, the head at rest and leaned into a hard turn either way, the stick
   // over either way, the trigger squeezed, the throttle back, at cruise and boosting. The stick follows the steer.
-  const handX: number[] = [];
+  const handX: number[] = [], throttleX: number[] = [];
   for (const [turn, u] of [[0, 0], [-1, -0.75], [1, 1]])
     for (const steer of [-1, 0, 1])
       for (const set of [-1, 0.45, 1.2]) {
         frame({ turn, u, steer, set, fire: steer !== 0 });
-        let over = 0, sx = 0, n = 0;
+        let over = 0, sx = 0, n = 0, tx = 0, tn = 0;
         for (let y = 0; y < H3; y++) for (let x = 0; x < W3; x++) {
           if (image.ids[y * W3 + x] !== HAND_ID) continue;
           if (inRect(0, x, y) || inRect(1, x, y) || inInstrument(x, y)) over++;
           if (x > W3 / 2) { sx += x; n++; }
+          else { tx += x; tn++; }
         }
         check(over === 0, `no hand covers a screen's picture or an instrument's (turn ${turn}, steer ${steer}, throttle ${set}: ${over} pixels)`);
         // Every instrument is drawn, whole on the frame, however far the head leans.
@@ -652,9 +653,12 @@ for (const drive of ['jump', 'warp', 'override'] as const) {
           check(r[k * 4 + 2] > 0 && r[k * 4] >= 0 && r[k * 4 + 1] >= 0 && r[k * 4] + r[k * 4 + 2] <= W3 && r[k * 4 + 1] + r[k * 4 + 3] <= H3, `the ${INSTRUMENTS[k].kind} instrument is whole on the frame (turn ${turn}, steer ${steer}, throttle ${set})`);
         }
         if (turn === 0 && set === 0.45) handX[steer + 1] = sx / Math.max(1, n);
+        if (turn === 0 && steer === 0) throttleX.push(tx / Math.max(1, tn));
         // The ring's middle stays on the combiner's glass however far a hard turn leans the head.
         if (set === 0.45 && steer === 0) check(cockpit.probe.ringOn && cockpit.probe.ringWhole, `the whole gunsight ring stays on the combiner glass (turn ${turn}, aim ${u})`);
       }
+  check(throttleX[0] + 2 < throttleX[1] && throttleX[1] + 2 < throttleX[2],
+    `the left hand follows the throttle from reverse to cruise to boost (${throttleX.map(x => x.toFixed(1)).join(', ')} px)`);
   // The hands are big enough to read as hands (pass 4's sat some 30 rows low under the screens and read as blocks).
   {
     frame();
@@ -665,6 +669,16 @@ for (const drive of ['jump', 'warp', 'override'] as const) {
       top = Math.min(top, y);
     }
     check(left > 1500 && right > 1500 && top < H3 * 0.7, `both gloved hands are a good size at rest (left ${left}, right ${right} pixels; the highest at row ${top})`);
+  }
+  // At rest the thumbs cross the inboard ends of the gold grip bands, leaving leather visible there.
+  for (const [name, x0, y0] of [['throttle', 59, 175], ['stick', 417, 174]] as const) {
+    let leather = 0;
+    for (let y = y0; y < y0 + 3; y++) for (let x = x0; x < x0 + 4; x++) {
+      const i = y * W3 + x, c = image.color[i];
+      const red = c & 255, green = (c >> 8) & 255, blue = (c >> 16) & 255;
+      if (image.ids[i] === HAND_ID && red - blue > 12 && green - blue <= 17) leather++;
+    }
+    check(leather >= 8, `the ${name} thumb is visible over the inboard grip (${leather} leather pixels)`);
   }
   // Firing changes the grip near the right index finger even with the stick and head held still.
   frame({ set: .45 });

@@ -95,11 +95,11 @@ function leather(mesh: ControlFace[], path: Joint[], up: Vec, color: number, sid
 }
 
 /** Rounded fingertips taper down to a small last ring beyond the final joint. */
-function finger(mesh: ControlFace[], pts: Vec[], sizes: number[], up: Vec): void {
+function finger(mesh: ControlFace[], pts: Vec[], sizes: number[], up: Vec, fullness = .88): void {
   const last = pts[pts.length - 1], d = unit(sub(last, pts[pts.length - 2]));
   const r = sizes[sizes.length - 1];
-  const path = pts.map((p, i): Joint => [p, sizes[i], sizes[i] * .88]);
-  path.push([along(last, d, r * .72), r * .63, r * .56], [along(last, d, r * .97), r * .19, r * .17]);
+  const path = pts.map((p, i): Joint => [p, sizes[i], sizes[i] * fullness]);
+  path.push([along(last, d, r * .72), r * .63, r * .63 * fullness], [along(last, d, r * .97), r * .19, r * .19 * fullness]);
   leather(mesh, path, up, LEATHER);
 }
 
@@ -107,7 +107,7 @@ function finger(mesh: ControlFace[], pts: Vec[], sizes: number[], up: Vec): void
  * The stick (in its own frame: the pivot at the origin, y up its shaft, z forward): a ribbed rubber boot, the shaft, a
  * gold collar, the dark grip leaning a little forward with a gilt ring under its head, the red trigger at the front, the
  * hat on top; the right hand round the grip, its four fingers round the grip's front and inboard side (the pilot sees
- * them stacked down its left side), the thumb across its near side, and the index finger on the trigger. While firing,
+ * them stacked down its left side), the thumb up the near edge of that side, and the index finger on the trigger. While firing,
  * the index finger curls in as the trigger moves back.
  */
 function buildStick(fire: boolean, throttle = false): Model {
@@ -134,11 +134,12 @@ function buildStick(fire: boolean, throttle = false): Model {
   if (throttle) prism(mesh, [-.024, .185, .046], [-.024, .197, .052], [-1, 0, 0], .011, .008, .9, [0xffb04a, 0xffb04a, 0xd07a20, 0xd07a20, 0x8a4a18, 0xd07a20, 0xd07a20, 0xffb04a], 0xffb04a, 3);
   else prism(mesh, [-.024, .185, tz - .008], [-.024, .197, tz + .002], [-1, 0, 0], .011, .007, .9, [RED, RED, RED, 0x8a2018, 0x8a2018, 0x8a2018, RED, RED], RED, 3);
 
-  // The palm broadens out of the wrist into the proximal knuckles. Its back faces the pilot.
+  // The palm broadens from the wrist into the knuckles. Its back faces the pilot.
   const Y: Vec = [0, 1, 0], back: Vec = [.65, 0, -1];
+  const wrist: Vec = throttle ? [.001, .079, -.066] : [-.008, .078, -.065];
   leather(mesh, [
-    [[-.008, .078, -.065], .029, .022],
-    [[.004, .092, -.058], .034, .025],
+    [wrist, .029, .022],
+    [[.008, .096, -.057], .034, .025],
     [[.023, .126, -.041], .042, .030],
     [[.030, .151, -.024], .048, .034],
     [[.031, .166, -.003], .045, .033],
@@ -146,18 +147,23 @@ function buildStick(fire: boolean, throttle = false): Model {
   ], Y, LEATHER, 12);
   // Four fingers curl around the front and inboard side of the grip. The tips curl back toward the pilot.
   for (let i = 0; i < 4; i++) {
-    const y = .19 - i * .024 - (i ? .004 : 0);
-    const pts: Vec[] = i === 0
-      ? [[.035, y, .005], [.014, y + .004, .031], [-.014, y + .004, .043],
-        [-.031, y + .002, .035], [-.031, y + (fire ? -.004 : .003), fire ? .044 : .054]]
-      : [[.035, y, .006], [.013, y + .002, .033 - i * .004], [-.017, y, .034 - i * .005],
-        [-.032, y - .001, .013], [-.032, y - .003, -.012], [-.016, y - .003, -.029]];
-    const r = .012 - i * .0007;
-    finger(mesh, pts, pts.map((_, j) => r * (j < 2 ? 1 : 1 - (j - 1) * .07)), Y);
+    const y = .188 - i * .023;
+    const pts: Vec[] = i === 0 && !throttle
+      ? [[.035, y, .005], [.014, y + .004, .042], [-.014, y + .004, fire ? .047 : .054],
+        [-.027, y + (fire ? -.003 : .002), fire ? .039 : .047], [-.028, y - .004, fire ? .019 : .025]]
+      : [[.035, y, .006], [.013, y + .002, .037 - i * .004], [-.016, y, .038 - i * .005],
+        [-.034, y - .001, .018 - i * .003], [-.034, y - .003, -.008 - i * .002], [-.022, y - .003, -.024]];
+    // The rounded fingers overlap slightly to close the gaps and leave a crease where they meet.
+    const r = .015 - i * .0005;
+    finger(mesh, pts, pts.map((_, j) => r * (j < 2 ? 1 : 1 - (j - 1) * .055)), Y, 1.22);
   }
-  // The thumb comes across the back of the grip, lower than the hat.
-  finger(mesh, [[.031, .151, -.040], [.024, .181, -.048], [.004, .199, -.046], [-.017, .201, -.036], [-.026, .195, -.025]],
-    [.024, .020, .015, .012, .010], [-.3, 1, 0]);
+  // Rise from the inboard edge of the palm on the pilot's side of the grip, clear of the front curl of the fingers.
+  // The last joint hooks around the grip's inboard edge, beside the hat on the stick.
+  // Kept short (the user found the full-length hook far too long): root pad, one bend, a rounded tip.
+  const thumb: Vec[] = throttle
+    ? [[-.010, .116, -.056], [-.024, .148, -.056], [-.040, .171, -.039], [-.046, .186, -.020]]
+    : [[-.010, .121, -.056], [-.024, .153, -.056], [-.040, .175, -.039], [-.047, .190, -.020]];
+  finger(mesh, thumb, [.025, .021, .017, .013], [0, 0, -1]);
 
   // A seam along the back of the glove and a cuff with a narrow rolled edge.
   leather(mesh, [
@@ -166,22 +172,25 @@ function buildStick(fire: boolean, throttle = false): Model {
     [[.023, .117, -.069], .0025, .0020],
     [[.035, .141, -.057], .0023, .0018],
   ], back, SEAM, 6);
+  const cuff: Vec = [throttle ? -.010 : -.023, .060, -.080];
+  const arm: Vec = [throttle ? -.051 : -.081, .002, -.116];
+  const forearm = unit(sub(arm, cuff));
   leather(mesh, [
     [[.000, .084, -.062], .033, .026],
-    [[-.008, .075, -.068], .036, .029],
-    [[-.023, .060, -.080], .037, .031],
-    [[-.029, .053, -.087], .035, .028],
+    [along(wrist, [0, -1, -1], .004), .036, .029],
+    [cuff, .037, .031],
+    [along(cuff, forearm, .011), .035, .028],
   ], Y, CUFF, 10);
   leather(mesh, [
-    [[-.023, .059, -.082], .034, .028],
-    [[-.081, .002, -.116], .042, .033],
+    [along(cuff, forearm, -.006), .033, .027],
+    [arm, .042, .033],
     [[-.139, -.050, -.156], .050, .041],
     [[-.244, -.152, -.232], .059, .049],
   ], Y, SLEEVE, 10);
   return mesh;
 }
 
-/** A model mirrored left for right (x to -x): the left hand on the throttle is the right hand's twin. */
+/** The throttle is built in stick coordinates, then mirrored (x to -x) for the pilot's left hand. */
 function mirrored(m: Model): Model {
   for (const f of m) {
     f.points = f.points.map((q): Vec => [-q[0], q[1], q[2]]).reverse();
