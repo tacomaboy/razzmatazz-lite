@@ -39,6 +39,9 @@ trigger.key('Backquote', false, time += 100, true);
 assert(!trigger.key('Backquote', true, time += 100, true));
 assert(!trigger.key('Backquote', true, time += 100, true));
 assert(!keys(['Enter']));
+// Typing ~ presses SHIFT before each backquote: the chord still opens, held or not.
+assert(keys(['ShiftLeft', 'Backquote', 'ShiftLeft', 'Backquote', 'ShiftRight', 'Backquote', 'Enter']));
+assert(keys(['ShiftLeft', 'Backquote', 'Backquote', 'Backquote', 'Enter']));
 
 function press(code: string): void {
   menu.handle({ wheel: 0, pressed: (key) => key === code }, null);

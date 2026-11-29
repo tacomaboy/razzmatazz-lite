@@ -5,6 +5,8 @@ export type DebugEnemy =
   | { type: 'wing' }
   | { type: 'derelict' };
 
+const MODIFIERS = new Set(['ShiftLeft', 'ShiftRight', 'ControlLeft', 'ControlRight', 'AltLeft', 'AltRight', 'MetaLeft', 'MetaRight', 'CapsLock']);
+
 /** Physical key presses only: held keys and a pad's menu buttons cannot open DEBUG. */
 export class DebugTrigger {
   private count = 0;
@@ -15,6 +17,8 @@ export class DebugTrigger {
   key(code: string, repeat: boolean, now: number, allowed: boolean): boolean {
     if (!allowed || now > this.until) this.reset();
     if (!allowed || repeat) return false;
+    // (Typing ~ is SHIFT and the backquote key: modifiers pressed between the presses do not break the chord.)
+    if (MODIFIERS.has(code)) return false;
     if (code === 'Backquote') {
       if (!this.count) this.until = now + 3000;
       this.count++;
