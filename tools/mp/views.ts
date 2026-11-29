@@ -630,8 +630,19 @@ for (const drive of ['jump', 'warp', 'override'] as const) {
         check(over === 0, `no hand covers a screen's picture (turn ${turn}, steer ${steer}, throttle ${set}: ${over} pixels)`);
         if (turn === 0 && set === 0.45) handX[steer + 1] = sx / Math.max(1, n);
         // The ring's middle stays on the combiner's glass however far a hard turn leans the head.
-        if (set === 0.45 && steer === 0) check(cockpit.probe.ringOn, `the gunsight ring's middle stays on the combiner glass (turn ${turn}, aim ${u})`);
+        if (set === 0.45 && steer === 0) check(cockpit.probe.ringOn && cockpit.probe.ringWhole, `the whole gunsight ring stays on the combiner glass (turn ${turn}, aim ${u})`);
       }
+  // The hands are big enough to read as hands (pass 4's sat some 30 rows low under the screens and read as blocks).
+  {
+    frame();
+    let left = 0, right = 0, top = H3;
+    for (let y = 0; y < H3; y++) for (let x = 0; x < W3; x++) {
+      if (image.ids[y * W3 + x] !== HAND_ID) continue;
+      if (x < W3 / 2) left++; else right++;
+      top = Math.min(top, y);
+    }
+    check(left > 1500 && right > 1500 && top < H3 * 0.7, `both gloved hands are a good size at rest (left ${left}, right ${right} pixels; the highest at row ${top})`);
+  }
   check(handX[2] - handX[0] > 2, `the stick follows the steer (the right hand ${(handX[2] - handX[0]).toFixed(1)} pixels from full left to full right)`);
 
   // A shield hit from the right lights the right of the cabin, not the left: cyan, and as light.
@@ -648,7 +659,7 @@ for (const drive of ['jump', 'warp', 'override'] as const) {
       else if (x < W3 * 0.3) { lUp += Math.abs(lum(image.color[i]) - lum(calm[i])); ln++; }
     }
     rUp /= Math.max(1, rn); rBlue /= Math.max(1, rn); lUp /= Math.max(1, ln);
-    check(rUp > 6 && rBlue > 50 && lUp < 4, `a shield hit from the right floods the right of the cabin with cyan light (right +${rUp.toFixed(1)} brighter, +${rBlue.toFixed(0)} bluer; left ${lUp.toFixed(1)})`);
+    check(rUp > 20 && rBlue > 50 && lUp < 4, `a shield hit from the right floods the right of the cabin with cyan light (right +${rUp.toFixed(1)} brighter, +${rBlue.toFixed(0)} bluer; left ${lUp.toFixed(1)})`);
   }
 
   // A low sun from the left changes the cabin: faces turned to it light up, the rest fall into shade.
@@ -657,8 +668,12 @@ for (const drive of ['jump', 'warp', 'override'] as const) {
     const rest = image.color.slice();
     frame({ sun: [0.80, -0.59, -0.11] });
     let changed = 0;
-    for (let i = W3 * 140; i < W3 * H3; i++) if (image.ids[i] === CABIN_ID && image.color[i] !== rest[i]) changed++;
+    for (let i = W3 * 140; i < W3 * H3; i++) if ((image.ids[i] === CABIN_ID || image.ids[i] === HAND_ID) && image.color[i] !== rest[i]) changed++;
     check(changed > 20000, `a low sun changes the cabin's light (${changed} pixels)`);
+    // Its warm rim along the edges turned to it: more of the cabin near white than under the high sun behind.
+    const hot = (c: Uint32Array): number => { let n = 0; for (let i = 0; i < W3 * H3; i++) if (image.ids[i] === CABIN_ID && (c[i] & 255) > 225 && ((c[i] >> 8) & 255) > 205) n++; return n; };
+    const now = hot(image.color), was = hot(rest);
+    check(now > was + 300, `a low sun rims the edges turned to it in warm light (${now} near-white cabin pixels, ${was} under the sun behind)`);
   }
 }
 

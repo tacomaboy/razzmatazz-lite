@@ -36,10 +36,10 @@ const GRIP = 0x2a201c, GRIP_LT = 0x4a3a32, IRON = 0x4c4448, RUBBER = 0x1a1618, R
 const GOLD = 0xd3a04d, GOLD_LT = 0xf2c14e, BRONZE = 0x725035, DARK = 0x2e2531, RED = 0xd23a2a;
 
 /** The stick's pivot (its boot on the floor), the throttle's axle (in its quadrant). */
-export const STICK: Vec = [.405, -.975, .93];
-export const THROTTLE: Vec = [-1.15, -.925, .94];
+export const STICK: Vec = [1.17, -.70, .92];
+export const THROTTLE: Vec = [-1.2, -.70, .92];
 /** The hands and controls are drawn this much larger than they were built (about a hand's size against the screens). */
-const K = 1.4;
+const K = 2.0;
 const grown = (m: Model): Model => {
   for (const f of m) {
     f.points = f.points.map((q): Vec => [q[0] * K, q[1] * K, q[2] * K]);
@@ -107,11 +107,11 @@ function arm(mesh: Model, wrist: Vec, cuff: Vec, elbow: Vec, up: Vec): void {
  * them stacked down its left side, a dark line between each two), the thumb over the head, the index finger on the
  * trigger (`fire`: squeezing it, the trigger back).
  */
-function buildStick(fire: boolean): Model {
+function buildStick(fire: boolean, throttle = false): Model {
   const mesh: Model = [];
-  // The boot: four ribs, narrowing upward, dark and darker.
+  // The boot: four ribs, narrowing upward, dark and darker (the throttle: its lever straight up out of the quadrant).
   let prev = 0;
-  for (let i = 0; i < 4; i++) {
+  for (let i = 0; i < (throttle ? 0 : 4); i++) {
     const y0 = prev, y1 = y0 + .02, r = .05 - i * .007;
     prism(mesh, [0, y0, 0], [0, y1, 0], [0, 0, 1], r, r * .85, .86, i % 2 ? [RUBBER_LT, RUBBER_LT, RUBBER, RUBBER, RUBBER, RUBBER, RUBBER, RUBBER_LT] : [RUBBER, RUBBER, RUBBER, RUBBER, RUBBER, RUBBER, RUBBER, RUBBER], RUBBER, 0);
     prev = y1;
@@ -125,9 +125,11 @@ function buildStick(fire: boolean): Model {
   prism(mesh, along(g1, unit(sub(g2, g1)), .006), g2, [0, 0, 1], .031, .036, .8, [GRIP_LT, GRIP_LT, GRIP, GRIP, GRIP, GRIP, GRIP, GRIP_LT], GRIP_LT, 3);
   // The hat (a small dark knob on the head) and the trigger at the front under it.
   prism(mesh, [-.004, .232, .034], [-.004, .244, .038], [0, 0, 1], .009, .009, .8, [IRON, IRON, DARK, DARK, DARK, DARK, IRON, IRON], IRON, 3);
-  // (The trigger on the grip's inboard front, where the pilot sees the finger squeeze it.)
+  // (The trigger on the grip's inboard front, where the pilot sees the finger squeeze it; the throttle's grip has an
+  // amber boost button there instead.)
   const tz = fire ? .046 : .054;
-  prism(mesh, [-.024, .185, tz - .008], [-.024, .197, tz + .002], [-1, 0, 0], .011, .007, .9, [RED, RED, RED, 0x8a2018, 0x8a2018, 0x8a2018, RED, RED], RED, 3);
+  if (throttle) prism(mesh, [-.024, .185, .046], [-.024, .197, .052], [-1, 0, 0], .011, .008, .9, [0xffb04a, 0xffb04a, 0xd07a20, 0xd07a20, 0x8a4a18, 0xd07a20, 0xd07a20, 0xffb04a], 0xffb04a, 3);
+  else prism(mesh, [-.024, .185, tz - .008], [-.024, .197, tz + .002], [-1, 0, 0], .011, .007, .9, [RED, RED, RED, 0x8a2018, 0x8a2018, 0x8a2018, RED, RED], RED, 3);
 
   // The right hand. The heel and the back of the hand on the grip's right.
   const Y = [0, 1, 0] as const;
@@ -149,29 +151,14 @@ function buildStick(fire: boolean): Model {
   return mesh;
 }
 
-/**
- * The throttle (its axle at the origin): the lever up from the quadrant, a chunky handle across it (dark, a gold cap on
- * its outboard end, an amber button on the inboard end), and the left hand over it: the back of the hand on top, its
- * four fingers side by side over the handle's front (a dark line between each two), the thumb along its inboard end.
- */
-function buildThrottle(): Model {
-  const mesh: Model = [];
-  prism(mesh, [0, 0, 0], [0, .165, -.01], [0, 0, 1], .016, .02, .9, [IRON, IRON, IRON, DARK, DARK, DARK, IRON, IRON], DARK, 0);
-  const h0: Vec = [-.075, .175, -.012], h1: Vec = [.07, .175, -.012];
-  prism(mesh, h0, h1, [0, 1, 0], .024, .026, 1, [GRIP_LT, GRIP_LT, GRIP, GRIP, GRIP, GRIP, GRIP, GRIP_LT], GRIP, 0);
-  prism(mesh, along(h0, [-1, 0, 0], .016), h0, [0, 1, 0], .027, .029, 1, [GOLD_LT, GOLD_LT, GOLD, GOLD, BRONZE, GOLD, GOLD, GOLD_LT], GOLD, 3);
-  prism(mesh, h1, along(h1, [1, 0, 0], .01), [0, 1, 0], .02, .02, .9, [0xffb04a, 0xffb04a, 0xd07a20, 0xd07a20, 0x8a4a18, 0xd07a20, 0xd07a20, 0xffb04a], 0xffb04a, 3);
-  // The back of the hand on the handle.
-  prism(mesh, [-.052, .209, -.012], [.042, .209, -.012], [0, 1, .25], .028, .014, 1, [GLOVE_TOP, GLOVE_TOP, GLOVE, GLOVE_DK, GLOVE_DK, GLOVE_DK, GLOVE, GLOVE_TOP], GLOVE);
-  // (Curled back over the handle's near face, toward the pilot: four bands side by side, a dark line between each two.)
-  for (let i = 0; i < 4; i++) {
-    const x = -.045 + i * .028;
-    finger(mesh, [[x, .212, -.03], [x, .196, -.05], [x, .164, -.05], [x, .145, -.034]], [0, .2, -1], .0105, .0105, true);
+/** A model mirrored left for right (x to -x): the left hand on the throttle is the right hand's twin. */
+function mirrored(m: Model): Model {
+  for (const f of m) {
+    f.points = f.points.map((q): Vec => [-q[0], q[1], q[2]]).reverse();
+    f.center = [-f.center[0], f.center[1], f.center[2]];
+    f.normal = [-f.normal[0], f.normal[1], f.normal[2]];
   }
-  // The thumb along the handle's inboard end.
-  finger(mesh, [[.05, .2, -.045], [.068, .19, -.02], [.074, .178, .008]], [0, 1, 0], .012, .011, false);
-  arm(mesh, [-.01, .19, -.06], [-.03, .15, -.13], [-.16, -.08, -.36], [.25, 1, 0]);
-  return mesh;
+  return m;
 }
 
 export function buildControls(): Controls {
@@ -190,13 +177,13 @@ export function buildControls(): Controls {
     }
   }
   prism(fixed, [tx - .03, ty + .025, tz + .14], [tx + .03, ty + .025, tz + .14], [0, 1, 0], .012, .016, 1, [GOLD_LT, GOLD_LT, GOLD, GOLD, BRONZE, GOLD, GOLD, GOLD_LT], GOLD, 3);
-  return { stick: grown(buildStick(false)), stickFire: grown(buildStick(true)), throttle: grown(buildThrottle()), fixed };
+  return { stick: grown(buildStick(false)), stickFire: grown(buildStick(true)), throttle: grown(mirrored(buildStick(false, true))), fixed };
 }
 
 /** Positive steer tips the stick's top to the pilot's right; thrust tips it back a little. */
 export function stickPose(steer: number, pull: number, out: ControlPose): ControlPose {
   [out.dx, out.dy, out.dz] = STICK;
-  out.roll = -steer * .28;
+  out.roll = -steer * .22;
   out.pitch = -pull * .12;
   return out;
 }
@@ -205,6 +192,6 @@ export function stickPose(steer: number, pull: number, out: ControlPose): Contro
 export function throttlePose(set: number, out: ControlPose): ControlPose {
   [out.dx, out.dy, out.dz] = THROTTLE;
   out.roll = 0;
-  out.pitch = -.3 + (set + 1) * (.75 / 2.2);
+  out.pitch = -.25 + (set + 1) * (.5 / 2.2);
   return out;
 }

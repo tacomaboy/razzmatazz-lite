@@ -19,7 +19,7 @@ const poses: Scene[] = [
   { name: 'shield-hit', what: 'level flight, the head at rest; a shot hits her shield forward on the starboard side this frame.', shieldHit: true },
   { name: 'sun-low', what: 'level flight, the head at rest, the sun low ahead on the left.', sun: low },
   { name: 'lean', what: 'a hard right turn with the aim to the right: the head leaned right and down.', turn: 1, u: 1, v: 1 },
-  { name: 'comm', what: 'level flight, the head at rest, a story contact calling on the comm.' },
+  { name: 'comm', what: 'level flight, the head at rest, a story contact calling on the comm.', frames: 96 },
 ].map(sc => ({ ship, me: helm, mode: VIEW_FIRST, frames: 48, sun: behind, ...sc, settle: true, settled: () => { resetFx(); resetDash(); } }));
 
 function prepare(sc: Scene): void {

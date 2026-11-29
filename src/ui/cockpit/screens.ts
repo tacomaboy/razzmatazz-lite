@@ -422,6 +422,12 @@ function ring(L: Look, v: CockpitView, cx: number, cy: number, R: number, sf: nu
   }
 }
 
+/**
+ * `crisp`: her plan at a whole-number scale on whole pixels (each pixel a whole k x k block of her picture), so her
+ * outline holds still and sharp; game/cockpit3d.ts sets it for the Helios mesh's screens. Off, every other seat as before.
+ * (Written with the local coding model, qwen3-coder-next.)
+ */
+export const planOpts = { crisp: false };
 /** Which pixels of the last plan drawn are her (the scars stay on her): its box and a mask, kept. */
 const PLAN_MASK = new Uint8Array(96 * 96);
 /**
@@ -440,8 +446,9 @@ function plan(L: Look, v: CockpitView, cx: number, cy: number, r: number, scarre
     if (!v.model) for (let j = 0; j < h; j++) { const half = Math.round((j / h) * rw * 0.8); put(cx - half, y0 + j, edge); put(cx + half, y0 + j, edge); }
     return;
   }
-  const bw = pic.x1 - pic.x0, bh = pic.y1 - pic.y0, k = Math.max(bw / w, bh / h, 0.5);
-  const ox = x0 + (w - bw / k) / 2, oy = y0 + (h - bh / k) / 2;
+  const bw = pic.x1 - pic.x0, bh = pic.y1 - pic.y0;
+  const k = planOpts.crisp ? Math.max(1, Math.ceil(Math.max(bw / w, bh / h))) : Math.max(bw / w, bh / h, 0.5);
+  const ox = x0 + (planOpts.crisp ? Math.round((w - bw / k) / 2) : (w - bw / k) / 2), oy = y0 + (planOpts.crisp ? Math.round((h - bh / k) / 2) : (h - bh / k) / 2);
   const lum = pic.lum;
   PLAN_MASK.fill(0, 0, w * h);
   for (let j = 0; j < h; j++) {

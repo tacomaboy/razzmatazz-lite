@@ -1,5 +1,6 @@
 import type { Camera } from '../render/camera';
 import { hex, mix } from '../render/color';
+import { ADVANCE, glyphBits, textWidth } from '../ui/font';
 import { FrameBuffer } from '../render/framebuffer';
 import { CABIN_ID, MeshRaster, type MeshVertex, type Vec } from '../render/mesh';
 
@@ -12,11 +13,11 @@ import { fx, trackFx } from '../ui/cockpit/fx';
 import type { Widget } from '../ui/cockpit/kit';
 import { clearScreens, dash, dashSeat, tickPages } from '../ui/cockpit/pages';
 import { pictureFrame } from '../ui/cockpit/picture';
-import { drawRadar, drawScreen, screenGlass } from '../ui/cockpit/screens';
+import { drawRadar, drawScreen, planOpts, screenGlass } from '../ui/cockpit/screens';
 import { drawWidgetAt } from '../ui/cockpit/live';
 import type { SeatView } from './seat';
 import type { Ship } from './world';
-import { buildHelios, cabinScale, COMBINER_GLASS, DARK, LAMPS, PROJECTOR, SCREEN_LIGHTS, type Face, type Model } from './cockpitMesh';
+import { buildHelios, cabinScale, COMBINER_GLASS, DARK, LAMPS, PLACARDS, PROJECTOR, SCREEN_LIGHTS, type Face, type Model } from './cockpitMesh';
 import { buildControls, stickPose, throttlePose, type ControlPose } from './cockpitGloves';
 import { buildBow } from './cockpitBow';
 export { BOW_CUT } from './cockpitBow';
@@ -34,8 +35,10 @@ const uv: readonly (readonly [number, number])[] = [[0,0],[1,0],[1,1],[0,1]];
 const AMBER = hex(0xffc77b);
 const FIRE = hex(0xffac64);
 /** The shield's flash: saturated cyan, and the white-cyan of its rim. */
-const CYAN = hex(0x46d2ff), RIM = hex(0xd8fbff);
-const cyanAt = (f: number): number => f <= 1 ? mix(hex(0x06202e), CYAN, Math.max(0, f)) : mix(CYAN, hex(0xa6f2ff), Math.min(1, (f - 1) * 2));
+const CYAN = hex(0x30e0ff), RIM = hex(0xd8fbff);
+/** A raking sun's rim on the edges turned to it: warm white. */
+const SUN_RIM = hex(0xfff0c8);
+const cyanAt = (f: number): number => f <= 1 ? mix(hex(0x06202e), CYAN, Math.max(0, f)) : mix(CYAN, hex(0x9af4ff), Math.min(1, (f - 1) * 2));
 
 /**
  * Shade toward warm umber (red kept longest, blue lost first) under 1, toward warm white over it: the cabin's shade is
@@ -155,6 +158,8 @@ export class Cockpit3d {
   private flash = [0, 0, 0];
   private blast = [0, 0, 0];
   private flashPower = 0;
+  /** How long ago the strongest ripple struck (s): the impact's arc on the glass shows for its first frames. */
+  private flashAge = 1;
   /** The fill light: more under a sun high over her deck. */
   private fill = .5;
   /** Lighting her bow (outside the canopy), not the cabin. */
@@ -171,6 +176,7 @@ export class Cockpit3d {
   /** Where the combiner's glass is seen this frame (stamped with stampN), and the pixels under the pipper. */
   private stamp = new Uint16Array(0);
   private stampN = 0;
+  private edges = new Uint32Array(0);
   private keep = new Uint32Array(0);
   private sightWidget: Widget = { layer: 1, kind: 'sight', x: 0, y: 0, w: 0, h: 0, a: 0, b: 0 };
   /** The hull's nose (world), the ship's axes. */
@@ -178,7 +184,7 @@ export class Cockpit3d {
   private scr = [0, 0];
   private seatBasis = new Array<number>(9);
   /** The last frame's sight (tools/mp/views.ts): where the ring's middle was seen, and whether on the combiner's glass. */
-  readonly probe = { ringX: 0, ringY: 0, ringOn: false };
+  readonly probe = { ringX: 0, ringY: 0, ringOn: false, ringWhole: false };
 
   /** A screen's picture as it was drawn this frame (tools/mp/views.ts): its texture and where in it the picture is. */
   picture(side: number): { tex: FrameBuffer; x: number; y: number; w: number; h: number } {
@@ -244,7 +250,7 @@ export class Cockpit3d {
     for (let i = 0; i < 3; i++) this.localEye[i] = B[3*i]*eyeX + B[3*i+1]*eyeY + B[3*i+2]*eyeZ;
     this.direction(this.sun, B, stacks.lx, stacks.ly, stacks.lz);
     const A = stacks.axes(ship.inst, this.hullAxes);
-    this.fill = .44 + .2 * Math.max(0, stacks.lx * A[6] + stacks.ly * A[7] + stacks.lz * A[8]);
+    this.fill = .54 + .1 * Math.max(0, stacks.lx * A[6] + stacks.ly * A[7] + stacks.lz * A[8]);
     this.shieldLight(seat, ship, stacks, shields, now);
     this.blastPower = now >= this.blastAt ? this.blastStrength * clamp(1 - (now - this.blastAt) / .22) : 0;
     if (this.blastPower) this.direction(this.blast, B, this.blastPos[0] - seat.eye.x, this.blastPos[1] - seat.eye.y, this.blastPos[2] - seat.eye.z);
@@ -293,7 +299,10 @@ export class Cockpit3d {
         for (let y = 0, k = 0; y < tex.height; y++)
           for (let x = 0; x < tw; x++, k++) c[k] = (g.rows && !(y & 1)) || !((x + y) & 3) ? g.glass2 : g.glass;
         this.glassInk[i] = g.glass;
+        // (Her plan at a whole-number scale: crisp, not averaged to mush.)
+        planOpts.crisp = true;
         drawScreen(tex, this.widgets[i], v, HELIOS_STYLE, i, 0, 0, false, false);
+        planOpts.crisp = false;
       }
       const radar = this.textures[2], r = (radar.width - 1) / 2;
       radar.color.fill(0);
@@ -318,10 +327,17 @@ export class Cockpit3d {
     this.drawModel(base);
     t1 = performance.now(); S.cabin += t1 - t0; t0 = t1;
     this.drawDisplays();
+    this.placards();
     t1 = performance.now(); S.displays += t1 - t0; t0 = t1;
+    this.outline();
+    S.controls += performance.now() - t0; t0 = performance.now();
     this.drawModel(glass);
     this.sight(v, ship, stacks);
     this.rim();
+    // (A sun from the side or ahead rims what faces it; one from behind the seat does not.)
+    const S2 = this.sun, raking = clamp((S2[2] + .35) / .5) * clamp(1 - Math.abs(S2[1]) * .6);
+    if (raking > .05) this.rim(S2, .85 * raking, SUN_RIM, false);
+    this.impact();
     S.sight += performance.now() - t0;
   }
 
@@ -362,7 +378,7 @@ export class Cockpit3d {
       if ((c & 255) * 3 + ((c >> 8) & 255) * 6 + ((c >> 16) & 255) > 560) color[i] = mix(c, glow, .1);
       if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
     }
-    this.probe.ringOn = false;
+    this.probe.ringOn = this.probe.ringWhole = false;
     if (x1 < x0 || this.fade < 1) return;
     // The nose's line at infinity: her nose (world) in the cabin's frame, then the camera's.
     const A = stacks.axes(ship.inst, this.hullAxes), B = this.trans;
@@ -377,6 +393,11 @@ export class Cockpit3d {
       P.ringX = bx; P.ringY = by; P.ringOn = px >= 0 && py >= 0 && px < W && py < H && st[py * W + px] === mark;
     }
     const r = Math.round(H * .056);
+    {
+      // (The whole ring: its four extremes, a tick's length out, on the glass too.)
+      const on = (x: number, y: number): boolean => { x = Math.round(x); y = Math.round(y); return x >= 0 && y >= 0 && x < W && y < H && st[y * W + x] === mark; };
+      this.probe.ringWhole = on(bx - r, by) && on(bx + r, by) && on(bx, by - r) && on(bx, by + r);
+    }
     const put = (x: number, y: number, a: number): void => {
       x = Math.round(x); y = Math.round(y);
       if (x < 0 || y < 0 || x >= W || y >= H) return;
@@ -409,6 +430,34 @@ export class Cockpit3d {
    * The screens and the radar: each picture laid on its glass pixel for pixel, its top left where its pin is seen this
    * frame, clipped to the glass (the bezel and the housing in front of it hide the rest as the head moves).
    */
+  private placards(): void {
+    if (this.fade < 1) return;
+    const { width, height, ids, color } = this.fb;
+    const ink = hex(0x3a2414), highlight = hex(0xe0bd80);
+    for (const { at, text } of PLACARDS) {
+      if (!this.project(at)) continue;
+      const cx = Math.floor(this.scr[0]), cy = Math.floor(this.scr[1]);
+      if (cx < 0 || cx >= width || cy < 0 || cy >= height || ids[cy * width + cx] !== CABIN_ID) continue;
+      const left = cx - (textWidth(text) >> 1);
+      // Paint the lower bevel first so the engraving wins where adjacent rows meet.
+      for (const dy of [1, 0]) {
+        for (let i = 0; i < text.length; i++) {
+          const bits = glyphBits(text[i]);
+          for (let row = 0; row < 5; row++) {
+            const y = cy - 2 + row + dy;
+            if (y < 0 || y >= height) continue;
+            for (let col = 0; col < 3; col++) {
+              const x = left + i * ADVANCE + col, pixel = y * width + x;
+              if (x >= 0 && x < width && ids[pixel] === CABIN_ID && (bits & (1 << (14 - row * 3 - col)))) {
+                color[pixel] = dy ? highlight : ink;
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+
   private drawDisplays(): void {
     const R = this.raster, live = this.fade >= 1;
     for (const f of displays) {
@@ -454,6 +503,7 @@ export class Cockpit3d {
       const power = f * f * r.power;
       if (power <= this.flashPower) continue;
       this.flashPower = power;
+      this.flashAge = age;
       this.direction(this.flash, seat.basis, a[0]*r.x+a[3]*r.y+a[6]*r.z, a[1]*r.x+a[4]*r.y+a[7]*r.z, a[2]*r.x+a[5]*r.y+a[8]*r.z);
     }
   }
@@ -475,11 +525,11 @@ export class Cockpit3d {
       // little; the far side nothing.
       const F = this.flash, d = Math.hypot(x, y, z) || 1;
       const side = clamp(((x*F[0] + y*F[1] + z*F[2]) / d + .12) / .45);
-      fl = clamp(this.flashPower * 1.9 * side * side * (.5 + .5*Math.max(0, nx*F[0] + ny*F[1] + nz*F[2])));
+      fl = clamp(this.flashPower * 2.4 * side * Math.sqrt(side) * (.55 + .45*Math.max(0, nx*F[0] + ny*F[1] + nz*F[2])));
     }
     let out = warmShade(hex(color), band(lv));
     if (this.outdoor) {
-      if (fl > .04) out = mix(out, cyanAt(Math.min(1.08, band(lv * .8 + .3))), band(.9 * fl));
+      if (fl > .04) out = mix(out, cyanAt(Math.min(1.35, band(lv) + .35)), band(fl));
       return out;
     }
     // (The screens' and lamps' glow on a face: where they are does not move, so a still face's is worked out once.)
@@ -496,8 +546,9 @@ export class Cockpit3d {
     }
     for (let i = 0; i < lampF.length; i++) if (lampF[i]) out = mix(out, this.lamps[i], lampF[i]);
     if (spill > .043) out = mix(out, AMBER, Math.min(.31, band(spill)));
-    // (Two levels up, in saturated cyan.)
-    if (fl > .04) out = mix(out, cyanAt(Math.min(1.08, band(lv * .8 + .3))), band(.9 * fl));
+    // (A flash, not a tint: toward a saturated cyan some four levels brighter than the face stood, all the way on
+    // the faces nearest the hit and turned to it.)
+    if (fl > .04) out = mix(out, cyanAt(Math.min(1.35, band(lv) + .35)), band(fl));
     if (this.blastPower) {
       const B = this.blast;
       out = mix(out, FIRE, band(this.blastPower * (.14 + .5*Math.max(0, nx*B[0] + ny*B[1] + nz*B[2]))));
@@ -506,33 +557,86 @@ export class Cockpit3d {
   }
 
   /**
-   * Under a strong shield flash, a rim of its white-cyan light two pixels wide along every edge of the cabin that faces
-   * the hit (on the screen, the side it came from), on the hit's side of the cockpit.
+   * The hands and controls inked round: a dark pixel at every edge where a glove or a grip stands in front of what is
+   * behind it (the cabin, the world, or its own parts a step farther off: the dark line between two fingers), so the
+   * ivory glove reads against the tan dash, as a pixel artist would draw it.
    */
-  private rim(): void {
-    const k = this.flashPower * 1.9;
-    if (k < .15 || this.fade < 1) return;
-    const F = this.flash, t = this.trans;
+  private outline(): void {
+    const fb = this.fb, W = fb.width, H = fb.height, ids = fb.ids, depth = fb.depth, color = fb.color, E = 1 / this.cam.k;
+    const ink = hex(0x24140e);
+    const y0 = Math.floor(H * .4), edge = this.edges.length >= W * H ? this.edges : (this.edges = new Uint32Array(W * H));
+    let n = 0;
+    // (An edge: a neighbour that is not a hand and lies behind, or is a hand a step farther off.)
+    const behind = (i: number, j: number, d: number): boolean => ids[j] !== HAND_ID ? depth[j] > depth[i] : depth[j] + E > d;
+    for (let y = y0; y < H - 1; y++) for (let i = y * W + 1, end = y * W + W - 1; i < end; i++) {
+      if (ids[i] !== HAND_ID) continue;
+      const d = (depth[i] + E) * 1.035;
+      if (behind(i, i - 1, d) || behind(i, i + 1, d) || behind(i, i - W, d) || behind(i, i + W, d)) edge[n++] = i;
+    }
+    for (let k = 0; k < n; k++) color[edge[k]] = mix(color[edge[k]], ink, .78);
+  }
+
+  /**
+   * A rim of light two pixels wide along every edge of the cabin that faces a light (on the screen, the side it comes
+   * from): under a strong shield flash its white-cyan, on the hit's side of the cockpit (`sided`); under a sun from the
+   * side or ahead, its warm white on every edge turned to it, so a raking sun reads as sunlight.
+   */
+  private rim(F: number[] = this.flash, k = this.flashPower * 1.9, tint = RIM, sided = true): void {
+    if (k < .08 || this.fade < 1) return;
+    const t = this.trans;
     // (The hit's way on the screen.)
     const sx = t[0]*F[0] + t[3]*F[1] + t[6]*F[2], sy = -(t[1]*F[0] + t[4]*F[1] + t[7]*F[2]);
-    const rx = Math.abs(sx) > .3 ? Math.sign(sx) : 0, ry = Math.abs(sy) > .45 ? Math.sign(sy) : 0;
+    const rx = Math.abs(sx) > .2 ? Math.sign(sx) : 0, ry = Math.abs(sy) > .45 ? Math.sign(sy) : 0;
     if (!rx && !ry) return;
     const fb = this.fb, W = fb.width, H = fb.height, ids = fb.ids, depth = fb.depth, color = fb.color;
     const a = Math.min(.9, k), step = rx + ry * W, E = 1 / this.cam.k;
+    const ox = sided ? rx : 0, oy = sided ? ry : 0, o = sided ? .08 : 1;
     for (let y = 1; y < H - 1; y++) {
       for (let x = 1; x < W - 1; x++) {
         const i = y * W + x;
         if (ids[i] !== CABIN_ID && ids[i] !== HAND_ID) continue;
         // (Only on the hit's side of the screen, fading out toward its middle.)
-        const s = clamp(((rx * (x / W - .5) + ry * (y / H - .5)) + .08) / .3);
+        const s = clamp(((ox * (x / W - .5) + oy * (y / H - .5)) + o) / .3);
         if (s <= 0) continue;
         const j = i + step;
         // (An edge: past it the world, or its own parts a good step farther off.)
         if ((ids[j] === CABIN_ID || ids[j] === HAND_ID) && depth[j] + E < (depth[i] + E) * 1.06) continue;
-        color[i] = mix(color[i], RIM, a * s);
+        color[i] = mix(color[i], tint, a * s);
         const b = i - step;
-        if (ids[b] === CABIN_ID || ids[b] === HAND_ID) color[b] = mix(color[b], RIM, a * s * .6);
+        if (ids[b] === CABIN_ID || ids[b] === HAND_ID) color[b] = mix(color[b], tint, a * s * .6);
       }
+    }
+  }
+
+  /**
+   * The hit on the canopy itself, for its first frames: an arc of the shield's white-cyan light across the glass on the
+   * hit's side (two or three of the canopy's bays), a fainter band of cyan inside it, seen only through the glass (the
+   * cabin's frame and the hands stand in front of it).
+   */
+  private impact(): void {
+    const life = .14, k = this.flashPower * 1.9 * clamp(1 - this.flashAge / life);
+    if (k < .1 || this.fade < 1) return;
+    const F = this.flash, t = this.trans, cam = this.cam, fb = this.fb, W = fb.width, H = fb.height, ids = fb.ids, color = fb.color;
+    // (Where the hit is seen: its way from the eye, pushed out to the side of the screen it came from.)
+    const x = t[0]*F[0] + t[3]*F[1] + t[6]*F[2], y = t[1]*F[0] + t[4]*F[1] + t[7]*F[2], z = t[2]*F[0] + t[5]*F[1] + t[8]*F[2];
+    const l = Math.hypot(x, y) || 1;
+    let cx: number, cy: number;
+    if (z > .2) { cx = cam.cx + cam.zoom * x / (cam.k * z * 40); cy = cam.cy - cam.zoom * y / (cam.k * z * 40); }
+    else { cx = cam.cx + x / l * W * .6; cy = cam.cy - y / l * H * .6; }
+    cx = Math.max(W * .05, Math.min(W * .95, cx)); cy = Math.max(-H * .1, Math.min(H * .8, cy));
+    // (It grows as it fades: a ring of light spreading over the glass from the hit.)
+    const grow = clamp(this.flashAge / life), r = H * (.24 + .16 * grow), wide = Math.max(2, H / 135), a = Math.min(.95, k);
+    const x0 = Math.max(0, Math.floor(cx - r - 8)), x1 = Math.min(W, Math.ceil(cx + r + 8));
+    const y0 = Math.max(0, Math.floor(cy - r - 8)), y1 = Math.min(H, Math.ceil(cy + r + 8));
+    const inner = hex(0x30e0ff);
+    for (let py = y0; py < y1; py++) for (let px = x0, i = py * W + x0; px < x1; px++, i++) {
+      if (ids[i] === CABIN_ID || ids[i] === HAND_ID) continue;
+      const d = r - Math.hypot(px - cx, py - cy);
+      if (d < -wide * .5 || d > wide * 5) continue;
+      // (The arc is broken into the shield's cells: a gap every so often round it.)
+      const ang = Math.atan2(py - cy, px - cx);
+      if (((ang * 9 / Math.PI) % 1 + 1) % 1 < .12) continue;
+      color[i] = d < wide * .5 ? mix(color[i], RIM, a) : mix(color[i], inner, a * .4 * (1 - d / (wide * 5)));
     }
   }
 
@@ -551,7 +655,7 @@ export class Cockpit3d {
       // (A closed solid's faces turned away from the eye are behind its others.)
       if (f.cull && (E[0]-cx)*nx + (E[1]-cy)*ny + (E[2]-cz)*nz < 0) continue;
       const color = f.glass ? hex(f.color) : f.ink >= 1 && f.ink <= 4 ? this.lamps[f.ink-1] : f.ink ? hex(f.ink)
-        : f.color === 0 ? 0 : this.light(f.color, cx, cy, cz, nx, ny, nz, moving ? null : f);
+        : f.color === 0 ? 0 : this.light(f.color, cx, cy, cz, nx, ny, nz, f);
       for (let i = 0; i < f.points.length; i++) {
         let [x,y,z] = f.points[i];
         if (moving) {

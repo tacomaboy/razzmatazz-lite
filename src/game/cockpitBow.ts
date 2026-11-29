@@ -53,12 +53,12 @@ export function buildBow(): Model {
    * A strip on a facet: across it (from u0 to u1 of the way from its inner edge to its outer) between stations a and b,
    * a hair proud of it.
    */
-  const strip = (s: number, x0: number, z0: number, x1: number, z1: number, u0: number, u1: number, a: number, b: number, color: number, up = 0.004): void => {
+  const strip = (s: number, x0: number, z0: number, x1: number, z1: number, u0: number, u1: number, a: number, b: number, color: number, up = 0.004, u0End = u0, u1End = u1): void => {
     const n = normal(s, x0, z0, x1, z1), P = (u: number, y: number): Vec => {
       const x = s * (x0 + (x1 - x0) * u), z = z0 + (z1 - z0) * u;
       return cab(...(lift([x, y, z], n, up) as [number, number, number]));
     };
-    face(mesh, [P(u0, a), P(u1, a), P(u1, b), P(u0, b)], color);
+    face(mesh, [P(u0, a), P(u1, a), P(u1End, b), P(u0End, b)], color);
   };
   /** A line across a facet at station y, a pixel or so wide however foreshortened (its width along the nose). */
   const across = (y: number, x: number, z: number): number => {
@@ -66,6 +66,15 @@ export function buildBow(): Model {
     // (Seen end on, a band along the nose is foreshortened by the sight line's slope to it.)
     const k = Math.hypot(p[0], p[1], p[2]) / Math.max(0.05, Math.abs(p[1]) + 0.25 * p[2]);
     return 1.25 * w * Math.min(6, k);
+  };
+  // Convert pixel width to a fraction of the facet measured perpendicular to its projected edge.
+  const alongEdge = (x: number, z: number, otherX: number, otherZ: number, y: number, pixels: number): number => {
+    const p = cab(x, y, z), q = cab(otherX, y, otherZ), end = cab(x, y === Y0 ? Y1 : Y0, z);
+    const dx = end[0] * p[2] / end[2] - p[0], dy = end[1] * p[2] / end[2] - p[1];
+    const acrossX = q[0] * p[2] / q[2] - p[0], acrossY = q[1] * p[2] / q[2] - p[1];
+    const span = Math.abs(dx * acrossY - dy * acrossX) / Math.hypot(dx, dy);
+    const width = pixels * pix(p) * p[2] / Math.hypot(...p);
+    return width * p[2] / (span * q[2] + width * (p[2] - q[2]));
   };
   const sections: [number, number, number, number, number][] = [
     // x0, z0, x1, z1, colour
@@ -92,11 +101,13 @@ export function buildBow(): Model {
     }
     // A panel line down each lower facet.
     strip(s, Mx, Mz, Sx, Sz, 0.55, 0.55 + 0.05, Y0, Y1 - 0.2, GOLD_D);
-    // Her livery on the chamfer: a dark line at the shoulder, her orange pinstripe under it, a dark line where the
-    // flank meets space.
-    strip(s, Sx, Sz, Ex, Ez, 0.03, 0.1, Y0, Y1, INK);
-    strip(s, Sx, Sz, Ex, Ez, 0.1, 0.2, Y0, Y1, ORANGE);
-    strip(s, Sx, Sz, Ex, Ez, 0.93, 1, Y0, Y1, INK);
+    // The shoulder line sits on the gold facet so the chamfer has room for both orange and plum.
+    const shoulder = (y: number): number => 1 - alongEdge(Sx, Sz, Mx, Mz, y, 1.6);
+    const orange = (y: number): number => alongEdge(Sx, Sz, Ex, Ez, y, 2.1);
+    const flank = (y: number): number => 1 - alongEdge(Ex, Ez, Sx, Sz, y, 1.5);
+    strip(s, Mx, Mz, Sx, Sz, shoulder(Y0), 1, Y0, Y1, INK, .008, shoulder(Y1), 1);
+    strip(s, Sx, Sz, Ex, Ez, 0, orange(Y0), Y0, Y1, ORANGE, .008, 0, orange(Y1));
+    strip(s, Sx, Sz, Ex, Ez, flank(Y0), 1, Y0, Y1, INK, .008, flank(Y1), 1);
     // The gilt spine on the ridge: its two halves, one each side (the light takes each its own way).
     strip(s, 0, R, Mx, Mz, 0, 0.07, Y0, Y1, s < 0 ? GOLD_L : GOLD_D, 0.006);
     // The ivory lancet inlaid round it: upright to 40% of the way, then closing to its point; under a gilt bead.

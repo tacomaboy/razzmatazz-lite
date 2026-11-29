@@ -5,7 +5,8 @@ through the real camera, depth tested with the world. Every other seat keeps the
 them to the pixel). The mesh draws after the scenery, own hull and shield ripple and before the HUD; her fine bow draws
 with her hull.
 
-This is prototype B, pass 4. The user picked B's look ("I actually like what you have done with this one ... having the
+This is prototype B, pass 4 (refined after a critique: hands moved out to the consoles and doubled, a brightness
+flash and an impact arc for shield hits, a sun rim, a seated combiner, console detail and placards). The user picked B's look ("I actually like what you have done with this one ... having the
 screens tilted inwards makes it feel more like a cockpit"; "Ships don't have bricks"), so pass 4 keeps it (clean
 bevelled metal panels, the canopy struts with their gold fasteners, the screen housings toed in toward the pilot, the
 side consoles, the radar ring in the middle, the warm tan and gold, the open view) and fixes what B got wrong.
@@ -53,41 +54,64 @@ housing (the keystone the user likes); the picture's own rows stay level on the 
 
 ## Hands and controls
 
-`cockpitGloves.ts` (the boot and quadrant shapes started as Codex's; the hands were redone for the read). Eight-sided
-prisms throughout. The right hand on a side stick (pivot 0.405, -0.975, 0.93): ribbed rubber boot, shaft, gold collar,
-dark grip leaning forward with a gilt ring and a head, the hat, a red trigger on the inboard front. The left hand on the
-throttle (axle -1.15, -0.925, 0.94): the quadrant with gilt rails and ticks, the lever, a chunky handle with a gold cap
-and an amber button. The gloves are ivory leather (the Helios ivory; dark gloves vanished into the umber floor): each
-finger a separate prism with a lighter top and an umber underside, a dark line between each two (the grip shows
-through), a gilt stud on each knuckle, the thumb over the grip; a gold cuff, the plum flight-suit sleeve with an orange
-piping. The stick tilts with steer and pulls back with thrust; the index finger curls onto the trigger while firing; the
-throttle swings forward with the speed asked for. Everything is drawn 1.4 times its built size about the pivots.
+`cockpitGloves.ts`. Fighter side-stick style: the stick stands at the right console's inboard edge (pivot 1.17, -0.70,
+0.92), the throttle at the left's (-1.2, -0.70, 0.92), both outside the screens' pictures, so the hands can be big:
+everything is drawn 2.0 times its built size about the pivots (pass 4 had 1.4 and the hands under the screens, some 30
+rows of the bottom). Eight-sided prisms throughout. The stick: ribbed rubber boot, shaft, gold collar, dark grip leaning
+forward with a gilt ring and a head, the hat, a red trigger on the inboard front. The throttle is the stick's twin
+mirrored (`mirrored()`), a lever straight out of its quadrant (gilt rails and ticks) with the same grip and an amber boost
+button where the trigger is: both hands then read as the same gloved fist round a grip. The gloves are ivory leather:
+each finger a separate prism with a lighter top and an umber underside, a gilt stud on each knuckle, the thumb over the
+grip, a gold cuff, the plum sleeve with an orange piping out of the frame.
 
-The hands sit under the screens: their tops are as high as `test:views` lets them be (no hand pixel in a picture, head
-at rest or leaned into a hard turn either way, the stick over either way, the throttle back to boosting).
+`Cockpit3d.outline()` inks them round, as a pixel artist would: a dark pixel at every edge where a glove or a grip stands
+in front of what is behind it (the cabin, the world, or its own parts a step farther off), which also draws the dark
+line between each two fingers. The stick tilts with steer (0.22 rad) and pulls back with thrust; the index finger curls
+onto the trigger while firing; the throttle swings forward with the speed asked for (-0.25 to +0.25 rad).
+`test:views` checks no hand pixel lands in a picture in 27 poses, that the stick follows the steer, and that both hands
+are a good size (over 1500 pixels each at rest, reaching above row 189).
 
 ## The gunsight
 
-A small lancet of clear glass on two slender gilt posts over a projector on the glare shield's lip (`COMBINER`). The
-glass is stamped each frame (`MeshRaster.stamp`); only what is brighter than the sky behind it takes a faint tint of the
-sight's amber, so space stays black through it. The dotted ring, its four ticks and the live pipper (`drawWidgetAt`:
-closing with the lock, red with the lock in the guns' arc) are drawn at infinity on her nose's line, clipped to the glass;
-the beat strip goes on the projector's face. The ring is at infinity, so its middle moves on the glass by the head's lean
-(up to 0.2 across, 0.08 down): the glass is 0.58 wide, and `test:views` checks the ring's middle stays on it in a hard
-turn either way.
+A lancet of clear glass (`COMBINER`: half width 0.40, foot at 0.10, springing at 0.66, point at 0.97; resized by Codex to
+a spec) in a solid gilt frame about 2 px wide, a bronze foot, on two gilt brackets some 2.5 px wide with a cross-bar,
+standing on a projector housing on the glare shield's lip. The glass is stamped each frame (`MeshRaster.stamp`); only
+what is brighter than the sky behind it takes a faint tint of the sight's amber, so space stays black through it. The
+dotted ring, its four ticks and the live pipper (`drawWidgetAt`: closing with the lock, red with the lock in the guns'
+arc) are drawn at infinity on her nose's line, clipped to the glass; the beat strip goes on the projector's face. The
+ring is at infinity, so it moves on the glass by the head's lean (up to 0.2 across, 0.08 down): the glass is sized so
+the WHOLE ring stays on it, and `test:views` checks the ring's four extremes (`probe.ringWhole`) at rest and in a hard
+turn either way. (The critic asked for a lower point, 0.56: the ring's middle is seen at row 92 with a 15 px radius, so a
+point that low would cut the ring's top even at rest. The glass was made taller instead, its foot lowered to 0.10.)
+
+## Placards and console detail
+
+Engraved gilt placards above the screens and under the radar (`PLACARDS` in cockpitMesh.ts: SHIP, TACT, RDR), lettered by
+`Cockpit3d.placards()` in the game's 3 x 5 font, dark with a light bevel under each letter, only on cabin pixels (a hand
+in front hides it). The side consoles carry inset bevelled panels, vent slots, toggle switches, lamps and a gilt sun-crest
+plate; caution stripes by the throttle. Gilt studs now sit only in even rows along the dash lip (the scattered ones on
+open faces are gone). Codex built these to a spec.
 
 ## Light
 
-- Each face: a fill (0.44, more under a sun high over her deck), a step up as soon as the sun reaches it and more full on,
+- Each face: a fill (0.54, a little more under a sun high over her deck: pass 4 had 0.44 to 0.64, which dimmed the whole
+  cabin by a third under a low sun), a step up as soon as the sun reaches it and more full on,
   a little sky on faces turned up; banded to twelfths; shaded with `warmShade` (written by the local model,
   qwen3-coder-next, to a spec): under 1 toward umber, red kept longest and blue lost first; over 1 toward warm white.
   The world's `shade` darkens toward night blue and turned the tan grey and the gold olive.
 - The screens and the lamps glow on the faces near them (worked out once per still face).
-- **The shield's flash** from its side: a face's share is how far it stands on the hit's side (the far side none, the
-  middle a little) times how much it faces the hit; it goes to a saturated cyan (#46d2ff) a couple of levels up, mixed
-  up to nine tenths. Under a strong flash, `rim()` lays a white-cyan rim two pixels wide on the edges of the cabin that
-  face the hit, on its side of the screen. In the gallery's hit the right third is 24 levels brighter and 55 bluer, the
-  left third unchanged.
+- **The shield's flash** is a flash, not a tint: a face's share is how far it stands on the hit's side (the far side
+  none) times how much it faces the hit, and it goes all the way, on the faces nearest the hit, to a saturated cyan
+  (#30e0ff) some four levels above where the face stood (`cyanAt(band(lv) + .35)`). `rim()` lays a white-cyan rim two
+  pixels wide on the edges facing the hit, on its side of the screen. For its first 0.14 s `impact()` draws the hit on
+  the canopy itself: an arc of white-cyan, broken into the shield's cells, with a fainter cyan band inside it, spreading
+  over two or three bays of the glass on the hit's side, seen only through the glass. In `test:views`' hit the right
+  third of the cabin is 29 levels brighter and 64 bluer, the left third unchanged.
+- **A sun from the side or ahead** lays a warm-white rim (`rim(sun, ..., SUN_RIM, false)`) on every edge of the cabin
+  turned to it, so a raking sun reads as sunlight (632 near-white cabin pixels under the gallery's low sun, 121 under its
+  high sun behind). The critic asked for the sun's side to be brighter; the faces seen on that side face away from it
+  (the inside of the left frame is in its own shade under a sun from the left), so the rim marks the sun's side instead
+  of breaking the light.
 - Blasts light the faces turned to them with fire.
 - Shadows: none. With the gallery's suns the canopy ribs' shadows fall forward of the dash or behind the seat, never
   across it; a shadow pass would have cost time for nothing seen.
@@ -120,12 +144,13 @@ extensions (its future 'native' config loader would refuse them); those are the 
 (`git diff fb5ba54` shows nothing there), so the earlier note that the build passed only with `--configLoader runner` was
 the environment of that run, not B's code.
 
-`test:views` adds: the pictures land pixel for pixel at rest (0 pixels differ); the ring is on the combiner at rest and
-its middle stays on it in a hard turn either way; her fine bow shows gold over the dash; no hand pixel in a picture
-(27 poses: head at rest and leaned either way, stick over either way and firing, throttle back, cruising, boosting); the
-stick follows the steer; a shield hit from the right brightens and blues the right third and leaves the left; a low sun
-changes the cabin; and, as before, near clipping, depth, glass, perspective-correct sampling, the Helios-only selection
-and every other seat to the pixel.
+`test:views` adds: the pictures land pixel for pixel at rest (0 pixels differ); the whole ring (its four extremes) is on
+the combiner at rest and in a hard turn either way; her fine bow shows gold over the dash; no hand pixel in a picture
+(27 poses: head at rest and leaned either way, stick over either way and firing, throttle back, cruising, boosting); both
+hands a good size at rest; the stick follows the steer; a shield hit from the right brightens the right third by more
+than 20 levels and blues it, and leaves the left; a low sun changes the cabin and rims the edges turned to it; and, as
+before, near clipping, depth, glass, perspective-correct sampling, the Helios-only selection and every other seat to the
+pixel. The comm still is taken at frame 96, once the COM page has typed its line out.
 
 Frame time, 480 x 270, the gallery's scene, best of five 60-frame runs, painted and polygon alternating; "turning": her
 hull swings every frame. This machine is noisy (the same build moves 0.5 ms between runs), so B's first pass
@@ -133,39 +158,44 @@ hull swings every frame. This machine is noisy (the same build moves 0.5 ms betw
 
 | ms over the painted cockpit | held still | turning |
 | --- | ---: | ---: |
-| pass 4, last session (rest, bank-lock; 2 runs) | +1.09 to +1.34 | +1.14 to +1.37 |
-| pass 1, same session, alternating | +0.74 to +1.19 | +0.95 to +1.14 |
-| pass 4, every run today (6 runs) | +1.07 to +2.00 | +1.14 to +2.16 |
+| refined pass 4, final gallery run (rest / bank-lock) | +1.84 / +1.31 | +1.54 / +1.35 |
+| refined pass 4, three other runs this session | +1.47 to +1.76 | +1.72 to +2.07 |
+| pass 4 before the refinement (its report) | +1.07 to +2.00 | +1.14 to +2.16 |
+| pass 1 (pass 4's report, same sessions) | +0.74 to +1.19 | +0.95 to +1.14 |
 
-In the last session the painted cockpit took 2.79 to 3.27 ms a frame and pass 4 3.94 to 4.50.
-Within the 2 ms budget in every run but one (turning, +2.16, on a busy machine); about 0.2 to 0.6 ms more than pass 1. Where it goes (`STATS=1`, ms a frame): cabin faces
-0.44, canopy glass and sight 0.41, hands and controls 0.20, screens' pictures 0.09, bow 0.08, displays 0.05.
+In the final run the painted cockpit took 2.50 to 2.89 ms a frame and the polygon one 4.13 to 4.34. The refinement costs
+some 0.3 ms: the hands are twice the size (four times the pixels) and inked round, and the consoles carry more faces.
+The moving controls' glow from the screens and lamps is now worked out once per face like the still faces' (they move a
+few pixels; nobody sees the difference), which paid back about 0.07 ms. Where it goes (`STATS=1`, ms a frame): cabin
+faces 0.47 to 0.58, canopy glass, sight, rims and impact 0.45 to 0.52, hands and controls (with the outline and the
+placards) 0.37 to 0.45, screens' pictures 0.09, bow 0.09, displays 0.06. The sun's rim runs only under a sun from the side
+or ahead (not in the timed poses): a full-screen pass like the flash's rim, some 0.2 to 0.3 ms by its size; not measured.
 
 ## Judged
 
-Gemini (`node tools/judge.mjs --dir gallery/cockpit3d --gemini --report judge-run<n>`), three runs, the 3x pictures, the
-neutral manifest. B's first pass (its stills, `cp-b-v1-stills`) was judged three times with the same manifest. Overall,
-mean of the three runs:
+Gemini (`node tools/judge.mjs --dir gallery/cockpit3d --gemini --report judge-r<n>`), three runs each, the 3x pictures, the
+same neutral manifest. Overall, mean of three runs (pass 1 judged from its stills, `cp-b-v1-stills`):
 
-| pose | pass 4 | pass 1 |
-| --- | ---: | ---: |
-| rest | 8.00 | 7.33 |
-| bank-lock | 7.33 | 6.00 |
-| shield-hit | 7.33 | 6.33 |
-| sun-low | 8.00 | 7.67 |
-| lean | 7.33 | 6.00 |
-| comm | 8.00 | 7.67 |
-| mean | 7.67 | 6.83 |
+| pose | refined pass 4 | pass 4 | pass 1 |
+| --- | ---: | ---: | ---: |
+| rest | 7.67 | 8.00 | 7.33 |
+| bank-lock | 8.00 | 7.33 | 6.00 |
+| shield-hit | 7.67 | 7.33 | 6.33 |
+| sun-low | 8.33 | 8.00 | 7.67 |
+| lean | 8.00 | 7.33 | 6.00 |
+| comm | 8.00 | 8.00 | 7.67 |
+| mean | 7.94 | 7.67 | 6.83 |
 
-The painted references: 5.94 (pass 4's runs), 6.17 (pass 1's). Pass 1's first complaint in every still was the bow ("flat,
-blocky, untextured"); no pass 4 still is faulted for it. What Gemini still asks of pass 4: the shield hit "reads mostly as
-ambient cyan light" (an impact flash at the glass, not only the light on the cabin), the world outside (the station's
-noisy pixels, the enemy's silhouette), and a typed-out comm line cut mid-word (the COM page types its line out).
+The painted references: 5.89 (these runs). Not one of the refined stills' worst points is about the cockpit's hands,
+bow, flash or screens: they are the world outside (the station's noisy pixels, the enemy's silhouette), the lean read as
+"upright" (the head leans, not the ship), "no cast shadows" under the low sun, and once the combiner's frame.
 
 ## Next
 
-- The hands are small and low: the screens' pictures come down to row 235 and the hands may not cover them in any lean,
-  so a hand is some 30 pixels of the bottom rows. Smaller pictures, or housings a little higher, would buy them room.
+- The painted dash's NAV map, ARM/SPC/RDY panel, HUL/SHD/FUL/MSL/LCK/COM annunciator and throttle bar are not on this
+  dash (B never had them). Room for them would be a strip under each screen or the console fronts (now the hands'); it
+  changes the open look the user picked, so it waits for the user's word.
+- The hands could use a wrist that bends and a thumb on the hat; under the shield's flash the right glove washes pale.
 - A shadow pass for a sun from the side front (bands across the dash) if a pose ever has one.
 - The canopy panes' tint costs 0.3 ms for a faint tint; a cheaper glass (or none on the small panes) would pay for more.
 - To model the others: a race is a palette and shade, a window outline, housing shapes and bezel motif, hand and glove
