@@ -161,9 +161,9 @@ function buildStick(fire: boolean, throttle = false): Model {
   // The last joint hooks around the grip's inboard edge, beside the hat on the stick.
   // Kept short (the user found the full-length hook far too long): root pad, one bend, a rounded tip.
   const thumb: Vec[] = throttle
-    ? [[-.010, .116, -.056], [-.024, .148, -.056], [-.040, .171, -.039], [-.046, .186, -.020]]
-    : [[-.010, .121, -.056], [-.024, .153, -.056], [-.040, .175, -.039], [-.047, .190, -.020]];
-  finger(mesh, thumb, [.025, .021, .017, .013], [0, 0, -1]);
+    ? [[-.010, .116, -.056], [-.024, .148, -.056], [-.036, .165, -.043], [-.041, .174, -.033]]
+    : [[-.010, .121, -.056], [-.024, .153, -.056], [-.036, .169, -.043], [-.041, .178, -.033]];
+  finger(mesh, thumb, [.025, .021, .018, .014], [0, 0, -1]);
 
   // A seam along the back of the glove and a cuff with a narrow rolled edge.
   leather(mesh, [
