@@ -445,76 +445,58 @@ export const heliosFighter: CockpitDesign = {
   },
 };
 
-/** Coordinates on the rest view let the three bays meet without gaps at their mullions. */
 const windowPoint = (x: number, y: number, z: number): Vec => [x * z / F_REF, -y * z / F_REF, z];
 
-function windowBay(mesh: Model, left: number, right: number, crown: number, spring: number,
-  sill: number, depth: (x: number) => number, heavy: boolean): void {
-  const point = (x: number, y: number): Vec => windowPoint(x, y, depth(x));
-  const arch = [[left, spring], [left + (right - left) * .10, spring + (crown - spring) * .54],
-    [left + (right - left) * .27, spring + (crown - spring) * .80], [(left + right) / 2, crown],
-    [right - (right - left) * .27, spring + (crown - spring) * .80],
-    [right - (right - left) * .10, spring + (crown - spring) * .54], [right, spring]];
-  const bottom = [point(left, sill), point(right, sill)];
-  const glass = arch.map(([x, y]) => point(x, y));
-  // The forward glass carries the tint. Clear side glass keeps the docking view bright.
-  if (left < 0 && right > 0) pane(mesh, [...bottom, ...glass.slice().reverse()], 0x6da6b3, .05);
-  for (let i = 1; i < arch.length; i++) {
-    const [x, y] = arch[i - 1], [u, v] = arch[i];
-    face(mesh, [point(x, -185), point(u, -185), point(u, v), point(x, y)], heavy ? IRON : METAL);
-  }
-  const width = heavy ? .088 : .057;
-  ribPath(mesh, glass, width, heavy ? .16 : .08, heavy ? METAL : IVORY, GOLD,
-    [BEVEL, BRONZE, DARK], BRONZE);
-  rib(mesh, bottom[0], bottom[1], width, heavy ? .18 : .10, heavy ? IRON : BRONZE);
-}
+function serviceCanopy(mesh: Model, transport: boolean): void {
+  const m = transport ? freighterMetal : material;
+  const width = transport ? .086 : .054, depth = transport ? .116 : .079;
+  const frame = (a: Vec, b: Vec, w = width): void => rib(mesh, a, b, w, depth, m.panel, m.gold);
 
-function windowPost(mesh: Model, x: number, a: number, b: number, z: number, heavy: boolean): void {
-  const top = windowPoint(x, a, z), foot = windowPoint(x, b, z);
-  rib(mesh, top, foot, heavy ? .125 : .078, heavy ? .24 : .13, heavy ? IRON : METAL);
-  for (const t of [.15, .52, .86]) {
-    const [px, py, pz] = at(top, foot, t);
-    block(mesh, px, py, pz - (heavy ? .242 : .132), .023, .016, .015, GOLD, BRONZE);
-  }
-}
+  const sill: Vec = [0, -1.4, 3.4];
+  const tip: Vec = [0, 1.8, 1.2];
+  const roof: Vec = [0, 2.5, 0.4];
 
-function windowReturn(mesh: Model, side: number, edge: number, depth: number, heavy: boolean): void {
-  // Return the window wall into the cabin so a head movement cannot expose space behind the frame.
-  const inner = (y: number): Vec => windowPoint(side * (edge - 1), y, depth);
-  const outer = (y: number): Vec => windowPoint(side * (edge + 93), y, depth - .52);
-  face(mesh, [inner(-185), outer(-185), outer(103), inner(103)], heavy ? IRON : METAL);
-  rib(mesh, inner(-185), inner(103), heavy ? .14 : .077, .13, heavy ? IRON : BRONZE);
-}
-
-function shuttleCanopy(mesh: Model): void {
-  windowBay(mesh, -109, 109, -130, -91, 73, () => 3.15, false);
   for (const s of [-1, 1]) {
-    const depth = (x: number): number => 3.15 - (Math.abs(x) - 109) * .0065;
-    const [a, b] = s < 0 ? [-248, -109] : [109, 248];
-    windowBay(mesh, a, b, -88, -48, 67, depth, false);
-    windowPost(mesh, s * 109, -91, 82, 3.15, false);
-    windowReturn(mesh, s, 248, depth(248), false);
-    rib(mesh, windowPoint(s * 177, -87, depth(177)), windowPoint(s * 183, 68, depth(183)),
-      .025, .038, BRONZE);
-    rib(mesh, windowPoint(a, -3, depth(a)), windowPoint(b, -3, depth(b)), .029, .045, IVORY);
-  }
-  block(mesh, 0, 2.55, 3.09, .13, .055, .05, GOLD, IVORY);
-}
+    // The main arch points (lancet style, but sloping back)
+    const footX = transport ? 1.8 : 1.5;
+    const foot: Vec = [s * footX, -1.3, 3.2];
+    const knee: Vec = [s * (footX - 0.2), -0.4, 2.8];
+    const shoulder: Vec = [s * (footX - 0.5), 0.6, 2.3];
+    const crown: Vec = [s * (footX - 0.9), 1.3, 1.7];
+    
+    // The outer wrapping window points
+    const outX = transport ? 3.6 : 3.2;
+    const outerSill: Vec = [s * outX, -1.3, 2.2];
+    const outerTop: Vec = [s * (outX - 0.8), 0.6, 1.1];
+    const roofSide: Vec = [s * (outX - 0.8), 2.2, 0.4];
 
-function transportCanopy(mesh: Model): void {
-  windowBay(mesh, -116, 116, -106, -59, 65, () => 3.04, true);
-  const lintel = [windowPoint(-117, -77, 2.91), windowPoint(117, -77, 2.91)];
-  rib(mesh, lintel[0], lintel[1], .095, .16, BRONZE);
-  for (const s of [-1, 1]) {
-    const depth = (x: number): number => 3.04 - (Math.abs(x) - 116) * .004;
-    const [a, b] = s < 0 ? [-244, -116] : [116, 244];
-    windowBay(mesh, a, b, -69, -26, 62, depth, true);
-    windowPost(mesh, s * 116, -65, 85, 3.04, true);
-    windowReturn(mesh, s, 244, depth(244), true);
-    rib(mesh, windowPoint(a, 4, depth(a)), windowPoint(b, 4, depth(b)), .051, .10, IRON);
+    const arch = [foot, knee, shoulder, crown, tip];
+    pane(mesh, [sill, ...arch], 0x6da6b3, .045);
+    pane(mesh, [foot, outerSill, outerTop], 0x688c9b, .067);
+    pane(mesh, [foot, outerTop, knee], 0x688c9b, .067);
+    pane(mesh, [knee, outerTop, shoulder], 0x688c9b, .067);
+    
+    ribPath(mesh, arch, width, depth, m.panel, m.gold, [m.ivory, m.bronze, m.dark], m.bronze);
+    frame(shoulder, outerTop, width * .73);
+    if (transport) {
+      rib(mesh, at(shoulder, outerTop, .43), at(foot, outerSill, .64), .048, .053, m.iron, m.gold);
+    }
+    frame(foot, outerSill);
+    frame(sill, foot);
+    const below = ([x, y, z]: Vec): Vec => [x, y - .66, z];
+    face(mesh, [foot, outerSill, below(outerSill), below(foot)], m.iron);
+
+    face(mesh, [tip, crown, roof], m.iron);
+    face(mesh, [crown, shoulder, roof], m.panel);
+    face(mesh, [shoulder, outerTop, roofSide], m.panel);
+    face(mesh, [shoulder, roofSide, roof], m.iron);
+    frame(crown, roof, width * .63);
+    
+    for (const [x, y, z] of [knee, shoulder, crown]) stud(mesh,
+      [[x-.09,y+.08,z-depth],[x+.09,y+.08,z-depth],[x+.09,y-.08,z-depth],[x-.09,y-.08,z-depth]],
+      .5, .5, .018, m.gilt);
   }
 }
-
 /** The foredeck follows the rising voxel roof to its crest, then tapers to the nose. */
 function serviceBow(transport: boolean): Model {
   const mesh: Model = [];
@@ -569,7 +551,7 @@ function serviceSight(mesh: Model, P: Plane, transport: boolean): { combiner: Ve
 
 function buildServiceCabin(transport: boolean): ReturnType<CockpitDesign['build']> {
   const cabin: Model = [], m = transport ? freighterMetal : material;
-  (transport ? transportCanopy : shuttleCanopy)(cabin);
+  serviceCanopy(cabin, transport);
   const placards: { at: Vec; text: string; ink: number; bevel: number }[] = [];
   const label = (text: string, at: Vec, light = false): void => {
     placards.push({ at, text, ink: hex(light ? BEVEL : SEAM), bevel: hex(light ? SEAM : GILT) });
@@ -587,8 +569,8 @@ function buildServiceCabin(transport: boolean): ReturnType<CockpitDesign['build'
   const lights: Vec[] = [];
   const ins: Instrument[] = [
     { kind: 'ann', w: 50, h: 15, x: 0, y: 63 },
-    { kind: 'arm', w: 40, h: 15, ground: 0x120c06, x: transport ? -94 : -157, y: transport ? -105 : 26 },
-    { kind: 'nav', w: 30, h: 30, x: transport ? 155 : 145, y: transport ? -56 : 20 },
+    { kind: 'arm', w: 40, h: 15, ground: 0x120c06, x: transport ? -165 : -157, y: transport ? -102 : 26 },
+    { kind: 'nav', w: 30, h: 30, x: transport ? 153 : 145, y: 20 },
     { kind: 'strip', w: 52, h: 5, x: transport ? 84 : 81, y: transport ? 41 : 45 },
   ];
   const ann = centered(0, 63, transport ? 1.74 : 1.66, .23);
@@ -597,22 +579,19 @@ function buildServiceCabin(transport: boolean): ReturnType<CockpitDesign['build'
   const jewels = [];
 
   if (transport) {
-    // Group ship services on the brow of the cab and keep the loading-side window in reach.
-    const brow = centered(0, -100, 2.49, -.19);
-    const panel = plate(brow, -123, -117, 18, -91, .14, m.dark);
+    // Set the service panel into the port side of the sloping roof.
+    const brow = centered(-121, -104, .84, -.49, .13);
+    const panel = plate(brow, -191, -114, -80, -91, .12, m.dark);
     instrumentWindow(cabin, brow, ins[1], FIRST_INSTRUMENT + 1, m);
     for (const [i, [text, sig]] of ([['PWR', S_PWR], ['ENG', S_ENG], ['JAM', S_JAM]] as const).entries()) {
-      const x = -61 + i * 24;
-      jewels.push(jewelLamp(cabin, brow, { label: text, ink: i + 5, sig }, x, x + 9, -104, m));
+      const x = -131 + i * 18;
+      jewels.push(jewelLamp(cabin, brow, { label: text, ink: i + 5, sig }, x, x + 8, -102, m));
     }
-    for (const u of [.025, .975]) stud(cabin, panel, u, .45, .019, m.gilt);
-    const cover = plate(brow, 126, -116, 188, -97, .09, m.iron);
-    vent(cabin, cover, .12, .88, .25, 3, .20, .09, m.dark, .006);
-    for (const u of [.045, .955]) stud(cabin, cover, u, .54, .018, m.gold);
-    const chart = centered(155, -56, 2.29, .17, .25);
-    const hatch = plate(chart, 120, -78, 177, -29, .22, m.iron);
-    instrumentWindow(cabin, chart, ins[2], FIRST_INSTRUMENT + 2, m);
-    vent(cabin, hatch, .10, .29, .27, 4, .11, .044, m.bronze, .008);
+    for (const u of [.025, .975]) stud(cabin, panel, u, .45, .014, m.gilt);
+    const starboard = centered(149, -112, .80, -.49, -.13);
+    const cover = plate(starboard, 126, -124, 183, -102, .13, m.iron);
+    vent(cabin, cover, .12, .88, .25, 3, .12, .06, m.dark, .006);
+    for (const u of [.045, .955]) stud(cabin, cover, u, .54, .015, m.gold);
   }
 
   for (const s of [-1, 1]) {
@@ -624,7 +603,7 @@ function buildServiceCabin(transport: boolean): ReturnType<CockpitDesign['build'
     const top: Vec[] = [windowPoint(s * 53, 65, 2.45), windowPoint(s * 257, 65, 2.45),
       windowPoint(s * 270, 159, 1.31), windowPoint(s * 58, 159, 1.31)];
     const bottom = top.map(([x,y,z]): Vec => [x, y - .49, z]);
-    consoleShell(cabin, top, bottom, m.bronze, [m.iron, m.panel, m.dark, m.panel]);
+    // consoleShell(cabin, top, bottom, m.bronze, [m.iron, m.panel, m.dark, m.panel]);
     const fascia = [top[3], top[2], bottom[2], bottom[3]];
     strip(cabin, fascia, 0, 1, .03, .17, m.gold, .004);
 
@@ -646,7 +625,7 @@ function buildServiceCabin(transport: boolean): ReturnType<CockpitDesign['build'
         jewels.push(jewelLamp(cabin, P, { label: text, ink: i + 5, sig }, x, x + 9, jy, m));
       }
     }
-    if (!transport) {
+    if (!transport || side) {
       const hood = ins[side ? 2 : 1], T = centered(hood.x, hood.y, cz + .02, .30, s * .24);
       const half = hood.w / 2 + 6, high = hood.h / 2 + 5;
       const aux = plate(T, hood.x - half, hood.y - high, hood.x + half, hood.y + high, .20, m.panel);
@@ -674,7 +653,6 @@ function buildServiceCabin(transport: boolean): ReturnType<CockpitDesign['build'
       }
     } else {
       label(side ? 'CABIN' : transport ? 'DOCK' : 'AIR', onPlane(wing, side ? 193 : -224, side ? 56 : 66, .01), true);
-      vent(cabin, panel, .16, .84, .43, 5, .061, .04, m.bronze, .011);
       for (let i = 0; i < 4; i++) {
         const [x, y, z] = onPlane(wing, a + 16 + i * 14, 104, .022);
         block(cabin, x, y, z, .022, .012, .010, m.dark, m.gold, i % 2 ? 0x8ccbb6 : 0xffbd64);
@@ -708,7 +686,7 @@ function buildServiceCabin(transport: boolean): ReturnType<CockpitDesign['build'
   return {
     cabin, ...sight, instruments: ins, placards,
     bow: serviceBow(transport), bowNear: 2.25,
-    controls: buildControls([1.18, -.81, .92], [-1.24, -.81, .92]),
+    controls: buildControls([1.18, -.775, .92], [-1.24, -.775, .92]),
     jewels: jewels.map(j => ({ ...j, inkColor: hex(0xf0d8a0), bevel: hex(0x2a1a10) })),
     screenLights: lights, lampLights: signals,
     statusLamps: [
