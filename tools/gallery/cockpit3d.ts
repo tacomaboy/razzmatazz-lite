@@ -20,7 +20,7 @@ const race = Number(process.env.RACE ?? R_HELIOS), cls = Number(process.env.CLS 
 if (!Number.isInteger(race) || !Number.isInteger(cls) || !RACES[race] || !CLASSES[cls])
   throw new Error(`Invalid cockpit seat RACE=${race} CLS=${cls}`);
 const design = cockpitDesign(race, cls);
-const set = process.env.SET ?? (selected ? `cockpit3d/${race}-${cls}` : 'cockpit3d'), w = 480, h = 270;
+const set = process.env.SET ?? (selected ? `cockpit3d/${race}-${cls}` : 'cockpit3d'), w = Number(process.env.W ?? 480), h = 270;
 const only = process.env.POSES ? new RegExp(process.env.POSES) : null;
 const isHeliosFighter = race === R_HELIOS && cls === C_FIGHTER;
 const model = `${RACES[race].key}_${CLASSES[cls].key}`;

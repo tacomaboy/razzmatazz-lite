@@ -15,7 +15,7 @@ import { drawAnn, drawRadar, drawScreen, drawStrip, planOpts, screenGlass } from
 import { drawWidgetAt } from '../ui/cockpit/live';
 import type { SeatView } from './seat';
 import type { Ship } from './world';
-import type { Face, Model } from './cockpitMesh';
+import { face, type Face, type Model } from './cockpitMesh';
 import { F_REF, type CockpitDesign, type CockpitGeometry } from './cockpits/kit';
 import { stickPose, throttlePose, type ControlFace, type ControlPose } from './cockpitGloves';
 import { FIRST_INSTRUMENT } from './cockpitInstruments';
@@ -74,6 +74,54 @@ function pinOf(f: Face, aspect: number): Vec {
   const t = (n[0]*a[0] + n[1]*a[1] + n[2]*a[2]) / (n[0]*dir[0] + n[1]*dir[1] + n[2]*dir[2]);
   return [dir[0] * t, dir[1] * t, dir[2] * t];
 }
+/**
+ * A wide window shows past the 480-pixel rest view the designs are built for, where the lower corners would open onto
+ * nothing. Carry each side's lowest cabin panel on outward: from where the rest view's edge stops being covered (going up
+ * from the bottom), a flat panel in that face's colour, set just behind it, out to well past any screen's edge. It
+ * starts outside the rest view, so a 480-wide frame is unchanged.
+ */
+function wideSkirts(base: Model): Face[] {
+  const view = base.map(f => f.points.every(p => p[2] > .08) ? f.points.map(p => [p[0] * F_REF / p[2], -p[1] * F_REF / p[2]]) : null);
+  const inside = (poly: number[][], x: number, y: number): boolean => {
+    let inn = false;
+    for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+      const [xi, yi] = poly[i], [xj, yj] = poly[j];
+      if ((yi > y) !== (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi) inn = !inn;
+    }
+    return inn;
+  };
+  /** The nearest face covering screen point (x, y), and its depth there. */
+  const cover = (x: number, y: number): { f: Face; z: number } | null => {
+    let best: { f: Face; z: number } | null = null;
+    view.forEach((poly, i) => {
+      if (!poly || !inside(poly, x, y)) return;
+      const f = base[i], n = f.normal, a = f.points[0], d: Vec = [x / F_REF, -y / F_REF, 1];
+      const den = n[0] * d[0] + n[1] * d[1] + n[2] * d[2];
+      if (Math.abs(den) < 1e-6) return;
+      const z = (n[0] * a[0] + n[1] * a[1] + n[2] * a[2]) / den;
+      if (z > 0 && (!best || z < best.z)) best = { f, z };
+    });
+    return best;
+  };
+  const out: Face[] = [];
+  for (const s of [-1, 1]) {
+    const x = s * 238;
+    if (!cover(x, 134)) continue;
+    let top = 134;
+    while (top > 0 && cover(x, top - 1)) top--;
+    const hit = cover(x, Math.min(134, top + 3));
+    if (!hit) continue;
+    const z = hit.z * 1.02, pt = (px: number, py: number): Vec => [px * z / F_REF, -py * z / F_REF, z];
+    const x0 = s * 241, x1 = s * 2400;
+    const points = s < 0 ? [pt(x1, top), pt(x0, top), pt(x0, 2400), pt(x1, 2400)] : [pt(x0, top), pt(x1, top), pt(x1, 2400), pt(x0, 2400)];
+    const mesh: Model = [];
+    face(mesh, points, hit.f.color);
+    if (mesh[0].normal[2] > 0) mesh[0].normal = [-mesh[0].normal[0], -mesh[0].normal[1], -mesh[0].normal[2]];
+    out.push(mesh[0]);
+  }
+  return out;
+}
+
 interface PreparedCockpit extends CockpitGeometry {
   style: CockpitDesign['style'];
   pictureSize: CockpitDesign['pictureSize'];
@@ -90,6 +138,7 @@ function prepare(design: CockpitDesign): PreparedCockpit {
   const geometry = design.build();
   // Spill is cached on faces by the renderer. Keep it local if seats share a piece of geometry.
   const base = geometry.cabin.filter(f => !f.glass && f.screen < 0).map(f => ({ ...f }));
+  base.push(...wideSkirts(base));
   const glass = geometry.cabin.filter(f => f.glass);
   const displays = geometry.cabin.filter(f => !f.glass && f.screen >= 0);
   const pins: Vec[] = [];
