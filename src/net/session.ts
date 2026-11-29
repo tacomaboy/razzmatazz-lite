@@ -415,6 +415,13 @@ export class HostSession implements WorldTap {
   /** Something a guest asks the host to do for their pilot. */
   private request(g: Guest, pilot: Pilot, m: unknown[]): void {
     const w = this.world, num = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) ? v : 0);
+    if (w.debugPaused && m[1] !== 'chat') {
+      if (m[1] === 'port') {
+        g.out.push(['pr', num(m[2]), 'GAME PAUSED', 0]);
+        this.flushOne(g);
+      }
+      return;
+    }
     if (m[1] === 'warp') {
       const kind = m[6] === 'station' || m[6] === 'gate' || m[6] === 'planet' ? m[6] : 'objective';
       w.startWarp(pilot, { label: String(m[2] ?? '').slice(0, 40), x: num(m[3]), y: num(m[4]), stop: Math.max(100, num(m[5])), kind });

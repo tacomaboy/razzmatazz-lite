@@ -40,6 +40,8 @@ export class Input implements KeySink {
   tapLeaves = false;
   /** Called inside a touch's or a click's user gesture (fullscreen, sound and the keyboard need one). */
   onGesture: (() => void) | null = null;
+  /** An optional shortcut that consumes a physical key before the current screen sees it. */
+  onKeyDown: ((e: KeyboardEvent) => boolean) | null = null;
 
   private target: HTMLElement;
   private keysDown = new Set<string>();
@@ -341,6 +343,7 @@ export class Input implements KeySink {
     if (this.otherField(e.target)) return;
     const inField = this.field !== null && e.target === this.field;
     if (!inField) this.source = 'keys';
+    if (!inField && this.onKeyDown?.(e)) { e.preventDefault(); return; }
     if (e.repeat) {
       e.preventDefault();
       return;

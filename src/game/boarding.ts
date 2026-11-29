@@ -652,6 +652,15 @@ export class Boarding {
    * is not on the deck (`here` is false) and nothing is drawn or heard.
    */
   private me: Avatar;
+  private debugGod: Avatar | null = null;
+  private debugBattery: Avatar | null = null;
+
+  debugSuit(id: number, god: boolean, battery: boolean): void {
+    const av = this.avatar(id);
+    this.debugGod = god ? av : null;
+    this.debugBattery = battery ? av : null;
+    if (av && battery) av.charge = av.cap;
+  }
   private here = false;
   private readonly entry = { x: 0, y: 0, yaw: 0, mx: 0 };
   private pickupSeq = 0;
@@ -1883,14 +1892,16 @@ export class Boarding {
     if (av.suitT > 4 && av.suit < 60 && av.charge > 0) {
       const add = Math.min(60 - av.suit, 18 * dt, av.charge / SUIT_DRAW);
       av.suit += add;
-      av.charge = Math.max(0, av.charge - add * SUIT_DRAW);
+      if (av !== this.debugBattery) av.charge = Math.max(0, av.charge - add * SUIT_DRAW);
     }
     if (this.inVacuum(av)) {
-      if (av.charge > 0) av.charge = Math.max(0, av.charge - VAC_DRAW * dt);
+      if (av.charge > 0) {
+        if (av !== this.debugBattery) av.charge = Math.max(0, av.charge - VAC_DRAW * dt);
+      }
       else if (this.mode !== MIRROR) {
         av.suitT = 0;
         if (av.suit > 0) av.suit = Math.max(0, av.suit - 8 * dt);
-        else {
+        else if (av !== this.debugGod) {
           av.hp -= 4 * dt;
           if (av.hp <= 0) this.kill(av, false);
         }
@@ -1962,7 +1973,7 @@ export class Boarding {
       }
       return;
     }
-    av.charge -= g.draw;
+    if (av !== this.debugBattery) av.charge -= g.draw;
     av.fireCd = g.cd;
     if (av === this.me) this.titleT = Math.max(this.titleT, 3);
     const fx = Math.sin(av.yaw), fy = Math.cos(av.yaw);
@@ -2783,6 +2794,7 @@ export class Boarding {
   }
 
   private hitPlayer(av: Avatar, dmg: number): void {
+    if (av === this.debugGod) return;
     if (av.dead || this.mode === MIRROR) return;
     if (this.setup.sim) {
       // The training deck's shots are light: they show, and hurt nobody.
@@ -2853,7 +2865,7 @@ export class Boarding {
   }
 
   private kill(av: Avatar, reactor: boolean): void {
-    if (av.dead) return;
+    if (av.dead || av === this.debugGod) return;
     av.dead = true;
     av.deathT = 0;
     av.blast = reactor;
