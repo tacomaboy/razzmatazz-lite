@@ -56,6 +56,8 @@ export class Pilot {
   /** Razz's skin tone, an index into razz.ts RAZZ_TONES (none is the default tone). Saved with the pilot. */
   razzTone?: number;
   credits = 1500;
+  debugGod = false;
+  debugInfinite = false;
   kills = 0;
   /** Standing with each race, -100..100 (hostile at -50). */
   readonly standing: number[] = RACES.map((_, i) => (i === R_HELIOS ? 20 : 0));
@@ -287,7 +289,9 @@ export class Pilot {
 
   /** Every hardpoint's fitting, for a saved game. */
   fitsState(): (Fit | null)[] {
-    return this.hardpoints().map((h) => h.fit);
+    const out = this.hardpoints().map((h) => h.fit);
+    if (this.ship.debugRack !== undefined) out.push(this.ship.debugRack);
+    return out;
   }
 
   /** Current hull's trade-in value: the hull at sixty per cent, and whatever guns and systems are fitted to it at half their price. */

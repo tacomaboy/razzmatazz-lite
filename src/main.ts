@@ -37,6 +37,8 @@ import { BPM, lookAhead, music, type Song } from './audio/music';
 import { setWorldBeat } from './render/worldBeat';
 import { Intro } from './ui/intro';
 import { GameMenu, type MenuAction } from './ui/gameMenu';
+import { DebugMenu } from './ui/debugMenu';
+import { DebugTrigger } from './game/debug';
 import { Opening, STARTERS, STARTER_HULLS } from './ui/opening';
 import { Arcade } from './ui/arcade';
 import { drawSimCard, drawSimHud, drawSimView, handleSimClick } from './ui/simHud';
@@ -44,6 +46,7 @@ import { ArcadePlay } from './game/arcadePlay';
 import { beginReal, promptMode } from './game/tutorial';
 import { ComboReader } from './game/maneuvers';
 import { SLOTS, latestSave, readSave, readSession, saveWorld, writeSession, type SaveData, type SessionSave, type SessionSlot } from './game/save';
+import { clearResume, latestResume, markResumeSession, saveResume, type ResumeMotion } from './game/resume';
 import { clearHosting, exportSaves, importSaves, pilotName, readHosting, readPilot, writeHosting, writePilot, type StoredPilot } from './game/keep';
 import { sharpTextBegin, sharpTextDraw, sharpTextOn, sharpTextResolve, sharpTextToggle } from './ui/font';
 import { SECTORS, STATION_MODEL } from './world/sector';
@@ -57,7 +60,7 @@ import { BATTERY_NAMES, BATTERY_SHORT, B_HELM, B_PD, B_PORT, B_STARBOARD, ROLE_M
 import { FOOT_REST } from './game/boarding';
 import { WEAPONS, W_FLAK, W_MISSILE } from './game/weapons';
 import { TIER_NAMES, arcOf, type Fit } from './game/outfit';
-import { CameraRig, VIEW_FIRST, VIEW_NAMES, VIEW_THIRD } from './game/cameraRig';
+import { CameraRig, readSpaceView, writeSpaceView, VIEW_FIRST, VIEW_NAMES, VIEW_THIRD } from './game/cameraRig';
 import { drawCockpit, drawTurretSight, turretSightStatus, type CockpitView } from './ui/cockpit';
 import { CockpitFeed } from './ui/cockpit/feed';
 import { clearScreens, dash, pressPage, screenAt } from './ui/cockpit/pages';
@@ -294,6 +297,12 @@ async function boot(): Promise<void> {
   const padLook = { x: 0, y: 0, on: false };
   const coarse = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
   if (coarse) input.source = 'touch';
+  let chosenView: number | undefined;
+  rig.onModeChosen = (mode) => { chosenView = mode; writeSpaceView(mode); };
+  const restoreSpaceView = (ship: Ship): void => {
+    rig.restoreMode(readSpaceView(coarse || prefs.controls === 'touch', chosenView), ship);
+  };
+  let wasInSpace = false;
   /** Last frame the ship was being flown: a pad then flies rather than working the menus. */
   let padFlight: PadMode = false;
   /** Keys a touch button holds down. */
@@ -377,8 +386,11 @@ async function boot(): Promise<void> {
   /** The surface last flown (the climb's haze is its air). */
   let lastSurface = -1;
   let wasAboard = false;
+  let campaignLive = false, resumeUntil = 0;
   const titleMenu = new GameMenu('title', menuOpts);
   const pauseMenu = new GameMenu('pause', menuOpts);
+  const debugMenu = new DebugMenu();
+  const debugTrigger = new DebugTrigger();
   /** The pause menu is open (Esc in flight). */
   let pausedMenu = false;
   /** A new game's opening scenes (Razz's cabin, the attorney's call, the starter ship); null once Razz launches. */
@@ -443,9 +455,36 @@ async function boot(): Promise<void> {
   // any race (three fixed race-and-hull pairs before): race by race, class by class, so the menu's RACE and SHIP
   // rows make one index.
   const HULL_CHOICES = RACES.flatMap((_, race) => CLASSES.slice(0, STARTER_HULLS).map((__, cls) => ({ race, cls })));
-  /** Every new or loaded world autosaves when the pilot docks or arrives in a sector. */
+  input.onKeyDown = (e) => {
+    const me = world.local;
+    const allowed = !debugMenu.open && !intro.active && !opening && !arcade && !replay
+      && !pausedMenu && chat === null && !feedbackOpen() && !commandConfirm
+      && !me.boarding && me.boardSeq.phase === 0 && me.hiveSeq.phase === 0
+      && world.jump.phase === 0 && world.descent.phase === 0 && world.canDebug(me);
+    if (!debugTrigger.key(e.code, e.repeat, performance.now(), allowed) || !debugMenu.show(world)) return false;
+    touch.live = false;
+    touch.cancel();
+    input.touch = null;
+    padFlight = false;
+    music.muffle(true);
+    sfx('uiSelect');
+    return true;
+  };
+  window.addEventListener('blur', () => debugTrigger.reset());
+
   const adopt = (w: typeof world): void => {
+    debugMenu.close();
+    debugTrigger.reset();
+    if (w !== world) {
+      markResumeSession(w.multiplayer);
+      if (w.multiplayer) clearResume();
+    }
     world = w;
+    campaignLive = w === replay?.port;
+    resumeUntil = 0;
+    wasInSpace = false;
+    restoreSpaceView(w.local.ship);
+    if (w.local.docked) menu.open(w, w.local.docked);
     pauseMenu.combatTest = w.combatTest;
     commandConfirm = null;
     // (The danger was the old world's: its combat music does not carry into this one.)
@@ -456,7 +495,7 @@ async function boot(): Promise<void> {
       return transportBeat ?? (hostBeat !== undefined && Number.isFinite(hostBeat) ? hostBeat : null);
     };
     world.beatTime = (b: number) => music.timeOfBeat(b);
-    // (A session autosaves into a slot of its own, on its host: never over the single player's.)
+    // Docking and sector arrivals autosave to the single-player or host session slot.
     world.onAutosave = () => {
       // (A combat test's world is thrown away: it never writes over a save.)
       if (w.combatTest) return;
@@ -470,15 +509,17 @@ async function boot(): Promise<void> {
     walkThen = null;
     (window as unknown as Record<string, unknown>).razz = { ...((window as unknown as Record<string, Record<string, unknown>>).razz ?? {}), world };
   };
-  const fresh = (d: SaveData | null): void => {
+  const fresh = (d: SaveData | null, motion?: ResumeMotion): void => {
     replay = null;
     const w = new World(models, stacks);
     if (d) {
-      w.loadState(d);
+      w.loadState(d, motion);
       setRazzLook(d.razzLook);
       setRazzTone(d.razzTone);
     }
+    if (!motion) clearResume();
     adopt(w);
+    campaignLive = d !== null;
   };
   /** Out of a new game's flight sim: its world is dropped, and the real game begins as a new game always has, with Mara's call. */
   const endSim = (): void => {
@@ -498,6 +539,7 @@ async function boot(): Promise<void> {
     world.difficulty = diff;
     world.local.razzLook = razzLook;
     world.local.razzTone = razzTone === RAZZ_TONE_DEFAULT ? undefined : razzTone;
+    campaignLive = true;
     cutFade = 1;
   };
   /** Out of any session (closing it, if this machine hosts), and the menus back to single player. */
@@ -737,6 +779,7 @@ async function boot(): Promise<void> {
     if (a.type === 'combat-test') {
       const sc = scenarioByKey(a.key);
       if (!sc || hostS || guestS || titleMenu.lobby.role || titleMenu.lobby.busy) return false;
+      clearResume();
       launchCombatTest(sc, a.difficulty);
       return true;
     }
@@ -791,6 +834,17 @@ async function boot(): Promise<void> {
   // An invite link (?join=CODE, from SHARE INVITE): JOIN GAME opens with the code filled in.
   const invited = normaliseCode(new URLSearchParams(location.search).get('join') ?? '');
   if (invited) titleMenu.openJoin(invited);
+  else if (!testKey) {
+    const saved = latestResume();
+    if (saved) {
+      try {
+        fresh(saved, saved.motion);
+        intro.stage = 'done';
+        shownSector = world.sectorIndex;
+        resumeUntil = performance.now() + 2800;
+      } catch { clearResume(); }
+    }
+  }
   /** What the sound side last saw, for the things it announces on a change. */
   const heard = { journal: false, map: false, alarm: 0 };
   const bootMs = performance.now() - t0;
@@ -867,7 +921,7 @@ async function boot(): Promise<void> {
     sound.indoors = world.local.docked !== null;
     // ---- touch, pads and the screen (docs/mobile-plan.md) -------------------------------------
     // A pad's buttons arrive as keys (menus) or as flight controls (merged below).
-    const portTabs = !!world.local.docked && menu.view === 'panel' && !pausedMenu;
+    const portTabs = !!world.local.docked && menu.view === 'panel' && !pausedMenu && !debugMenu.open;
     // A text field being typed: by pad, the on-screen keyboard (ui/osk.ts) takes the pad; the feedback form
     // (a page of its own over the game) takes it whole, and the game under it hears nothing from it.
     const fbOpen = feedbackOpen();
@@ -886,8 +940,8 @@ async function boot(): Promise<void> {
     else if (journal.open) { padExtra[PB.X] = 'KeyX'; padExtra[PB.Y] = 'KeyT'; padExtra[PB.BACK] = 'KeyJ'; }
     else if (world.local.warp.menu) { padExtra[PB.Y] = 'KeyK'; padExtra[PB.BACK] = 'KeyM'; }
     else if (world.local.docked && !pausedMenu) { padExtra[PB.BACK] = 'KeyJ'; Object.assign(padExtra, dockPadExtras(menu)); }
-    pads.extra = padExtra;
-    setMenuExtras(padExtra);
+    pads.extra = debugMenu.open ? {} : padExtra;
+    setMenuExtras(pads.extra);
     const padF = pads.poll(typeof navigator.getGamepads === 'function' ? navigator.getGamepads() : null, now / 1000, oskOn || fbOpen ? 'osk' : padFlight, input, portTabs);
     if (padF.active) input.source = 'pad';
     // Flight: BACK tapped is the map; held, the chat in a session, the help on your own; held with the d-pad, the zoom.
@@ -911,7 +965,7 @@ async function boot(): Promise<void> {
     // The pointer, in the menus only, and only on the screens with targets nothing but a click reaches (the sector
     // map's chart, the shipyard's paint, OUTFIT): a deliberate push of the right stick brings it up; it stands in for
     // the mouse (A clicks). Never on the pause or title menus, the options, the opening, confirms or lists the d-pad walks.
-    const ptrOk = !pausedMenu && !helpOver && !intro.active && !opening && !arcade && chat === null && !journal.open
+    const ptrOk = !debugMenu.open && !pausedMenu && !helpOver && !intro.active && !opening && !arcade && chat === null && !journal.open
       && (world.local.warp.menu || (!!world.local.docked && !walk && dockPointer(menu)));
     if (padFlight === false && !oskOn && !fbOpen && input.source === 'pad') {
       const dpr0 = window.devicePixelRatio || 1;
@@ -1003,6 +1057,9 @@ async function boot(): Promise<void> {
         return;
       }
     }
+    // A resumed game skipped the title music's gesture, so start on the first input in play.
+    if (!intro.active && anyKey && !music.started && sound.context && sound.output)
+      music.start(sound.context, sound.output, me.docked ? 'port' : 'flight');
     anyKey = false;
 
     // ---- a new game's opening scenes and the arcade: space waits until Razz is in the cockpit ------
@@ -1090,6 +1147,28 @@ async function boot(): Promise<void> {
           startWalk(st, 'starter', endSim, sim.real ?? sim.ship);
         }
       }
+      return;
+    }
+    if (debugMenu.open) {
+      if (!turnAsk && debugMenu.handle(input, clicked)) sfx('uiSelect');
+      // Keep the session in touch while its simulation stands still.
+      hostS?.after(0);
+      if (!debugMenu.open) {
+        if (!me.docked) { walk = null; walkThen = null; }
+        input.endFrame();
+        return;
+      }
+      fb.beginFrame();
+      beginUi(ptr);
+      sharpTextBegin(fb);
+      debugMenu.draw(fb);
+      drawCursor(fb, ptr);
+      sharpTextResolve(fb);
+      ctx.putImageData(fb.image, 0, 0);
+      sharpTextDraw(textCtx, pixelScale);
+      drawTurn();
+      showPointer(false);
+      input.endFrame();
       return;
     }
     pauseMenu.sim = sim !== null;
@@ -1494,6 +1573,9 @@ async function boot(): Promise<void> {
     titleLeft = Math.max(0, titleLeft - dtRaw);
 
     // ---- camera --------------------------------------------------------------------------
+    const inSpace = !me.docked && !me.boarding && !world.surface;
+    if (inSpace && !wasInSpace) restoreSpaceView(p);
+    wasInSpace = inSpace;
     // The first-person seat: placed on the ship as she is now (for a gunner, panned toward the aim), before
     // the rig takes it as that view's preset. Only while that view has any say; a pilot down on a planet has none.
     const drive = (p.pilot ?? me).warp;
@@ -1562,6 +1644,7 @@ async function boot(): Promise<void> {
         const W = fb.width, ink = hex(PAL.ink);
         for (let y = 0; y < fb.height; y += 2) for (let x = (y >> 1) & 1; x < W; x += 2) fb.color[y * W + x] = mix(fb.color[y * W + x], ink, 0.6);
       }
+      if (now < resumeUntil) drawPrompt(fb, 'RESUMED', undefined, Math.round(fb.height * 0.2));
       sharpTextResolve(fb);
       ctx.putImageData(fb.image, 0, 0);
       sharpTextDraw(textCtx, pixelScale);
@@ -2226,6 +2309,7 @@ async function boot(): Promise<void> {
     guestS?.before();
     // Still at the title (the lobby): nothing to step.
     if (opening || arcade || (intro.active && intro.stage !== 'leave')) return;
+    if (world.debugPaused) { hostS?.after(0); return; }
     while (left > 0.001) {
       const dt = Math.min(left, 1 / 30);
       left -= dt;
@@ -2246,6 +2330,14 @@ async function boot(): Promise<void> {
   } catch {
     window.setInterval(hiddenTick, 33);
   }
+  // Lifecycle events catch reloads, and the timer covers tabs closed without one.
+  const keepResume = (): void => {
+    if (campaignLive && (!intro.active || intro.stage === 'leave')) saveResume(world);
+  };
+  window.setInterval(keepResume, 10_000);
+  document.addEventListener('visibilitychange', () => { if (document.hidden) keepResume(); });
+  window.addEventListener('pagehide', keepResume);
+
   // Closing the tab closes the session (guests are told) or leaves it.
   // (The host's session and a guest's own pilot are written first: this may be a deploy's reload.)
   window.addEventListener('pagehide', () => { autosaveSession(); keepGuest(); hostS?.close('THE HOST LEFT'); guestS?.leave(); });

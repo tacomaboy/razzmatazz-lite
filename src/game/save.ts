@@ -51,6 +51,8 @@ export interface PilotSave {
   missions: unknown[];
   /** What is fitted to each hardpoint (older saves have none: the hull's defaults). */
   fits?: ({ weapon: number; tier: number } | null)[];
+  /** Debug fittings may exceed the hardpoint size and include an override for the built-in rack. */
+  debugFits?: true;
   /** Spare guns in the armory. */
   armory?: { weapon: number; tier: number }[];
   /** The player's look choice (older saves have none, defaulting to today's look). */

@@ -25,6 +25,21 @@ export const VIEW_FIRST = 3;
 export const VIEW_NAMES = ['TOP-DOWN', 'ISOMETRIC', 'THIRD-PERSON', 'FIRST-PERSON'];
 const VIEWS = 4;
 const ZOOM_MAX = 3;
+const SPACE_VIEW = 'razz.spaceView';
+
+/** The chosen camera belongs to the browser, whichever pilot is flying. */
+export function readSpaceView(touch: boolean, chosen?: number): number {
+  try {
+    const value = localStorage.getItem(SPACE_VIEW);
+    const mode = Number(value);
+    if (Number.isInteger(mode) && mode >= 0 && mode < VIEWS && value === String(mode)) return mode;
+  } catch { /* storage is unavailable */ }
+  return chosen ?? (touch ? VIEW_ISO : VIEW_THIRD);
+}
+
+export function writeSpaceView(mode: number): void {
+  try { localStorage.setItem(SPACE_VIEW, String(mode)); } catch { /* storage is unavailable */ }
+}
 
 /** Hulls at least this long fly from a bridge rather than a cockpit. */
 export const BRIDGE_LEN = 120;
@@ -56,6 +71,7 @@ export function seatOffset(length: number): { fwd: number; up: number } {
 
 export class CameraRig {
   mode = VIEW_ISO;
+  onModeChosen?: (mode: number) => void;
   private driveView: number | null = null;
   private driving = false;
   /**
@@ -131,9 +147,24 @@ export class CameraRig {
     return this.weight[this.mode] < 0.999;
   }
 
+  /** Settle on the player's view as the scene comes back. The previous scene's overrides are over. */
+  restoreMode(m: number, ship: Followed): void {
+    this.mode = m;
+    this.weight.fill(0);
+    this.weight[m] = 1;
+    this.wvel.fill(0);
+    this.driveView = this.seamView = null;
+    this.driving = false;
+    this.seam = null;
+    this.followYaw = ship.heading;
+    this.leadX = this.leadY = 0;
+    this.yawPrev.fill(NaN);
+  }
+
   setMode(m: number): void {
     this.mode = m;
     this.driveView = null;
+    this.onModeChosen?.(m);
   }
 
   /** The drive borrows the seat preset while the other presets keep their zoom and orbit. */
