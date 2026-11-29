@@ -29,85 +29,62 @@ function rail(m: Model, path: Vec[], w: number, d: number): void {
   ribPath(m, path, w, d, STEEL, LIP, [SHELL, DARK], DARK);
 }
 
-function rounded(x0: number, y0: number, x1: number, y1: number, r: number): [number, number][] {
-  const corners = [[x1-r, y0+r], [x1-r, y1-r], [x0+r, y1-r], [x0+r, y0+r]];
-  return corners.flatMap(([x,y], i) => [0, 1, 2, 3].map(j => {
-    const a = (i - 1 + j / 3) * Math.PI / 2;
-    return [x + r * Math.cos(a), y + r * Math.sin(a)];
-  }));
-}
 
-function windowBay(m: Model, p: Plane, bounds: readonly [number, number, number, number],
-  radius: number, width: number, tint: number, surround: readonly [number, number, number, number]): void {
-  const [x0,y0,x1,y1] = bounds;
-  const g = rounded(x0,y0,x1,y1,radius).map(([x,y]) => onPlane(p,x,y,.016));
-  const gasket = rounded(x0-2,y0-2,x1+2,y1+2,radius+2).map(([x,y]) => onPlane(p,x,y,.027));
-  const rim = rounded(x0-width,y0-width,x1+width,y1+width,radius+width)
-    .map(([x,y]) => onPlane(p,x,y,.055));
-  // Back the raised rim with continuous pressure skin, including behind the rounded corners.
-  const skin = rounded(x0-3,y0-3,x1+3,y1+3,radius+3).map(([x,y]) => onPlane(p,x,y));
-  const [a,b,c,d] = rect(p,...surround,0);
-  join(m,skin,[b,b,b,b,c,c,c,c,d,d,d,d,a,a,a,a],[SHELL]);
-  join(m, g, gasket, [DARK]);
-  join(m, gasket, rim, [STEEL, LIP, SHELL, STEEL]);
-  pane(m, g, tint, .045);
-}
+function frame(m: Model, kind: Hull, lip: number): void {
+  const fighter = kind === 'fighter', heavy = kind === 'transport';
+  const width = fighter ? .045 : heavy ? .075 : .055;
+  const depth = fighter ? .060 : heavy ? .103 : .076;
+  const yLip = -lip * 1.5 / F_REF; 
 
-function frame(m: Model, kind: Hull): void {
-  const ends = (x0: number, y0: number, x1: number, y1: number, z: number, c: number, w: number) =>
-    beam(m, point(x0,y0,z), point(x1,y1,z), w, .08, c);
-  if (kind === 'fighter') {
-    const z = 2.72, p = panel(0, 0, z, 0, 0);
-    windowBay(m,p,[-225,-135,225,111],25,9,0xa6a9d4,[-286,-194,286,142]);
-    for (const s of [-1,1]) {
-      const pillar = rect(p,s*225,-111,s*267,110,.018);
-      face(m,pillar,SHELL);
-      strip(m,pillar,0,.10,0,1,DARK);
-      for (const t of [.16,.38,.60,.82]) stud(m,pillar,.28,t,.024,PALE);
-      ends(s*96,-142,s*98,103,z-.085,STEEL,.049);
-      ends(s*225,-93,s*96,-93,z-.085,SHELL,.026);
-      rail(m,[point(s*97,-131,z),point(s*109,-156,2.03),point(s*154,-205,1.22)],.047,.07);
-    }
-    return;
-  }
+  for (const side of [-1, 1]) {
+    const mirror = ([x,y,z]: Vec): Vec => [x*side,y,z];
 
-  const heavy = kind === 'transport', z = heavy ? 3.05 : 3.47;
-  const top = heavy ? -102 : -126;
-  windowBay(m,panel(0,0,z,0,0),[-94,top,94,108],15,heavy ? 10 : 5,0xa6a9d4,[-104,top-60,104,142]);
-  for (const s of [-1,1]) {
-    // The outer panes wrap toward the crew and sit a step below the centre pane.
-    const p = panel(s*100,0,z,s * (heavy ? -.24 : -.38),0);
-    const edge = heavy ? 223 : 238;
-    const [x0,x1] = s < 0 ? [-edge,-106] : [106,edge];
-    windowBay(m,p,[x0,top+19,x1,111],14,heavy ? 10 : 5,0x8697bd,
-      s < 0 ? [-284,top-60,-98,142] : [98,top-60,284,142]);
-    const jamb = rect(p,s*(edge+8),top+28,s*277,133,.003);
-    strip(m,jamb,.17,.23,0,1,STEEL);
-    strip(m,jamb,.28,.34,0,1,SEAL);
-    for (const v of [.14,.4,.66,.9]) stud(m,jamb,.4,v,.023,LIP);
-    const upright = [onPlane(p,s*100,top-8,.13),onPlane(p,s*100,105,.13)] as const;
-    beam(m,...upright,heavy ? .103 : .058,heavy ? .15 : .09);
-    for (const t of [.18,.46,.75]) {
-      const [x,y,d] = at(upright[0],upright[1],t);
-      block(m,x,y,d-.10,.027,.033,.014,LIP,DARK);
+    if (fighter) {
+      const foot: Vec = [1.5, yLip, 1.47];
+      const mid: Vec = [0.8, 1.2, 2.0];
+      const apex: Vec = [0.0, 1.8, 2.5];
+      const arch = [foot, mid, apex];
+      rail(m, arch.map(mirror), width, depth);
+
+      const crown2: Vec = [0.0, 2.0, 1.0];
+      beam(m, apex, crown2, width, depth);
+      
+      const sideSill: Vec = [2.2, yLip, 1.0];
+      beam(m, mirror(foot), mirror(sideSill), width, depth);
+      
+      pane(m, [mirror(foot), mirror(mid), mirror(sideSill)], 0x8a9fd0, .05);
+      pane(m, [mirror(mid), apex, crown2], 0x8a9fd0, .05);
+      pane(m, [mirror(foot), mirror(mid), apex], 0x8a9fd0, .05);
+      pane(m, [mirror(mid), crown2, mirror(sideSill)], 0x8a9fd0, .05);
+    } else {
+      const zFoot = heavy ? 2.5 : 2.2;
+      const footCenter: Vec = [0, yLip, zFoot];
+      const footSide: Vec = [heavy ? 1.8 : 1.7, yLip, zFoot - 0.2];
+      const sillSide: Vec = [heavy ? 2.2 : 1.8, yLip, zFoot - 0.7];
+
+      const zRoof = 1.3;
+      const roofCenter: Vec = [0, 1.6, zRoof];
+      const roofSide: Vec = [heavy ? 1.6 : 1.5, 1.5, zRoof - 0.1];
+      const roofBack: Vec = [heavy ? 1.4 : 1.2, 1.2, zRoof - 0.8];
+
+      beam(m, mirror(footCenter), mirror(roofCenter), width, depth);
+      beam(m, mirror(footSide), mirror(roofSide), width, depth);
+      beam(m, mirror(sillSide), mirror(roofBack), width, depth);
+
+      beam(m, mirror(footCenter), mirror(footSide), width, depth);
+      beam(m, mirror(footSide), mirror(sillSide), width, depth);
+      beam(m, mirror(roofCenter), mirror(roofSide), width, depth);
+      beam(m, mirror(roofSide), mirror(roofBack), width, depth);
+
+      pane(m, [mirror(footCenter), mirror(footSide), mirror(roofSide), mirror(roofCenter)], 0x8a9fd0, .05);
+      pane(m, [mirror(footSide), mirror(sillSide), mirror(roofBack), mirror(roofSide)], 0x8a9fd0, .05);
+      
+      // Two triangles for the roof to avoid non-coplanar quads
+      face(m, [mirror(roofCenter), mirror(roofSide), [0, 1.5, zRoof - 0.1]], DARK);
+      face(m, [mirror(roofSide), mirror(roofBack), [0, 1.2, zRoof - 0.8], [0, 1.5, zRoof - 0.1]], DARK);
     }
   }
-  if (heavy) {
-    // A load-bearing transom below the eyebrow panes and service boxes on the header.
-    ends(-254,-76,254,-76,2.91,SHELL,.107);
-    ends(-254,-79,254,-79,2.84,STEEL,.023);
-    const p = panel(0,0,2.86,0,0);
-    face(m,rect(p,-260,-165,260,-105,0),SHELL);
-    for (const x of [-196,-112,0,112,196]) {
-      const q = rect(p,x-35,-141,x+35,-108,.032);
-      slab(m,q,rect(p,x-37,-144,x+37,-106,0),DARK,metal);
-      vent(m,q,.12,.88,.32,3,.16,.079,SEAL,.008);
-    }
-  } else {
-    ends(-258,-134,258,-134,3.12,SHELL,.079);
-  }
 }
-
 function nameplate(m: Model, labels: Placard[], p: Plane, x: number, y: number, text: string, w: number): void {
   const q = rect(p,x-w/2,y-5,x+w/2,y+5,.016);
   face(m,q,DARK);
@@ -182,14 +159,14 @@ function backup(m: Model, labels: Placard[], p: Plane, x: number, y: number, tit
 
 function sight(m: Model, y: number) {
   const z = 1.64, p = panel(0,0,z,0,.16);
-  const glass = [[-42,-7],[42,-7],[48,-63],[41,-71],[-41,-71],[-48,-63]]
+  const glass = [[-42,30],[42,30],[50,-70],[43,-90],[-43,-90],[-50,-70]]
     .map(([x,y]) => onPlane(p,x,y));
   combinerFrame(m,glass,(x,y) => onPlane(p,x*F_REF,-y*F_REF),LIP,SHELL);
   const projector = onPlane(p,0,-1,.075);
   // The beat strip stays on the nose line while the projector moves with the pilot's head.
-  slab(m,rect(p,-31,-5,31,4,.074),rect(p,-34,-6,34,7,-.037),DARK,metal,false);
+  slab(m,rect(p,-29,26,29,34,.074),rect(p,-31,25,31,37,-.037),DARK,metal,false);
   for (const side of [-1,1]) {
-    const a = onPlane(p,side*29,-6), b = point(side*25,y+1,z+.37);
+    const a = onPlane(p,side*28,26), b = point(side*25,y+1,z+.37);
     beam(m,a,b,.015,.027,DARK);
     block(m,...b,.041,.028,.048,DARK,STEEL);
   }
@@ -262,7 +239,7 @@ function design(l: Layout): CockpitDesign {
       const m: Model = [], labels: Placard[] = [];
       const { kind,left,right,row,lip,pic } = l;
       const shuttle = kind === 'shuttle', heavy = kind === 'transport';
-      frame(m,kind);
+      frame(m,kind,lip);
       const sillFace = sill(m,kind,lip);
       const [w,h] = pic;
       const z = shuttle ? 1.61 : 1.47, toe = heavy ? .22 : .29;
@@ -297,11 +274,11 @@ function design(l: Layout): CockpitDesign {
         backup(m,labels,panel(190,27,1.85,-.25),190,27,'LOCK');
         vent(m,q,.28,.78,.75,4,.044,.021,SEAL,.008);
       } else if (heavy) {
-        backup(m,labels,panel(164,-94,2.59),164,-94,'HOLD A');
-        backup(m,labels,panel(-164,-94,2.59),-164,-94,'HOLD B');
+        backup(m,labels,panel(164,-94,1.4),164,-94,'HOLD A');
+        backup(m,labels,panel(-164,-94,1.4),-164,-94,'HOLD B');
       }
       return {
-        cabin:m, instruments, controls:buildControls(stick,throttle,controlPaint), ...sight(m,lip),
+        cabin:m, instruments, controls:buildControls(stick,throttle), ...sight(m,lip),
         placards:labels, jewels:jewels.map(j => ({...j,inkColor:hex(0xd4d8ec),bevel:hex(SEAL)})),
         screenLights:[...lights,r.p.p], lampLights:r.lights,
         statusLamps:[
@@ -317,14 +294,6 @@ function design(l: Layout): CockpitDesign {
   };
 }
 
-function controlPaint(c: number): number {
-  switch (c) {
-    case 0xd3a04d: return STEEL;
-    case 0xf2c14e: return PALE;
-    case 0x725035: return VIOLET;
-    default: return c;
-  }
-}
 
 function coolShade(c: number, level: number): number {
   const r = Math.min(255,Math.round((c & 255)*level*.95));
