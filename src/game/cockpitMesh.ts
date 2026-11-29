@@ -110,7 +110,7 @@ export const SCREEN_LIGHTS: readonly Vec[] = [[-1.61,-.71,2.27],[1.61,-.71,2.27]
 export const LAMPS: readonly Vec[] = [[-.46,-1.07,1.89],[-.27,-1.07,1.89],[.26,-1.07,1.89],[.45,-1.07,1.89]];
 
 // Across the face, down its slope, then into the housing.
-const lecternPoint = (side: number, u: number, v: number, d: number): Vec =>
+export const lecternPoint = (side: number, u: number, v: number, d: number): Vec =>
   [side * (1.53 + u + v * .10), -1.045 - v * .64 + u * .083, 2.40 - v * .31 + u * .13 + d];
 
 const radarPlate: Vec = [-.10, -1.61, 1.99];
@@ -310,19 +310,32 @@ export const COMBINER_GLASS: readonly Vec[] = (() => {
   for (let i = n - 1; i >= 0; i--) out.push(archPoint(-1, i));
   return out;
 })();
-/** The projector's face toward the pilot (its beat strip), cabin frame. */
-export const PROJECTOR: Vec = [0, -.557, 1.555];
+/**
+ * The up-front panel under the combiner (cabin frame, final units): the sight's projector grown into a panel facing the
+ * pilot, its face leaning back a little; the beat strip along its top, the annunciator's window under it
+ * (game/cockpitInstruments.ts UFP, the same numbers). The radar dish, nearer the eye, hides its foot.
+ */
+const UFP_BOX = { y0: -.395, y1: -.66, z: 1.52, lean: .22, hw: .262, depth: .2 };
+/** The projector's strip on the panel's face toward the pilot (the beat strip), cabin frame. */
+export const PROJECTOR: Vec = [0, -.41, 1.517];
 
 function combiner(mesh: Model): void {
   const g = COMBINER_GLASS, n = g.length;
-  // The housing straddles the glare-shield lip, with a gilt cap and a recessed-looking lens.
-  block(mesh, PROJECTOR[0], PROJECTOR[1], PROJECTOR[2] + .105, .218, .062, .105, DARK, BRONZE);
-  block(mesh, 0, -.49, 1.66, .225, .011, .11, GOLD, GILT);
-  block(mesh, 0, -.473, 1.655, .092, .008, .054, IRON, BRONZE, 0x8a6a3a);
+  const { y0, y1, z, lean, hw, depth } = UFP_BOX, zb = z - (y0 - y1) * lean;
+  const front: Vec[] = [[-hw, y0, z], [hw, y0, z], [hw, y1, zb], [-hw, y1, zb]];
+  const back = front.map(([x, y, w]): Vec => [x, y, w + depth]);
+  const from = mesh.length;
+  face(mesh, front, STONE);
+  join(mesh, front, back, [GOLD, BRONZE, IRON, BRONZE]);
+  solid(mesh, from, [0, (y0 + y1) / 2, z + depth / 2]);
+  // A gilt cap along its top, the projector's lens in it, and a dark band for the beat strip under the cap.
+  block(mesh, 0, y0 + .006, z + .1, hw + .008, .008, .108, GOLD, GILT);
+  block(mesh, 0, y0 + .018, z + .1, .092, .008, .054, IRON, BRONZE, 0x8a6a3a);
+  face(mesh, [[-.07, y0 - .007, z - .002], [.07, y0 - .007, z - .002], [.07, y0 - .024, z - .006], [-.07, y0 - .024, z - .006]], DARK);
 
-  // The brackets are about 2.5 pixels wide from the rest eye and meet the foot corners.
+  // The brackets are about 2.5 pixels wide from the rest eye and stand on the panel's cap.
   for (const side of [-1, 1]) {
-    rib(mesh, [side * .196, -.479, 1.66], [side * COMBINER.hw, COMBINER.bot, COMBINER.z],
+    rib(mesh, [side * .196, y0 + .01, z + .07], [side * COMBINER.hw, COMBINER.bot, COMBINER.z],
       1.25 * COMBINER.z / 160.9, .018, GOLD, 0);
   }
 

@@ -7,6 +7,8 @@ import { dash, pageOf, P_COM, P_TGT, resetDash } from '../../src/ui/cockpit/page
 import { poser } from './dash';
 import { cockpitStats } from '../../src/game/cockpit3d';
 import { helm, mk, others, place, run, seatFb, setPose, timeSeat, type Scene } from './seats';
+import { buildSectorImage } from '../../src/render/sectorImage';
+import { Sector, SECTORS } from '../../src/world/sector';
 
 // SET=<folder> writes to gallery/<folder>; POSES=<regexp> picks poses; NO_BEFORE=1 skips the painted references; NO_TIME=1 skips timing.
 const set = process.env.SET ?? 'cockpit3d', w = 480, h = 270;
@@ -22,6 +24,9 @@ const poses: Scene[] = [
   { name: 'comm', what: 'level flight, the head at rest, a story contact calling on the comm.', frames: 96 },
 ].map(sc => ({ ship, me: helm, mode: VIEW_FIRST, frames: 48, sun: behind, ...sc, settle: true, settled: () => { resetFx(); resetDash(); } }));
 
+// The nav map: the first sector's chart (as the game's minimap is), her mark a little off its middle.
+const chart = { img: buildSectorImage(new Sector(SECTORS[0]), 72), size: 72, px: 30, py: 41, blips: [{ x: 44, y: 27, color: hex(0xc7e9d1) }, { x: 21, y: 50, color: hex(0xff6657) }] };
+
 function prepare(sc: Scene): void {
   resetFx();
   resetDash();
@@ -32,6 +37,7 @@ function prepare(sc: Scene): void {
     pose(v, s, k);
     v.steer = sc.turn ?? 0;
     v.range = 450;
+    v.map = chart;
     v.blips = others.map((blip, i) => ({ r: blip.x, f: blip.y, c: hex(i === 0 && lock ? 0xff6657 : 0xc7e9d1) }));
     if (v.target) v.target.dist = Math.hypot(target.x, target.y);
     if (sc.shieldHit) {
@@ -86,7 +92,7 @@ for (const sc of process.env.NO_TIME ? [] : poses.slice(0, 2))
     console.log(sc.name + (turning ? ', turning' : ', held still') + ' ms/frame, painted ' + times[0].toFixed(2) + ' / polygon ' + times[1].toFixed(2) + ' (+' + (times[1] - times[0]).toFixed(2) + ')');
     if (process.env.STATS) {
       const S = cockpitStats, n = Math.max(1, S.frames);
-      console.log('  cockpit share, ms/frame: bow ' + (S.bow / n).toFixed(3) + ', screens ' + (S.screens / n).toFixed(3) + ', controls ' + (S.controls / n).toFixed(3) + ', cabin ' + (S.cabin / n).toFixed(3) + ', displays ' + (S.displays / n).toFixed(3) + ', glass+sight+rim ' + (S.sight / n).toFixed(3));
+      console.log('  cockpit share, ms/frame: bow ' + (S.bow / n).toFixed(3) + ', screens ' + (S.screens / n).toFixed(3) + ' (instruments ' + (S.instruments / n).toFixed(3) + '), controls ' + (S.controls / n).toFixed(3) + ', cabin ' + (S.cabin / n).toFixed(3) + ', displays ' + (S.displays / n).toFixed(3) + ', glass+sight+rim ' + (S.sight / n).toFixed(3));
     }
     for (const k of Object.keys(cockpitStats) as (keyof typeof cockpitStats)[]) cockpitStats[k] = 0;
   }

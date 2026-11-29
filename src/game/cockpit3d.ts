@@ -13,16 +13,23 @@ import { fx, trackFx } from '../ui/cockpit/fx';
 import type { Widget } from '../ui/cockpit/kit';
 import { clearScreens, dash, dashSeat, tickPages } from '../ui/cockpit/pages';
 import { pictureFrame } from '../ui/cockpit/picture';
-import { drawRadar, drawScreen, planOpts, screenGlass } from '../ui/cockpit/screens';
+import { drawAnn, drawRadar, drawScreen, drawStrip, planOpts, screenGlass } from '../ui/cockpit/screens';
 import { drawWidgetAt } from '../ui/cockpit/live';
 import type { SeatView } from './seat';
 import type { Ship } from './world';
 import { buildHelios, cabinScale, COMBINER_GLASS, DARK, LAMPS, PLACARDS, PROJECTOR, SCREEN_LIGHTS, type Face, type Model } from './cockpitMesh';
 import { buildControls, stickPose, throttlePose, type ControlPose } from './cockpitGloves';
 import { buildBow } from './cockpitBow';
+import { buildInstruments, FIRST_INSTRUMENT, INSTRUMENTS } from './cockpitInstruments';
+import { armFace } from './cockpitArm';
+import { JEWELS } from './cockpitJewels';
+import { BPM } from '../audio/music';
+import { LAMP_COL } from '../ui/cockpit/screens';
+import { sigCol, sigLevel } from '../ui/cockpit/sig';
 export { BOW_CUT } from './cockpitBow';
 
 const hull = buildHelios();
+buildInstruments(hull);
 const solid = hull.filter(f => !f.glass);
 const glass = hull.filter(f => f.glass);
 const controls = buildControls();
@@ -135,10 +142,15 @@ function pinOf(f: Face, aspect: number): Vec {
   return [dir[0] * t, dir[1] * t, dir[2] * t];
 }
 const pins: Vec[] = [];
-for (const f of displays) pins[f.screen] = pinOf(f, f.screen === 2 ? 1 : PIC_H / PIC_W);
+for (const f of displays) {
+  const ins = INSTRUMENTS[f.screen - FIRST_INSTRUMENT];
+  pins[f.screen] = pinOf(f, ins ? ins.h / ins.w : f.screen === 2 ? 1 : PIC_H / PIC_W);
+}
+/** The small instruments' glass round their pictures (the picture's own ground). */
+const INST_GLASS = hex(HELIOS_STYLE.screen);
 
 /** Where the cockpit's time goes (ms, summed over the frames drawn since the last reset): tools/gallery/cockpit3d.ts. */
-export const cockpitStats = { frames: 0, bow: 0, screens: 0, controls: 0, cabin: 0, displays: 0, sight: 0 };
+export const cockpitStats = { frames: 0, bow: 0, screens: 0, instruments: 0, controls: 0, cabin: 0, displays: 0, sight: 0 };
 
 export function hasCockpitMesh(race: number, cls: number): boolean { return race === 0 && cls === 0; }
 
@@ -170,7 +182,8 @@ export class Cockpit3d {
   private blastPos = [0, 0, 0];
   private blastStrength = 0;
   private axes = new Array<number>(9);
-  private lamps = new Uint32Array(4);
+  /** The lamps' colours this frame: inks 1..4 the radar's, 5..7 the jewel row's (game/cockpitJewels.ts). */
+  private lamps = new Uint32Array(8);
   private fade = 1;
   private pose: ControlPose = { dx: 0, dy: 0, dz: 0, roll: 0, pitch: 0 };
   /** Where the combiner's glass is seen this frame (stamped with stampN), and the pixels under the pipper. */
@@ -185,6 +198,11 @@ export class Cockpit3d {
   private seatBasis = new Array<number>(9);
   /** The last frame's sight (tools/mp/views.ts): where the ring's middle was seen, and whether on the combiner's glass. */
   readonly probe = { ringX: 0, ringY: 0, ringOn: false, ringWhole: false };
+  /** Where each small instrument's picture was laid this frame (tools/mp/views.ts): x, y, w, h (w 0: not drawn). */
+  readonly instRects = new Int16Array(INSTRUMENTS.length * 4);
+  private instWidget: Widget = { layer: 1, kind: 'ann', x: 0, y: 0, w: 0, h: 0, a: 0, b: 0 };
+  /** Each small instrument's glass colour round its picture. */
+  private instInk = INSTRUMENTS.map(() => INST_GLASS);
 
   /** A screen's picture as it was drawn this frame (tools/mp/views.ts): its texture and where in it the picture is. */
   picture(side: number): { tex: FrameBuffer; x: number; y: number; w: number; h: number } {
@@ -192,11 +210,19 @@ export class Cockpit3d {
     return { tex: this.textures[side], x: s.x, y: s.y, w: s.w, h: s.h };
   }
 
+  /** A small instrument's picture as it was drawn this frame (tools/mp/views.ts). */
+  instrument(k: number): FrameBuffer { return this.textures[FIRST_INSTRUMENT + k]; }
+
   constructor(fb: FrameBuffer, cam: Camera) {
     this.fb = fb;
     this.cam = cam;
     this.raster = new MeshRaster(fb, cam);
     this.textures = [0, 1, 2].map(() => new FrameBuffer());
+    for (const ins of INSTRUMENTS) {
+      const t = new FrameBuffer();
+      t.resize(ins.w, ins.h);
+      this.textures.push(t);
+    }
   }
 
   explosion(x: number, y: number, z: number, now: number, strength: number): void {
@@ -307,12 +333,23 @@ export class Cockpit3d {
       const radar = this.textures[2], r = (radar.width - 1) / 2;
       radar.color.fill(0);
       drawRadar(radar, v, r, r, r - .5, hex(0x865d38), hex(0xffc66b), hex(0x24180a));
+      t1 = performance.now(); S.screens += t1 - t0; t0 = t1;
+      this.paintInstruments(v);
+      t1 = performance.now(); S.instruments += t1 - t0; t0 = t1;
     }
     t1 = performance.now(); S.screens += t1 - t0; t0 = t1;
     this.lamps[0] = hex(v.shield > 0 ? 0x9edec8 : 0x713926);
     this.lamps[1] = hex(v.boost > .1 ? 0xffd580 : 0x735334);
     this.lamps[2] = hex(v.lock?.done ? 0xff7f59 : 0x754535);
     this.lamps[3] = hex(v.comm ? 0xffd580 : 0x789781);
+    {
+      // The jewel row: each lamp its signal's colour and rhythm (cockpit/sig.ts), a dim glass of it when quiet.
+      const beat = v.beat ?? v.time * (BPM / 60), dark = hex(0x1a120a), glow = hex(HELIOS_STYLE.glow);
+      for (const j of JEWELS) {
+        const sv = v.sig ? v.sig[j.sig] : 0, lv = sigLevel(sv, v.time, beat, v.pulse !== false), c = LAMP_COL[sigCol(sv)] || glow;
+        this.lamps[j.ink - 1] = lv > 0 ? mix(mix(dark, c, .25), c, lv) : mix(dark, c, .25);
+      }
+    }
     const steer = Math.max(-1, Math.min(1, v.steer ?? v.turn ?? 0));
     const set = Math.max(-1, Math.min(1.2, (v.set ?? v.speed) / Math.max(1, v.top)));
     const P = this.pose;
@@ -432,25 +469,29 @@ export class Cockpit3d {
    */
   private placards(): void {
     if (this.fade < 1) return;
+    for (const { at, text } of PLACARDS) this.engrave(at, text, hex(0x3a2414), hex(0xe0bd80));
+    // (The jewel row's labels on its bronze plate: cut and filled with light paint, a dark edge under them.)
+    for (const { at, label } of JEWELS) this.engrave(at, label, hex(0xf0d8a0), hex(0x2a1a10));
+  }
+
+  /** Letters cut into the cabin's metal at a point (only on cabin pixels: a hand in front hides them), a bevel under each. */
+  private engrave(at: Vec, text: string, ink: number, highlight: number): void {
     const { width, height, ids, color } = this.fb;
-    const ink = hex(0x3a2414), highlight = hex(0xe0bd80);
-    for (const { at, text } of PLACARDS) {
-      if (!this.project(at)) continue;
-      const cx = Math.floor(this.scr[0]), cy = Math.floor(this.scr[1]);
-      if (cx < 0 || cx >= width || cy < 0 || cy >= height || ids[cy * width + cx] !== CABIN_ID) continue;
-      const left = cx - (textWidth(text) >> 1);
-      // Paint the lower bevel first so the engraving wins where adjacent rows meet.
-      for (const dy of [1, 0]) {
-        for (let i = 0; i < text.length; i++) {
-          const bits = glyphBits(text[i]);
-          for (let row = 0; row < 5; row++) {
-            const y = cy - 2 + row + dy;
-            if (y < 0 || y >= height) continue;
-            for (let col = 0; col < 3; col++) {
-              const x = left + i * ADVANCE + col, pixel = y * width + x;
-              if (x >= 0 && x < width && ids[pixel] === CABIN_ID && (bits & (1 << (14 - row * 3 - col)))) {
-                color[pixel] = dy ? highlight : ink;
-              }
+    if (!this.project(at)) return;
+    const cx = Math.floor(this.scr[0]), cy = Math.floor(this.scr[1]);
+    if (cx < 0 || cx >= width || cy < 0 || cy >= height || ids[cy * width + cx] !== CABIN_ID) return;
+    const left = cx - (textWidth(text) >> 1);
+    // Paint the lower bevel first so the engraving wins where adjacent rows meet.
+    for (const dy of [1, 0]) {
+      for (let i = 0; i < text.length; i++) {
+        const bits = glyphBits(text[i]);
+        for (let row = 0; row < 5; row++) {
+          const y = cy - 2 + row + dy;
+          if (y < 0 || y >= height) continue;
+          for (let col = 0; col < 3; col++) {
+            const x = left + i * ADVANCE + col, pixel = y * width + x;
+            if (x >= 0 && x < width && ids[pixel] === CABIN_ID && (bits & (1 << (14 - row * 3 - col)))) {
+              color[pixel] = dy ? highlight : ink;
             }
           }
         }
@@ -458,12 +499,48 @@ export class Cockpit3d {
     }
   }
 
+  /**
+   * The small instruments' pictures (game/cockpitInstruments.ts), each the painted dash's own: the annunciator
+   * (screens.ts drawAnn), the ARM / SPC plate (cockpitArm.ts, its bar live.ts's), the nav map (live.ts nav) and the speed
+   * strip (screens.ts drawStrip).
+   */
+  private paintInstruments(v: CockpitView): void {
+    const s = this.instWidget;
+    for (let k = 0; k < INSTRUMENTS.length; k++) {
+      const ins = INSTRUMENTS[k], tex = this.textures[FIRST_INSTRUMENT + k];
+      s.x = 0; s.y = 0; s.w = tex.width; s.h = tex.height; s.a = 0; s.b = 0;
+      tex.color.fill(INST_GLASS);
+      this.instInk[k] = INST_GLASS;
+      switch (ins.kind) {
+        case 'ann': s.kind = 'ann'; s.a = 6; s.b = 3; drawAnn(tex, s, v, HELIOS_STYLE, 0, 0); break;
+        case 'strip': {
+          s.kind = 'strip';
+          drawStrip(tex, s, v, HELIOS_STYLE, 0, 0);
+          this.instInk[k] = screenGlass(v.race, 1, HELIOS_STYLE).glass;
+          break;
+        }
+        case 'nav': s.kind = 'nav'; drawWidgetAt(tex, v, s, HELIOS_STYLE); break;
+        case 'arm': armFace(tex, v, hex(HELIOS_STYLE.glow)); this.instInk[k] = tex.color[0]; break;
+      }
+    }
+  }
+
   private drawDisplays(): void {
     const R = this.raster, live = this.fade >= 1;
+    this.instRects.fill(0);
     for (const f of displays) {
       const i = f.screen, tex = this.textures[i];
-      if (!live) { if (i < 2) this.drawFace(f, hex(DARK)); continue; }
+      if (!live) { if (i !== 2) this.drawFace(f, hex(DARK)); continue; }
       if (!this.project(pins[i])) continue;
+      if (i >= FIRST_INSTRUMENT) {
+        const k = i - FIRST_INSTRUMENT, w = tex.width, h = tex.height;
+        const x = Math.round(this.scr[0] - w / 2), y = Math.round(this.scr[1] - h / 2);
+        R.pinX = x; R.pinY = y;
+        this.drawFace(f, this.instInk[k], tex);
+        R.pinX = R.pinY = NaN;
+        this.instRects[k * 4] = x; this.instRects[k * 4 + 1] = y; this.instRects[k * 4 + 2] = w; this.instRects[k * 4 + 3] = h;
+        continue;
+      }
       const w = i < 2 ? this.widgets[i].w : tex.width, h = i < 2 ? this.widgets[i].h : tex.height;
       const x = Math.round(this.scr[0] - w / 2), y = Math.round(this.scr[1] - h / 2);
       R.pinX = i < 2 ? x - GRAIN_X : x;
@@ -654,7 +731,7 @@ export class Cockpit3d {
       }
       // (A closed solid's faces turned away from the eye are behind its others.)
       if (f.cull && (E[0]-cx)*nx + (E[1]-cy)*ny + (E[2]-cz)*nz < 0) continue;
-      const color = f.glass ? hex(f.color) : f.ink >= 1 && f.ink <= 4 ? this.lamps[f.ink-1] : f.ink ? hex(f.ink)
+      const color = f.glass ? hex(f.color) : f.ink >= 1 && f.ink <= 8 ? this.lamps[f.ink-1] : f.ink ? hex(f.ink)
         : f.color === 0 ? 0 : this.light(f.color, cx, cy, cz, nx, ny, nz, f);
       for (let i = 0; i < f.points.length; i++) {
         let [x,y,z] = f.points[i];

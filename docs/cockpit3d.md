@@ -15,6 +15,8 @@ side consoles, the radar ring in the middle, the warm tan and gold, the open vie
 
 - `src/game/cockpitMesh.ts`: the cabin's faces (canopy, glazing, dash, housings, consoles, radar dish, lamps,
   combiner) and the face helpers (`face`, `join`, `block`, `rib`, `strip`, `solid`).
+- `src/game/cockpitInstruments.ts`: the small instruments' plates, hoods, bezels and glass (`INSTRUMENTS`, laid out
+  from the rest eye); `src/game/cockpitJewels.ts`: the jewel-lamp row; `src/game/cockpitArm.ts`: the ARM / SPC plate's picture.
 - `src/game/cockpitGloves.ts`: the stick, the throttle and the gloved hands on them (pivots, poses).
 - `src/game/cockpitBow.ts`: her fine bow (`buildBow`, `BOW_CUT`).
 - `src/game/cockpit3d.ts`: per frame: the cabin's frame, the light, the screens' pictures, the controls' poses, the
@@ -52,6 +54,37 @@ housing (the keystone the user likes); the picture's own rows stay level on the 
   the dish's middle, on its dark phosphor glass.
 - `dash.rects` are the pictures as laid (mouse and touch paging).
 
+## Small instruments
+
+The painted dash's smaller readouts are real instruments in the 3D cockpit (pass 5), each a window recessed behind a
+gilt bezel (its top and outer edges lit, its lower ones bronze, dark walls down to the glass), set into a plate of the
+cabin's metal, its picture laid on the glass **pixel for pixel** like the main screens' (pinned: `pinOf` with the
+picture's aspect). The pictures are the painted dash's own content, drawn into small textures each frame:
+
+| instrument | where (rest view, 480 x 270) | picture | content |
+| --- | --- | --- | --- |
+| annunciator HUL SHD FUL / MSL LCK COM | the up-front panel under the gunsight (x 215-265, y 184-199) | 50 x 15 | `screens.ts drawAnn` |
+| ARM / SPC with the RDY bar | a hood over the left screen housing's outboard half (x 88-128, y 144-159) | 40 x 15 | `cockpitArm.ts armFace` (labels and S_ARC / S_SPC lamps) + `live.ts` `arm` bar |
+| NAV sector map | a hood over the right housing's outboard half (x 356-386, y 129-159) | 30 x 30 | `live.ts nav` (map, blips, the blinking mark, grid, NAV / SEC, warp rings) |
+| throttle / speed strip (`45 ▮▮▮▮`) | a raised plate on the right housing's top lip, over the screen as on the painted dash (x 291-343, y 170-175) | 52 x 5 | `screens.ts drawStrip` |
+| jewel lamps PWR ENG JAM | a raised plate on the left housing's top lip (x 140-193, y 172-180) | 3D lamps | inks 5-7, each its signal's colour and rhythm (`sig.ts`), labels engraved in light paint |
+
+Where: the cabin had no free metal for them (under the housings is the consoles' cheeks and the throttle; the housings'
+main glass is the least that fits the 88 x 48 picture in its keystone), so they go where a fighter has them and where
+the view stays open: the annunciator on the **up-front panel**, the gunsight's projector grown into a panel facing the
+pilot (its beat strip along the top; the radar dish, nearer the eye, hides its foot); ARM / SPC and NAV in two **hoods**,
+the housings' faces carried up past their top lips at the same tilt and toe-in, standing in front of the canopy
+columns' feet at the outer corners (the bow and the middle of the view are untouched); the strip and the jewel row on
+plates along the housings' top lips beside the SHIP and TACT placards. Each window is the rectangle of the rest view
+where its picture lands, carried onto its plate's plane (`onPlane`), so it fits its picture with a pixel to spare; the
+plates, hoods and bezels are real geometry and move with true parallax as the head moves.
+
+`Cockpit3d.instRects` reports where each picture landed. `dash.rects` keeps only the two main screens: the painted
+dash's annunciator, nav, strip and ARM plate were never clickable either. The pictures are a fixed size in pixels (the
+annunciator's cells are 17 x 8): on a much smaller framebuffer they are clipped by their glass. The gallery now gives the
+views a nav chart (the first sector's, as the minimap builds it) so the NAV still shows a map; the painted references
+get the same. Codex built the jewel row to a brief; the local model (qwen3-coder-next) wrote `armFace` to a spec.
+
 ## Hands and controls
 
 `cockpitGloves.ts`. Fighter side-stick style: the stick stands at the right console's inboard edge (pivot 1.17, -0.70,
@@ -68,7 +101,7 @@ grip, a gold cuff, the plum sleeve with an orange piping out of the frame.
 in front of what is behind it (the cabin, the world, or its own parts a step farther off), which also draws the dark
 line between each two fingers. The stick tilts with steer (0.22 rad) and pulls back with thrust; the index finger curls
 onto the trigger while firing; the throttle swings forward with the speed asked for (-0.25 to +0.25 rad).
-`test:views` checks no hand pixel lands in a picture in 27 poses, that the stick follows the steer, and that both hands
+`test:views` checks no hand pixel lands in a picture or an instrument's picture in 27 poses, that the stick follows the steer, and that both hands
 are a good size (over 1500 pixels each at rest, reaching above row 189).
 
 ## The gunsight
@@ -144,8 +177,9 @@ extensions (its future 'native' config loader would refuse them); those are the 
 (`git diff fb5ba54` shows nothing there), so the earlier note that the build passed only with `--configLoader runner` was
 the environment of that run, not B's code.
 
-`test:views` adds: the pictures land pixel for pixel at rest (0 pixels differ); the whole ring (its four extremes) is on
-the combiner at rest and in a hard turn either way; her fine bow shows gold over the dash; no hand pixel in a picture
+`test:views` adds: the pictures land pixel for pixel at rest (0 pixels differ), and so does every small instrument's,
+clear of the main pictures; every instrument is drawn whole on the frame in all 27 poses; the whole ring (its four extremes) is on
+the combiner at rest and in a hard turn either way; her fine bow shows gold over the dash; no hand pixel in a picture or an instrument
 (27 poses: head at rest and leaned either way, stick over either way and firing, throttle back, cruising, boosting); both
 hands a good size at rest; the stick follows the steer; a shield hit from the right brightens the right third by more
 than 20 levels and blues it, and leaves the left; a low sun changes the cabin and rims the edges turned to it; and, as
@@ -158,12 +192,15 @@ hull swings every frame. This machine is noisy (the same build moves 0.5 ms betw
 
 | ms over the painted cockpit | held still | turning |
 | --- | ---: | ---: |
+| pass 5, instruments (rest / bank-lock, final gallery run) | +1.59 / +1.43 | +1.51 / +1.35 |
+| pass 5, the run before | +1.52 / +1.23 | +1.60 / +1.53 |
 | refined pass 4, final gallery run (rest / bank-lock) | +1.84 / +1.31 | +1.54 / +1.35 |
 | refined pass 4, three other runs this session | +1.47 to +1.76 | +1.72 to +2.07 |
 | pass 4 before the refinement (its report) | +1.07 to +2.00 | +1.14 to +2.16 |
 | pass 1 (pass 4's report, same sessions) | +0.74 to +1.19 | +0.95 to +1.14 |
 
-In the final run the painted cockpit took 2.50 to 2.89 ms a frame and the polygon one 4.13 to 4.34. The refinement costs
+Pass 5: the instruments' pictures cost about 0.02 ms a frame (`STATS=1`: `instruments`), their faces a few hundredths
+more; painted 2.45 to 2.81 ms a frame, polygon 3.98 to 4.22. Pass 4's final run: the painted cockpit took 2.50 to 2.89 ms a frame and the polygon one 4.13 to 4.34. The refinement costs
 some 0.3 ms: the hands are twice the size (four times the pixels) and inked round, and the consoles carry more faces.
 The moving controls' glow from the screens and lamps is now worked out once per face like the still faces' (they move a
 few pixels; nobody sees the difference), which paid back about 0.07 ms. Where it goes (`STATS=1`, ms a frame): cabin
@@ -176,15 +213,18 @@ or ahead (not in the timed poses): a full-screen pass like the flash's rim, some
 Gemini (`node tools/judge.mjs --dir gallery/cockpit3d --gemini --report judge-r<n>`), three runs each, the 3x pictures, the
 same neutral manifest. Overall, mean of three runs (pass 1 judged from its stills, `cp-b-v1-stills`):
 
-| pose | refined pass 4 | pass 4 | pass 1 |
-| --- | ---: | ---: | ---: |
-| rest | 7.67 | 8.00 | 7.33 |
-| bank-lock | 8.00 | 7.33 | 6.00 |
-| shield-hit | 7.67 | 7.33 | 6.33 |
-| sun-low | 8.33 | 8.00 | 7.67 |
-| lean | 8.00 | 7.33 | 6.00 |
-| comm | 8.00 | 8.00 | 7.67 |
-| mean | 7.94 | 7.67 | 6.83 |
+| pose | pass 5 (instruments) | refined pass 4 | pass 4 | pass 1 |
+| --- | ---: | ---: | ---: | ---: |
+| rest | 8.00 | 7.67 | 8.00 | 7.33 |
+| bank-lock | 8.33 | 8.00 | 7.33 | 6.00 |
+| shield-hit | 8.00 | 7.67 | 7.33 | 6.33 |
+| sun-low | 8.00 | 8.33 | 8.00 | 7.67 |
+| lean | 7.67 | 8.00 | 7.33 | 6.00 |
+| comm | 8.33 | 8.00 | 8.00 | 7.67 |
+| mean | 8.06 | 7.94 | 7.67 | 6.83 |
+
+Pass 5's runs are `judge-i1..i3` (pass 4 refined: `judge-r1..r3`); the painted references 6.22 in them. No worst point of
+pass 5 is about the instruments; several best points name the "readable" dash and instrument console.
 
 The painted references: 5.89 (these runs). Not one of the refined stills' worst points is about the cockpit's hands,
 bow, flash or screens: they are the world outside (the station's noisy pixels, the enemy's silhouette), the lean read as
@@ -192,9 +232,7 @@ bow, flash or screens: they are the world outside (the station's noisy pixels, t
 
 ## Next
 
-- The painted dash's NAV map, ARM/SPC/RDY panel, HUL/SHD/FUL/MSL/LCK/COM annunciator and throttle bar are not on this
-  dash (B never had them). Room for them would be a strip under each screen or the console fronts (now the hands'); it
-  changes the open look the user picked, so it waits for the user's word.
+- The instruments' pictures could scale with the framebuffer (the annunciator's cells are fixed at 17 x 8 today).
 - The hands could use a wrist that bends and a thumb on the hat; under the shield's flash the right glove washes pale.
 - A shadow pass for a sun from the side front (bands across the dash) if a pose ever has one.
 - The canopy panes' tint costs 0.3 ms for a faint tint; a cheaper glass (or none on the small panes) would pay for more.

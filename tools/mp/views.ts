@@ -16,6 +16,7 @@ import { FrameBuffer } from '../../src/render/framebuffer';
 import { Camera, NEAR_DIST } from '../../src/render/camera';
 import { MeshRaster } from '../../src/render/mesh';
 import { BOW_CUT, Cockpit3d, HAND_ID, hasCockpitMesh } from '../../src/game/cockpit3d';
+import { INSTRUMENTS } from '../../src/game/cockpitInstruments';
 import { CABIN_ID } from '../../src/render/mesh';
 import { ShieldFx } from '../../src/render/shieldFx';
 import { hex, mix, SHADE_LEVELS } from '../../src/render/color';
@@ -586,6 +587,11 @@ for (const drive of ['jump', 'warp', 'override'] as const) {
     cockpit.draw(v, seat, s, world, shields, 12.3);
     return seat;
   };
+  const inInstrument = (x: number, y: number): boolean => {
+    const r = cockpit.instRects;
+    for (let k = 0; k < r.length; k += 4) if (r[k + 2] && x >= r[k] && y >= r[k + 1] && x < r[k] + r[k + 2] && y < r[k + 1] + r[k + 3]) return true;
+    return false;
+  };
   const inRect = (side: number, x: number, y: number): boolean => {
     const r = dash.rects, k = side * 4;
     return x >= r[k] && y >= r[k + 1] && x < r[k] + r[k + 2] && y < r[k + 1] + r[k + 3];
@@ -600,6 +606,18 @@ for (const drive of ['jump', 'warp', 'override'] as const) {
       same += Number(image.color[(r[side * 4 + 1] + y) * W3 + r[side * 4] + x] === pic.tex.color[(pic.y + y) * pic.tex.width + pic.x + x]);
     check(r[side * 4 + 2] === pic.w && r[side * 4 + 3] === pic.h, `3D cockpit: screen ${side}'s picture is laid at its own size (${r[side * 4 + 2]} x ${r[side * 4 + 3]} for ${pic.w} x ${pic.h})`);
     check(same === pic.w * pic.h, `3D cockpit: screen ${side}'s picture lands pixel for pixel at rest (${pic.w * pic.h - same} pixels differ)`);
+  }
+  // The small instruments (game/cockpitInstruments.ts) land pixel for pixel at rest too, every one of them, clear of the
+  // main screens' pictures.
+  for (let k = 0; k < INSTRUMENTS.length; k++) {
+    const tex = cockpit.instrument(k), r = cockpit.instRects, x0 = r[k * 4], y0 = r[k * 4 + 1];
+    let same = 0;
+    for (let y = 0; y < tex.height; y++) for (let x = 0; x < tex.width; x++)
+      same += Number(image.color[(y0 + y) * W3 + x0 + x] === tex.color[y * tex.width + x]);
+    check(r[k * 4 + 2] === tex.width && same === tex.width * tex.height, `3D cockpit: the ${INSTRUMENTS[k].kind} instrument's picture lands pixel for pixel at rest (${tex.width * tex.height - same} of ${tex.width * tex.height} pixels differ)`);
+    let over = 0;
+    for (let y = y0; y < y0 + tex.height; y++) for (let x = x0; x < x0 + tex.width; x++) if (inRect(0, x, y) || inRect(1, x, y)) over++;
+    check(over === 0, `3D cockpit: the ${INSTRUMENTS[k].kind} instrument is clear of the main screens' pictures`);
   }
   // The ring at infinity on the nose's line is framed by the combiner's glass at rest.
   check(cockpit.probe.ringOn, 'the gunsight ring is on the combiner glass at rest');
@@ -624,10 +642,15 @@ for (const drive of ['jump', 'warp', 'override'] as const) {
         let over = 0, sx = 0, n = 0;
         for (let y = 0; y < H3; y++) for (let x = 0; x < W3; x++) {
           if (image.ids[y * W3 + x] !== HAND_ID) continue;
-          if (inRect(0, x, y) || inRect(1, x, y)) over++;
+          if (inRect(0, x, y) || inRect(1, x, y) || inInstrument(x, y)) over++;
           if (x > W3 / 2) { sx += x; n++; }
         }
-        check(over === 0, `no hand covers a screen's picture (turn ${turn}, steer ${steer}, throttle ${set}: ${over} pixels)`);
+        check(over === 0, `no hand covers a screen's picture or an instrument's (turn ${turn}, steer ${steer}, throttle ${set}: ${over} pixels)`);
+        // Every instrument is drawn, whole on the frame, however far the head leans.
+        for (let k = 0; k < INSTRUMENTS.length; k++) {
+          const r = cockpit.instRects;
+          check(r[k * 4 + 2] > 0 && r[k * 4] >= 0 && r[k * 4 + 1] >= 0 && r[k * 4] + r[k * 4 + 2] <= W3 && r[k * 4 + 1] + r[k * 4 + 3] <= H3, `the ${INSTRUMENTS[k].kind} instrument is whole on the frame (turn ${turn}, steer ${steer}, throttle ${set})`);
+        }
         if (turn === 0 && set === 0.45) handX[steer + 1] = sx / Math.max(1, n);
         // The ring's middle stays on the combiner's glass however far a hard turn leans the head.
         if (set === 0.45 && steer === 0) check(cockpit.probe.ringOn && cockpit.probe.ringWhole, `the whole gunsight ring stays on the combiner glass (turn ${turn}, aim ${u})`);
