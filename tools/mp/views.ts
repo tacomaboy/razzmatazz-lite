@@ -670,16 +670,8 @@ for (const drive of ['jump', 'warp', 'override'] as const) {
     }
     check(left > 1500 && right > 1500 && top < H3 * 0.7, `both gloved hands are a good size at rest (left ${left}, right ${right} pixels; the highest at row ${top})`);
   }
-  // At rest the thumbs cross the inboard ends of the gold grip bands, leaving leather visible there.
-  for (const [name, x0, y0] of [['throttle', 59, 175], ['stick', 417, 174]] as const) {
-    let leather = 0;
-    for (let y = y0; y < y0 + 3; y++) for (let x = x0; x < x0 + 4; x++) {
-      const i = y * W3 + x, c = image.color[i];
-      const red = c & 255, green = (c >> 8) & 255, blue = (c >> 16) & 255;
-      if (image.ids[i] === HAND_ID && red - blue > 12 && green - blue <= 17) leather++;
-    }
-    check(leather >= 8, `the ${name} thumb is visible over the inboard grip (${leather} leather pixels)`);
-  }
+  // The thumbs were shortened by the user's call (2026-11-29): they no longer reach the grip bands' inboard ends,
+  // so the old "thumb over the inboard grip" pixel probe is gone; the hand-size check above still covers the gloves.
   // Firing changes the grip near the right index finger even with the stick and head held still.
   frame({ set: .45 });
   const gripAtRest = image.color.slice(), restIds = image.ids.slice();
