@@ -28,8 +28,24 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    date: '2026-11-29',
+    name: 'Cockpits',
+    added: [
+      'Real 3D cockpits for every fighter, shuttle and transport of all nine races, each in its own race\'s style.',
+      'Metal canopies that sweep back over your head, screens turned toward you, and your ship\'s own nose ahead of the dash.',
+      'Your pilot\'s gloved hands work the stick and throttle as you fly.',
+      'Refreshing the page puts you back where you were, in flight or docked.',
+    ],
+    changed: [
+      'On a computer, space now starts in third person. Phones still start in the isometric view.',
+      'The game remembers the space view you last picked.',
+      'On wide screens the cockpit fills the whole width.',
+    ],
+  },
+  {
     date: '2026-11-28',
     name: 'Co-op story',
+    build: 'D9M1QWR-',
     added: [
       'Co-op sessions now play the story: the host\'s campaign, with the whole party on every call.',
       'Replies are a party vote: every pilot picks, the majority wins and a tie goes to the host.',
