@@ -1,4 +1,4 @@
-import { C_FIGHTER, C_SHUTTLE, C_TRANSPORT, R_DREYNE, R_HELIOS, R_IXARA, R_KAELOS, R_NADIR, R_OSSAR, R_THYREN, R_VEX } from '../races';
+import { C_FIGHTER, C_SHUTTLE, C_TRANSPORT, R_DREYNE, R_HELIOS, R_IXARA, R_KAELOS, R_MORVAK, R_NADIR, R_OSSAR, R_THYREN, R_VEX } from '../races';
 import { heliosFighter, heliosShuttle, heliosTransport } from './helios';
 import { nadirFighter, nadirShuttle, nadirTransport } from './nadir';
 import { vexFighter, vexShuttle, vexTransport } from './vex';
@@ -8,6 +8,7 @@ import { kaelosFighter, kaelosShuttle, kaelosTransport } from './kaelos';
 import { dreyneFighter, dreyneShuttle, dreyneTransport } from './dreyne';
 import { ixaraFighter, ixaraShuttle, ixaraTransport } from './ixara';
 import type { CockpitDesign } from './kit';
+import { morvakFighter, morvakShuttle, morvakTransport } from './morvak';
 
 export const cockpitSeats: readonly (readonly [race: number, cls: number, design: CockpitDesign])[] = [
   [R_HELIOS, C_FIGHTER, heliosFighter],
@@ -34,6 +35,9 @@ export const cockpitSeats: readonly (readonly [race: number, cls: number, design
   [R_IXARA, C_FIGHTER, ixaraFighter],
   [R_IXARA, C_SHUTTLE, ixaraShuttle],
   [R_IXARA, C_TRANSPORT, ixaraTransport],
+  [R_MORVAK, C_FIGHTER, morvakFighter],
+  [R_MORVAK, C_SHUTTLE, morvakShuttle],
+  [R_MORVAK, C_TRANSPORT, morvakTransport],
 ];
 
 const designs = new Map<number, Map<number, CockpitDesign>>();
