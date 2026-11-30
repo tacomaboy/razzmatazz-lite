@@ -3,9 +3,9 @@ import type { Vec } from '../../render/mesh';
 import type { Style } from '../../ui/cockpit/kit';
 import { S_ENG, S_JAM, S_PWR } from '../../ui/cockpit/sig';
 import { at, block, bowPlating, bowTransform, buildControls, combinerFrame, consoleShell, face,
-  FIRST_INSTRUMENT, F_REF, instrumentWindow, jewelLamp, join, lamp, onQuad, pane, PIC_H, PIC_W, placardPlate,
+  FIRST_INSTRUMENT, F_REF, instrumentWindow, jewelLamp, onPlane, join, lamp, onQuad, pane, PIC_H, PIC_W, placardPlate,
   plane, RADAR_D, radarDish, rect, rib as strut, ribPath, screenHousing, shadeTable, slab, solid, strip, stud, vent,
-  type CockpitDesign, type Instrument, type Jewel, type Model, type Plane } from './kit';
+  type CockpitDesign, type CockpitGeometry, type Instrument, type Jewel, type Model, type Plane } from './kit';
 
 /** Race 8 (Ixara) cockpit style: cool pearl-enamel metal, slate-teal seams and luminous seafoam-cyan hive trim. */
 const IXARA_STYLE: Style = {
@@ -224,13 +224,12 @@ function buildCombinerAndUfp(mesh: Model, comb: CombinerCfg, glass: readonly Vec
   combinerFrame(mesh, glass, (sx, sy) => {
     const d = (comb.z - comb.bot * comb.lean) / (1 - sy * comb.lean);
     return [sx * d, sy * d, comb.z + (sy * d - comb.bot) * comb.lean];
-  }, frameTop, frameSide, COMBINER_GLASS_TINT);
+  }, frameTop, frameSide);
 
   return plane([-1, y0, z], [1, y0, z], [1, y1, zb]);
 }
 
-const COMBINER_GLASS_TINT = 0xa8fff0;
-const STATUS_LAMPS: readonly (readonly [number, number])[] = [
+const STATUS_LAMPS: CockpitGeometry['statusLamps'] = [
   [hex(0x284e4c), hex(0x6affdf)],
   [hex(0x4c4428), hex(0xffdc78)],
   [hex(0x4e2d2c), hex(0xff8264)],
@@ -403,7 +402,7 @@ function buildFighterCabin(): { cabin: Model; placards: { at: Vec; text: string 
   }
 
   const radarPlate: Vec = [-.10, -1.63, 1.99];
-  buildHexRadar(mesh, -1.38, 2.16, [SLATE, PEARL, ENAMEL, CYAN], [PEARL, BEVEL, ENAMEL, SLATE]);
+  buildHexRadar(mesh, -1.41, 2.16, [SLATE, PEARL, ENAMEL, CYAN], [PEARL, BEVEL, ENAMEL, SLATE]);
   block(mesh, radarPlate[0], radarPlate[1], radarPlate[2] + .014, .092, .044, .014, PEARL, SLATE);
   for (let i = 0; i < FIGHTER_LAMPS.length; i++) {
     const [x, y, z] = FIGHTER_LAMPS[i];
@@ -539,6 +538,8 @@ const SHUTTLE_INST: readonly Instrument[] = [
   { kind: 'strip', w: 52, h: 5, x: 0, y: 55.5 },
 ];
 
+const ROUTE_BOARD: Instrument = { kind: 'ann', w: 50, h: 15, x: 74, y: 20 };
+
 const SHUTTLE_LAMPS: readonly Vec[] = [[-.48, -1.11, 1.90], [-.28, -1.11, 1.90], [.28, -1.11, 1.90], [.48, -1.11, 1.90]];
 const SHUTTLE_LIGHTS: readonly Vec[] = [[-1.64, -.73, 2.29], [1.64, -.73, 2.29], [0, -1.07, 2.32]];
 
@@ -603,7 +604,6 @@ function buildShuttleCabin(): { cabin: Model; placards: { at: Vec; text: string 
     face(mesh, [down(a), down(b), floor(b), floor(a)], i === 4 ? TEAL_DK : ENAMEL);
   }
 
-  let routeAt: Vec = [0, 0, 1];
   for (const side of [-1, 1]) {
     buildLectern(mesh, SHUTTLE_LECTERN, side, shuttleMat, BEVEL, SLATE);
     const top: Vec[] = [[side * 2.44, -.90, 2.18], [side * 4.95, -.66, 2.56], [side * 4.45, -1.18, 1.34], [side * 2.40, -1.24, 1.40]];
@@ -619,19 +619,8 @@ function buildShuttleCabin(): { cabin: Model; placards: { at: Vec; text: string 
     vent(mesh, cheek, .09, .22, .48, 3, .036, .020, ABYSS, .014);
   }
 
-  // Starboard courier ROUTE telemetry sub-panel inboard of the right screen + glimpsed co-pilot station on the far right.
+  // Glimpsed co-pilot station on the far right (the ROUTE board stands on its own hood above the right screen).
   {
-    const rFront: Vec[] = [[.62, -.90, 2.38], [1.14, -.84, 2.34], [1.14, -1.16, 2.18], [.62, -1.20, 2.22]];
-    const rBack = rFront.map(([x, y, z]): Vec => [x, y + .04, z + .14]);
-    consoleShell(mesh, rFront, rBack, PEARL, [SLATE, ENAMEL, TEAL_DK, SLATE]);
-    routeAt = onQuad(rFront, .50, .20, .012);
-    // Glowing cyan/gold transit waypoint bars across the ROUTE panel.
-    for (let k = 0; k < 3; k++) {
-      const v0 = .38 + k * .17;
-      strip(mesh, rFront, .14, .86, v0, v0 + .09, ABYSS, .006);
-      strip(mesh, rFront, .16, .42 + k * .18, v0 + .015, v0 + .075, k === 1 ? GOLD_LT : CYAN, .010);
-    }
-
     // Empty co-pilot contoured dome headrest & side bolster glimpsed at the starboard side of the wider shuttle cabin.
     const seatBack: Vec[] = [[2.88, -.62, 1.72], [3.56, -.56, 1.88], [3.62, -1.42, 1.66], [2.84, -1.46, 1.52]];
     const seatRear = seatBack.map(([x, y, z]): Vec => [x + .12, y, z + .18]);
@@ -665,6 +654,19 @@ function buildShuttleCabin(): { cabin: Model; placards: { at: Vec; text: string 
   ];
   SHUTTLE_INST.forEach((ins, i) => instrumentWindow(mesh, planes[i], ins, FIRST_INSTRUMENT + i, shuttleMat, ins.kind === 'strip' ? 1 : 2));
 
+  // Starboard courier ROUTE telemetry board on a hood mirroring the port annunciator, clear above the right screen.
+  const RP = hood(mesh, SHUTTLE_LECTERN, 1, { ...ROUTE_BOARD, y: ROUTE_BOARD.y - 4, h: ROUTE_BOARD.h + 8 }, shuttleMat, 3, 10);
+  {
+    const { x, y, w, h } = ROUTE_BOARD, x0 = x - w / 2, y0 = y - h / 2;
+    face(mesh, rect(RP, x0 - 1, y0 - 1, x0 + w + 1, y0 + h + 1, .004), ABYSS);
+    // Glowing cyan/gold transit waypoint bars across the ROUTE board.
+    for (let k = 0; k < 3; k++) {
+      const v0 = y0 + 1 + k * 4.6;
+      face(mesh, rect(RP, x0 + 2, v0, x0 + 2 + (w - 4) * (.42 + k * .22), v0 + 3, .008), k === 1 ? GOLD_LT : CYAN);
+    }
+  }
+  const routeAt = onPlane(RP, ROUTE_BOARD.x, ROUTE_BOARD.y - ROUTE_BOARD.h / 2 - 5, .01);
+
   // Jewels mounted on the RIGHT housing's top lip for the shuttle; port lip gets a NODE placard + cyan locus studs.
   const jPlate = lipPlate(mesh, SHUTTLE_LECTERN, 1, -.12, .80, shuttleMat);
   const jewels = [
@@ -678,7 +680,7 @@ function buildShuttleCabin(): { cabin: Model; placards: { at: Vec; text: string 
     { at: cabinScale(lecternAt(SHUTTLE_LECTERN, -1, .33, -.685, -.215)), text: 'SHIP' },
     { at: cabinScale(lecternAt(SHUTTLE_LECTERN, 1, .33, -.685, -.215)), text: 'TACT' },
     { at: cabinScale(radarPlate), text: 'RDR' },
-    { at: cabinScale(routeAt), text: 'ROUTE' },
+    { at: routeAt, text: 'ROUTE' },
     { at: cabinScale(lecternAt(SHUTTLE_LECTERN, -1, -.47, -.74, -.219)), text: 'TRANSIT' },
   ];
   return { cabin: mesh, placards, jewels };
@@ -775,13 +777,15 @@ const TRANSPORT_UFP: UfpCfg = { y0: -.435, y1: -.69, z: 1.51, lean: .21, hw: .27
 const TRANSPORT_PROJECTOR: Vec = [0, -.45, 1.507];
 
 // Utilitarian freighter layout: NAV on port hood, speed strip on port lip, ARM on starboard hood, jewels on starboard
-// lip, annunciator on heavy bolted UFP, plus a 12-bay HOLD cargo matrix on the center-right pedestal deck.
+// lip, annunciator on heavy bolted UFP, plus a 12-bay HOLD cargo matrix on a hood above the right screen.
 const TRANSPORT_INST: readonly Instrument[] = [
   { kind: 'ann', w: 50, h: 15, x: 0, y: 61 },
   { kind: 'nav', w: 30, h: 30, x: -131, y: 9 },
   { kind: 'arm', w: 40, h: 15, ground: 0x0b1a16, x: 131, y: 16 },
   { kind: 'strip', w: 52, h: 5, x: -77, y: 37.5 },
 ];
+
+const HOLD_BOARD: Instrument = { kind: 'ann', w: 46, h: 16, x: 74, y: 22 };
 
 const TRANSPORT_LAMPS: readonly Vec[] = [[-.48, -1.09, 1.88], [-.29, -1.09, 1.88], [.25, -1.09, 1.88], [.44, -1.09, 1.88]];
 const TRANSPORT_LIGHTS: readonly Vec[] = [[-1.62, -.72, 2.26], [1.62, -.72, 2.26], [0, -1.05, 2.29]];
@@ -891,26 +895,6 @@ function buildTransportCabin(): { cabin: Model; placards: { at: Vec; text: strin
     }
   }
 
-  // Sculpted 3D 12-bay HOLD cargo load matrix on the center-right pedestal deck beside the radar.
-  let holdAt: Vec = [0, 0, 1];
-  {
-    const hFront: Vec[] = [[.52, -1.04, 2.16], [1.10, -.98, 2.14], [1.10, -1.52, 1.94], [.52, -1.56, 1.96]];
-    const hBack = hFront.map(([x, y, z]): Vec => [x, y + .03, z + .16]);
-    consoleShell(mesh, hFront, hBack, HAUL_PANEL, [GOLD, HAUL_SLATE, ABYSS, HAUL_DK]);
-    holdAt = onQuad(hFront, .50, .15, .012);
-    for (let row = 0; row < 2; row++) {
-      for (let col = 0; col < 6; col++) {
-        const u0 = .10 + col * .135, v0 = .30 + row * .24;
-        strip(mesh, hFront, u0, u0 + .105, v0, v0 + .17, ABYSS, .006);
-        const cellCol = (row === 1 && col >= 4) ? GOLD_LT : (col === 2 && row === 0) ? MINT : CYAN;
-        strip(mesh, hFront, u0 + .015, u0 + .09, v0 + .025, v0 + .145, cellCol, .011);
-      }
-    }
-    // Load-balance trim bar along the bottom of the HOLD board.
-    strip(mesh, hFront, .10, .90, .82, .90, ABYSS, .006);
-    strip(mesh, hFront, .12, .74, .835, .885, GOLD, .010);
-  }
-
   const radarPlate: Vec = [-.52, -1.56, 1.96];
   buildHexRadar(mesh, -1.38, 2.14, [HAUL_DK, GOLD, HAUL_PANEL, GOLD_LT], [GOLD, PEARL, HAUL_PANEL, HAUL_SLATE]);
   block(mesh, radarPlate[0], radarPlate[1], radarPlate[2] + .014, .092, .044, .014, GOLD, HAUL_DK);
@@ -934,6 +918,23 @@ function buildTransportCabin(): { cabin: Model; placards: { at: Vec; text: strin
   ];
   TRANSPORT_INST.forEach((ins, i) => instrumentWindow(mesh, planes[i], ins, FIRST_INSTRUMENT + i, transportMat, ins.kind === 'strip' ? 1 : 2));
 
+  // 12-bay HOLD cargo load matrix on a hood inboard of the ARM hood, clear above the right screen.
+  const HP = hood(mesh, TRANSPORT_LECTERN, 1, { ...HOLD_BOARD, y: HOLD_BOARD.y - 4, h: HOLD_BOARD.h + 8 }, transportMat, 2, 10);
+  {
+    const { x, y, w, h } = HOLD_BOARD, x0 = x - w / 2, y0 = y - h / 2;
+    face(mesh, rect(HP, x0 - 1, y0 - 1, x0 + w + 1, y0 + h + 1, .004), ABYSS);
+    for (let row = 0; row < 2; row++) {
+      for (let col = 0; col < 6; col++) {
+        const cx = x0 + 2 + col * 7.2, cy = y0 + 1.5 + row * 6;
+        const cellCol = (row === 1 && col >= 4) ? GOLD_LT : (col === 2 && row === 0) ? MINT : CYAN;
+        face(mesh, rect(HP, cx, cy, cx + 5, cy + 4, .008), cellCol);
+      }
+    }
+    // Load-balance trim bar along the bottom of the HOLD board.
+    face(mesh, rect(HP, x0 + 2, y0 + h - 3, x0 + w - 12, y0 + h - 1.5, .008), GOLD);
+  }
+  const holdAt = onPlane(HP, HOLD_BOARD.x, HOLD_BOARD.y - HOLD_BOARD.h / 2 - 5, .01);
+
   const jPlate = lipPlate(mesh, TRANSPORT_LECTERN, 1, -.12, .80, transportMat);
   const jewels = [
     jewelLamp(mesh, jPlate, { label: 'PWR', ink: 5, sig: S_PWR }, 49.5, 59.5, 43, transportMat),
@@ -945,7 +946,7 @@ function buildTransportCabin(): { cabin: Model; placards: { at: Vec; text: strin
     { at: cabinScale(lecternAt(TRANSPORT_LECTERN, -1, .33, -.685, -.215)), text: 'SHIP' },
     { at: cabinScale(lecternAt(TRANSPORT_LECTERN, 1, .33, -.685, -.215)), text: 'TACT' },
     { at: cabinScale(radarPlate), text: 'RDR' },
-    { at: cabinScale(holdAt), text: 'HOLD' },
+    { at: holdAt, text: 'HOLD' },
   ];
   return { cabin: mesh, placards, jewels };
 }
