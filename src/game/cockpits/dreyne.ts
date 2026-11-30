@@ -120,6 +120,90 @@ function makeRib(P: Palette) {
     strut(m, a, b, w, d, c, stripe, [P.ivory, P.bronze, P.dark], P.bronze);
 }
 
+/**
+ * A point on a canopy's raked glass, seen along the screen slope (sx, sy) from the rest eye. The glass leans back
+ * toward the pilot as it rises: its depth is z0 at eye height and z0 / (1 + rake * sy) elsewhere.
+ */
+function onRake(sx: number, sy: number, z0: number, rake: number): Vec {
+  const z = z0 / (1 + rake * sy);
+  return [sx * z, sy * z, z];
+}
+
+type Rib = ReturnType<typeof makeRib>;
+
+interface CanopyShape {
+  /** The left half of the frame from the outer dash corner up to the crown, as screen slopes from the rest eye. */
+  arch: readonly (readonly [sx: number, sy: number])[];
+  z0: number;
+  rake: number;
+  /** Frame rib size. */
+  width: number;
+  depth: number;
+  frame: number;
+  stripe: number;
+  /** Thin gilt ribs from an arch joint down toward the nose, ending (behind the dash) at this screen slope. */
+  fans: readonly (readonly [joint: number, sx: number])[];
+  /** The joint whose rib runs back over the pilot's head, and the side joint where the upper side rail leaves. */
+  overhead: number;
+  side: number;
+  /** Rivet studs at every joint instead of gilt corner blocks. */
+  studs?: boolean;
+}
+
+/**
+ * One deliberate canopy frame, mirrored: the arch rises from the outer dash corners and meets overhead ahead of the
+ * pilot, with fanning ribs below it, roof ribs back over the head, and a sill rail and side rail wrapping aft.
+ */
+function canopy(mesh: Model, P: Palette, rib: Rib, c: CanopyShape): void {
+  const on = (sx: number, sy: number): Vec => onRake(sx, sy, c.z0, c.rake);
+  const sill = on(0, -0.36);
+  const crown = on(0, c.arch[c.arch.length - 1][1]);
+  for (const side of [-1, 1]) {
+    const path = c.arch.map(([sx, sy]) => on(side * sx, sy));
+    ribPath(mesh, path, c.width, c.depth, c.frame, c.stripe, [P.ivory, P.bronze, P.dark], P.bronze);
+    for (let i = 1; i < path.length - 1; i++) {
+      const [x, y, z] = path[i];
+      if (c.studs) {
+        block(mesh, x, y, z - c.depth * 1.15, 0.034, 0.034, 0.018, P.bronze, P.gold);
+        block(mesh, x, y, z - c.depth * 1.15 - 0.022, 0.016, 0.016, 0.008, P.gilt, P.bronze);
+      } else {
+        block(mesh, x, y, z - c.depth * 1.1, 0.036, 0.032, 0.022, P.gilt, P.bronze);
+      }
+    }
+    // Thin gilt ribs fanning down from the arch toward the nose, outside the combiner.
+    for (const [joint, sx] of c.fans) rib(mesh, path[joint], on(side * sx, -0.30), 0.022, 0.026, P.gold, P.gilt);
+    // The roof: a rib from the upper arch back over the pilot's head to the spine.
+    const [hx, hy, hz] = path[c.overhead];
+    const roof: Vec = [hx * 0.5, hy + 0.24, hz * 0.62];
+    rib(mesh, path[c.overhead], roof, c.width * 0.7, c.depth * 0.7, c.frame, c.stripe);
+    rib(mesh, roof, [0, hy + 0.42, hz * 0.42], c.width * 0.7, c.depth * 0.7, c.frame, c.stripe);
+    // The wrap: a heavy sill rail and a lighter upper rail sweeping aft past the pilot's shoulders.
+    const b = path[0], m = path[c.side];
+    const sillAft: Vec = [b[0] * 1.42, b[1] + 0.30, b[2] * 0.64];
+    const upperAft: Vec = [m[0] * 1.5, m[1] + 0.55, m[2] * 0.64];
+    rib(mesh, b, sillAft, c.width * 1.3, c.depth * 1.3, P.panel, P.gold);
+    rib(mesh, m, upperAft, c.width * 0.75, c.depth * 0.8, c.frame, c.stripe);
+
+    // The glass: lancet panes fanning to the sill, a stronger-tinted side light, and a slim reflected line.
+    for (let i = 1; i < path.length; i++) pane(mesh, [path[i - 1], path[i], sill], P.glassMain, i > path.length - 3 ? 0.03 : 0.042);
+    pane(mesh, [b, sillAft, upperAft, m], P.glassSide, 0.065);
+    pane(mesh, [path[c.overhead], roof, [0, hy + 0.42, hz * 0.42], crown], P.glassSide, 0.05);
+    const g0 = on(side * 0.16, 0.66), g1 = on(side * 0.50, 0.50);
+    pane(mesh, [g0, g1, [g1[0], g1[1] - 0.04, g1[2]], [g0[0], g0[1] - 0.04, g0[2]]], P.glassLine, 0.09);
+  }
+  // The spine from the crown back over the pilot.
+  rib(mesh, crown, [0, crown[1] + 0.2, crown[2] * 0.45], c.width * 0.8, c.depth * 0.8, P.gold, P.gilt);
+}
+
+/** The plate along a right-hand screen tower's lip that carries the speed strip (the left one carries the jewels). */
+function friezePlate(mesh: Model, P: Palette, q: (side: number, u: number, v: number, d: number) => Vec, side: number): Plane {
+  const at = (u: number, v: number, d: number): Vec => q(side, u, v, d);
+  const front = [at(-0.82, -0.86, -0.215), at(0.12, -0.86, -0.215), at(0.12, -0.62, -0.215), at(-0.82, -0.62, -0.215)];
+  const back = [at(-0.82, -0.86, -0.15), at(0.12, -0.86, -0.15), at(0.12, -0.62, -0.15), at(-0.82, -0.62, -0.15)];
+  slab(mesh, front, back, P.bronze, P, false);
+  return plane(front[0], front[1], front[2]);
+}
+
 /** Stepped Art-Deco ziggurat cap atop a screen tower (the race's signature silhouette from design.ts). */
 function decoTowerCrown(
   mesh: Model,
@@ -325,16 +409,16 @@ const FIGHTER_UFP = { y0: -0.375, y1: -0.64, z: 1.49, lean: 0.22, hw: 0.255, dep
 const FIGHTER_PROJECTOR: Vec = [0, -0.39, 1.487];
 
 const FIGHTER_INSTRUMENTS: readonly Instrument[] = [
-  { kind: 'ann', w: 50, h: 15, x: 0, y: 50 },
+  { kind: 'ann', w: 50, h: 15, x: 0, y: 55 },
   { kind: 'arm', w: 40, h: 15, ground: 0x160c16, x: -124, y: 17 },
   { kind: 'nav', w: 30, h: 30, x: 124, y: 10 },
   { kind: 'strip', w: 52, h: 5, x: 76, y: 38 },
 ];
 
-const FIGHTER_RADAR = { cx: 0, cy: -0.775, cz: 1.135, tilt: 0.36, scale: 1.05 };
+const FIGHTER_RADAR = { cx: 0, cy: -0.735, cz: 1.135, tilt: 0.36, scale: 1.05 };
 const FIGHTER_LAMPS: readonly Vec[] = [
-  [-0.26, -0.605, 1.04], [-0.16, -0.605, 1.04],
-  [0.16, -0.605, 1.04], [0.26, -0.605, 1.04],
+  [-0.26, -0.565, 1.04], [-0.16, -0.565, 1.04],
+  [0.16, -0.565, 1.04], [0.26, -0.565, 1.04],
 ];
 
 function buildFighter(): {
@@ -345,48 +429,12 @@ function buildFighter(): {
   const P = FIGHTER_PAL, rib = makeRib(P), mesh: Model = [];
   const placards: { at: Vec; text: string }[] = [];
 
-  // Raked Art-Deco ziggurat wrap canopy: struts sweep from outer-low dash corners UP, INWARD & BACK overhead.
-  const zigguratLeft: readonly Vec[] = [
-    [-2.92, -1.00, 3.20],
-    [-2.38, 0.38, 3.02],
-    [-2.10, 0.52, 2.96], // ziggurat step 1
-    [-1.56, 1.34, 2.78],
-    [-1.30, 1.48, 2.72], // ziggurat step 2
-    [-0.50, 2.24, 2.50],
-    [0.00, 2.52, 2.38],  // overhead sunburst apex (above top of rest view)
-  ];
-  for (const side of [-1, 1]) {
-    const path = zigguratLeft.map(([x, y, z]): Vec => [side * x, y, z]);
-    ribPath(mesh, path, 0.068, 0.082, P.burgundy, P.gold, [P.ivory, P.bronze, P.dark], P.bronze);
-    // Stepped gilt Art-Deco corner blocks at each ziggurat shoulder.
-    for (const idx of [1, 2, 3, 4, 5]) {
-      const [x, y, z] = path[idx];
-      block(mesh, x, y, z - 0.088, 0.042, 0.036, 0.024, P.gilt, P.bronze);
-    }
-    // Secondary inward-raking sunrise mullion from outer side sill to upper ziggurat shoulder.
-    rib(mesh, [side * 3.88, -0.82, 2.58], [side * 2.10, 0.52, 2.96], 0.048, 0.058, P.panel, P.gilt);
-    // Overhead wrap ribs continuing aft over the pilot's head.
-    rib(mesh, [side * 1.30, 1.48, 2.72], [side * 0.68, 2.18, 1.78], 0.042, 0.048, P.bronze, P.gold);
-    rib(mesh, [side * 0.68, 2.18, 1.78], [0, 2.48, 1.36], 0.046, 0.052, P.bronze, P.gold);
-    // Canopy waist rail sweeping aft along the cockpit sill.
-    rib(mesh, [side * 2.92, -1.00, 3.20], [side * 4.35, -0.68, 2.05], 0.095, 0.105, P.panel, P.gold);
-    // Upper side canopy rail wrapping back toward the headrest.
-    rib(mesh, [side * 2.38, 0.38, 3.02], [side * 4.65, 1.28, 2.12], 0.052, 0.064, P.burgundy, P.gold);
-
-    // Main forward raked glazing panes (subtle teal tint) + side wrap panes (warm rose-plum tint).
-    const sill: Vec = [0, -1.08, 3.12];
-    pane(mesh, [path[0], path[2], sill], P.glassMain, 0.042);
-    pane(mesh, [path[2], path[4], sill], P.glassMain, 0.036);
-    pane(mesh, [path[4], path[6], sill], P.glassMain, 0.030);
-    pane(mesh, [[side * 3.88, -0.82, 2.58], [side * 4.65, 1.28, 2.12], path[2], path[0]], P.glassSide, 0.065);
-    // Crisp specular reflection glint across each forward raked pane.
-    pane(mesh, [
-      [side * 0.24, 1.88, 2.66], [side * 1.18, 1.56, 2.78],
-      [side * 1.22, 1.50, 2.79], [side * 0.28, 1.82, 2.67],
-    ], P.glassLine, 0.09);
-  }
-  // Overhead central Art-Deco sunburst spine.
-  rib(mesh, [0, 2.52, 2.38], [0, 2.48, 1.36], 0.052, 0.058, P.gold, P.gilt);
+  // A slender pointed Dreyne lancet, raked back over the pilot, with thin gilt ribs fanning down toward the bow.
+  canopy(mesh, P, rib, {
+    arch: [[-1.04, -0.34], [-0.97, 0.0], [-0.87, 0.27], [-0.72, 0.50], [-0.50, 0.70], [-0.25, 0.88], [0, 1.0]],
+    z0: 3.15, rake: 0.3, width: 0.068, depth: 0.082, frame: P.burgundy, stripe: P.gold,
+    fans: [[3, -0.47], [4, -0.38]], overhead: 4, side: 2,
+  });
 
   // Swept low Art-Deco horseshoe coaming (dips low in the centre so the yacht bow stands clear).
   const coamFront: Vec[] = [
@@ -453,8 +501,8 @@ function buildFighter(): {
 
   // Central 12-sided Art-Deco chronometer radar & four status lamps.
   decoRadarBinnacle(mesh, FIGHTER_RADAR.cx, FIGHTER_RADAR.cy, FIGHTER_RADAR.cz, FIGHTER_RADAR.tilt, FIGHTER_RADAR.scale, P);
-  block(mesh, 0, -0.945, 1.075, 0.052, 0.024, 0.012, P.gold, P.bronze);
-  placards.push({ at: [0, -0.945, 1.061], text: 'RDR' });
+  block(mesh, 0, -0.905, 1.075, 0.052, 0.024, 0.012, P.gold, P.bronze);
+  placards.push({ at: [0, -0.905, 1.061], text: 'RDR' });
   for (let i = 0; i < FIGHTER_LAMPS.length; i++) {
     const [x, y, z] = FIGHTER_LAMPS[i];
     block(mesh, x, y, z, 0.034, 0.022, 0.018, P.gold, P.bronze);
@@ -537,8 +585,8 @@ export const dreyneFighter: CockpitDesign = {
     return {
       cabin,
       bow: buildDecoBow({
-        y0: 1.55, y1: 4.86, wMax: 1.52, zRidge0: -0.74, zRidge1: -1.24,
-        collarA: 3.55, collarB: 4.18, tipStart: 4.18,
+        y0: 1.0, y1: 4.3, wMax: 1.3, zRidge0: -0.58, zRidge1: -0.80,
+        collarA: 3.15, collarB: 3.7, tipStart: 3.7,
       }),
       bowNear: 1.85,
       controls: buildControls([1.17, -0.70, 0.92], [-1.20, -0.70, 0.92], dreyneHardware),
@@ -586,19 +634,19 @@ const SHUTTLE_COMBINER_GLASS: readonly Vec[] = [
   shuttleOnGlass(-0.45, 0.54),
 ];
 
-const SHUTTLE_PROJECTOR: Vec = [0, -0.435, 1.50];
+const SHUTTLE_PROJECTOR: Vec = [0, -0.343, 1.497];
 
 const SHUTTLE_INSTRUMENTS: readonly Instrument[] = [
-  { kind: 'ann', w: 50, h: 15, x: -124, y: 17 },
-  { kind: 'arm', w: 40, h: 15, ground: 0x160c16, x: -49, y: 40 },
+  { kind: 'ann', w: 50, h: 15, x: 0, y: 52 },
+  { kind: 'arm', w: 40, h: 15, ground: 0x160c16, x: -124, y: 17 },
   { kind: 'nav', w: 30, h: 30, x: 114, y: 10 },
-  { kind: 'strip', w: 52, h: 5, x: 49, y: 40 },
+  { kind: 'strip', w: 52, h: 5, x: 81, y: 39 },
 ];
 
-const SHUTTLE_RADAR = { cx: 0, cy: -0.78, cz: 1.14, tilt: 0.35, scale: 1.06 };
+const SHUTTLE_RADAR = { cx: 0, cy: -0.74, cz: 1.14, tilt: 0.35, scale: 1.06 };
 const SHUTTLE_LAMPS: readonly Vec[] = [
-  [-0.26, -0.615, 1.05], [-0.16, -0.615, 1.05],
-  [0.16, -0.615, 1.05], [0.26, -0.615, 1.05],
+  [-0.26, -0.575, 1.05], [-0.16, -0.575, 1.05],
+  [0.16, -0.575, 1.05], [0.26, -0.575, 1.05],
 ];
 
 /** Decorative 3D octagonal gilded Art-Deco salon clock dial on the right tower crown. */
@@ -633,43 +681,12 @@ function buildShuttle(): {
 
   // Roomier raked multi-pane yacht windscreen + overhead skylight brow.
   // Primary fluted A-pillars sweep from low outer dash corners UP, INWARD & BACK to an overhead apex.
-  const pillarLeft: readonly Vec[] = [
-    [-3.38, -0.95, 3.38],
-    [-2.36, 0.64, 3.02],
-    [-2.10, 0.80, 2.95], // Deco step shoulder
-    [-1.16, 1.82, 2.60],
-    [0.00, 2.46, 2.32],  // overhead apex (above top of screen)
-  ];
-  for (const side of [-1, 1]) {
-    const path = pillarLeft.map(([x, y, z]): Vec => [side * x, y, z]);
-    ribPath(mesh, path, 0.062, 0.076, P.burgundy, P.gilt, [P.ivory, P.gold, P.dark], P.gold);
-    for (const idx of [1, 2, 3]) {
-      const [x, y, z] = path[idx];
-      block(mesh, x, y, z - 0.082, 0.040, 0.034, 0.022, P.gilt, P.bronze);
-    }
-    // Sloped Art-Deco chevron skylight transom curving down toward the sides (never a flat horizontal beam).
-    rib(mesh, [0, 2.08, 2.46], path[3], 0.044, 0.052, P.gold, P.gilt);
-    rib(mesh, path[3], [side * 2.74, 1.22, 2.72], 0.046, 0.056, P.burgundy, P.gold);
-    rib(mesh, [side * 2.74, 1.22, 2.72], [side * 4.55, 0.48, 2.08], 0.050, 0.060, P.burgundy, P.gold);
-    // Aft side-quarterlight mullion sweeping UP & INWARD from wide salon sill to upper transom.
-    rib(mesh, [side * 4.52, -0.76, 2.36], [side * 2.74, 1.22, 2.72], 0.054, 0.064, P.ivory, P.gold);
-    // Salon sill rail sweeping aft.
-    rib(mesh, path[0], [side * 4.65, -0.72, 2.18], 0.095, 0.105, P.ivory, P.gold);
-    // Overhead stepped Deco ceiling bands sweeping back over the pilot.
-    rib(mesh, path[3], [side * 0.82, 2.26, 1.65], 0.042, 0.048, P.gold, P.gilt);
-
-    // Panoramic centre windscreen pane + side wrap quarterlight + upper skylight pane.
-    const sill: Vec = [0, -1.04, 3.24];
-    pane(mesh, [path[0], path[2], sill], P.glassMain, 0.036);
-    pane(mesh, [path[2], path[3], [0, 2.08, 2.46], sill], P.glassMain, 0.030);
-    pane(mesh, [path[0], [side * 4.52, -0.76, 2.36], [side * 2.74, 1.22, 2.72], path[2]], P.glassSide, 0.058);
-    pane(mesh, [[0, 2.08, 2.46], path[3], path[4]], P.glassSide, 0.050);
-    pane(mesh, [
-      [side * 0.30, 1.78, 2.66], [side * 1.45, 1.38, 2.84],
-      [side * 1.50, 1.32, 2.85], [side * 0.35, 1.72, 2.67],
-    ], P.glassLine, 0.085);
-  }
-  rib(mesh, [0, 2.46, 2.32], [0, 2.48, 1.35], 0.048, 0.054, P.gold, P.gilt);
+  // A broader pointed lancet raked back into a roof over the salon seat, its gilt ribs fanning toward the bow.
+  canopy(mesh, P, rib, {
+    arch: [[-1.12, -0.34], [-1.06, 0.0], [-0.96, 0.28], [-0.80, 0.52], [-0.57, 0.72], [-0.29, 0.88], [0, 0.98]],
+    z0: 3.3, rake: 0.34, width: 0.064, depth: 0.078, frame: P.burgundy, stripe: P.gilt,
+    fans: [[3, -0.50], [4, -0.40]], overhead: 4, side: 2,
+  });
 
   // Wide curved champagne-cream & burgundy horseshoe salon desk ("one horseshoe desk, far in the middle and curving near").
   const deskFar: Vec[] = [
@@ -747,8 +764,8 @@ function buildShuttle(): {
 
   // Central radar binnacle + status lamps.
   decoRadarBinnacle(mesh, SHUTTLE_RADAR.cx, SHUTTLE_RADAR.cy, SHUTTLE_RADAR.cz, SHUTTLE_RADAR.tilt, SHUTTLE_RADAR.scale, P);
-  block(mesh, 0, -0.95, 1.085, 0.050, 0.022, 0.012, P.gold, P.bronze);
-  placards.push({ at: [0, -0.95, 1.071], text: 'RDR' });
+  block(mesh, 0, -0.93, 1.085, 0.050, 0.022, 0.012, P.gold, P.bronze);
+  placards.push({ at: [0, -0.93, 1.071], text: 'RDR' });
   for (let i = 0; i < SHUTTLE_LAMPS.length; i++) {
     const [x, y, z] = SHUTTLE_LAMPS[i];
     block(mesh, x, y, z, 0.032, 0.020, 0.016, P.gold, P.bronze);
@@ -756,14 +773,14 @@ function buildShuttle(): {
   }
 
   // Low sleek brass projector pod + wide Art-Deco fan combiner on twin slender struts.
-  block(mesh, 0, -0.425, 1.56, 0.15, 0.016, 0.08, P.gold, P.bronze);
-  block(mesh, 0, -0.408, 1.56, 0.085, 0.008, 0.048, P.burgundy, P.gilt, 0x9a7840);
+  block(mesh, 0, -0.33, 1.56, 0.15, 0.016, 0.08, P.gold, P.bronze);
+  block(mesh, 0, -0.313, 1.56, 0.085, 0.008, 0.048, P.burgundy, P.gilt, 0x9a7840);
   face(mesh, [
-    [-0.068, -0.428, 1.495], [0.068, -0.428, 1.495],
-    [0.068, -0.444, 1.492], [-0.068, -0.444, 1.492],
+    [-0.068, -0.336, 1.495], [0.068, -0.336, 1.495],
+    [0.068, -0.352, 1.492], [-0.068, -0.352, 1.492],
   ], P.dark);
   for (const s of [-1, 1]) {
-    rib(mesh, [s * 0.26, -0.41, 1.55], [s * 0.41, SHUTTLE_COMBINER.bot, SHUTTLE_COMBINER.z],
+    rib(mesh, [s * 0.26, -0.318, 1.55], [s * 0.41, SHUTTLE_COMBINER.bot, SHUTTLE_COMBINER.z],
       1.2 * SHUTTLE_COMBINER.z / 160.9, 0.016, P.gilt, P.gold);
   }
   combinerFrame(mesh, SHUTTLE_COMBINER_GLASS, (sx, sy) => {
@@ -787,7 +804,7 @@ function buildShuttle(): {
   buildSalonClock(mesh, rightCrown, 144, 10, P);
   const bridgeP = plane(bridgeFront[0], bridgeFront[1], bridgeFront[2]);
 
-  const planes: Plane[] = [leftCrown, bridgeP, rightCrown, bridgeP];
+  const planes: Plane[] = [bridgeP, leftCrown, rightCrown, friezePlate(mesh, P, shuttleTowerPoint, 1)];
   SHUTTLE_INSTRUMENTS.forEach((ins, i) =>
     instrumentWindow(mesh, planes[i], ins, FIRST_INSTRUMENT + i, P, ins.kind === 'strip' ? 1 : 2));
 
@@ -815,8 +832,8 @@ export const dreyneShuttle: CockpitDesign = {
     return {
       cabin,
       bow: buildDecoBow({
-        y0: 1.50, y1: 5.15, wMax: 1.78, zRidge0: -0.76, zRidge1: -1.28,
-        collarA: 3.85, collarB: 4.48, tipStart: 4.48,
+        y0: 1.0, y1: 4.6, wMax: 1.5, zRidge0: -0.60, zRidge1: -0.84,
+        collarA: 3.4, collarB: 3.95, tipStart: 3.95,
       }),
       bowNear: 1.85,
       controls: buildControls([1.18, -0.70, 0.92], [-1.20, -0.70, 0.92], dreyneHardware),
@@ -867,16 +884,16 @@ const TRANSPORT_COMBINER_GLASS: readonly Vec[] = [
 const TRANSPORT_PROJECTOR: Vec = [0, -0.365, 1.46];
 
 const TRANSPORT_INSTRUMENTS: readonly Instrument[] = [
-  { kind: 'ann', w: 50, h: 15, x: -34, y: 40 },
+  { kind: 'ann', w: 50, h: 15, x: 0, y: 52 },
   { kind: 'arm', w: 40, h: 15, ground: 0x160c16, x: -126, y: 17 },
   { kind: 'nav', w: 30, h: 30, x: 126, y: 10 },
-  { kind: 'strip', w: 52, h: 5, x: 36, y: 40 },
+  { kind: 'strip', w: 52, h: 5, x: 82, y: 39 },
 ];
 
-const TRANSPORT_RADAR = { cx: 0, cy: -0.78, cz: 1.135, tilt: 0.35, scale: 1.06 };
+const TRANSPORT_RADAR = { cx: 0, cy: -0.74, cz: 1.135, tilt: 0.35, scale: 1.06 };
 const TRANSPORT_LAMPS: readonly Vec[] = [
-  [-0.265, -0.615, 1.04], [-0.165, -0.615, 1.04],
-  [0.165, -0.615, 1.04], [0.265, -0.615, 1.04],
+  [-0.265, -0.575, 1.04], [-0.165, -0.575, 1.04],
+  [0.165, -0.575, 1.04], [0.265, -0.575, 1.04],
 ];
 
 function buildTransport(): {
@@ -889,47 +906,16 @@ function buildTransport(): {
 
   // Heavy raked Clipper flight-deck windscreen: thick bronze-and-plum structural V-girders sweep from wide
   // outer dash corners UP, INWARD & BACK to an overhead bronze keystone, with sloped eyebrow skylights above.
-  const girderLeft: readonly Vec[] = [
-    [-3.66, -0.92, 3.48],
-    [-2.48, 0.56, 3.06],
-    [-1.42, 1.56, 2.64],
-    [-0.36, 2.24, 2.30],
-    [0.00, 2.38, 2.22], // overhead keystone (above top of screen)
-  ];
-  for (const side of [-1, 1]) {
-    const path = girderLeft.map(([x, y, z]): Vec => [side * x, y, z]);
-    ribPath(mesh, path, 0.084, 0.098, P.panel, P.gold, [P.bronze, P.iron, P.dark], P.bronze);
-    // Bolted bronze structural gusset plates at the girder joints.
-    for (const idx of [1, 2, 3]) {
-      const [x, y, z] = path[idx];
-      block(mesh, x, y, z - 0.102, 0.058, 0.048, 0.026, P.bronze, P.gold);
-      block(mesh, x, y, z - 0.128, 0.024, 0.020, 0.010, P.gilt, P.bronze);
-    }
-    // Sloped eyebrow transom ribs (angled chevron down toward the sides, framing raked upper skylight panes).
-    rib(mesh, [0, 2.04, 2.40], path[2], 0.056, 0.068, P.bronze, P.gold);
-    rib(mesh, path[2], [side * 3.24, 0.86, 2.72], 0.062, 0.074, P.panel, P.gold);
-    rib(mesh, [side * 3.24, 0.86, 2.72], [side * 4.78, 0.34, 1.98], 0.064, 0.076, P.panel, P.bronze);
-    // Heavy side cab post sweeping UP & INWARD from aft cab sill to eyebrow joint, continuing overhead.
-    rib(mesh, [side * 4.65, -0.78, 2.40], [side * 3.24, 0.86, 2.72], 0.074, 0.086, P.panel, P.gold);
-    rib(mesh, [side * 3.24, 0.86, 2.72], [side * 1.85, 1.92, 2.02], 0.056, 0.066, P.bronze, P.gold);
-    // Heavy freighter sill girder.
-    rib(mesh, path[0], [side * 4.75, -0.74, 2.15], 0.115, 0.125, P.iron, P.gold);
-    // Overhead structural roof ribs.
-    rib(mesh, path[2], [side * 0.78, 2.24, 1.56], 0.055, 0.062, P.bronze, P.gold);
-
-    // Main raked windscreen panes + raked upper eyebrow skylight panes + side cab panes.
-    const sill: Vec = [0, -1.02, 3.28];
-    pane(mesh, [path[0], path[1], path[2], sill], P.glassMain, 0.044);
-    pane(mesh, [sill, path[2], [0, 2.04, 2.40]], P.glassMain, 0.036);
-    pane(mesh, [[0, 2.04, 2.40], path[2], path[3], path[4]], P.glassSide, 0.062);
-    pane(mesh, [path[0], [side * 4.65, -0.78, 2.40], [side * 3.24, 0.86, 2.72], path[1]], P.glassSide, 0.072);
-    pane(mesh, [
-      [side * 0.34, 1.66, 2.66], [side * 1.55, 1.18, 2.92],
-      [side * 1.60, 1.11, 2.94], [side * 0.39, 1.59, 2.68],
-    ], P.glassLine, 0.08);
+  // A big round ring brow, raked back into the cab roof, riveted at every joint: heavy and plain.
+  const ring: [number, number][] = [];
+  for (let i = 0; i <= 6; i++) {
+    const a = Math.PI - i * Math.PI / 12;
+    ring.push([1.12 * Math.cos(a), -0.34 + 1.16 * Math.sin(a)]);
   }
-  // Heavy overhead bronze roof spine.
-  rib(mesh, [0, 2.38, 2.22], [0, 2.48, 1.30], 0.068, 0.074, P.bronze, P.gold);
+  canopy(mesh, P, rib, {
+    arch: ring, z0: 3.35, rake: 0.36, width: 0.11, depth: 0.12, frame: P.panel, stripe: P.bronze,
+    fans: [], overhead: 4, side: 2, studs: true,
+  });
 
   // Heavy armoured anti-glare coaming with bolted brass plates & cooling louvres.
   const coamFar: Vec[] = [
@@ -1012,8 +998,8 @@ function buildTransport(): {
 
   // Heavy 12-tick bronze radar binnacle + rugged status lamp blocks.
   decoRadarBinnacle(mesh, TRANSPORT_RADAR.cx, TRANSPORT_RADAR.cy, TRANSPORT_RADAR.cz, TRANSPORT_RADAR.tilt, TRANSPORT_RADAR.scale, P);
-  block(mesh, 0, -0.95, 1.075, 0.054, 0.024, 0.013, P.bronze, P.gold);
-  placards.push({ at: [0, -0.95, 1.060], text: 'RDR' });
+  block(mesh, 0, -0.91, 1.075, 0.054, 0.024, 0.013, P.bronze, P.gold);
+  placards.push({ at: [0, -0.91, 1.060], text: 'RDR' });
   for (let i = 0; i < TRANSPORT_LAMPS.length; i++) {
     const [x, y, z] = TRANSPORT_LAMPS[i];
     block(mesh, x, y, z, 0.036, 0.023, 0.019, P.bronze, P.gold);
@@ -1044,7 +1030,7 @@ function buildTransport(): {
     return F;
   };
   const clusterP = plane(clFront[0], clFront[1], clFront[2]);
-  const planes: Plane[] = [clusterP, armouredHood(-1, TRANSPORT_INSTRUMENTS[1]), armouredHood(1, TRANSPORT_INSTRUMENTS[2]), clusterP];
+  const planes: Plane[] = [clusterP, armouredHood(-1, TRANSPORT_INSTRUMENTS[1]), armouredHood(1, TRANSPORT_INSTRUMENTS[2]), friezePlate(mesh, P, transportConsolePoint, 1)];
   TRANSPORT_INSTRUMENTS.forEach((ins, i) =>
     instrumentWindow(mesh, planes[i], ins, FIRST_INSTRUMENT + i, P, ins.kind === 'strip' ? 1 : 2));
 
@@ -1071,8 +1057,8 @@ export const dreyneTransport: CockpitDesign = {
     return {
       cabin,
       bow: buildDecoBow({
-        y0: 1.45, y1: 6.25, wMax: 2.15, zRidge0: -0.78, zRidge1: -1.42,
-        collarA: 4.75, collarB: 5.50, tipStart: 5.50, promenade: true,
+        y0: 1.0, y1: 5.4, wMax: 1.8, zRidge0: -0.62, zRidge1: -0.90,
+        collarA: 4.1, collarB: 4.75, tipStart: 4.75, promenade: true,
       }),
       bowNear: 1.85,
       controls: buildControls([1.19, -0.70, 0.92], [-1.21, -0.70, 0.92], dreyneHardware),
