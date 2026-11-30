@@ -14,6 +14,7 @@ import { kaelosDestroyer } from './kaelosBridge';
 import { dreyneFighter, dreyneShuttle, dreyneTransport } from './dreyne';
 import { dreyneDestroyer } from './dreyneBridge';
 import { ixaraFighter, ixaraShuttle, ixaraTransport } from './ixara';
+import { ixaraDestroyer } from './ixaraBridge';
 import type { CockpitDesign } from './kit';
 import { morvakFighter, morvakShuttle, morvakTransport } from './morvak';
 import { morvakDestroyer } from './morvakBridge';
@@ -50,6 +51,7 @@ export const cockpitSeats: readonly (readonly [race: number, cls: number, design
   [R_IXARA, C_FIGHTER, ixaraFighter],
   [R_IXARA, C_SHUTTLE, ixaraShuttle],
   [R_IXARA, C_TRANSPORT, ixaraTransport],
+  [R_IXARA, C_DESTROYER, ixaraDestroyer],
   [R_MORVAK, C_FIGHTER, morvakFighter],
   [R_MORVAK, C_SHUTTLE, morvakShuttle],
   [R_MORVAK, C_TRANSPORT, morvakTransport],
