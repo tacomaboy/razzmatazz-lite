@@ -11,52 +11,71 @@ import { block, bowTransform, buildControls, combinerFrame, face, FIRST_INSTRUME
 
 const IVORY = 0xe5dbc1, METAL = 0xb8af9c, GOLD = 0xc49951, GILT = 0xf3cb76, BRONZE = 0x775636;
 const INK = 0x252b36, IRON = 0x535a65, SEAM = 0x34353b, BEVEL = 0xffefcd, DECK = 0x69717a;
+const JEWEL_INK = hex(0xf4dfb4);
 const material = { ivory: IVORY, panel: METAL, gold: GOLD, gilt: GILT, bronze: BRONZE, iron: IRON,
   dark: INK, seam: SEAM, bevel: BEVEL };
 const DECK_LOW = -4.05, DECK_HIGH = -2.20;
-const WINDOW = [[-15, 4], [-10, 8], [-6.4, 10.6], [6.4, 10.6], [10, 8], [15, 4]];
 const F = 270 / (2 * Math.tan(36 * Math.PI / 180));
 const TIP = Math.atan((.5 - horizon(C_DESTROYER)) * 270 / F);
 const H = bowTransform(TIP);
 const beam = (m: Model, a: Vec, b: Vec, w: number, d: number, color = IVORY, trim = GOLD): void =>
   rib(m, a, b, w, d, color, trim, [METAL, BRONZE, INK], BRONZE);
 
-function windowWall(m: Model): void {
-  // One wide forward pane, with swept side returns and a load-bearing roof beam.
-  const sill = WINDOW.map(([x, z]) => H(x, z, -4.36));
-  const head = WINDOW.map(([x, z]) => H(x, z - .62, 2.75));
-  for (let i = 1; i < WINDOW.length; i++) {
-    const a = sill[i - 1], b = sill[i], c = head[i], d = head[i - 1];
-    pane(m, [a, b, c, d], 0x739da9, i === 3 ? .023 : .045);
-    beam(m, a, b, .105, .15, IRON);
-    beam(m, d, c, .15, .26, IVORY);
-    const aft = ([x, y, z]: Vec): Vec => [x, y + 1.12, z - 3.9];
-    const soffit = [d, c, aft(c), aft(d)];
-    face(m, soffit, INK);
-    strip(m, soffit, 0, 1, .19, .22, GOLD);
-    if (i === 3) for (const u of [.08, .83]) strip(m, soffit, u, u + .09, .32, .43, 0xc7ddd8);
-    face(m, [a, b, H(WINDOW[i][0], WINDOW[i][1], DECK_LOW - .53),
-      H(WINDOW[i - 1][0], WINDOW[i - 1][1], DECK_LOW - .53)], METAL);
-    if (i < WINDOW.length - 1) beam(m, b, c, i === 2 || i === 3 ? .074 : .125, .1);
+function canopy(m: Model): void {
+  // The coaming is well ahead of the eye. The glazing rolls back to an overhead bow
+  // and around the sides, where the wing panes meet the bridge's shoulders.
+  const feet = [[-15, 4], [-10, 8], [-6.4, 10.6], [0, 10.6], [6.4, 10.6], [10, 8], [15, 4]];
+  const sill = feet.map(([x, z]) => H(x, z, -4.36));
+  const brow = [[-9, .96, 3.1], [-2.52, 3.36, 3.7], [-1.42, 4.07, 4.15], [0, 4.42, 4.3],
+    [1.42, 4.07, 4.15], [2.52, 3.36, 3.7], [9, .96, 3.1]] as Vec[];
+  const knee = sill.map(([x, y, z], i): Vec => {
+    const [a, b, c] = brow[i];
+    return [x * .42 + a * .58, y * .51 + b * .49, z * .48 + c * .52];
+  });
+  const roof = brow.map(([x, y, z]): Vec => [x, y + .34, z - 1.35]);
+  for (let i = 1; i < feet.length; i++) {
+    const a = sill[i - 1], b = sill[i], c = knee[i], d = knee[i - 1];
+    const tint = i === 1 || i === feet.length - 1 ? .045 : .023;
+    pane(m, [a, b, c], 0x739da9, tint);
+    pane(m, [a, c, d], 0x739da9, tint);
+    pane(m, [d, c, brow[i]], 0x739da9, tint);
+    pane(m, [d, brow[i], brow[i - 1]], 0x739da9, tint);
+    beam(m, a, b, .072, .094, IRON);
+    beam(m, brow[i - 1], brow[i], .084, .125, GOLD, GILT);
+    face(m, [brow[i - 1], brow[i], roof[i], roof[i - 1]], INK);
+    face(m, [a, b, H(feet[i][0], feet[i][1], DECK_LOW - .53),
+      H(feet[i - 1][0], feet[i - 1][1], DECK_LOW - .53)], METAL);
+  }
+  for (const i of [1, 5]) {
+    beam(m, sill[i], knee[i], .057, .076, GOLD, GILT);
+    beam(m, knee[i], brow[i], .052, .073, GOLD, GILT);
   }
 }
 
 function consoleBand(m: Model, far: boolean): void {
-  const bays = far ? 12 : 10, width = far ? 12.1 : 7.0;
-  const front = far ? 9.32 : 6.30, sweep = far ? 4.15 : 2.75;
-  const high = far ? -3.68 : -3.12, low = high - (far ? .37 : .52);
+  const bays = far ? 14 : 10, width = far ? 11.7 : 7.0;
+  const front = far ? 10.05 : 6.30, sweep = far ? 4.30 : 2.75;
+  const high = far ? -2.15 : -3.12, low = high - (far ? .54 : .52);
   const point = (i: number, z: number, h: number): Vec => {
     const t = i * 2 / bays - 1;
     const x = t * width;
-    const dip = far ? .45 * Math.max(0, 1 - Math.abs(x) / 3.6) : 0;
-    return H(x, front - t * t * sweep + z, h + (far ? .42 : .27) * Math.abs(t) - dip);
+    return H(x, front - t * t * sweep + z, h + (far ? .04 : .27) * Math.abs(t));
   };
   for (let i = 0; i < bays; i++) {
+    // Leave a clear sight line along the ship's spine between the forward stations.
+    if (far && (i === 6 || i === 7)) continue;
     const a = point(i, .65, high), b = point(i + 1, .65, high);
     const c = point(i + 1, 0, low), d = point(i, 0, low);
     const q = [a, b, c, d];
     face(m, q, IRON);
-    face(m, [d, c, point(i + 1, .15, DECK_LOW), point(i, .15, DECK_LOW)], i % 2 ? BRONZE : METAL);
+    if (far) {
+      const riser = [d, c, point(i + 1, .30, -4.38), point(i, .30, -4.38)];
+      face(m, riser, 0x454e5b);
+      strip(m, riser, .08, .92, .19, .24, IRON);
+      strip(m, riser, .036, .047, .11, .88, INK);
+    } else {
+      face(m, [d, c, point(i + 1, .15, DECK_LOW), point(i, .15, DECK_LOW)], METAL);
+    }
     face(m, [point(i, .94, high), point(i + 1, .94, high), b, a], IVORY);
     strip(m, q, 0, 1, 0, .075, GILT);
     strip(m, q, 0, 1, .92, 1, GOLD);
@@ -71,10 +90,19 @@ function consoleBand(m: Model, far: boolean): void {
     }
     stud(m, q, .95, .55, .027, GILT);
   }
-  if (far) for (const i of [2, 9]) {
+  if (far) for (const i of [3, 11]) {
     beam(m, point(i, .78, high), point(i, .78, high + .27), .052, .065, IRON, 0);
     beam(m, point(i, .78, high + .27), point(i, .78, high + .76), .023, .027, GOLD, 0);
     block(m, ...point(i, .78, high + .76), .042, .037, .032, 0xc3eee3, BRONZE);
+  }
+  if (far) for (const i of [6, 8]) {
+    face(m, [point(i, 0, low), point(i, .65, high), point(i, .94, high), point(i, .94, -4.38),
+      point(i, .30, -4.38)], BRONZE);
+  }
+  if (far) {
+    // Join the two console wings below the bow's line of sight.
+    face(m, [point(6, .30, -4.10), point(8, .30, -4.10),
+      point(8, .30, -4.38), point(6, .30, -4.38)], IRON);
   }
 }
 
@@ -86,7 +114,7 @@ function deckPlate(m: Model, x0: number, x1: number, z0: number, z1: number, y: 
 
 function floor(m: Model): void {
   const lines = [-15, -6.4, -3.8, -1.14, 1.14, 3.8, 6.4, 15];
-  // Trim the foredeck to the same footprint as the window wall so it cannot show through the side panes.
+  // Trim the foredeck to the coaming so it cannot show through the side panes.
   const rows = [[1.4, 15], [4, 15], [6, 12.5], [8, 10], [10.6, 6.4]];
   for (let row = 1; row < rows.length; row++) for (let i = 1; i < lines.length; i++) {
     const p = (x: number, r: number): Vec => {
@@ -105,27 +133,29 @@ function floor(m: Model): void {
     strip(m, q, 0, 1, .04, .06, GOLD);
     face(m, [H(x, 2.66, DECK_HIGH), H(edge, 2.66, DECK_HIGH),
       H(edge, 2.66, DECK_LOW), H(x, 2.66, DECK_LOW)], IRON);
-    const posts = [H(x, 1.48, DECK_HIGH + .38), H(side * 1.33, 2.57, DECK_HIGH + .38),
-      H(side * 2.54, 2.66, DECK_HIGH + .38), H(side * 4.35, 2.66, DECK_HIGH + .38)];
+    const rail = [[1.21, 1.84], [1.28, 2.62], [2.57, 2.62], [3.05, 2.62], [3.37, 2.30]];
+    const posts = rail.map(([x, z]) => H(side * x, z, DECK_HIGH + .58));
     posts.forEach((p, i) => {
-      beam(m, p, [p[0], p[1] - .36, p[2] + .10], .037, .048, IVORY);
+      beam(m, p, H(side * rail[i][0], rail[i][1], DECK_HIGH), .041, .053, IVORY);
       if (i) beam(m, posts[i - 1], p, .042, .057, GOLD, GILT);
     });
   }
-  deckPlate(m, -1.14, 1.14, .12, 1.72, DECK_HIGH, INK);
+  const landing = deckPlate(m, -1.14, 1.14, .12, 1.72, DECK_HIGH, DECK);
+  for (const u of [.08, .90]) strip(m, landing, u, u + .02, 0, 1, SEAM);
   for (let i = 0; i < 5; i++) {
     const z = 1.72 + i * .75, y = DECK_HIGH - i * .37, nose = z + .75;
     const q = deckPlate(m, -1.14, 1.14, z, nose, y, DECK);
     face(m, [q[0], q[1], H(1.14, nose, y - .37), H(-1.14, nose, y - .37)], IRON);
     strip(m, q, .03, .97, .015, .22, INK);
     strip(m, q, .05, .95, .023, .085, GOLD, .009);
+    for (const u of [.13, .86]) strip(m, q, u, u + .009, .25, .98, SEAM);
     for (const u of [.075, .89]) strip(m, q, u, u + .035, .095, .16, 0xd8e7d5, .011);
   }
 }
 
 function crewChair(m: Model, side: number): void {
   const P = (x: number, z: number, y: number): Vec =>
-    H(side * (5.26 + x * .87 - z * .49), 5.26 + z * .87 + x * .49, DECK_LOW + y * 1.33);
+    H(side * (4.50 + x * .89 - z * .46), 4.54 + z * .89 + x * .46, DECK_LOW + y * 1.48);
   const box = (w: number, z0: number, z1: number, y0: number, y1: number, color: number): void => {
     const run = (y: number): Vec[] => [P(-w, z0, y), P(w, z0, y), P(w, z1, y), P(-w, z1, y)];
     const a = run(y1), b = run(y0), from = m.length;
@@ -136,40 +166,40 @@ function crewChair(m: Model, side: number): void {
   };
   box(.31, -.27, .34, .02, .13, IRON);
   box(.15, -.14, .21, .13, .60, BRONZE);
-  box(.42, -.31, .44, .58, .75, 0x414c60);
+  box(.49, -.31, .54, .58, .75, 0x526582);
   const backAt = (x: number, y: number, lift = 0): Vec => P(x, -.31 - (y - .72) * .17 - lift, y);
-  const back = [backAt(-.33, 1.48), backAt(.33, 1.48), backAt(.44, 1.31),
-    backAt(.36, .69), backAt(-.36, .69), backAt(-.44, 1.31)];
+  const back = [backAt(-.37, 1.48), backAt(.37, 1.48), backAt(.49, 1.31),
+    backAt(.39, .69), backAt(-.39, .69), backAt(-.49, 1.31)];
   const cushion = back.map(([x, y, z]): Vec => [x - side * .068, y + .034, z + .119]);
   join(m, back, cushion, [METAL, GOLD, BRONZE, IRON, BRONZE, GOLD]);
-  face(m, cushion, 0x414c60);
+  face(m, cushion, 0x526582);
   face(m, back, METAL);
   face(m, [backAt(-.30, 1.39, .01), backAt(.30, 1.39, .01), backAt(.33, .88, .01), backAt(-.33, .88, .01)], INK);
   face(m, [backAt(-.20, 1.26, .014), backAt(.20, 1.26, .014), backAt(.20, 1.21, .014), backAt(-.20, 1.21, .014)], GOLD);
   box(.18, -.50, -.33, 1.45, 1.55, BRONZE);
-  box(.29, -.54, -.27, 1.53, 1.75, 0x414c60);
-  for (const x of [-.41, .41]) {
+  box(.32, -.54, -.27, 1.53, 1.75, 0x526582);
+  for (const x of [-.49, .49]) {
     beam(m, P(x, -.17, .73), P(x, -.17, 1.02), .039, .046, IRON, 0);
-    beam(m, P(x, -.23, 1.02), P(x, .35, 1.02), .049, .052, METAL, GOLD);
+    beam(m, P(x, -.23, 1.02), P(x, .53, 1.02), .063, .070, METAL, GOLD);
   }
 }
 
 const instrument = (kind: Instrument['kind'], w: number, h: number, x: number, y: number): Instrument =>
   ({ kind, w, h, x: x * F_REF / F, y: (y - 135) * F_REF / F });
 const INSTRUMENTS = [
-  instrument('ann', 50, 15, -84, 141),
-  instrument('arm', 40, 15, -89, 169),
+  instrument('ann', 50, 15, -91, 127),
+  instrument('arm', 40, 15, -89, 156),
   instrument('nav', 30, 30, 150, 145),
-  instrument('strip', 52, 5, 119, 177),
+  instrument('strip', 52, 5, 108, 173),
 ];
-const STICK: Vec = [1.26, -.94, 1.15], THROTTLE: Vec = [-1.26, -.95, 1.15];
+const STICK: Vec = [1.33, -.88, 1.31], THROTTLE: Vec = [-1.33, -.89, 1.31];
 
 function armConsoles(m: Model): Vec[] {
   const lights: Vec[] = [];
   for (const side of [-1, 1] as const) {
     const pivot = side > 0 ? STICK : THROTTLE;
-    block(m, pivot[0], pivot[1] - .12, 1.00, .155, .10, .48, IVORY, BRONZE);
-    block(m, pivot[0], pivot[1] - .21, 1.00, .17, .035, .48, INK, GOLD);
+    block(m, pivot[0], pivot[1] - .12, pivot[2] - .21, .127, .10, .34, IVORY, BRONZE);
+    block(m, pivot[0], pivot[1] - .21, pivot[2] - .21, .14, .035, .34, INK, GOLD);
     const x = side * 1.12;
     const P = plane([x, -.84, 1.88], [x + 1, -.84, 1.88 + side * .31], [x, -1.84, 1.43]);
     // Taper the bezel toward its far edge, on the same toed-in plane as the live glass.
@@ -193,7 +223,7 @@ function plate(m: Model, P: Plane, x: number, y: number, w: number, h: number): 
 }
 
 function helmInstruments(m: Model) {
-  const panels = [[-2.45, -.33, 5.75], [-2.36, -.97, 4.70], [4.83, -.33, 5.96], [2.43, -1.06, 4.70]] as const;
+  const panels = [[-2.45, -.33, 5.75], [-2.36, -.97, 4.70], [4.83, -.33, 5.96], [2.30, -.84, 4.02]] as const;
   const planes = panels.map(([x, y, z]) => plane([x, y, z], [x + 1, y, z + Math.sign(x) * .36], [x, y - 1, z - .45]));
   INSTRUMENTS.forEach((ins, i) => {
     const w = ins.w / 2 + 6, h = ins.h / 2 + (i === 1 ? 12 : 6);
@@ -204,7 +234,7 @@ function helmInstruments(m: Model) {
   const jewels = ([['PWR', S_PWR], ['ENG', S_ENG], ['JAM', S_JAM]] as const).map(([label, sig], i) => {
     const left = x - 18 + i * 16;
     const j = jewelLamp(m, planes[1], { label, sig, ink: i + 5 }, left, left + 10, y + 12, material);
-    return { ...j, inkColor: hex(BEVEL), bevel: hex(SEAM) };
+    return { ...j, inkColor: JEWEL_INK, bevel: hex(SEAM) };
   });
 
   // A raised scope on the starboard half of the arc leaves the stairs open straight ahead.
@@ -278,7 +308,7 @@ export const heliosDestroyer: CockpitDesign = {
   bowCut: BOW_CUT,
   build() {
     const cabin: Model = [];
-    windowWall(cabin);
+    canopy(cabin);
     consoleBand(cabin, true);
     consoleBand(cabin, false);
     floor(cabin);

@@ -35,6 +35,7 @@ import { NEB_RES, NEB_W, Sector } from '../../src/world/sector';
 import { sectorDef } from '../../src/world/surface';
 import { drawCockpit, drawTurretSight, turretSightStatus, type CockpitView } from '../../src/ui/cockpit';
 import { deckPlan } from '../../src/ui/cockpit/design';
+import { glyphBits } from '../../src/ui/font';
 import { dash, resetDash } from '../../src/ui/cockpit/pages';
 import { resetFx } from '../../src/ui/cockpit/fx';
 import { RAZZ } from '../../src/ui/scenes/razz';
@@ -639,6 +640,18 @@ for (const [race, cls, design] of cockpitSeats) {
 
   // The pictures land pixel for pixel: at rest every pixel of each screen's picture is on the screen as drawn.
   frame();
+  const jewels = bridge ? design.build().jewels ?? [] : [];
+  if (bridge) {
+    // At the top of the view the leading ribs should be well inboard of their knees.
+    const rib = (y: number, start: number, end: number): number =>
+      image.ids.subarray(y * W3 + start, y * W3 + end).indexOf(CABIN_ID) + start;
+    const portTop = rib(12, 40, 135), portKnee = rib(105, 40, 135);
+    const starboardTop = rib(12, 345, 440), starboardKnee = rib(105, 345, 440);
+    test(portKnee >= 40 && starboardTop >= 345 && portTop > portKnee + 15 && starboardKnee > starboardTop + 15,
+      `the canopy ribs converge toward the crown (${portKnee} to ${portTop}, ${starboardKnee} to ${starboardTop})`);
+    test(image.ids.subarray(180, 300).every(id => id !== CABIN_ID), 'the canopy crown clears the top of the view');
+    test(jewels.length === 3, 'the arm panel carries three signal labels');
+  }
   for (const side of [0, 1]) {
     const pic = cockpit.picture(side), r = dash.rects;
     let same = 0;
@@ -712,6 +725,32 @@ for (const [race, cls, design] of cockpitSeats) {
         for (let k = 0; k < cockpit.instruments.length; k++) {
           const r = cockpit.instRects;
           test(r[k * 4 + 2] > 0 && r[k * 4] >= 0 && r[k * 4 + 1] >= 0 && r[k * 4] + r[k * 4 + 2] <= W3 && r[k * 4 + 1] + r[k * 4 + 3] <= H3, `the ${cockpit.instruments[k].kind} instrument is whole on the frame (turn ${turn}, steer ${steer}, throttle ${set})`);
+          if (bridge) {
+            const tex = cockpit.instrument(k), [x0, y0] = r.subarray(k * 4, k * 4 + 2);
+            let diff = 0;
+            for (let y = 0; y < tex.height; y++) for (let x = 0; x < tex.width; x++)
+              diff += Number(image.color[(y0 + y) * W3 + x0 + x] !== tex.color[y * tex.width + x]);
+            test(diff === 0, `the ${cockpit.instruments[k].kind} picture stays uncovered (turn ${turn}, ${diff} pixels differ)`);
+          }
+        }
+        if (bridge && steer === 0 && set === 0.45) {
+          const ink = jewels[0]?.inkColor;
+          let expected = 0, visible = 0;
+          for (const { label } of jewels) for (const ch of label) {
+            const bits = glyphBits(ch);
+            for (let i = 0; i < 15; i++) expected += (bits >> i) & 1;
+          }
+          for (let y = 145; y < 192; y++) for (let x = 90; x < 195; x++)
+            visible += Number(image.color[y * W3 + x] === ink);
+          test(visible === expected && expected > 0, `the signal labels stay whole (turn ${turn}, ${visible} of ${expected} pixels)`);
+          if (!turn) {
+            let clipped = 0;
+            for (let y = 0; y < H3; y++) {
+              clipped += Number(image.ids[y * W3] === HAND_ID);
+              clipped += Number(image.ids[y * W3 + W3 - 1] === HAND_ID);
+            }
+            test(tn > 900 && n > 900 && clipped === 0, `both hands read at rest (${tn}/${n} pixels, ${clipped} at the sides)`);
+          }
         }
         if (turn === 0 && set === 0.45) handX[steer + 1] = sx / Math.max(1, n);
         if (turn === 0 && steer === 0) throttleX.push(tx / Math.max(1, tn));
