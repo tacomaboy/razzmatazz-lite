@@ -28,8 +28,16 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    date: '2026-11-30',
+    name: 'Helios bridge',
+    added: [
+      'The Helios destroyer now flies from a real 3D bridge: the captain\'s chair, curved console tiers, crew stations and a wide sweeping canopy.',
+    ],
+  },
+  {
     date: '2026-11-29',
     name: 'Cockpits',
+    build: 'B665L9RL',
     added: [
       'Real 3D cockpits for every fighter, shuttle and transport of all nine races, each in its own race\'s style.',
       'Metal canopies that sweep back over your head, screens turned toward you, and your ship\'s own nose ahead of the dash.',
