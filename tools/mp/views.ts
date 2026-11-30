@@ -27,7 +27,7 @@ import { addVoxelFile, voxelModelTinted, voxelSource } from '../../src/game/ship
 import { B_PORT, B_STARBOARD, Ship, World, gunnerOf, mountReload, type Bolt, type Mount, type Pilot } from '../../src/game/world';
 import { buildModels } from '../../src/game/models';
 import { CameraRig, VIEW_FIRST, VIEW_ISO, VIEW_THIRD, VIEW_TOP } from '../../src/game/cameraRig';
-import { C_FIGHTER, C_FREIGHTER, C_TRANSPORT, CLASSES, RACES } from '../../src/game/races';
+import { C_DESTROYER, R_HELIOS, C_FIGHTER, C_FREIGHTER, C_TRANSPORT, CLASSES, RACES } from '../../src/game/races';
 import { SeatView, type SeatAim } from '../../src/game/seat';
 import { projectPoint } from '../../src/render/particles';
 import { NebulaGas } from '../../src/render/nebula';
@@ -578,8 +578,10 @@ for (let race = 0; race < RACES.length; race++)
   }
 
 // ---- all registered 3D cockpits (docs/cockpit3d.md) ------------------------------------------------
+check(!!cockpitDesign(R_HELIOS, C_DESTROYER)?.headReach, 'the Helios destroyer has a seated 3D bridge');
 for (const [race, cls, design] of cockpitSeats) {
-  check(!!RACES[race] && cls >= C_FIGHTER && cls <= C_TRANSPORT && Number.isInteger(cls), `valid small-ship cockpit key ${race}/${cls}`);
+  const bridge = race === R_HELIOS && cls === C_DESTROYER;
+  check(!!RACES[race] && Number.isInteger(cls) && ((cls >= C_FIGHTER && cls <= C_TRANSPORT) || bridge), `valid 3D helm key ${race}/${cls}`);
   const name = RACES[race].name + ' ' + CLASSES[cls].name;
   const test = (ok: boolean, what: string): void => check(ok, name + ': ' + what);
   const helios = design === heliosFighter;
@@ -595,7 +597,7 @@ for (const [race, cls, design] of cockpitSeats) {
   const frame = (o: { turn?: number; u?: number; v?: number; steer?: number; set?: number; fire?: boolean; hit?: boolean; measureBow?: boolean; sun?: [number, number, number] } = {}): SeatView => {
     const seat = new SeatView();
     s.angVel = (o.turn ?? 0) * s.def.turn;
-    for (let i = 0; i < 120; i++) seat.update(1 / 60, s, helm, { x: 0, y: 0, valid: false, u: o.u ?? 0, v: o.v ?? 0 }, world, []);
+    for (let i = 0; i < 120; i++) seat.update(1 / 60, s, helm, { x: 0, y: 0, valid: false, u: o.u ?? 0, v: o.v ?? 0 }, world, [], NaN, design.headReach);
     world.setSun(...(o.sun ?? [0.54, 0.76, -0.36]));
     const rig = new CameraRig(s);
     rig.setMode(VIEW_FIRST);

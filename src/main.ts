@@ -1601,7 +1601,8 @@ async function boot(): Promise<void> {
     rig.followSeam(world.trench.active && world.trench.phase === TR_RUN && p.alive && !me.landed ? 0 : null);
     if ((rig.mode === VIEW_FIRST || rig.weight[VIEW_FIRST] > 0) && p.alive && !me.landed) {
       const on = aimOn && aimValid;
-      seat.update(dtRaw, p, me, { x: aimX, y: aimY, valid: on, u: on ? (aimSx / fb.width) * 2 - 1 : 0, v: on ? (aimSy / fb.height) * 2 - 1 : 0 }, stacks, world.bolts, world.time);
+      seat.update(dtRaw, p, me, { x: aimX, y: aimY, valid: on, u: on ? (aimSx / fb.width) * 2 - 1 : 0, v: on ? (aimSy / fb.height) * 2 - 1 : 0 }, stacks, world.bolts, world.time,
+        cockpitDesign(p.race, p.cls)?.headReach);
       rig.seat = seat.eye;
     } else rig.seat = null;
     const params = rig.update(dtRaw, p, fb.height);
@@ -1787,7 +1788,7 @@ async function boot(): Promise<void> {
     }
     // From the seat: the ship the eye is aboard, drawn from inside (and a gunner's own turret round them).
     const seated = eyeInHull && rig.seat !== null && pl0.alive && !me.landed;
-    // (A Helios fighter's helm: her cockpit is built in real 3D, and her bow under its glass finer than her hull's nose.)
+    // (A polygon helm draws its fine bow with the hull, under the cabin window.)
     const fineBow = seated && seat.kind === 'helm' ? cockpitDesign(pl0.race, pl0.cls) : undefined;
     if (seated) seat.drawOwn(stacks, pl0, fineBow?.bowCut ?? null);
     if (fineBow) cockpitMesh.drawBow(fineBow, seat, pl0, stacks, world.shields, world.time);

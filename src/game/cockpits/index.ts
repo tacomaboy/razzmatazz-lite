@@ -1,5 +1,6 @@
-import { C_FIGHTER, C_SHUTTLE, C_TRANSPORT, R_DREYNE, R_HELIOS, R_IXARA, R_KAELOS, R_MORVAK, R_NADIR, R_OSSAR, R_THYREN, R_VEX } from '../races';
+import { C_DESTROYER, C_FIGHTER, C_SHUTTLE, C_TRANSPORT, R_DREYNE, R_HELIOS, R_IXARA, R_KAELOS, R_MORVAK, R_NADIR, R_OSSAR, R_THYREN, R_VEX } from '../races';
 import { heliosFighter, heliosShuttle, heliosTransport } from './helios';
+import { heliosDestroyer } from './heliosBridge';
 import { nadirFighter, nadirShuttle, nadirTransport } from './nadir';
 import { vexFighter, vexShuttle, vexTransport } from './vex';
 import { thyrenFighter, thyrenShuttle, thyrenTransport } from './thyren';
@@ -14,6 +15,7 @@ export const cockpitSeats: readonly (readonly [race: number, cls: number, design
   [R_HELIOS, C_FIGHTER, heliosFighter],
   [R_HELIOS, C_SHUTTLE, heliosShuttle],
   [R_HELIOS, C_TRANSPORT, heliosTransport],
+  [R_HELIOS, C_DESTROYER, heliosDestroyer],
   [R_NADIR, C_FIGHTER, nadirFighter],
   [R_NADIR, C_SHUTTLE, nadirShuttle],
   [R_NADIR, C_TRANSPORT, nadirTransport],

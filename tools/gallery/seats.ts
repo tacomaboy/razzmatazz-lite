@@ -13,6 +13,7 @@ import { savePng, type Shot } from './common';
 import { FrameBuffer } from '../../src/render/framebuffer';
 import { Camera } from '../../src/render/camera';
 import { Backdrop } from '../../src/render/backdrop';
+import type { PlanetRenderer } from '../../src/render/planets';
 import { SunFx } from '../../src/render/sun';
 import { StackRenderer, makeInstance } from '../../src/render/stack';
 import { drawBeam, projectPoint } from '../../src/render/particles';
@@ -78,6 +79,7 @@ export interface Scene {
   /** Sun ray travel and an optional fresh shield hit from starboard. */
   sun?: Vec;
   shieldHit?: boolean;
+  planets?: PlanetRenderer;
   /** Frames to run before the picture (the head and the pan settle), and whether the guns fire on the last. */
   frames?: number; fire?: boolean;
   /** Draw the old way: no seat, the painted interior alone (for the before picture and the comparison). */
@@ -117,7 +119,8 @@ function render(sc: Scene, W: number, H: number, seat: SeatView, rig: CameraRig,
       aim.x = seat.eye.x + Math.sin(a) * 900; aim.y = seat.eye.y + Math.cos(a) * 900; aim.valid = true;
     }
     ship.angVel = (sc.turn ?? 0) * ship.def.turn;
-    if (step) seat.update(1 / 60, ship, me, aim, stacks, bolts);
+    if (step) seat.update(1 / 60, ship, me, aim, stacks, bolts, NaN,
+      sc.painted ? undefined : cockpitDesign(ship.race, ship.cls)?.headReach);
     rig.seat = seat.eye;
     // (The gunner's turret follows the aim at once here: the world's own step slews it at the gun's traverse.)
     if (seat.mount && aim.valid && step) {
@@ -148,6 +151,7 @@ function render(sc: Scene, W: number, H: number, seat: SeatView, rig: CameraRig,
   if (first) seat.drawShots(fb, cam, ship, stacks);
   sky.drawSky(fb, cam);
   sky.drawStars(fb, cam, 1.5);
+  sc.planets?.draw(fb, cam);
   viewSun.drawBody(fb, cam, 1.5);
   viewSun.drawGlare(fb, cam, 1.5);
   if (overlay) {

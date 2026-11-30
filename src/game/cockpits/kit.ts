@@ -50,6 +50,8 @@ export interface CockpitDesign {
   style: Style;
   /** Main display dimensions at the 480 x 270 rest eye. */
   pictureSize: readonly [width: number, height: number];
+  /** Head travel follows the near furniture even when the window is farther away. */
+  headReach?: number;
   /** The box the fine bow replaces, in hull texels from its pivot. */
   bowCut: readonly [number, number, number, number, number, number];
   /** Called once per design when its geometry is first drawn. */

@@ -371,7 +371,7 @@ function buildBow(): Model {
  * Shade toward warm umber (red kept longest, blue lost first) under 1, toward warm white over it: the cabin's shade is
  * umber and amber-brown, never the world's night blue (render/color.ts shade), which turns tan grey and gold olive.
  */
-function warmShade(c: number, f: number): number {
+export function warmShade(c: number, f: number): number {
   // (Written by the local coding model, qwen3-coder-next, to this file's spec.)
   if (f === 1) return (c | 0xff000000) >>> 0;
 

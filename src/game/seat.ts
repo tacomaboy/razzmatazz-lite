@@ -205,7 +205,7 @@ export class SeatView {
    * how she is flown. `now`: the world's time (a hull hit older than half a second when the seat first sees it, the
    * seat not having been sat in meanwhile, throws the head nowhere).
    */
-  update(dt: number, ship: Ship, me: Pilot, aim: SeatAim, stacks: StackRenderer, bolts: readonly Bolt[], now = NaN): void {
+  update(dt: number, ship: Ship, me: Pilot, aim: SeatAim, stacks: StackRenderer, bolts: readonly Bolt[], now = NaN, headReach?: number): void {
     const m = SeatView.mountOf(ship, me);
     const key = `${ship.inst.id}:${m ? ship.mounts.indexOf(m) : -1}`;
     if (key !== this.key) { this.key = key; this.pan = 0; this.hx = this.hy = this.hz = 0; this.recoil = 0; }
@@ -278,7 +278,7 @@ export class SeatView {
     }
     this.recoil = Math.max(0, this.recoil - dt * 5);
     // The head: into the turn and toward the aim, down a little in a hard turn, back under thrust and recoil.
-    const r = this.reach, thrust = clamp(ship.throttle, -1, 1);
+    const r = m ? this.reach : headReach ?? this.reach, thrust = clamp(ship.throttle, -1, 1);
     this.hx = damp(this.hx, (turn * 0.08 + clamp(aim.u, -1, 1) * 0.05) * r, 6, dt);
     this.hy = damp(this.hy, (-Math.abs(turn) * 0.02 - clamp(aim.v, -1, 1) * 0.03) * r, 6, dt);
     this.hz = damp(this.hz, (m ? 0 : -thrust * 0.05) * r, 6, dt);

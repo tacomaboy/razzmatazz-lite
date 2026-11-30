@@ -8,9 +8,10 @@ import { dash, pageOf, P_COM, P_TGT, resetDash } from '../../src/ui/cockpit/page
 import { poser } from './dash';
 import { cockpitDesign } from '../../src/game/cockpits';
 import { addVoxelFile } from '../../src/game/shipModels';
-import { C_FIGHTER, CLASSES, R_HELIOS, RACES } from '../../src/game/races';
+import { C_DESTROYER, C_FIGHTER, CLASSES, R_HELIOS, RACES } from '../../src/game/races';
 import { cockpitStats } from '../../src/game/cockpit3d';
 import { helm, mk, others, place, run, seatFb, setPose, timeSeat, type Scene } from './seats';
+import { PlanetRenderer } from '../../src/render/planets';
 import { buildSectorImage } from '../../src/render/sectorImage';
 import { Sector, SECTORS } from '../../src/world/sector';
 
@@ -23,12 +24,16 @@ const design = cockpitDesign(race, cls);
 const set = process.env.SET ?? (selected ? `cockpit3d/${race}-${cls}` : 'cockpit3d'), w = Number(process.env.W ?? 480), h = 270;
 const only = process.env.POSES ? new RegExp(process.env.POSES) : null;
 const isHeliosFighter = race === R_HELIOS && cls === C_FIGHTER;
+const bridge = race === R_HELIOS && cls === C_DESTROYER;
 const model = `${RACES[race].key}_${CLASSES[cls].key}`;
 if (!isHeliosFighter) addVoxelFile(readFileSync(`public/models/${model}.json`, 'utf8'));
 const ship = place(mk(race, cls, model, 1), 0, 0, 0);
 const seatName = isHeliosFighter ? 'Helios fighter (the solar empire: warm gold and ivory metal, pointed arches)' :
   `${RACES[race].name} ${CLASSES[cls].name.toLowerCase()}`;
 const behind: Vec = [.54, .76, -.36], low: Vec = [.80, -.59, -.11];
+const orbit = bridge ? new PlanetRenderer([
+  { name: 'ASTER', x: -730, y: 1440, z: -55, r: 345, kind: 'ocean', atmo: 0x72b4ed, spin: .02, tilt: .4, seed: 129 },
+], [...behind]) : null;
 const poses: Scene[] = [
   { name: 'rest', what: 'level flight, the head at rest, the sun high behind on the left, a trading station ahead and a ship off the nose.' },
   { name: 'bank-lock', what: 'banked hard left in a turn, an enemy fighter close ahead being locked.', roll: -.93, turn: -1, u: -.75 },
@@ -36,6 +41,7 @@ const poses: Scene[] = [
   { name: 'sun-low', what: 'level flight, the head at rest, the sun low ahead on the left.', sun: low },
   { name: 'lean', what: 'a hard right turn with the aim to the right: the head leaned right and down.', turn: 1, u: 1, v: 1 },
   { name: 'comm', what: 'level flight, the head at rest, a story contact calling on the comm.', frames: 96 },
+  ...(orbit ? [{ name: 'orbit', what: 'level flight with an ocean planet to port.', planets: orbit }] : []),
 ].map(sc => ({ ship, me: helm, mode: VIEW_FIRST, frames: 48, sun: behind, ...sc, settle: true, settled: () => { resetFx(); resetDash(); } }));
 
 // The nav map: the first sector's chart (as the game's minimap is), her mark a little off its middle.
