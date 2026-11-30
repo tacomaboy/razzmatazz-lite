@@ -67,7 +67,7 @@ function frame(m: Model, kind: Hull, lip: number): void {
       const roofSide: Vec = [heavy ? 1.6 : 1.5, 1.5, zRoof - 0.1];
       const roofBack: Vec = [heavy ? 1.4 : 1.2, 1.2, zRoof - 0.8];
 
-      beam(m, mirror(footCenter), mirror(roofCenter), width, depth);
+      // (No centre mullion: it ran up the middle of the windscreen, across the gunsight.)
       beam(m, mirror(footSide), mirror(roofSide), width, depth);
       beam(m, mirror(sillSide), mirror(roofBack), width, depth);
 
