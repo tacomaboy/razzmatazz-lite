@@ -3,6 +3,7 @@ import { heliosFighter, heliosShuttle, heliosTransport } from './helios';
 import { heliosDestroyer } from './heliosBridge';
 import { nadirFighter, nadirShuttle, nadirTransport } from './nadir';
 import { vexFighter, vexShuttle, vexTransport } from './vex';
+import { vexDestroyer } from './vexBridge';
 import { thyrenFighter, thyrenShuttle, thyrenTransport } from './thyren';
 import { thyrenDestroyer } from './thyrenBridge';
 import { ossarFighter, ossarShuttle, ossarTransport } from './ossar';
@@ -23,6 +24,7 @@ export const cockpitSeats: readonly (readonly [race: number, cls: number, design
   [R_VEX, C_FIGHTER, vexFighter],
   [R_VEX, C_SHUTTLE, vexShuttle],
   [R_VEX, C_TRANSPORT, vexTransport],
+  [R_VEX, C_DESTROYER, vexDestroyer],
   [R_THYREN, C_FIGHTER, thyrenFighter],
   [R_THYREN, C_SHUTTLE, thyrenShuttle],
   [R_THYREN, C_TRANSPORT, thyrenTransport],
