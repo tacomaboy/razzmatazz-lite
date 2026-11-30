@@ -11,6 +11,7 @@ import { ossarFighter, ossarShuttle, ossarTransport } from './ossar';
 import { ossarDestroyer } from './ossarBridge';
 import { kaelosFighter, kaelosShuttle, kaelosTransport } from './kaelos';
 import { dreyneFighter, dreyneShuttle, dreyneTransport } from './dreyne';
+import { dreyneDestroyer } from './dreyneBridge';
 import { ixaraFighter, ixaraShuttle, ixaraTransport } from './ixara';
 import type { CockpitDesign } from './kit';
 import { morvakFighter, morvakShuttle, morvakTransport } from './morvak';
@@ -43,6 +44,7 @@ export const cockpitSeats: readonly (readonly [race: number, cls: number, design
   [R_DREYNE, C_FIGHTER, dreyneFighter],
   [R_DREYNE, C_SHUTTLE, dreyneShuttle],
   [R_DREYNE, C_TRANSPORT, dreyneTransport],
+  [R_DREYNE, C_DESTROYER, dreyneDestroyer],
   [R_IXARA, C_FIGHTER, ixaraFighter],
   [R_IXARA, C_SHUTTLE, ixaraShuttle],
   [R_IXARA, C_TRANSPORT, ixaraTransport],
