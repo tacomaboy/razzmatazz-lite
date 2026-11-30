@@ -29,7 +29,7 @@ import { SCENARIOS, type Scenario } from '../game/scenarios';
 import type { Input } from '../core/input';
 import type { MusicPos } from '../audio/music';
 import { sfx } from '../audio/sound';
-import { RAZZ_TONE_NAMES } from './scenes/razz';
+import { RAZZ_TONES } from './scenes/razz';
 import { drawRazzPreview } from './razzPreview';
 import { SESSION_SLOTS, SLOTS, describe, describeSession, latestSave, readSave, readSession, type SessionSave, type SessionSlot, type SlotId } from '../game/save';
 import { latestSession, readHosting } from '../game/keep';
@@ -422,7 +422,7 @@ export class GameMenu {
       }
       case 'razz': return [
         { id: 'razzlook', label: 'LOOK', value: this.opts.razzLook() === 'f' ? 'FEMALE' : 'MALE' },
-        { id: 'razztone', label: 'SKIN', value: RAZZ_TONE_NAMES[this.opts.razzTone()] },
+        { id: 'razztone', label: 'SKIN', value: `${this.opts.razzTone() + 1} OF ${RAZZ_TONES.length}` },
         { id: 'back', label: 'BACK' },
       ];
       case 'saves': return [

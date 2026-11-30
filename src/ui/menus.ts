@@ -23,6 +23,7 @@ import { keys, touchPrompts } from './prompts';
 import type { Input } from '../core/input';
 import { sfx } from '../audio/sound';
 import type { Pilot, Ship, Station, World } from '../game/world';
+import { storyMark } from '../game/world';
 import { GOODS, STATION_TYPE_NAMES, ST_MILITARY } from '../game/economy';
 import { CLASSES, RACES, modelId, topSpeed } from '../game/races';
 import { ARMORY_MAX, MAX_TIER, SIZE_NAMES, W_RAIL, fits, gunLine, gunName, gunPrice, paintPrice, resale, stockAt, type Fit } from '../game/outfit';
@@ -30,7 +31,7 @@ import { mountCount } from '../game/weapons';
 import { specialOf } from '../game/specials';
 import { voxelModelFinish } from '../game/shipModels';
 import { FINISH_NAMES, FIN_CHROME, FIN_GOLD, FIN_STOCK } from '../render/metal';
-import { CONTACTS, chapterOfStage, clockText } from '../game/story';
+import { CONTACTS, chapterOfStage, clockText, type CoopVotes } from '../game/story';
 import { SECTORS } from '../world/sector';
 import { sectorDef } from '../world/surface';
 import { Portrait, PH, PW, RACE_LOOKS, contactPortrait, personLook } from './portraits';
@@ -1406,6 +1407,19 @@ function clipWords(s: string, w: number): string {
   return `${cut}.`;
 }
 
+/**
+ * A session's count on the channel as every pilot sees it (game/coopStory.ts): the ready check (how many are
+ * READY and the vote's clock, or the host's countdown once the host has said READY), or the party vote.
+ */
+export function coopStatus(readyCheck: boolean, c: CoopVotes): string {
+  const clock = c.left >= 0 ? ` - ${c.left}S` : '';
+  if (readyCheck) {
+    if (c.hostReady >= 0) return `READY CHECK - THE HOST GOES IN ${c.hostReady}S`;
+    return `READY CHECK - ${c.votes.filter((v) => v[1] === 0).length}/${c.party} READY${clock}`;
+  }
+  return `PARTY VOTE - ${c.votes.length}/${c.party}${clock}`;
+}
+
 export function drawComms(fb: FrameBuffer, world: World, time: number, dt: number, cockpit = false): void {
   const story = world.story;
   const speaker = story.speaker;
@@ -1445,11 +1459,25 @@ export function drawComms(fb: FrameBuffer, world: World, time: number, dt: numbe
       if (sel || hot) fillRect(fb, px + tx - 2, ry - 1, pw - tx - 4, 9, sel ? SEL : HOVER);
       // (Each choice cut to whole words where the panel is narrow: the cockpit's, between the dash's screens.)
       text(fb, clipWords(`${i + 1}  ${o.text}`, pw - tx - 6), px + tx, ry + 1, sel ? GOLD : hot ? WHITE : hex(0xb8c0d8));
+      // In a session: a mark in each pilot's colour on the reply they picked (game/coopStory.ts).
+      const marks = (story.coop?.votes ?? []).filter((v) => v[1] === i);
+      marks.forEach((v, k) => {
+        const q = world.pilots.find((p) => p.id === v[0]);
+        fillRect(fb, px + pw - 10 - k * 6, ry + 1, 4, 5, hex(q ? q.color : 0xffffff));
+      });
     });
+    // How to answer, until this pilot has (shortened, or left out, where the panel is narrow); in a session how the
+    // party's count stands (on the contact's row while the hint is up, if it fits there; else in the hint's place).
+    const c = story.coop;
     const reply = keys('REPLY: 1-3, W/S + ENTER OR CLICK');
     const short = keys('REPLY: 1-3');
     const hint = textWidth(reply) <= pw - 12 ? reply : textWidth(short) <= pw - 12 ? short : '';
-    if (hint) text(fb, hint, px + pw - 6 - textWidth(hint), py + ph - 9, DIM);
+    const status = c ? coopStatus(story.readyCheck, c) : '';
+    const picked = world.storyVoted(world.local);
+    if (!picked && hint) text(fb, hint, px + pw - 6 - textWidth(hint), py + ph - 9, DIM);
+    if (status && (picked || tx + textWidth(contact.name) + 8 + textWidth(status) <= pw - 6)) {
+      text(fb, status, px + pw - 6 - textWidth(status), picked ? py + ph - 9 : py + 4, GOLD);
+    }
   } else if (story.chars >= full.length && Math.floor(time * 2.5) % 2 === 0) text(fb, keys('ENTER >'), px + pw - 32, py + ph - 9, GOLD);
 }
 
@@ -1519,7 +1547,7 @@ export function drawShipBars(fb: FrameBuffer, cam: Camera, world: World): void {
     const charge = s.escortOf !== null || (s.job !== null && s.lead);
     // Another pilot's ship always shows, under their name.
     const friend = s.pilot;
-    if (!locked && !sel && !charge && !friend && s.hitT > 4 && !s.tag && !(s.target === p && world.hostile(s, p))) continue;
+    if (!locked && !sel && !charge && !friend && s.hitT > 4 && !storyMark(s) && !(s.target === p && world.hostile(s, p))) continue;
     if (!projectPoint(cam, s.x, s.y, s.z, projTmp)) continue;
     if (sel) {
       // Cyan corner marks around the selected ship.

@@ -39,7 +39,8 @@ const sentErrors = new Set<string>();
 function send(body: PulseBody): void {
   if (!on) return;
   try {
-    void fetch('/signal/pulse', {
+    // (/signal on the game's own address; the itch.io build names the full one: .env.itch.)
+    void fetch(`${import.meta.env.VITE_SIGNAL_URL || '/signal'}/pulse`, {
       method: 'POST',
       body: JSON.stringify(body),
       keepalive: true,

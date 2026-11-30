@@ -28,8 +28,36 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    date: '2026-11-28',
+    name: 'Co-op story',
+    added: [
+      'Co-op sessions now play the story: the host\'s campaign, with the whole party on every call.',
+      'Replies are a party vote: every pilot picks, the majority wins and a tie goes to the host.',
+      'Decisive fights start when the whole party is READY, or a little after the host is.',
+      'Every pilot is paid each story reward in full, and story fights scale up for a bigger party.',
+      'A story fight is only lost when the whole party is down at once.',
+      'Co-op needs everyone on this build: older builds cannot join a session.',
+    ],
+    changed: [
+      'Razz\'s skin tone is picked by colour alone, without names.',
+    ],
+    fixed: [
+      'Over a planet you can fly, ENTER now takes you down to the surface instead of straight into its port.',
+      'Its port is the main city down there: land at it to trade. Warp to a planet now stops over its surface.',
+    ],
+  },
+  {
+    date: '2026-11-28',
+    name: 'itch.io',
+    build: 'BSs_KYeS',
+    added: [
+      'Razzmatazz can now be played on itch.io too, multiplayer and the feedback form included.',
+    ],
+  },
+  {
     date: '2026-11-24',
     name: 'Breathers',
+    build: 'DaJw2sSf',
     added: [
       'The story takes a breather between chapters: the next call waits while you trade, take jobs and upgrade.',
       'The journal lists what to get done meanwhile, ticked off as you go; meet it all and the contact calls.',

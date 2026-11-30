@@ -37,7 +37,7 @@ import { SPECIALS, specialOf } from '../game/specials';
 import { DIFFICULTY_BLURBS, DIFFICULTY_NAMES, D_NORMAL } from '../game/difficulty';
 import { voxelModel } from '../game/shipModels';
 import { INK, bayer, disc, glow, line, poly, put, rect, type Surf } from './scenes/kit';
-import { RAZZ, RazzPen, drawCase, drawRazz, razzLook, setRazzLook, razzTone, setRazzTone, RAZZ_TONES, RAZZ_TONE_NAMES, type RazzArm, type RazzLookId } from './scenes/razz';
+import { RAZZ, RazzPen, drawCase, drawRazz, razzLook, setRazzLook, razzTone, setRazzTone, RAZZ_TONES, type RazzArm, type RazzLookId } from './scenes/razz';
 
 const H_ = hex;
 const WHITE = H_(0xeef2f6), GOLD = H_(0xf2d36b), DIM = H_(0x6b7288), SEL = H_(0x2a3150), HOVER = H_(0x222842), CYAN = H_(0x6ff3ff), RED = H_(0xff5d5d);
@@ -1245,7 +1245,6 @@ export class Opening {
       fillRect(fb, sx, sy, 15, 11, H_(c));
       border(fb, sx - 1, sy - 1, 17, 13, sel ? GOLD : hot ? H_(0x9aa4c8) : H_(0x3a4060));
     });
-    text(fb, RAZZ_TONE_NAMES[this.tone], sx0 + RAZZ_TONES.length * 17 + 4, sy + 3, WHITE);
     const hint = keys('A/D CHOOSE LOOK   W/S SKIN   ENTER CONFIRM');
     text(fb, hint, x0, H - 15, DIM);
     const lb = "THAT'S RAZZ";

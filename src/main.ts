@@ -75,6 +75,7 @@ import { TouchPad, deckColumn, deckTouch, touchKeys, type TouchButton, type Touc
 import { B as PB, deckPad, padKind, padName, type PadMode, type PadSettings } from './core/gamepad';
 import { PadLayer } from './ui/padLayer';
 import { keys, setMenuExtras, setPromptDevice } from './ui/prompts';
+import { landPrompt } from './ui/landPrompt';
 import { KICKS } from './core/rumble';
 import { PREF_NAMES, PREF_ORDER, askToTurn, assistAim, assistCone, classicStick, cleanPad, fitScale, flickManeuver, loadPrefs, noseError, padFlick, pointToFly, savePrefs } from './core/controls';
 import { fullscreenOnce, lockLandscape, safeInsets } from './core/screen';
@@ -577,7 +578,7 @@ async function boot(): Promise<void> {
     if (why) titleMenu.notice(why);
   };
   /**
-   * HOST GAME: a sandbox world of this machine's (a new one, or a saved session's: its world, the
+   * HOST GAME: a world of this machine's, the host's campaign for the party (a new one, or a saved session's: its world, the
    * host's pilot, and every friend's pilot waiting for them to join under their name), a code for
    * it, and the lobby while friends join.
    */
@@ -591,7 +592,8 @@ async function boot(): Promise<void> {
     // gives it if it is free, or if this browser still holds its token; else another).
     const mine = ++netTry, code = (saved?.code && normaliseCode(saved.code)) || makeCode();
     const token = was && was.code === code ? was.token : '';
-    const w = new World(models, stacks, { multiplayer: true });
+    // (The host's campaign is the party's: docs/coop-story.md. A new session begins at Mara's call, without the opening.)
+    const w = new World(models, stacks, { multiplayer: true, story: true });
     if (saved) w.loadSession(saved);
     else {
       const st = HULL_CHOICES[hull] ?? HULL_CHOICES[1];
@@ -1010,14 +1012,23 @@ async function boot(): Promise<void> {
     // (Not while the screen asks to be turned: the menus under it are hidden.)
     const ptr: Pointer = { x: mx, y: my, click: mouseOn && input.mousePressed(0) && !turnAsk };
     const clicked = ptr.click ? hitAt(mx, my) : null;
-    /** List navigation shared by the route menu, nav menu and dialogue choices. */
-    const pickFrom = (count: number, sel: number, prefix: string): { sel: number; go: boolean } => {
+    /** List navigation shared by the route menu, nav menu and dialogue choices (`space`: SPACE says it too, as ENTER does). */
+    const pickFrom = (count: number, sel: number, prefix: string, space = true): { sel: number; go: boolean } => {
       if (input.pressed('KeyW') || input.pressed('ArrowUp')) sel = (sel + count - 1) % count;
       if (input.pressed('KeyS') || input.pressed('ArrowDown')) sel = (sel + 1) % count;
-      let go = input.pressed('Enter') || input.pressed('Space');
+      let go = input.pressed('Enter') || (space && input.pressed('Space'));
       for (let i = 0; i < count && i < 9; i++) if (input.pressed(`Digit${i + 1}`)) { sel = i; go = true; }
       if (clicked && clicked.startsWith(prefix)) { sel = +clicked.slice(prefix.length); go = true; }
       return { sel, go };
+    };
+    /** ESC in flight: the pause menu. With friends in the world it does not stop: the menu opens over it and the ship flies on, controls at rest. */
+    const flightPause = (): void => {
+      grabMenuFrame();
+      pauseMenu.reset();
+      pauseMenu.crewing = me.crewOf ? `LEAVE ${me.crewOf.pilot ? `${me.crewOf.pilot.name}'S` : 'THE'} CREW IN YOUR ${me.ship.def.name}` : '';
+      pausedMenu = true;
+      paused = !world.multiplayer;
+      sfx('uiSelect');
     };
 
     // ---- the opening ----------------------------------------------------------------------
@@ -1188,7 +1199,7 @@ async function boot(): Promise<void> {
 
     // ---- touch: the flight controls, in flight with nothing open over it (elsewhere a finger is a tap)
     const touchLive = touchUi && !confirming && !turnAsk && chat === null && !paused && !pausedMenu && !journal.open && !me.docked && !me.boarding
-      && !jump.menu && !warp.menu && !story.choosing;
+      && !jump.menu && !warp.menu && !world.storyPicking(me);
     // (Aboard a ship on foot they are the deck's: a stick to walk, FIRE, USE and MENU; the hacking pads take fingers too.)
     const touchDeck = touchUi && !confirming && me.boarding !== null && !me.boarding.done && !turnAsk && chat === null && !paused && !pausedMenu;
     const touchOn = touchLive || touchDeck;
@@ -1272,9 +1283,9 @@ async function boot(): Promise<void> {
         // A contact reached the pilot in port: the conversation plays out over the scene.
         const r = pickFrom(story.choices.length, story.choiceSel, 'choice:');
         story.choiceSel = r.sel;
-        if (r.go) world.chooseReply(r.sel);
+        if (r.go) world.storyPick(me, r.sel);
       } else if (story.talking) {
-        if (input.pressed('Enter') || input.pressed('Space') || clicked === 'comms') story.advance();
+        if (input.pressed('Enter') || input.pressed('Space') || clicked === 'comms') world.storyNext(me);
       } else if (menu.handle(input, world, base, ptr, clicked)) {
         // LAUNCH: Razz walks out and climbs aboard, then the ship lifts off. The walk ends dark,
         // so space comes back through the quick dissolve (a planet's clouds follow it).
@@ -1293,11 +1304,14 @@ async function boot(): Promise<void> {
           return;
         }
       }
-    } else if (story.choosing) {
-      // Answer the contact: W/S or 1-3 or a click, ENTER to say it.
-      const r = pickFrom(story.choices.length, story.choiceSel, 'choice:');
+    } else if (world.storyPicking(me)) {
+      // Answer the contact: W/S or 1-3 or a click, ENTER to say it. (In a session the party votes and nothing
+      // stops: the helm is back once this pilot has picked (World.storyPicking), SPACE is the guns' and not a
+      // pick, and ESC is the menu, as in flight.)
+      const r = pickFrom(story.choices.length, story.choiceSel, 'choice:', !world.multiplayer);
       story.choiceSel = r.sel;
-      if (r.go) world.chooseReply(r.sel);
+      if (r.go) world.storyPick(me, r.sel);
+      else if (world.multiplayer && !commandConfirm && input.pressed('Escape')) flightPause();
     } else if (jump.menu) {
       // Route menu at a hub gate.
       const links = world.gate.links;
@@ -1323,7 +1337,8 @@ async function boot(): Promise<void> {
       if (cockpitUp && input.pressed('Period')) { pressPage(1, -1); sfx('uiTab'); }
       if (input.pressed('KeyM')) world.toggleNav(me);
       if (input.pressed('Enter') || clicked === 'comms') {
-        if (world.story.talking) world.story.advance();
+        // (Picked already, the party's count still to come: ENTER is the flight's again.)
+        if (world.story.talking && !world.story.choosing) world.storyNext(me);
         else if (me.gatePrompt) world.requestJump(me);
         // Aboard a friend's warship Enter launches; alongside one with a seat free it joins her crew (a guest asks the host).
         else if (me.crewOf) world.leaveCrew(me);
@@ -1337,14 +1352,13 @@ async function boot(): Promise<void> {
         else if (me.descendPrompt >= 0 && p.alive) world.requestDescend(me);
         else if (world.surface && p.alive) world.requestClimb(me);
         // A decisive fight waiting for Razz: ENTER calls its contact to say READY (story.ts Decisive).
-        else if (p.alive && !world.multiplayer) world.story.hail();
+        else if (p.alive) world.storyHail(me);
       }
-      // With friends in the world it does not stop: the menu opens over it and the ship flies on, controls at rest.
-      if (!commandConfirm && input.pressed('Escape')) { grabMenuFrame(); pauseMenu.reset(); pauseMenu.crewing = me.crewOf ? `LEAVE ${me.crewOf.pilot ? `${me.crewOf.pilot.name}'S` : 'THE'} CREW IN YOUR ${me.ship.def.name}` : ''; pausedMenu = true; paused = !world.multiplayer; sfx('uiSelect'); }
+      if (!commandConfirm && input.pressed('Escape')) flightPause();
     }
     // (While a line of chat is being typed the keys are letters, not commands.)
     if (!typing && !confirming && !commandConfirm) {
-      if (!journalWasOpen && !me.boarding && !walk && !story.choosing && input.pressed('KeyJ')) journal.open = true;
+      if (!journalWasOpen && !me.boarding && !walk && !world.storyPicking(me) && input.pressed('KeyJ')) journal.open = true;
       if (input.pressed('KeyH')) showHelp = !showHelp;
       // The help's pages: TAB turns them (SHIFT+TAB back), or a click on a tab.
       if (showHelp && input.pressed('Tab')) helpPage = (helpPage + (input.down('ShiftLeft') || input.down('ShiftRight') ? helpPages().length - 1 : 1)) % helpPages().length;
@@ -1488,7 +1502,7 @@ async function boot(): Promise<void> {
     // The flight sim's boarding lessons, aboard (the world, and so its update, is stopped meanwhile).
     if (me.boarding && sim && !paused && !pausedMenu) sim.aboard(dtRaw);
     if (!held && !world.stopped(me.boarding !== null)) {
-      const menuOpen = jump.menu || warp.menu || story.choosing;
+      const menuOpen = jump.menu || warp.menu || world.storyPicking(me);
       const flying = !me.berthed && !menuOpen && !overlay && !typing;
       // A click that landed on a menu or the comms panel is not a trigger pull.
       // (A gunner aboard a friend's warship has the aim, the trigger, the missile key and the target pick, not the helm.)
@@ -2013,6 +2027,8 @@ async function boot(): Promise<void> {
     /** By touch the context button does the prompt: its line names the action without the key. */
     // (By touch the context button says it; by pad the prompt's button is drawn: ui/prompts.ts.)
     const say = (line: string): string => (touchLive ? line.replace(/^ENTER - /, '') : keys(line, 'flight'));
+    // What Enter does at a port or over a planet (the prompt line and the touch button's word).
+    const land = landPrompt(me, world.host);
     // One prompt line sits just above the comms panel (or the bottom HUD); the feed stacks above it.
     const promptY = comms ? comms.y - 9 : fb.height - 62;
     const flightPanels = !me.docked && !pausedMenu && !journal.open && !jump.menu && !warp.menu && (!showHelp || chat !== null);
@@ -2138,8 +2154,8 @@ async function boot(): Promise<void> {
       dead: !p.alive, respawnIn: me.deadTimer,
       showHelp: showHelp && chat === null,
       time: t,
-      mouseX: me.docked || jump.menu || warp.menu || story.choosing || journal.open || !aimOn ? -100 : aimSx,
-      mouseY: me.docked || jump.menu || warp.menu || story.choosing || journal.open || !aimOn ? -100 : aimSy,
+      mouseX: me.docked || jump.menu || warp.menu || world.storyPicking(me) || journal.open || !aimOn ? -100 : aimSx,
+      mouseY: me.docked || jump.menu || warp.menu || world.storyPicking(me) || journal.open || !aimOn ? -100 : aimSy,
       locked, lockX, lockY, lockProgress: me.lock === lockShip ? me.lockT : Math.min(0.99, me.lockT),
       feedBottom: promptY - 8,
       feedInGap: showChat,
@@ -2212,13 +2228,15 @@ async function boot(): Promise<void> {
         // Near the Ashgrave: what boarding her still needs (shields down, close, slow).
         else if (world.boardHint(me)) drawPrompt(fb, world.boardHint(me)!, hex(0xff9a4a), promptY);
         else if (me.scanning > 0) drawPrompt(fb, `SCANNING ${Math.round(me.scanning * 100)}% - HOLD STILL`, hex(0x6ff3ff), promptY);
-        else if (me.dockPrompt) drawPrompt(fb, say(me.dockPrompt.planet ? `ENTER - LAND ON ${me.dockPrompt.def.name}` : me.dockPrompt.city ? `ENTER - LAND AT ${me.dockPrompt.def.name}` : `ENTER - DOCK AT ${me.dockPrompt.def.name}`), undefined, promptY);
-        else if (me.descendPrompt >= 0) drawPrompt(fb, say(me !== world.host ? `${world.host.name} TAKES THE PARTY DOWN` : `ENTER - DESCEND TO ${surfaceDefOf(me.descendPrompt)?.planet ?? ''}`), hex(0x8fd0ff), promptY);
+        // Dock at a station, land at a city or (from orbit) on a port planet, or over a planet with a surface go down (ui/landPrompt.ts).
+        else if (land && !land.hint) drawPrompt(fb, say(land.line), land.color, promptY);
         else if (world.surface && world.descent.phase === 0) drawPrompt(fb, say(me !== world.host ? `${world.host.name} TAKES THE PARTY UP` : me.climbPrompt ? 'ENTER - CLIMB TO ORBIT' : 'HOSTILES CLOSE - NO CLIMB'), hex(0x4a8aa0), promptY);
-        // Escorting, with her in convoy range and the drive free: her drive will carry the pair of you (docs/convoy.md).
-        else if (world.convoyShip(me) && !world.massLocked(me)) {
-          const ct = world.warpTargets(me)[0];
+        else {
+          // Escorting, with her in convoy range and the drive free: her drive will carry the pair of you (docs/convoy.md).
+          const ct = world.convoyShip(me) && !world.massLocked(me) ? world.warpTargets(me)[0] : null;
           if (ct && ct.label.startsWith('CONVOY') && !world.warpBlock(me, ct)) drawPrompt(fb, touchLive ? `MAP - ${ct.label}` : keys(`M - ${ct.label}`, 'flight'), hex(0x8fe08a), promptY);
+          // Over a planet with a surface, too fast to go down: told to slow (as at the gate).
+          else if (land) drawPrompt(fb, land.line, land.color, promptY);
         }
       }
       // A gunner can always go back to their own ship.
@@ -2250,7 +2268,7 @@ async function boot(): Promise<void> {
     // The help, over everything in flight (its tabs take clicks: the pointer shows).
     const helpUp = showHelp && chat === null && !pausedMenu;
     if (helpUp) drawHelp(fb, helpPage, !world.multiplayer);
-    if ((me.docked || jump.menu || warp.menu || story.choosing || journal.open || helpUp) && !pausedMenu) drawCursor(fb, ptr);
+    if ((me.docked || jump.menu || warp.menu || world.storyPicking(me) || journal.open || helpUp) && !pausedMenu) drawCursor(fb, ptr);
     // The touch controls' context button: the prompt's action (what Enter would do), under the prompt line.
     contextLabel = '';
     if (!me.docked && p.alive && !jump.menu && !warp.menu && jump.phase === 0 && warp.phase === 0) {
@@ -2261,8 +2279,7 @@ async function boot(): Promise<void> {
       else if (me.commandPrompt) contextLabel = 'TAKE COMMAND';
       else if (me.boardPrompt) contextLabel = 'BOARD';
       else if (me.hivePrompt) contextLabel = 'LAND';
-      else if (me.dockPrompt) contextLabel = me.dockPrompt.planet || me.dockPrompt.city ? 'LAND' : 'DOCK';
-      else if (me.descendPrompt >= 0) contextLabel = me === world.host ? 'DESCEND' : '';
+      else if (land && !land.hint) contextLabel = land.button;
       else if (world.surface && world.descent.phase === 0) contextLabel = me === world.host && me.climbPrompt ? 'CLIMB' : '';
     }
     contextY = comms ? Math.max(30, promptY - 14) : promptY + 10;

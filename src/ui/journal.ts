@@ -45,7 +45,7 @@ export class Journal {
       // Between chapters: CONTINUE THE STORY has the contact call now (the journal closes so the call is seen).
       if (entries[this.sel]?.group === 'STORY' && world.story.interlude
         && (input.pressed('Enter') || input.pressed('Space') || input.pressed('KeyC') || clicked === 'jr:story')) {
-        if (world.story.continueStory()) { sfx('uiSelect'); this.open = false; this.confirm = false; }
+        if (world.storyContinue(world.local)) { sfx('uiSelect'); this.open = false; this.confirm = false; }
       }
       return;
     }
@@ -132,7 +132,10 @@ export class Journal {
       const bw = button(fb, keys(e.tracked ? 'UNTRACK (T)' : 'TRACK (T)'), px + 6, by, 'jr:track', CYAN);
       button(fb, this.confirm ? 'SURE? PRESS AGAIN' : keys('GIVE UP (X)'), px + 10 + bw, by, 'jr:drop', this.confirm ? ALERT : DIM);
     } else if (e.group === 'STORY' && world.story.interlude) {
-      button(fb, keys(touchPrompts() ? 'CONTINUE THE STORY' : 'CONTINUE THE STORY (ENTER)'), px + 6, by, 'jr:story', GOLD);
+      const bw = button(fb, keys(touchPrompts() ? 'CONTINUE THE STORY' : 'CONTINUE THE STORY (ENTER)'), px + 6, by, 'jr:story', GOLD);
+      // In a session the party votes to go on: how many have asked (a majority, or half with the host).
+      const c = world.story.coop;
+      if (c && c.party > 1) text(fb, `${c.cont.length}/${c.party} ASKED`, px + 10 + bw, by + 2, c.cont.includes(world.local.id) ? GOLD : DIM);
     } else text(fb, keys('W/S OR CLICK TO SELECT'), px + 8, by + 2, DIM);
     const cl = keys('CLOSE (J)');
     button(fb, cl, px + pw - 12 - textWidth(cl), by, 'jr:close', GOLD);

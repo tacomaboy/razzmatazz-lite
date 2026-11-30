@@ -10,8 +10,9 @@
 import type { FrameBuffer } from '../render/framebuffer';
 import type { Input } from '../core/input';
 import type { Ship, Station, WarpTarget, World } from '../game/world';
-import { ROLE_MERCHANT, ROLE_PATROL, ROLE_PIRATE } from '../game/world';
+import { ROLE_MERCHANT, ROLE_PATROL, ROLE_PIRATE, storyMark } from '../game/world';
 import { SECTOR, type PlanetKind } from '../world/sector';
+import { surfaceDefOf, surfaceIndexOf } from '../world/surface';
 import { PLANET_MAP_COLOR, buildSectorImage } from '../render/sectorImage';
 import { buildSurfaceImage } from '../render/terrain';
 import { STATION_TYPE_NAMES } from '../game/economy';
@@ -246,7 +247,12 @@ function describe(world: World, t: WarpTarget): { icon: Icon; color: number; wha
   for (const st of world.stations)
     if (!st.hidden && at(st.x, st.y)) return { icon: STATION_ICONS[st.def.type], color: stationColor(st), what: `${RACES[st.def.race].name} ${STATION_TYPE_NAMES[st.def.type]}` };
   for (const pl of world.sector.planets)
-    if (at(pl.x, pl.y)) return { icon: DISC_ICON, color: BODY, what: pl.port ? `${KIND_NAMES[pl.kind]} - ${RACES[pl.port.race].name} PORT` : KIND_NAMES[pl.kind] };
+    if (at(pl.x, pl.y)) {
+      // A planet with a surface is flown over (its port is one of its cities); one with only a port is landed on from orbit.
+      const sd = surfaceDefOf(surfaceIndexOf(world.sectorIndex, pl.name)), kind = KIND_NAMES[pl.kind];
+      const what = sd ? (sd.cities.length ? `${kind} - ${sd.cities.length} CITIES` : `${kind} - SURFACE`) : pl.port ? `${kind} - ${RACES[pl.port.race].name} PORT` : kind;
+      return { icon: DISC_ICON, color: BODY, what };
+    }
   for (const w of world.wrecks) if (at(w.x, w.y)) return { icon: WRECK_ICON, color: WRECK, what: w.massive ? 'MASSIVE DERELICT' : 'DERELICT WRECK' };
   const ti = world.titanHere();
   if (ti && t.label === ti.label) return { icon: TITAN_ICON, color: titanColor(ti), what: ti.role >= ROLE_PIRATE ? 'TITAN - HOSTILE FLAGSHIP' : `TITAN - ${RACES[ti.race].name} FLAGSHIP` };
@@ -371,7 +377,8 @@ export class SectorMap {
     }
     if (kind === 'planet') {
       const pl = world.sector.planets[i];
-      return pl ? { label: pl.port ? `${pl.name} (PORT)` : pl.name, x: pl.x, y: pl.y, stop: pl.port ? pl.r * 0.25 : pl.r * 0.6, kind: 'planet' } : null;
+      // (The nav list's own entry: over a planet to go down to, or into a port planet's landing circle.)
+      return pl ? world.planetTarget(world.local, pl) : null;
     }
     if (kind === 'wreck') {
       const w = world.wrecks[i];
@@ -584,11 +591,11 @@ export class SectorMap {
     // Ships.
     for (const sh of world.ships) {
       if (sh === pl || !sh.alive || sh.stowed || world.veiled(sh) === 2) continue;
-      const c = sh.pilot ? hex(sh.pilot.color) : sh.tag ? GOLD : sh.mother === pl ? CYAN : sh.role === ROLE_MERCHANT ? TRADER : sh.role === ROLE_PATROL ? PATROL : PIRATE;
+      const c = sh.pilot ? hex(sh.pilot.color) : storyMark(sh) ? GOLD : sh.mother === pl ? CYAN : sh.role === ROLE_MERCHANT ? TRADER : sh.role === ROLE_PATROL ? PATROL : PIRATE;
       const x = mx(sh.x), y = my(sh.y);
       // Friends and marked ships as crosses, pirates as clear red blips; the busy traffic (traders,
       // patrols) as faint single dots, so it does not crowd the chart.
-      if (sh.tag || sh.mother === pl || sh.pilot) { put(fb, x, y - 1, c); put(fb, x - 1, y, c); put(fb, x, y, c); put(fb, x + 1, y, c); put(fb, x, y + 1, c); }
+      if (storyMark(sh) || sh.mother === pl || sh.pilot) { put(fb, x, y - 1, c); put(fb, x - 1, y, c); put(fb, x, y, c); put(fb, x + 1, y, c); put(fb, x, y + 1, c); }
       else if (c === PIRATE) { put(fb, x, y, c); put(fb, x + 1, y, c); put(fb, x, y + 1, c); put(fb, x + 1, y + 1, c); }
       else put(fb, x, y, mix(PANEL_BG, c, 0.7));
     }
@@ -816,7 +823,9 @@ export class SectorMap {
     const need = world.warpFuel(world.local, t), short = need > world.local.fuel;
     // Escorting: in convoy range she jumps too, on her drive; out of it the warp is the pilot's own and she is left.
     const esc = world.escortOfPilot(world.local);
-    if (esc && world.convoyShip(world.local)) text(fb, fit("CONVOY JUMP - THE CLIENT'S DRIVE (NO FUEL)", r.w), r.x, r.y + 26, GREEN);
+    if (esc && world.convoyFor(world.local, t)) text(fb, fit("CONVOY JUMP - THE CLIENT'S DRIVE (NO FUEL)", r.w), r.x, r.y + 26, GREEN);
+    // (In a session Mara jumps only to her port: elsewhere the warp is the pilot's own.)
+    else if (esc && world.convoyShip(world.local)) text(fb, fit(`SHE JUMPS ONLY TO ${world.convoyDest(esc)?.def.name ?? 'HER PORT'} - FUEL ${need}`, r.w), r.x, r.y + 26, ORANGE);
     else if (esc) text(fb, fit(`SHE IS OUT OF CONVOY RANGE - FUEL ${need}`, r.w), r.x, r.y + 26, ORANGE);
     else text(fb, fit(`FUEL NEEDED ${need}  ABOARD ${Math.floor(world.local.fuel)}/${world.local.fuelMax}`, r.w), r.x, r.y + 26, short ? ALERT : BODY);
     const why = world.warpBlock(world.local, t);

@@ -59,6 +59,8 @@ export class Pilot {
   debugGod = false;
   debugInfinite = false;
   kills = 0;
+  /** A guest's story payouts in hosted campaigns, saved with the pilot (save.ts PilotSave.storyPaid; World.storyPayees). */
+  storyPaid: string[] = [];
   /** Standing with each race, -100..100 (hostile at -50). */
   readonly standing: number[] = RACES.map((_, i) => (i === R_HELIOS ? 20 : 0));
   /** Cargo hold, units per commodity. */
@@ -114,6 +116,8 @@ export class Pilot {
   gateTooFast = false;
   /** Over a planet with a surface: its pseudo-sector (World.startDescent; -1: none). On a surface: whether they may climb out (no hostile close). */
   descendPrompt = -1;
+  /** Over a planet with a surface but moving too fast to go down (the HUD says to slow, as gateTooFast does). */
+  descendTooFast = false;
   climbPrompt = false;
   /** Seconds the pilot has held into the storm wall (two climb the party out). */
   wallHold = 0;

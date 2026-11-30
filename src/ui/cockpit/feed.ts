@@ -9,7 +9,7 @@
 import type { CockpitView } from '../cockpit';
 import { hex } from '../../render/color';
 import { SHIELD_FX, type ShieldFx } from '../../render/shieldFx';
-import { BEAT_HZ, ROLE_MERCHANT, ROLE_PATROL, fixedPace, gunnerOf, mountBattery, mountReload, rackBeats, type Ship, type World } from '../../game/world';
+import { BEAT_HZ, ROLE_MERCHANT, ROLE_PATROL, fixedPace, gunnerOf, mountBattery, mountReload, rackBeats, storyMark, type Ship, type World } from '../../game/world';
 import type { Pilot } from '../../game/pilot';
 import { RACES, topSpeed } from '../../game/races';
 import { W_MISSILE } from '../../game/weapons';
@@ -237,7 +237,7 @@ export class CockpitFeed {
 
   /** A ship's colour on the scope by what she is to the pilot (a pilot's own colour, the objective's, a merchant, a patrol, a raider). */
   private roleColour(s: Ship, pl: Ship, col: FeedColors): number {
-    return s.pilot ? hex(s.pilot.color) : s.tag ? col.objective : s.mother === pl ? hex(0x6ff3ff) : s.role === ROLE_MERCHANT ? col.merchant : s.role === ROLE_PATROL ? col.patrol : col.pirate;
+    return s.pilot ? hex(s.pilot.color) : storyMark(s) ? col.objective : s.mother === pl ? hex(0x6ff3ff) : s.role === ROLE_MERCHANT ? col.merchant : s.role === ROLE_PATROL ? col.patrol : col.pirate;
   }
 
   /** A ship's live shield ripples: bearing off her nose and age, in pairs. */

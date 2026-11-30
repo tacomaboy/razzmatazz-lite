@@ -52,7 +52,6 @@ export function setRazzLook(look: RazzLookId | undefined): void {
  * the tone Razz always had, so it is the default and old saves, which have no tone, keep it.
  */
 export const RAZZ_TONES = [0xedcaa8, 0xdba97f, 0xc48d62, 0xb07a52, 0x8a5a3c, 0x5e3c2a];
-export const RAZZ_TONE_NAMES = ['FAIR', 'LIGHT', 'TAN', 'BROWN', 'DARK', 'DEEP'];
 export const RAZZ_TONE_DEFAULT = 3;
 export let razzTone = RAZZ_TONE_DEFAULT;
 

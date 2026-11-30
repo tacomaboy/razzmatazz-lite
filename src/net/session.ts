@@ -190,6 +190,9 @@ export class HostSession implements WorldTap {
   private states = new Map<number, string>();
   /** The shots fired aboard each interior since the last snapshot. */
   private raidShots = new Map<Boarding, number[][]>();
+  /** What the guests were last told of the story (its record and its channel, as JSON). */
+  private storyRec = '';
+  private storyChan = '';
   private closed = false;
 
   constructor(readonly world: World, private host: Host, private opts: HostOptions) {
@@ -483,6 +486,16 @@ export class HostSession implements WorldTap {
     } else if (m[1] === 'bd') {
       // Aboard: E at something, or how a hack came out (the interior checks the boarder is really there).
       if (pilot.boarding && pilot.boarding === g.raid) pilot.boarding.act(pilot.id, String(m[2] ?? ''), num(m[3]), num(m[4]));
+    } else if (m[1] === 'story') {
+      // The host's campaign, played by the party (docs/coop-story.md): the next line (after the one the guest saw:
+      // its serial), a vote, READY again, CONTINUE.
+      const what = m[2], i = num(m[3]);
+      if (what === 'adv') w.storyNext(pilot, true, i);
+      else if (what === 'vote') w.storyPick(pilot, i);
+      else if (what === 'hail') w.storyHail(pilot);
+      else if (what === 'go') w.storyContinue(pilot);
+      this.diffStory();
+      this.flushOne(g);
     } else if (m[1] === 'chat') w.chat(pilot, String(m[2] ?? ''));
   }
 
@@ -508,6 +521,9 @@ export class HostSession implements WorldTap {
     for (const q of w.pilots) if (q !== p) g.out.push(['v', q.id, flightState(q)]);
     // Tethers and spores that are holding now.
     for (const e of w.specials.wire()) g.out.push(['fx', ...e]);
+    // The host's story as it stands, and the call on the channel now (a guest joining mid-call hears the rest of it).
+    const sw = w.storyWire();
+    if (sw) g.out.push(['st', sw.rec], ['sc', sw.chan]);
     g.own = g.mine = g.port = '';
     this.diffOwn(g, true);
     this.flushOne(g);
@@ -698,10 +714,20 @@ export class HostSession implements WorldTap {
     }
   }
 
+  /** The host's story, when it has changed: its record, then its channel (every guest hears the same call at once). */
+  private diffStory(): void {
+    const sw = this.world.storyWire();
+    if (!sw) return;
+    const rec = JSON.stringify(sw.rec), chan = JSON.stringify(sw.chan);
+    if (rec !== this.storyRec) { this.storyRec = rec; this.all(['st', sw.rec]); }
+    if (chan !== this.storyChan) { this.storyChan = chan; this.all(['sc', sw.chan]); }
+  }
+
   private diff(): void {
     const w = this.world, t = this.tick;
     const all = (e: Event): void => this.all(e);
     this.diffShips();
+    this.diffStory();
     this.diffPickups();
     this.diffDocks();
     this.diffRaids();
@@ -1061,6 +1087,9 @@ export class GuestSession {
       case 'b': w.local.boarding?.mirrorEvent(e.slice(1) as BoardEvent); break;
       case 's~': w.mirrorShipState(e[1], e[2]); break;
       case 'W': w.mirrorWorld(e[1]); break;
+      // The host's story (docs/coop-story.md): shown as it is, at once.
+      case 'st': w.story.fromRecord(e[1]); break;
+      case 'sc': w.story.fromChannel(e[1]); w.mirrorStoryTags(); break;
       case 'go': if (this.state !== 'playing') { this.state = 'playing'; this.onLaunch?.(); } break;
       case 'end': this.end(String(e[1]).slice(0, LABEL_MAX)); break;
       // What goes away waits until the picture, a tenth of a second behind, has caught up with it.
