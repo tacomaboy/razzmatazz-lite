@@ -1,9 +1,9 @@
-import { hex, shade } from '../../render/color';
+import { hex } from '../../render/color';
 import type { Vec } from '../../render/mesh';
 import { S_ENG, S_JAM, S_PWR } from '../../ui/cockpit/sig';
 import type { Style } from '../../ui/cockpit/kit';
 import { at, block, bowTransform, buildControls, combinerFrame, face, FIRST_INSTRUMENT, F_REF,
-  instrumentWindow, jewelLamp, join, lamp, onPlane, onQuad, pane, plane, radarDish, rect, rib,
+  instrumentWindow, jewelLamp, join, lamp, onPlane, onQuad, pane, plane, radarDish, rect, rib, ribPath,
   screenHousing, shadeTable, slab, strip, stud, vent, type CockpitDesign, type Instrument,
   type Model, type Plane } from './kit';
 
@@ -21,10 +21,7 @@ const pictureSize = [88, 42] as const;
 
 type Point = readonly [x: number, y: number, depth: number];
 interface Seat {
-  roof: readonly Point[];
-  port: Point;
-  post: readonly [Point, Point];
-  return?: readonly [Point, Point];
+  cls: number;
   frame: number;
   deck: readonly Point[];
   portClaw: readonly Point[];
@@ -44,65 +41,136 @@ const pt = ([x, y, z]: Point): Vec => p(x, y, z);
 const beam = (m: Model, a: Vec, b: Vec, w: number, d: number, c = RED, edge = RED_L): void =>
   rib(m, a, b, w, d, c, edge, [STEEL_L, DARK, RED_D], INK);
 const depth = ([x, y, z]: Vec, d: number): Vec => [x, y, z + d];
-const corner = (m: Model, q: Vec[], color: number): void => {
-  slab(m, q, q.map(v => depth(v, .12)), color, metal, false);
-};
 
+/** Triangular panes avoid twisted quads where the raked canopy wraps in 3D. */
+function quadPane(m: Model, a: Vec, b: Vec, c: Vec, d: Vec, tint: number, opacity: number): void {
+  pane(m, [a, b, c], tint, opacity);
+  pane(m, [a, c, d], tint, opacity);
+}
+
+/** Chitin spurs along the cabin-facing underside of a canopy brow segment. */
+function chitinTeeth(m: Model, a: Vec, b: Vec, count: number, drop: number): void {
+  for (let k = 0; k < count; k++) {
+    const q0 = at(a, b, (k + .12) / count), q1 = at(a, b, (k + .88) / count), mid = at(q0, q1, .5);
+    const tip: Vec = [mid[0], mid[1] - drop, mid[2] - .02];
+    face(m, [q0, mid, tip], RED);
+    face(m, [mid, q1, tip], COPPER);
+  }
+}
+
+/**
+ * Raked wrap-around canopy: the main struts start wide at the outer corners of the dash coaming and sweep
+ * forward-and-up (inward on screen) to a pointed Vex blade crown ahead of the pilot, while overhead ribs
+ * and skylights slope down from above the pilot's head to meet the brow and angled side panes wrap aft.
+ */
 function canopy(m: Model, seat: Seat): void {
-  const { roof, frame, post } = seat;
-  const back = ([x, y, z]: Vec): Vec => [x * .77, y + .27, z - .57];
-  const roofSkin = ([x, y, z]: Vec): Vec => [x * 1.23, y + 1.45, z - .04];
-  for (let j = 1; j < roof.length; j++) {
-    const [x0, y0, z0] = roof[j - 1], [x1, y1, z1] = roof[j];
-    const a = p(x0, y0, z0), b = p(x1, y1, z1);
-    const liner = [a, b, back(b), back(a)];
-    face(m, [liner[3], liner[2], roofSkin(liner[2]), roofSkin(liner[3])], DARK);
-    if (frame > .06) {
-      const q = [at(a, b, .09), at(a, b, .91), at(back(a), back(b), .91), at(back(a), back(b), .09)];
-      strip(m, q, 0, 1, .52, .83, RED_D);
-      strip(m, q, 0, 1, .50, .54, RED_L);
-    }
-    face(m, liner, STEEL);
-    beam(m, a, b, frame, .083);
-    beam(m, back(a), back(b), frame * .6, .055, RED_D, 0);
-    // Rectangular teeth belong to the glazing channel. The roof liner is continuous sheet metal.
-    const count = Math.round((x1 - x0) / 31);
-    for (let i = 0; i < count; i++) {
-      const u = (i + .5) / count;
-      const v = at(a, b, u);
-      const q = [v, at(a, b, u + .20 / count)];
-      const end = (w: Vec): Vec => [w[0] - .025, w[1] - frame * 2.05, w[2] - .04];
-      const tooth = [q[0], q[1], end(q[1]), end(q[0])];
-      corner(m, tooth, RED_D);
-      stud(m, liner, u, .23, .021, STEEL_L);
-      if (j === roof.length - 1) strip(m, liner, u - .08, u - .07, .18, .88, INK);
-    }
+  const { cls, frame: w } = seat;
+  const glass = 0x5698a2, sideGlass = 0x5c8a9b, skyGlass = 0x4c7f92, glint = 0xa4dad8;
+  const base = p(240, 214, 3.04);
+
+  // Main converging forward arch: port shoulder sits a touch higher for Vex's asymmetric blade silhouette.
+  const l0 = p(40 + cls * 8, 152, 2.98), l1 = p(64 + cls * 14, 96, 2.82), l2 = p(136 + cls * 10, 36 + cls * 3, 2.50);
+  const r0 = p(442 - cls * 8, 158, 2.98), r1 = p(416 - cls * 14, 102, 2.82), r2 = p(342 - cls * 10, 42 + cls * 3, 2.50);
+  const apex = p(232 + cls * 3, 13 + cls * 4, 2.36);
+
+  // Forward windscreen panes fanned from the coaming base, plus subtle reflection streaks on the raked glass.
+  const arch = [l0, l1, l2, apex, r2, r1, r0];
+  for (let i = 1; i < arch.length; i++) {
+    const upper = i === 3 || i === 4;
+    pane(m, [arch[i - 1], arch[i], base], glass, upper ? .042 : .055);
   }
-  const left = pt(seat.port), leftTop = pt(roof[0]), a = pt(post[0]), b = pt(post[1]);
-  // The port post closes against the outer skin above the side light.
-  const shoulder = ([x, y, w]: Vec): Vec => [x - 1.8, y + .29, w - .24];
-  const shell = [leftTop, left, shoulder(left), shoulder(leftTop)];
-  face(m, shell, STEEL);
-  const above = ([x, y, w]: Vec): Vec => [x, y + 2, w];
-  face(m, [leftTop, shell[3], above(shell[3]), above(leftTop)], DARK);
-  // Close the end of the header where its lining meets the side skin.
-  const lining = back(leftTop), crown = roofSkin(lining);
-  face(m, [leftTop, lining, crown], STEEL);
-  face(m, [leftTop, crown, above(leftTop)], DARK);
-  beam(m, leftTop, left, frame * .94, .114, RED_D);
-  beam(m, a, b, frame * 1.18, .12);
-  const base = (v: Vec): Vec => [v[0], v[1] + .04, v[2] - .11];
-  for (const v of [left, b]) block(m, ...base(v), frame * 1.12, .045, .064, STEEL, RED_D);
-  for (const t of [.16, .44, .72]) {
-    const [x, y, z] = at(a, b, t);
-    block(m, x, y, z - .126, .014, .019, .009, STEEL_L, DARK);
+  const dropY = ([x, y, z]: Vec, dy: number): Vec => [x, y - dy, z];
+  pane(m, [at(l2, apex, .16), at(l2, apex, .86), dropY(at(l2, apex, .84), .03), dropY(at(l2, apex, .18), .03)], glint, .20);
+  pane(m, [at(apex, r2, .14), at(apex, r2, .84), dropY(at(apex, r2, .82), .03), dropY(at(apex, r2, .16), .03)], glint, .18);
+
+  // Main converging A-pillars and pointed canopy brow.
+  ribPath(m, [l0, l1, l2, apex], w, .062, RED, COPPER, [STEEL_L, DARK, RED_D], INK);
+  ribPath(m, [r0, r1, r2, apex], w, .062, RED, COPPER, [STEEL_L, DARK, RED_D], INK);
+  for (const j of [l1, l2, apex, r2, r1])
+    block(m, j[0], j[1], j[2] - .068, w * .48, w * .44, .022, COPPER, RED_D);
+
+  // Chitin-toothed brow collar on the fighter and transport, plus a dorsal sensor pod at the crown.
+  if (cls !== 1) {
+    chitinTeeth(m, l2, apex, 3, cls === 0 ? .068 : .082);
+    chitinTeeth(m, apex, r2, 3, cls === 0 ? .068 : .082);
   }
-  if (seat.return) {
-    const [u, v] = seat.return.map(pt);
-    beam(m, u, v, frame * .66, .09, STEEL, RED_L);
-    pane(m, [a, pt(roof[roof.length - 1]), v, u], 0x7293a9, .08);
+  block(m, apex[0], apex[1] + .02, apex[2] - .06, w * .85, w * .65, .04, RED_D, COPPER);
+
+  // Overhead canopy ribs and raked skylight glass sloping down from above the pilot's head to the brow.
+  const ol = p(172 + cls * 6, -32, 1.46), oc = p(235 + cls * 2, -36, 1.40), or = p(302 - cls * 6, -32, 1.46);
+  quadPane(m, ol, oc, apex, l2, skyGlass, .12);
+  quadPane(m, oc, or, r2, apex, skyGlass, .12);
+  pane(m, [at(ol, l2, .50), at(oc, apex, .56), at(oc, apex, .63), at(ol, l2, .57)], glint, .19);
+  pane(m, [at(oc, apex, .62), at(or, r2, .56), at(or, r2, .63), at(oc, apex, .69)], glint, .16);
+  beam(m, ol, l2, w * .78, .048, RED_D, COPPER);
+  beam(m, oc, apex, w * .90, .054, RED, RED_L);
+  beam(m, or, r2, w * .78, .048, RED_D, COPPER);
+
+  // Wrap-around side panes angling back past the pilot's shoulders, tailored by hull class.
+  const lw = p(-52, 158, 1.82), rw = p(532, 164, 1.82);
+  beam(m, lw, l0, w * 1.1, .065, RED_D, COPPER);
+  beam(m, rw, r0, w * 1.1, .065, RED_D, COPPER);
+
+  if (cls === 0) {
+    // Fighter: open bubble wrap with upward-sweeping shoulder bars and full overhead side glass.
+    const lu = p(-48, 42, 1.88), ru = p(528, 50, 1.88);
+    const lo = p(48, -28, 1.54), ro = p(432, -28, 1.54);
+    quadPane(m, lw, l0, l1, lu, sideGlass, .075);
+    quadPane(m, lu, l1, l2, lo, skyGlass, .095);
+    quadPane(m, lo, l2, ol, p(110, -30, 1.50), skyGlass, .10);
+    quadPane(m, r0, rw, ru, r1, sideGlass, .075);
+    quadPane(m, r1, ru, ro, r2, skyGlass, .095);
+    quadPane(m, r2, ro, p(370, -30, 1.50), or, skyGlass, .10);
+    beam(m, lu, l1, w * .76, .048, RED, COPPER);
+    beam(m, ru, r1, w * .76, .048, RED, COPPER);
+  } else if (cls === 1) {
+    // Shuttle: courier wrap-around quarter posts, upward-sloping side brows and outer skylight panes.
+    const lq0 = p(10, 146, 2.40), lq1 = p(64, 54, 2.16), lu = p(-48, 78, 1.70), lo = p(96, -28, 1.52);
+    const rq0 = p(470, 152, 2.40), rq1 = p(416, 60, 2.16), ru = p(528, 84, 1.70), ro = p(384, -28, 1.52);
+    quadPane(m, lq0, l0, l1, at(lq0, lq1, .52), sideGlass, .075);
+    quadPane(m, at(lq0, lq1, .52), l1, l2, lq1, sideGlass, .08);
+    quadPane(m, lw, lq0, lq1, lu, sideGlass, .09);
+    quadPane(m, lo, ol, l2, lq1, skyGlass, .105);
+    quadPane(m, r0, rq0, at(rq0, rq1, .52), r1, sideGlass, .075);
+    quadPane(m, r1, at(rq0, rq1, .52), rq1, r2, sideGlass, .08);
+    quadPane(m, rq0, rw, ru, rq1, sideGlass, .09);
+    quadPane(m, or, ro, rq1, r2, skyGlass, .105);
+    beam(m, lq0, lq1, w * .85, .052, RED_D, COPPER);
+    beam(m, rq0, rq1, w * .85, .052, RED_D, COPPER);
+    beam(m, lu, lq1, w * .82, .050, RED_D, RED_L);
+    beam(m, lq1, l2, w * .88, .054, RED, COPPER);
+    beam(m, l1, at(lq0, lq1, .52), w * .65, .042, STEEL, COPPER);
+    beam(m, rq1, ru, w * .82, .050, RED_D, RED_L);
+    beam(m, r2, rq1, w * .88, .054, RED, COPPER);
+    beam(m, at(rq0, rq1, .52), r1, w * .65, .042, STEEL, COPPER);
+    beam(m, lo, lq1, w * .72, .046, RED_D, COPPER);
+    beam(m, ro, rq1, w * .72, .046, RED_D, COPPER);
+  } else {
+    // Transport: heavy raked cab with twin eyebrow skylights, sloped armoured outer ceiling and split side glass.
+    const ls = p(48, 66, 2.08), lu = p(-48, 92, 1.66), lm = p(-48, 126, 1.74), lo = p(-36, -24, 1.48);
+    const rs = p(432, 72, 2.08), ru = p(528, 98, 1.66), rm = p(528, 132, 1.74), ro = p(516, -24, 1.48);
+    quadPane(m, lw, l0, l1, lm, sideGlass, .085);
+    quadPane(m, lm, l1, l2, ls, sideGlass, .08);
+    pane(m, [lm, ls, lu], sideGlass, .09);
+    quadPane(m, r0, rw, rm, r1, sideGlass, .085);
+    quadPane(m, r1, rm, rs, r2, sideGlass, .08);
+    pane(m, [rm, ru, rs], sideGlass, .09);
+    // Sloped armoured ceiling plates flanking the twin overhead skylights.
+    const roofL = [lo, ol, l2, ls], roofR = [or, ro, rs, r2];
+    face(m, [roofL[0], roofL[1], roofL[2]], RED_D);
+    face(m, [roofL[0], roofL[2], roofL[3]], RED_D);
+    strip(m, roofL, .06, .94, .82, .92, STEEL, .008);
+    face(m, [roofR[0], roofR[1], roofR[2]], RED_D);
+    face(m, [roofR[0], roofR[2], roofR[3]], RED_D);
+    strip(m, roofR, .06, .94, .82, .92, STEEL, .008);
+    beam(m, lu, ls, w * .90, .056, RED_D, COPPER);
+    beam(m, ls, l2, w * .95, .058, RED, RED_L);
+    beam(m, lm, l1, w * .72, .046, STEEL, COPPER);
+    beam(m, rs, ru, w * .90, .056, RED_D, COPPER);
+    beam(m, r2, rs, w * .95, .058, RED, RED_L);
+    beam(m, r1, rm, w * .72, .046, STEEL, COPPER);
+    for (const j of [ls, rs]) block(m, j[0], j[1], j[2] - .062, w * .46, w * .42, .022, COPPER, RED_D);
   }
-  pane(m, [p(12, 43, 2.54), p(91, 25, 2.54), p(50, 194, 2.54), p(-24, 197, 2.54)], 0x5a7a91, .065);
 }
 
 function dashboard(m: Model, seat: Seat): void {
@@ -173,20 +241,20 @@ function shuttleFittings(m: Model): void {
 }
 
 function cargoFittings(m: Model): void {
-  // A grab rail on the header and an interlock bank at the cargo operator's elbow.
-  const a = p(56, 46, 2.75), b = p(173, 39, 2.91);
-  beam(m, a, b, .035, .045, DARK, STEEL_L);
+  // A grab rail mounted on the port canopy brow and an interlock bank inboard of the stick.
+  const a = p(64, 62, 2.02), b = p(146, 45, 2.36);
+  beam(m, a, b, .022, .030, DARK, STEEL_L);
   for (const v of [a, b]) {
     const [x, y, z] = v;
-    block(m, x, y + .074, z + .05, .033, .068, .052, RED_D, STEEL);
+    block(m, x, y + .032, z + .05, .022, .032, .042, RED_D, COPPER);
   }
-  const P = plate(m, [402, 254, 1.38], 103, 24, -.13, -.045, DARK);
-  const panel = rect(P, 115, 111, 209, 128, .008);
+  const P = plate(m, [358, 255, 1.38], 96, 22, -.13, -.045, DARK);
+  const panel = rect(P, 73, 112, 161, 128, .008);
   strip(m, panel, .02, .97, .13, .22, RED_L);
   for (let i = 0; i < 7; i++) {
-    const u = 120 + i * 12;
-    face(m, rect(P, u, 119, u + 9, 125, .010), INK);
-    face(m, rect(P, u + 1, 120, u + 8, 124, .014), i < 4 ? 0x71a58e : i === 4 ? COPPER : STEEL);
+    const u = 78 + i * 11.5;
+    face(m, rect(P, u, 119, u + 8.5, 125, .010), INK);
+    face(m, rect(P, u + 1, 120, u + 7.5, 124, .014), i < 4 ? 0x71a58e : i === 4 ? COPPER : STEEL);
   }
   for (const u of [.04, .95]) stud(m, panel, u, .40, .012, STEEL_L);
 }
@@ -275,23 +343,24 @@ function bow(seat: Seat): Model {
     face(m, [a[3], b[3], lower(b[3])], 0x902b43);
     face(m, [a[3], lower(b[3]), lower(a[3])], 0x902b43);
   }
-  // The shorter prong sits closer to the centerline and has a dark spine.
-  const span = stations[stations.length - 1][0] - ey;
+  // The shorter prong sits closer to the centerline and emerges from under the glare shield.
+  const span = stations[stations.length - 1][0] - ey, lift = seat.cls === 0 ? .24 : 0;
   const nose = [
-    [ey + 1.06, -.72, 2.44, stations[0][3] + .12],
-    [ey + span * .51, -.19, 2.34, stations[0][3] - .15],
-    [ey + span * .76, .54, 2.02, stations[stations.length - 1][3] - .14],
-    [ey + span * .88, 1.36, 1.41, stations[stations.length - 1][3] - .6],
+    [ey + .42, -.92, 2.60, stations[0][3] + .16 + lift],
+    [ey + 1.06, -.72, 2.44, stations[0][3] + .12 + lift],
+    [ey + span * .51, -.19, 2.34, stations[0][3] - .15 + lift],
+    [ey + span * .76, .54, 2.02, stations[stations.length - 1][3] - .14 + lift],
+    [ey + span * .88, 1.36, 1.41, stations[stations.length - 1][3] - .52 + lift],
   ] as const;
   for (let i = 1; i < nose.length; i++) {
     const a = section(nose[i - 1]), b = section(nose[i]);
     for (let j = 0; j < 3; j++) {
-      const q = [a[j], a[j + 1], b[j + 1], b[j]], c = [0xa5314c, 0x452330, 0xbe3f52][j];
+      const q = [a[j], a[j + 1], b[j + 1], b[j]], c = [0xa8334e, 0x6b283a, 0xc24255][j];
       face(m, [q[0], q[1], q[2]], c);
       face(m, [q[0], q[2], q[3]], c);
       strip(m, q, 0, 1, .62, .69, 0x3d2230, .022);
-      strip(m, q, 0, 1, .69, .76, j === 1 ? 0x814151 : 0xd05a62, .022);
-      if (j === 1) strip(m, q, .75, .82, 0, 1, 0xb34b59, .024);
+      strip(m, q, 0, 1, .69, .76, j === 1 ? 0x9c4858 : 0xdc626a, .022);
+      if (j === 1) strip(m, q, .75, .82, 0, 1, 0xc45260, .024);
     }
   }
   return m;
@@ -329,6 +398,25 @@ function status(m: Model, seat: Seat): Instrument[] {
   });
 }
 
+/** Warm umber cabin shade keeps the human brown leather gloves warm and rich rather than cool grey-blue. */
+function warmShade(c: number, f: number): number {
+  if (f === 1) return (c | 0xff000000) >>> 0;
+  let r = c & 255, g = (c >> 8) & 255, b = (c >> 16) & 255;
+  if (f < 1) {
+    const s = .12 * (1 - f);
+    r = Math.round(r * f ** .8) + (52 - Math.round(r * f ** .8)) * s;
+    g = Math.round(g * f) + (34 - Math.round(g * f)) * s;
+    b = Math.round(b * f ** 1.3) + (20 - Math.round(b * f ** 1.3)) * s;
+  } else {
+    const s = Math.min(1, (f - 1) * .85);
+    r += (255 - r) * s;
+    g += (244 - g) * s;
+    b += (222 - b) * s;
+  }
+  return (0xff000000 | (Math.min(255, Math.max(0, Math.round(b))) << 16) |
+    (Math.min(255, Math.max(0, Math.round(g))) << 8) | Math.min(255, Math.max(0, Math.round(r)))) >>> 0;
+}
+
 function build(seat: Seat): ReturnType<CockpitDesign['build']> {
   const cabin: Model = [];
   canopy(cabin, seat);
@@ -344,22 +432,23 @@ function build(seat: Seat): ReturnType<CockpitDesign['build']> {
       inkColor: hex(AMBER), bevel: hex(INK) };
   });
   const [rx, ry, rz] = seat.rack;
-  const tag = plate(cabin, [rx + 17, ry + (seat.fittings === cargoFittings ? 53 : 61), rz - .1], 66, 14, -.14, -.08, RED_D);
-  const at = onPlane(tag, rx - 223, ry - (seat.fittings === cargoFittings ? 82 : 74), .009);
+  const tag = plate(cabin, [rx + 6, ry + (seat.fittings === cargoFittings ? 53 : 60), rz - .1], 66, 14, -.14, -.08, RED_D);
+  const at = onPlane(tag, rx - 234, ry - (seat.fittings === cargoFittings ? 82 : 75), .009);
   const [stick, throttle] = seat.controls;
   seat.fittings(cabin);
-  // The grips and gloves sit on independent side ledges inside the claw.
+  // The grips and gloves sit on independent side ledges in the lower corners, clear of the screens.
   for (const [x, y, z] of seat.controls) {
-    const q = [p(x - 37, y + 3, z + .24), p(x + 36, y + 5, z + .24),
-      p(x + 40, y + 37, z - .14), p(x - 39, y + 36, z - .14)];
+    const q = [p(x - 35, y + 3, z + .24), p(x + 35, y + 5, z + .24),
+      p(x + 38, y + 37, z - .14), p(x - 37, y + 36, z - .14)];
     face(cabin, [q[0], q[1], q[2]], STEEL);
     face(cabin, [q[0], q[2], q[3]], RED_D);
     beam(cabin, q[1], q[2], .019, .034, RED, RED_L);
   }
   return {
-    cabin, bow: bow(seat), bowNear: 3.25, ...sight(cabin, 1.71), instruments, jewels,
+    cabin, bow: bow(seat), bowNear: 2.65, ...sight(cabin, 1.71), instruments, jewels,
     controls: buildControls(pt(stick), pt(throttle), c => {
-      if (c === 0xd3a04d || c === 0xf2c14e) return STEEL_L;
+      if (c === 0xd3a04d) return COPPER;
+      if (c === 0xf2c14e) return AMBER;
       return c === 0x725035 ? RED_D : c;
     }),
     placards: [{ at, text: seat.label, ink: hex(0xe7aaa0), bevel: hex(INK) }],
@@ -370,20 +459,19 @@ function build(seat: Seat): ReturnType<CockpitDesign['build']> {
     ],
     displayOff: hex(INK),
     radar: { diameter: 39, ground: hex(0x211219), grid: hex(0x9c5346), mark: hex(0xffbd78), glass: hex(0x211219) },
-    light: { shade: shadeTable(shade), spill: hex(0xc86352), sunRim: hex(0xffdccb) },
+    light: { shade: shadeTable(warmShade), spill: hex(0xc86352), sunRim: hex(0xffdccb) },
   };
 }
 
 export const vexFighter: CockpitDesign = {
   style, pictureSize, bowCut: [-7, 5.5, -3, 3.5, 11, 3],
   build: () => build({
-    roof: [[43, 11, 2.84], [135, -1, 3.24], [505, 54, 3.07]],
-    port: [13, 168, 2.34], post: [[356, 32, 3.13], [316, 213, 2.62]], frame: .035,
-    deck: [[-40, 184, 2.29], [123, 198, 2.06], [211, 213, 1.99], [319, 217, 2.16], [517, 188, 2.46]],
-    portClaw: [[-28, 129, 2.39], [101, 129, 1.95], [181, 155, 1.84], [209, 225, 1.65], [170, 302, 1.34], [-34, 288, 1.16]],
-    rightClaw: [[502, 144, 2.04], [402, 150, 1.74], [360, 169, 1.72], [341, 220, 1.43], [368, 291, 1.24], [507, 300, 1.16]],
-    screen: [91, 163, 225, 1.59, .103], radar: [176, 186, 1.76], rack: [403, 177, 1.53],
-    controls: [[307, 259, .98], [230, 260, 1.05]], label: 'FLIGHT', fittings: fighterFittings,
+    cls: 0, frame: .044,
+    deck: [[-40, 184, 2.29], [140, 198, 2.06], [220, 213, 1.99], [312, 216, 2.16], [517, 188, 2.46]],
+    portClaw: [[-28, 130, 1.95], [144, 130, 1.65], [214, 158, 1.55], [234, 225, 1.38], [190, 302, 1.12], [-34, 288, .98]],
+    rightClaw: [[506, 144, 1.90], [398, 150, 1.64], [330, 169, 1.56], [308, 222, 1.30], [344, 294, 1.12], [510, 300, .98]],
+    screen: [124, 163, 224, 1.59, .103], radar: [202, 192, 1.75], rack: [358, 177, 1.53],
+    controls: [[454, 265, .92], [16, 270, .93]], label: 'FLIGHT', fittings: fighterFittings,
     bow: { eye: [5, 1.914, 1], stations: [[5.5, -6.5, -3.6, .97], [7.15, -5.25, -2.85, 1.03],
       [8.55, -4.47, -2.55, 1.10], [9.7, -3.68, -1.65, .94], [10.55, -2.52, -2.07, .58]] },
   }),
@@ -392,14 +480,12 @@ export const vexFighter: CockpitDesign = {
 export const vexShuttle: CockpitDesign = {
   style, pictureSize, bowCut: [-7.5, 6.15, -3.5, 3.5, 12, 3.5],
   build: () => build({
-    roof: [[22, 24, 3.32], [128, 12, 3.78], [528, 66, 3.54]],
-    port: [-4, 177, 2.90], post: [[361, 43, 3.64], [314, 215, 3.13]],
-    return: [[357, 76, 3.60], [505, 114, 3.17]], frame: .046,
-    deck: [[-42, 175, 2.78], [146, 192, 2.51], [202, 212, 2.14], [332, 212, 2.49], [501, 184, 2.71]],
-    portClaw: [[-34, 133, 2.59], [113, 131, 2.05], [186, 157, 1.93], [203, 223, 1.77], [164, 299, 1.48], [-32, 292, 1.49]],
-    rightClaw: [[510, 155, 2.17], [427, 156, 1.97], [368, 174, 1.87], [333, 236, 1.47], [385, 301, 1.42], [517, 296, 1.87]],
-    screen: [85, 167, 228, 1.67, .117], radar: [171, 191, 1.83], rack: [383, 185, 1.64],
-    controls: [[299, 259, 1.04], [228, 259, 1.07]], label: 'COURIER', fittings: shuttleFittings,
+    cls: 1, frame: .052,
+    deck: [[-42, 176, 2.52], [148, 192, 2.34], [214, 212, 2.08], [322, 212, 2.32], [506, 184, 2.55]],
+    portClaw: [[-34, 133, 2.00], [146, 132, 1.72], [214, 159, 1.60], [232, 224, 1.44], [188, 300, 1.18], [-32, 292, 1.15]],
+    rightClaw: [[512, 154, 1.95], [412, 155, 1.74], [334, 174, 1.62], [306, 234, 1.34], [352, 301, 1.22], [518, 298, 1.42]],
+    screen: [124, 165, 226, 1.64, .112], radar: [202, 195, 1.79], rack: [356, 182, 1.59],
+    controls: [[454, 265, .92], [16, 270, .93]], label: 'COURIER', fittings: shuttleFittings,
     bow: { eye: [5.6, 1.463, 1], stations: [[6.4, -6.55, -3.9, .51], [8.1, -6.2, -3.7, .58],
       [9.55, -5.08, -2.61, .58], [10.65, -4.29, -2.08, .52], [11.55, -3.48, -2.78, .37]] },
   }),
@@ -408,14 +494,12 @@ export const vexShuttle: CockpitDesign = {
 export const vexTransport: CockpitDesign = {
   style, pictureSize, bowCut: [-10, 8.5, -4, 3.5, 16.3, 4],
   build: () => build({
-    roof: [[42, 53, 2.94], [135, 36, 3.48], [517, 91, 3.41]],
-    port: [3, 176, 2.64], post: [[365, 68, 3.42], [316, 213, 2.93]],
-    return: [[350, 101, 3.33], [517, 134, 2.96]], frame: .087,
-    deck: [[-43, 172, 2.69], [106, 185, 2.48], [208, 215, 2.24], [340, 215, 2.32], [520, 181, 2.80]],
-    portClaw: [[-38, 125, 2.54], [111, 132, 2.09], [190, 156, 1.92], [212, 220, 1.75], [171, 315, 1.28], [-34, 291, 1.39]],
-    rightClaw: [[528, 135, 2.39], [444, 152, 2.11], [364, 173, 1.92], [331, 237, 1.69], [359, 308, 1.49], [543, 311, 1.42]],
-    screen: [91, 159, 225, 1.73, .126], radar: [180, 192, 1.81], rack: [411, 174, 1.66],
-    controls: [[311, 257, 1.06], [233, 260, 1.10]], label: 'LOAD OPS', fittings: cargoFittings,
+    cls: 2, frame: .064,
+    deck: [[-43, 174, 2.54], [142, 188, 2.36], [216, 215, 2.16], [326, 215, 2.26], [520, 182, 2.58]],
+    portClaw: [[-38, 128, 2.02], [146, 131, 1.74], [216, 157, 1.62], [234, 222, 1.46], [190, 312, 1.14], [-34, 291, 1.12]],
+    rightClaw: [[524, 140, 1.98], [418, 152, 1.78], [332, 172, 1.64], [305, 235, 1.44], [340, 308, 1.24], [536, 310, 1.18]],
+    screen: [124, 161, 223, 1.66, .118], radar: [202, 194, 1.80], rack: [358, 176, 1.60],
+    controls: [[454, 265, .92], [16, 270, .93]], label: 'LOAD OPS', fittings: cargoFittings,
     bow: { eye: [8, 1.629, 16 / 15], stations: [[8.5, -9.65, -6.72, .06], [10.2, -8.46, -6.2, .09],
       [12.3, -7.53, -5.09, .13], [13.85, -6.02, -3.37, .16], [15.03, -4.76, -3.11, .08], [15.85, -4.21, -3.74, -.13]] },
   }),
