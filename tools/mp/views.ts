@@ -19,6 +19,7 @@ import { MeshRaster } from '../../src/render/mesh';
 import { Cockpit3d, HAND_ID } from '../../src/game/cockpit3d';
 import { cockpitDesign, cockpitSeats } from '../../src/game/cockpits';
 import { heliosFighter } from '../../src/game/cockpits/helios';
+import { heliosDestroyer } from '../../src/game/cockpits/heliosBridge';
 import { CABIN_ID } from '../../src/render/mesh';
 import { ShieldFx } from '../../src/render/shieldFx';
 import { hex, mix, SHADE_LEVELS } from '../../src/render/color';
@@ -581,7 +582,8 @@ for (let race = 0; race < RACES.length; race++)
 // ---- all registered 3D cockpits (docs/cockpit3d.md) ------------------------------------------------
 check(!!cockpitDesign(R_HELIOS, C_DESTROYER)?.headReach, 'the Helios destroyer has a seated 3D bridge');
 for (const [race, cls, design] of cockpitSeats) {
-  const bridge = race === R_HELIOS && cls === C_DESTROYER;
+  // Ships of destroyer size and up fly from a bridge; heliosBridge marks the checks laid out for the Helios one's room.
+  const bridge = cls >= C_DESTROYER, heliosBridge = design === heliosDestroyer;
   check(!!RACES[race] && Number.isInteger(cls) && ((cls >= C_FIGHTER && cls <= C_TRANSPORT) || bridge), `valid 3D helm key ${race}/${cls}`);
   const name = RACES[race].name + ' ' + CLASSES[cls].name;
   const test = (ok: boolean, what: string): void => check(ok, name + ': ' + what);
@@ -640,8 +642,8 @@ for (const [race, cls, design] of cockpitSeats) {
 
   // The pictures land pixel for pixel: at rest every pixel of each screen's picture is on the screen as drawn.
   frame();
-  const jewels = bridge ? design.build().jewels ?? [] : [];
-  if (bridge) {
+  const jewels = heliosBridge ? design.build().jewels ?? [] : [];
+  if (heliosBridge) {
     // At the top of the view the leading ribs should be well inboard of their knees.
     const rib = (y: number, start: number, end: number): number =>
       image.ids.subarray(y * W3 + start, y * W3 + end).indexOf(CABIN_ID) + start;
@@ -733,7 +735,7 @@ for (const [race, cls, design] of cockpitSeats) {
             test(diff === 0, `the ${cockpit.instruments[k].kind} picture stays uncovered (turn ${turn}, ${diff} pixels differ)`);
           }
         }
-        if (bridge && steer === 0 && set === 0.45) {
+        if (heliosBridge && steer === 0 && set === 0.45) {
           const ink = jewels[0]?.inkColor;
           let expected = 0, visible = 0;
           for (const { label } of jewels) for (const ch of label) {
