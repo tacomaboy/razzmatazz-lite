@@ -4,7 +4,7 @@ import { horizon } from '../../ui/cockpit/design';
 import type { Style } from '../../ui/cockpit/kit';
 import { S_ENG, S_JAM, S_PWR } from '../../ui/cockpit/sig';
 import { C_FIGHTER, C_SHUTTLE, C_TRANSPORT } from '../races';
-import { F_REF, FIRST_INSTRUMENT, PIC_H, PIC_W, RADAR_D, block, bowPlating, bowTransform,
+import { F_REF, FIRST_INSTRUMENT, PIC_H, PIC_W, RADAR_D, at, block, bowPlating, bowTransform,
   buildControls, combinerFrame, face, onQuad, instrumentWindow, jewelLamp, lamp, onPlane, pane,
   plane, radarDish, rect, rib, screenHousing, shadeTable, slab, strip, stud, vent,
   type CockpitDesign, type Instrument, type Model, type Placard, type Plane } from './kit';
@@ -94,224 +94,222 @@ function hazard(mesh: Model, q: Vec[], count: number): void {
   }
 }
 
-function canopy(mesh: Model, labels: Placard[], hull: Hull): void {
-  if (hull.cls === C_FIGHTER) fighterCanopy(mesh, labels, hull);
-  else if (hull.cls === C_SHUTTLE) shuttleCanopy(mesh, labels, hull);
-  else transportCanopy(mesh, labels, hull);
+/** Mirrored canopy strut whose inboard bevel and ochre trim mirror cleanly across the keel. */
+function mirrorRib(mesh: Model, a: Vec, b: Vec, w: number, d: number, col: number, stripe = OCHRE): void {
+  rib(mesh, a, b, w, d, col, stripe, [EDGE, DARK, IRON], STEEL);
+  rib(mesh, [-b[0], b[1], b[2]], [-a[0], a[1], a[2]], w, d, col, stripe, [EDGE, DARK, IRON], STEEL);
 }
 
-function fighterCanopy(mesh: Model, _labels: Placard[], hull: Hull): void {
-  const p = (x: number, y: number, z: number) => seen(x, y, z);
-  const b = hull.visor.sill; // 28
-  
-  // Forward dash / coaming points
-  const dcl = p(-50, b, 2.3);
-  const dcr = p(50, b, 2.3);
-  const dll = p(-115, b, 2.1);
-  const drr = p(115, b, 2.1);
-  const dsl = p(-185, b + 4, 1.85);
-  const dsr = p(185, b + 4, 1.85);
+const flip = ([x, y, z]: Vec): Vec => [-x, y, z];
 
-  // Overhead canopy bow points (above rest view top at center, curving down at sides)
-  const ocl = p(-60, -145, 1.25);
-  const ocr = p(60, -145, 1.25);
-  const oml = p(-105, -125, 1.20);
-  const omr = p(105, -125, 1.20);
-  const owl = p(-160, -85, 1.15);
-  const owr = p(160, -85, 1.15);
+/** Bolted corner gussets where chamfered Ossar canopy girders meet. */
+function jointBlocks(mesh: Model, pts: readonly Vec[], d: number, w: number, h: number): void {
+  for (const p of pts) {
+    for (const s of p[0] === 0 ? [1] : [-1, 1]) {
+      block(mesh, s * p[0], p[1], p[2] - d, w, h, .022, STEEL, IRON);
+    }
+  }
+}
 
-  // Roof points behind the bow (over the pilot's head)
-  const rcl = p(-60, -165, 0.95);
-  const rcr = p(60, -165, 0.95);
-  const rwl = p(-160, -135, 0.90);
-  const rwr = p(160, -135, 0.90);
+/** Shared forward coaming sill and recessed chin window between the two armoured dash pods. */
+function chinGlazing(mesh: Model, hull: Hull, foot: Vec, sillZ: number, chinZ: number, chinX: number, w: number, d: number): Vec {
+  const b = hull.visor.sill;
+  const center = seen(0, b, sillZ);
+  const cTop = seen(chinX, b, sillZ), cBot = seen(chinX, hull.dash.chin, chinZ);
+  mirrorRib(mesh, foot, cTop, w * .92, d * .9, IRON, STEEL);
+  pane(mesh, [flip(cTop), cTop, cBot, flip(cBot)], 0x6e9592, .06);
+  mirrorRib(mesh, cBot, cTop, w * .72, d * .68, IRON, 0);
+  rib(mesh, flip(cBot), cBot, w * .85, d * .75, IRON, STEEL, [EDGE, DARK, IRON], STEEL);
+  return center;
+}
 
-  // Chin window opening (between dash consoles, framing mass driver / inner bow)
-  const cbl = p(-50, hull.dash.chin, 1.95);
-  const cbr = p(50, hull.dash.chin, 1.95);
+/**
+ * Ossar fighter: a strongly raked armoured combat canopy. Heavy chamfered A-pillars start low at the outer
+ * dash corners and sweep up and in to meet at a bolted keystone ahead of the pilot, with wrap-around side
+ * and overhead glazing and converging spine struts above.
+ */
+function fighterCanopy(mesh: Model, hull: Hull): void {
+  const arch: Vec[] = [
+    seen(192, 31, 2.34),
+    seen(172, -16, 2.28),
+    seen(98, -86, 2.12),
+    seen(38, -122, 1.98),
+    seen(0, -133, 1.92),
+  ];
+  const w = .056, d = .072;
+  const center = chinGlazing(mesh, hull, arch[0], 2.42, 1.98, 50, w, d);
+  const cTop = seen(50, hull.visor.sill, 2.42);
+  const sideFoot = seen(325, 25, 1.52), sideWaist = seen(335, -80, 1.40);
+  const roofSide = seen(235, -215, 1.16), roofCrown = seen(26, -210, 1.18), roofApex = seen(0, -220, 1.15);
 
-  // Panes
-  // Main forward center pane: seamless bubble/wrap canopy, wide open combat view
-  pane(mesh, [dll, drr, ocr, ocl], 0x86b5b0, 0.045);
-  // Forward chamfer panes
-  pane(mesh, [p(-155, b, 1.95), dll, ocl, oml], 0x86b5b0, 0.045);
-  pane(mesh, [drr, p(155, b, 1.95), omr, ocr], 0x86b5b0, 0.045);
-  // Side wrap panes
-  pane(mesh, [dsl, p(-155, b, 1.95), oml, owl], 0x7da4a0, 0.055);
-  pane(mesh, [p(155, b, 1.95), dsr, owr, omr], 0x7da4a0, 0.055);
-  // Chin window pane
-  pane(mesh, [dcl, dcr, cbr, cbl], 0x6e9592, 0.06);
-
-  // Solid roof plating over pilot's head
-  face(mesh, [ocl, ocr, rcr, rcl], IRON);
-  face(mesh, [oml, ocl, rcl, rwl], DARK);
-  face(mesh, [ocr, omr, rwr, rcr], DARK);
-  for (const u of [.25, .5, .75]) {
-    stud(mesh, [ocl, ocr, rcr, rcl], u, .15, .016, STEEL);
+  for (const s of [-1, 1]) {
+    const m = (v: Vec): Vec => s > 0 ? v : flip(v);
+    pane(mesh, [center, m(cTop), m(arch[0])], 0x76a8a4, .05);
+    for (let i = 1; i < arch.length; i++) {
+      pane(mesh, [center, m(arch[i - 1]), m(arch[i])], 0x76a8a4, i > 2 ? .038 : .048);
+    }
+    // Side and overhead wrap panes raking back over the pilot's head.
+    pane(mesh, [m(sideFoot), m(arch[0]), m(arch[1])], 0x6c9694, .060);
+    pane(mesh, [m(sideFoot), m(arch[1]), m(sideWaist)], 0x6c9694, .060);
+    pane(mesh, [m(sideWaist), m(arch[1]), m(arch[2])], 0x729fa0, .050);
+    pane(mesh, [m(sideWaist), m(arch[2]), m(roofSide)], 0x729fa0, .048);
+    pane(mesh, [m(roofSide), m(arch[2]), m(arch[3])], 0x76a8a4, .042);
+    pane(mesh, [m(roofSide), m(arch[3]), m(roofCrown)], 0x76a8a4, .042);
+    pane(mesh, [m(roofCrown), m(arch[3]), arch[4]], 0x76a8a4, .040);
+    pane(mesh, [m(roofCrown), arch[4], roofApex], 0x76a8a4, .040);
+    // Hairline glint near the raked upper frame so the canopy slope reads subtly against dark sky.
+    pane(mesh, [at(m(arch[3]), center, .055), at(m(arch[2]), center, .072),
+      at(m(arch[2]), center, .078), at(m(arch[3]), center, .061)], 0x9cdde0, .08);
+    // Far-aft canopy collar behind the overhead glass so extreme bank/lean never sees past the hull.
+    const collar = [m(sideFoot), m(sideWaist), m(roofSide), m(roofCrown), roofApex];
+    const aft = (v: Vec): Vec => [v[0] * .78, v[1] + .22, .48];
+    for (let i = 1; i < collar.length; i++) {
+      face(mesh, [collar[i - 1], collar[i], aft(collar[i]), aft(collar[i - 1])], i % 2 ? IRON : DARK);
+    }
   }
 
-  // Main raked A-pillars: diagonal from outer dash corners up-back to overhead bow
-  rib(mesh, dll, ocl, 0.048, 0.068, PANEL, OCHRE, [IRON, DARK, EDGE], STEEL);
-  rib(mesh, drr, ocr, 0.048, 0.068, PANEL, OCHRE, [IRON, DARK, EDGE], STEEL);
-  rib(mesh, ocl, oml, 0.042, 0.060, STEEL, OCHRE, [IRON, DARK, EDGE], STEEL);
-  rib(mesh, ocr, omr, 0.042, 0.060, STEEL, OCHRE, [IRON, DARK, EDGE], STEEL);
-  rib(mesh, oml, owl, 0.040, 0.058, PANEL, STEEL, [IRON, DARK, EDGE], STEEL);
-  rib(mesh, omr, owr, 0.040, 0.058, PANEL, STEEL, [IRON, DARK, EDGE], STEEL);
-
-  // Dash sills
-  rib(mesh, dll, dcl, 0.045, 0.065, IRON, STEEL, [DARK, STEEL, EDGE], STEEL);
-  rib(mesh, dcr, drr, 0.045, 0.065, IRON, STEEL, [DARK, STEEL, EDGE], STEEL);
-  rib(mesh, dcl, cbl, 0.035, 0.045, IRON, 0, [DARK, STEEL, EDGE], STEEL);
-  rib(mesh, dcr, cbr, 0.035, 0.045, IRON, 0, [DARK, STEEL, EDGE], STEEL);
-  rib(mesh, cbl, cbr, 0.040, 0.050, IRON, STEEL, [DARK, STEEL, EDGE], STEEL);
-
-  // Overhead transom / arch across roof (above screen at y=-145)
-  rib(mesh, ocl, ocr, 0.048, 0.068, STEEL, OCHRE, [IRON, DARK, EDGE], STEEL);
+  for (let i = 1; i < arch.length; i++) {
+    mirrorRib(mesh, arch[i - 1], arch[i], w, d, i === 2 ? PANEL : STEEL, OCHRE);
+  }
+  // Side waist rails and upper canopy hoop struts converge forward and in toward the nose.
+  mirrorRib(mesh, sideFoot, arch[0], .052, .068, IRON, STEEL);
+  mirrorRib(mesh, sideWaist, arch[1], .044, .058, PANEL, OCHRE);
+  mirrorRib(mesh, roofCrown, arch[3], .032, .044, IRON, STEEL);
+  jointBlocks(mesh, arch.slice(1), d + .012, .038, .034);
 }
 
-function shuttleCanopy(mesh: Model, _labels: Placard[], hull: Hull): void {
-  const p = (x: number, y: number, z: number) => seen(x, y, z);
-  const b = hull.visor.sill; // 32
-  
-  // Forward dash sill points (wider roomier cab)
-  const dcl = p(-55, b, 2.5);
-  const dcr = p(55, b, 2.5);
-  const dll = p(-135, b, 2.2);
-  const drr = p(135, b, 2.2);
-  const dsl = p(-215, b + 4, 1.85);
-  const dsr = p(215, b + 4, 1.85);
+/**
+ * Ossar shuttle: a raked wrap-around multi-pane crew windscreen. A sloped armoured canopy brow curves
+ * monotonically down from above the centre view to the sides, while both the inner V-mullions and the
+ * heavy outer A-pillars sweep up and inward from the dash.
+ */
+function shuttleCanopy(mesh: Model, hull: Hull): void {
+  const browApex = seen(0, -142, 1.80);
+  const browInner = seen(52, -126, 1.88);
+  const browOuter = seen(116, -98, 2.04);
+  const browCheek = seen(182, -62, 1.82);
+  const browSide = seen(275, -16, 1.50);
+  const mullionFoot = seen(118, 34, 2.52);
+  const outerKnee = seen(178, -8, 2.30);
+  const outerFoot = seen(198, 35, 2.36);
+  const sideFoot = seen(325, 28, 1.52);
+  const w = .058, d = .076;
+  const center = chinGlazing(mesh, hull, mullionFoot, 2.56, 2.06, 52, w * .86, d * .86);
+  const cTop = seen(52, hull.visor.sill, 2.56);
 
-  // Overhead brow / roof points
-  const ocl = p(-45, -144, 1.35);
-  const ocr = p(45, -144, 1.35);
-  const oml = p(-110, -130, 1.25);
-  const omr = p(110, -130, 1.25);
-  const owl = p(-175, -90, 1.20);
-  const owr = p(175, -90, 1.20);
+  for (const s of [-1, 1]) {
+    const m = (v: Vec): Vec => s > 0 ? v : flip(v);
+    // Wide raked centre windscreen between the forward-sweeping inner V-mullions.
+    pane(mesh, [center, m(cTop), m(mullionFoot)], 0x7cb0ac, .045);
+    pane(mesh, [center, m(mullionFoot), m(browInner)], 0x7cb0ac, .044);
+    pane(mesh, [center, m(browInner), browApex], 0x7cb0ac, .040);
+    // Raked port and starboard cheek panes between the inner mullions and outer A-pillars.
+    pane(mesh, [m(mullionFoot), m(outerFoot), m(outerKnee)], 0x74a3a0, .052);
+    pane(mesh, [m(mullionFoot), m(outerKnee), m(browOuter)], 0x74a3a0, .050);
+    pane(mesh, [m(mullionFoot), m(browOuter), m(browInner)], 0x74a3a0, .048);
+    // Wrap-around side quarterlights beneath the downward-curving outer brow.
+    pane(mesh, [m(outerFoot), m(sideFoot), m(browSide)], 0x689290, .062);
+    pane(mesh, [m(outerFoot), m(browSide), m(browCheek)], 0x689290, .060);
+    pane(mesh, [m(outerFoot), m(browCheek), m(outerKnee)], 0x6c9694, .058);
+    pane(mesh, [m(outerKnee), m(browCheek), m(browOuter)], 0x6e9896, .055);
+    pane(mesh, [at(m(browInner), center, .055), at(m(browOuter), m(mullionFoot), .070),
+      at(m(browOuter), m(mullionFoot), .076), at(m(browInner), center, .061)], 0x9cdde0, .08);
 
-  // Roof points behind the brow
-  const rcl = p(-45, -165, 0.95);
-  const rcr = p(45, -165, 0.95);
-  const rwl = p(-175, -145, 0.90);
-  const rwr = p(175, -145, 0.90);
-
-  // Chin docking window
-  const cbl = p(-52, hull.dash.chin, 2.05);
-  const cbr = p(52, hull.dash.chin, 2.05);
-
-  // Panes
-  // Center windscreen
-  pane(mesh, [dcl, dcr, ocr, ocl], 0x86b5b0, 0.045);
-  // Port / starboard forward windscreens
-  pane(mesh, [dll, dcl, ocl, oml], 0x86b5b0, 0.045);
-  pane(mesh, [dcr, drr, omr, ocr], 0x86b5b0, 0.045);
-  // Side quarterlights
-  pane(mesh, [dll, oml, owl, p(-175, b, 1.95)], 0x7da4a0, 0.055);
-  pane(mesh, [drr, p(175, b, 1.95), owr, omr], 0x7da4a0, 0.055);
-  pane(mesh, [p(-175, b, 1.95), owl, p(-205, -45, 1.45), dsl], 0x7da4a0, 0.065);
-  pane(mesh, [drr, dsr, p(205, -45, 1.45), owr], 0x7da4a0, 0.065);
-  // Chin window
-  pane(mesh, [dcl, dcr, cbr, cbl], 0x6e9592, 0.06);
-
-  // Solid roof plating
-  face(mesh, [ocl, ocr, rcr, rcl], IRON);
-  face(mesh, [oml, ocl, rcl, rwl], DARK);
-  face(mesh, [ocr, omr, rwr, rcr], DARK);
-  for (const u of [.2, .4, .6, .8]) {
-    stud(mesh, [ocl, ocr, rcr, rcl], u, .2, .016, STEEL);
+    // Continuous sloped shuttle roof curving smoothly down around the sides with riveted seams.
+    const brow = [browApex, m(browInner), m(browOuter), m(browCheek), m(browSide)];
+    const up = (v: Vec): Vec => [v[0] * .92, v[1] + .55, v[2] * .52];
+    for (let i = 1; i < brow.length; i++) {
+      const plate = [brow[i - 1], brow[i], up(brow[i]), up(brow[i - 1])];
+      face(mesh, plate, i % 2 ? PANEL : IRON);
+      strip(mesh, plate, .05, .95, .06, .11, EDGE, .006);
+      strip(mesh, plate, .48, .52, .12, .92, SEAM, .005);
+      for (const u of [.25, .75]) stud(mesh, plate, u, .20, .016, STEEL);
+    }
+    face(mesh, [m(sideFoot), m(browSide), up(m(browSide)), [m(sideFoot)[0] * .85, m(sideFoot)[1], .55]], DARK);
   }
 
-  // Ribs
-  rib(mesh, dcl, ocl, 0.045, 0.065, PANEL, OCHRE, [IRON, DARK, EDGE], STEEL);
-  rib(mesh, dcr, ocr, 0.045, 0.065, PANEL, OCHRE, [IRON, DARK, EDGE], STEEL);
-  rib(mesh, dll, oml, 0.045, 0.065, PANEL, OCHRE, [IRON, DARK, EDGE], STEEL);
-  rib(mesh, drr, omr, 0.045, 0.065, PANEL, OCHRE, [IRON, DARK, EDGE], STEEL);
-  rib(mesh, oml, owl, 0.045, 0.065, PANEL, OCHRE, [IRON, DARK, EDGE], STEEL);
-  rib(mesh, omr, owr, 0.045, 0.065, PANEL, OCHRE, [IRON, DARK, EDGE], STEEL);
-
-  // Overhead brow (above screen at center y=-144, curving down at sides)
-  rib(mesh, ocl, ocr, 0.050, 0.075, STEEL, OCHRE, [IRON, DARK, EDGE], STEEL);
-  rib(mesh, ocl, oml, 0.048, 0.070, STEEL, OCHRE, [IRON, DARK, EDGE], STEEL);
-  rib(mesh, ocr, omr, 0.048, 0.070, STEEL, OCHRE, [IRON, DARK, EDGE], STEEL);
-
-  // Sills
-  rib(mesh, dll, dcl, 0.050, 0.075, IRON, STEEL, [DARK, STEEL, EDGE], STEEL);
-  rib(mesh, dcr, drr, 0.050, 0.075, IRON, STEEL, [DARK, STEEL, EDGE], STEEL);
-  rib(mesh, dcl, cbl, 0.038, 0.050, IRON, 0, [DARK, STEEL, EDGE], STEEL);
-  rib(mesh, dcr, cbr, 0.038, 0.050, IRON, 0, [DARK, STEEL, EDGE], STEEL);
-  rib(mesh, cbl, cbr, 0.045, 0.055, IRON, STEEL, [DARK, STEEL, EDGE], STEEL);
+  mirrorRib(mesh, mullionFoot, outerFoot, w * .88, d * .88, IRON, STEEL);
+  mirrorRib(mesh, sideFoot, outerFoot, .052, .068, IRON, STEEL);
+  // Outer A-pillars and inner V-mullions all sweep up and inward toward the sloped brow crown.
+  mirrorRib(mesh, outerFoot, outerKnee, w, d, STEEL, OCHRE);
+  mirrorRib(mesh, outerKnee, browOuter, w, d, PANEL, OCHRE);
+  mirrorRib(mesh, mullionFoot, browInner, .036, .052, PANEL, OCHRE);
+  // Continuous downward-curving canopy brow from apex out to the side quarterlights.
+  mirrorRib(mesh, browInner, browApex, w * .95, d * .95, STEEL, OCHRE);
+  mirrorRib(mesh, browOuter, browInner, w * .95, d * .95, STEEL, OCHRE);
+  mirrorRib(mesh, browCheek, browOuter, .050, .066, IRON, STEEL);
+  mirrorRib(mesh, browSide, browCheek, .048, .064, IRON, STEEL);
+  jointBlocks(mesh, [outerKnee, browOuter, browInner, browApex], d + .012, .040, .035);
 }
 
-function transportCanopy(mesh: Model, _labels: Placard[], hull: Hull): void {
-  const p = (x: number, y: number, z: number) => seen(x, y, z);
-  const b = hull.visor.sill; // 23
-  
-  // Heavy freighter cab: two massive reinforced A-pillars framing a wide cargo view
-  const dcl = p(-65, b, 2.7);
-  const dcr = p(65, b, 2.7);
-  const dpl = p(-105, b, 2.5);
-  const dpr = p(105, b, 2.5);
-  const dsl = p(-215, b + 4, 1.85);
-  const dsr = p(215, b + 4, 1.85);
+/**
+ * Ossar transport: heavy armoured push-freighter cab. Thick box-girder A-pillars start wide and low on the
+ * dash and sweep strongly forward and inward into a peaked, sloped cab brow that curves smoothly down over
+ * the side cargo quarterlights, framing the twin yellow push-arm pontoons below.
+ */
+function transportCanopy(mesh: Model, hull: Hull): void {
+  const arch: Vec[] = [
+    seen(198, 28, 2.52),
+    seen(178, -10, 2.44),
+    seen(122, -74, 2.18),
+    seen(64, -112, 1.98),
+    seen(24, -130, 1.88),
+    seen(0, -137, 1.84),
+  ];
+  const browCheek = seen(188, -46, 1.84), browSide = seen(280, -8, 1.48);
+  const sideFoot = seen(328, 24, 1.54);
+  const w = .082, d = .110;
+  const center = chinGlazing(mesh, hull, arch[0], 2.80, 2.18, 65, .070, .095);
+  const cTop = seen(65, hull.visor.sill, 2.80);
 
-  // Overhead brow (heavy cab roof, above screen at center y=-142)
-  const ocl = p(-45, -142, 1.35);
-  const ocr = p(45, -142, 1.35);
-  const opl = p(-85, -135, 1.30);
-  const opr = p(85, -135, 1.30);
-  const owl = p(-180, -90, 1.20);
-  const owr = p(180, -90, 1.20);
+  for (const s of [-1, 1]) {
+    const m = (v: Vec): Vec => s > 0 ? v : flip(v);
+    pane(mesh, [center, m(cTop), m(arch[0])], 0x7cb0ac, .048);
+    for (let i = 1; i < arch.length; i++) {
+      pane(mesh, [center, m(arch[i - 1]), m(arch[i])], 0x7cb0ac, i > 2 ? .040 : .048);
+    }
+    // Raked cargo side quarterlights beneath the downward-curving outer cab brow.
+    pane(mesh, [m(arch[0]), m(sideFoot), m(browSide)], 0x66908e, .066);
+    pane(mesh, [m(arch[0]), m(browSide), m(browCheek)], 0x66908e, .064);
+    pane(mesh, [m(arch[0]), m(browCheek), m(arch[1])], 0x6a9492, .062);
+    pane(mesh, [m(arch[1]), m(browCheek), m(arch[2])], 0x6e9896, .058);
+    pane(mesh, [at(m(arch[3]), center, .055), at(m(arch[2]), center, .070),
+      at(m(arch[2]), center, .076), at(m(arch[3]), center, .061)], 0x9cdde0, .08);
 
-  // Roof points behind brow
-  const rcl = p(-45, -165, 0.95);
-  const rcr = p(45, -165, 0.95);
-  const rwl = p(-180, -135, 0.90);
-  const rwr = p(180, -135, 0.90);
+    // Heavy sloped freighter roof over the pilot, curving monotonically down around the sides.
+    const brow = [arch[5], m(arch[4]), m(arch[3]), m(arch[2]), m(browCheek), m(browSide)];
+    const up = (v: Vec): Vec => [v[0] * .90, v[1] + .62, v[2] * .48];
+    for (let i = 1; i < brow.length; i++) {
+      const plate = [brow[i - 1], brow[i], up(brow[i]), up(brow[i - 1])];
+      face(mesh, plate, i % 2 ? IRON : PANEL);
+      strip(mesh, plate, .04, .96, .05, .10, EDGE, .007);
+      strip(mesh, plate, .48, .52, .11, .94, SEAM, .006);
+      for (const u of [.22, .78]) stud(mesh, plate, u, .18, .019, EDGE);
+    }
+    face(mesh, [m(sideFoot), m(browSide), up(m(browSide)), [m(sideFoot)[0] * .85, m(sideFoot)[1], .55]], DARK);
 
-  // Massive cargo chin window between pontoons
-  const cbl = p(-65, hull.dash.chin, 2.15);
-  const cbr = p(65, hull.dash.chin, 2.15);
-
-  // Panes
-  // Wide forward central cargo windshield
-  pane(mesh, [dpl, dpr, opr, opl], 0x86b5b0, 0.045);
-  // Port / starboard cargo quarterlights
-  pane(mesh, [dsl, dpl, opl, owl], 0x7da4a0, 0.055);
-  pane(mesh, [dpr, dsr, owr, opr], 0x7da4a0, 0.055);
-  // Chin window pane looking down between the pontoons
-  pane(mesh, [dcl, dcr, cbr, cbl], 0x6e9592, 0.06);
-
-  // Heavy steel cab roof with studs
-  face(mesh, [ocl, ocr, rcr, rcl], IRON);
-  face(mesh, [opl, ocl, rcl, rwl], DARK);
-  face(mesh, [ocr, opr, rwr, rcr], DARK);
-  for (const u of [.15, .35, .5, .65, .85]) {
-    stud(mesh, [ocl, ocr, rcr, rcl], u, .22, .020, EDGE);
+    // Hazard-striped caution plate along the lower inner pillar web.
+    const a = at(m(arch[1]), m(arch[2]), .12), b = at(m(arch[1]), m(arch[2]), .52);
+    const inb = (p: Vec, k: number): Vec => [p[0] - s * k, p[1] - k * .55, p[2] - d - .005];
+    hazard(mesh, [inb(a, .012), inb(b, .012), inb(b, .042), inb(a, .042)], 4);
   }
 
-  // Heavy gauge ribs (gauge: 7) - two thick reinforced pillars
-  rib(mesh, dpl, opl, 0.075, 0.115, IRON, OCHRE, [STEEL, DARK, EDGE], STEEL);
-  rib(mesh, dpr, opr, 0.075, 0.115, IRON, OCHRE, [STEEL, DARK, EDGE], STEEL);
-  rib(mesh, opl, owl, 0.065, 0.095, IRON, OCHRE, [STEEL, DARK, EDGE], STEEL);
-  rib(mesh, opr, owr, 0.065, 0.095, IRON, OCHRE, [STEEL, DARK, EDGE], STEEL);
-
-  // Overhead brow arch (above screen at center y=-142, curving down at sides)
-  rib(mesh, opl, opr, 0.080, 0.120, STEEL, OCHRE, [IRON, DARK, EDGE], STEEL);
-
-  // Corner gusset plates on the heavy pillars (heavy industrial reinforcement)
-  face(mesh, [opl, p(-65, -135, 1.30), p(-80, -118, 1.30)], STEEL);
-  face(mesh, [opr, p(80, -118, 1.30), p(65, -135, 1.30)], STEEL);
-
-  // Sills with hazard striping
-  rib(mesh, dpl, dcl, 0.075, 0.110, IRON, STEEL, [DARK, STEEL, EDGE], STEEL);
-  rib(mesh, dcr, dpr, 0.075, 0.110, IRON, STEEL, [DARK, STEEL, EDGE], STEEL);
-  rib(mesh, dcl, cbl, 0.055, 0.075, IRON, 0, [DARK, STEEL, EDGE], STEEL);
-  rib(mesh, dcr, cbr, 0.055, 0.075, IRON, 0, [DARK, STEEL, EDGE], STEEL);
-  rib(mesh, cbl, cbr, 0.065, 0.085, IRON, STEEL, [DARK, STEEL, EDGE], STEEL);
-
-  // Overhead utility grab rail across cab ceiling
-  rib(mesh, p(-95, -115, 1.25), p(95, -115, 1.25), 0.025, 0.025, STEEL, 0, [IRON, DARK, EDGE], STEEL);
+  mirrorRib(mesh, sideFoot, arch[0], .068, .090, IRON, STEEL);
+  for (let i = 1; i < arch.length; i++) {
+    mirrorRib(mesh, arch[i - 1], arch[i], i > 2 ? w * .92 : w, i > 2 ? d * .92 : d,
+      i % 2 ? IRON : STEEL, i === 2 ? SAFETY : OCHRE);
+  }
+  mirrorRib(mesh, browCheek, arch[2], .064, .086, IRON, OCHRE);
+  mirrorRib(mesh, browSide, browCheek, .060, .082, IRON, STEEL);
+  jointBlocks(mesh, arch.slice(1), d + .014, .050, .044);
 }
+
+function canopy(mesh: Model, _labels: Placard[], hull: Hull): void {
+  if (hull.cls === C_FIGHTER) fighterCanopy(mesh, hull);
+  else if (hull.cls === C_SHUTTLE) shuttleCanopy(mesh, hull);
+  else transportCanopy(mesh, hull);
+}
+
 function dashShell(mesh: Model, labels: Placard[], hull: Hull): void {
   const { depth: z, chin } = hull.dash;
   // Close the footwell behind both consoles so the hull cannot show through at full lean.
