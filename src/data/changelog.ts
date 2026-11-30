@@ -29,7 +29,15 @@ export interface ChangelogEntry {
 export const CHANGELOG: ChangelogEntry[] = [
   {
     date: '2026-11-30',
+    name: 'Bridges',
+    added: [
+      'Every race\'s destroyer now flies from its own real 3D bridge: Nadir, Vex, Ossar, Thyren, Kaelos, Morvak, Dreyne and Ixara join Helios.',
+    ],
+  },
+  {
+    date: '2026-11-30',
     name: 'Helios bridge',
+    build: '1N0SnG2A',
     added: [
       'The Helios destroyer now flies from a real 3D bridge: the captain\'s chair, curved console tiers, crew stations and a wide sweeping canopy.',
     ],
