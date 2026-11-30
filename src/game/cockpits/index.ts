@@ -14,6 +14,7 @@ import { dreyneFighter, dreyneShuttle, dreyneTransport } from './dreyne';
 import { ixaraFighter, ixaraShuttle, ixaraTransport } from './ixara';
 import type { CockpitDesign } from './kit';
 import { morvakFighter, morvakShuttle, morvakTransport } from './morvak';
+import { morvakDestroyer } from './morvakBridge';
 
 export const cockpitSeats: readonly (readonly [race: number, cls: number, design: CockpitDesign])[] = [
   [R_HELIOS, C_FIGHTER, heliosFighter],
@@ -48,6 +49,7 @@ export const cockpitSeats: readonly (readonly [race: number, cls: number, design
   [R_MORVAK, C_FIGHTER, morvakFighter],
   [R_MORVAK, C_SHUTTLE, morvakShuttle],
   [R_MORVAK, C_TRANSPORT, morvakTransport],
+  [R_MORVAK, C_DESTROYER, morvakDestroyer],
 ];
 
 const designs = new Map<number, Map<number, CockpitDesign>>();
