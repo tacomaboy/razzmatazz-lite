@@ -7,6 +7,7 @@ import { vexDestroyer } from './vexBridge';
 import { thyrenFighter, thyrenShuttle, thyrenTransport } from './thyren';
 import { thyrenDestroyer } from './thyrenBridge';
 import { ossarFighter, ossarShuttle, ossarTransport } from './ossar';
+import { ossarDestroyer } from './ossarBridge';
 import { kaelosFighter, kaelosShuttle, kaelosTransport } from './kaelos';
 import { dreyneFighter, dreyneShuttle, dreyneTransport } from './dreyne';
 import { ixaraFighter, ixaraShuttle, ixaraTransport } from './ixara';
@@ -32,6 +33,7 @@ export const cockpitSeats: readonly (readonly [race: number, cls: number, design
   [R_OSSAR, C_FIGHTER, ossarFighter],
   [R_OSSAR, C_SHUTTLE, ossarShuttle],
   [R_OSSAR, C_TRANSPORT, ossarTransport],
+  [R_OSSAR, C_DESTROYER, ossarDestroyer],
   [R_KAELOS, C_FIGHTER, kaelosFighter],
   [R_KAELOS, C_SHUTTLE, kaelosShuttle],
   [R_KAELOS, C_TRANSPORT, kaelosTransport],
