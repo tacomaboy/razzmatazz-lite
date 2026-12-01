@@ -3,13 +3,13 @@ import type { Vec } from '../../render/mesh';
 import type { Style } from '../../ui/cockpit/kit';
 import { horizon } from '../../ui/cockpit/design';
 import { S_ENG, S_JAM, S_PWR } from '../../ui/cockpit/sig';
-import { C_DESTROYER } from '../races';
+import { C_BATTLECRUISER, C_CARRIER, C_CRUISER, C_DESTROYER, C_DREADNOUGHT } from '../races';
 import { bowTransform, buildControls, combinerFrame, face, FIRST_INSTRUMENT, F_REF, instrumentWindow,
   jewelLamp, join, onPlane, onQuad, pane, plane, radarDish, rib, shadeTable, slab, solid, strip,
   type CockpitDesign, type CockpitGeometry, type Instrument, type Model, type Plane } from './kit';
 
 /**
- * The Ixara destroyer's bridge (docs/cockpit3d.md): the captain's chair under a compound eye. One great central cell of
+ * The Ixara bridges (docs/cockpit3d.md): the captain's chair under a compound eye. One great central cell of
  * glass rakes back from the coaming over the head, flanked by bands of small hexagonal cells that wrap round and back;
  * the consoles are segmented chitin with hexagonal profiles and honeycomb faces; the crew pit is hexagonal, its steps
  * chevron-nosed; the ship's gold pincers reach round her head beyond the glass.
@@ -107,18 +107,21 @@ function hexOn(m: Model, q: readonly Vec[], u: number, v: number, ru: number, rv
  * up and over the head. A point of it is named by its bearing and elevation from the eye (degrees, hull-level).
  */
 const EGG = { fwd: 10.7, back: 4.5, side: 10.2, up: 9.4 };
-function egg(az: number, el: number): Vec {
+type Lens = typeof EGG;
+type Surface = (az: number, el: number) => Vec;
+
+function egg(az: number, el: number, lens = EGG, waist = SILL): Vec {
   const ce = Math.cos(el * D), vx = ce * Math.sin(az * D), vf = ce * Math.cos(az * D), vu = Math.sin(el * D);
-  const px = vx / EGG.side, pf = vf / (vf > 0 ? EGG.fwd : EGG.back), pu = vu / EGG.up, qu = SILL / EGG.up;
+  const px = vx / lens.side, pf = vf / (vf > 0 ? lens.fwd : lens.back), pu = vu / lens.up, qu = waist / lens.up;
   const pp = px * px + pf * pf + pu * pu, pq = pu * qu;
   const d = (pq + Math.sqrt(pq * pq - pp * (qu * qu - 1))) / pp;
   return H(vx * d, vf * d, vu * d);
 }
 /** The coaming's elevation at a bearing: the egg's waist. */
-const sillEl = (az: number): number => {
+const sillEl = (az: number, lens = EGG, waist = SILL): number => {
   const s = Math.sin(az * D), c = Math.cos(az * D);
-  const r = 1 / Math.hypot(s / EGG.side, c / (c > 0 ? EGG.fwd : EGG.back));
-  return Math.atan2(SILL, r) / D + .02;
+  const r = 1 / Math.hypot(s / lens.side, c / (c > 0 ? lens.fwd : lens.back));
+  return Math.atan2(waist, r) / D + .02;
 };
 type Bearing = readonly [az: number, el: number];
 /** A rib's line through its anchors, t from 0 (at the coaming) to 1. */
@@ -128,8 +131,8 @@ const along = (path: readonly Bearing[], t: number): Bearing => {
   return [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f];
 };
 const mirror = (path: readonly Bearing[]): Bearing[] => path.map(([az, el]) => [-az, el]);
-const ribLine = (path: readonly Bearing[], steps: number): Vec[] =>
-  Array.from({ length: steps + 1 }, (_, i) => egg(...along(path, i / steps)));
+const ribLine = (surface: Surface, path: readonly Bearing[], steps: number): Vec[] =>
+  Array.from({ length: steps + 1 }, (_, i) => surface(...along(path, i / steps)));
 
 // The great cell's sides and the ommatidia bands' outer ribs (port side; starboard mirrors them).
 const GREAT: Bearing[] = [[-31, sillEl(-31)], [-18, 5], [-6, 37]];
@@ -140,11 +143,11 @@ const BACK: Bearing[] = [[-104, sillEl(-104)], [-80, 15], [-38, 66]];
  * A band of hexagonal ommatidia between two ribs: a honeycomb two cells deep laid along the band, each cell its own
  * faintly different pane, the lattice between them a slim pearl mullion on a slate backing.
  */
-function ommatidia(m: Model, inner: readonly Bearing[], outer: readonly Bearing[], long: number, tint: number, opacity: number, backed = true): void {
+function ommatidia(m: Model, surface: Surface, inner: readonly Bearing[], outer: readonly Bearing[], long: number, tint: number, opacity: number, backed = true): void {
   const p = (a: number, b: number): Vec => {
     const t = Math.max(0, Math.min(1, a / long)), s = Math.max(0, Math.min(1, b));
     const i = along(inner, t), o = along(outer, t);
-    return egg(i[0] + (o[0] - i[0]) * s, i[1] + (o[1] - i[1]) * s);
+    return surface(i[0] + (o[0] - i[0]) * s, i[1] + (o[1] - i[1]) * s);
   };
   const r = 1 / (2 * Math.sqrt(3)), h = .25;
   const corner = (a: number, b: number, k: number): [number, number] => [a + r * Math.cos(k * Math.PI / 3), b + h * 2 * Math.sin(k * Math.PI / 3) / Math.sqrt(3)];
@@ -226,43 +229,72 @@ function beam(m: Model, path: readonly Vec[], width: number, depth: number, c: n
   }
 }
 
-function canopy(m: Model): void {
+interface Room {
+  lens: Lens;
+  window: number;
+  crown: number;
+  floor: number;
+  upper: Tier;
+  lower: Tier;
+}
+
+function canopy(m: Model, cls: number, room?: Room): void {
+  // The carrier's waist drops around the launch-deck sightlines and rises back to the nose.
+  const waist = (az: number): number => SILL * (room ? room.lens.fwd / EGG.fwd : 1) - (cls === C_CARRIER ? 1.7 * Math.sin(az * D) ** 2 : 0);
+  const sillAt = (az: number): number => sillEl(az, room?.lens, waist(az));
+  const surface: Surface = room ? (az, el) => egg(az, el, room.lens, waist(az)) : egg;
+  const spread = (path: readonly Bearing[]): readonly Bearing[] => room ? path.map(([az, el], i) => {
+    const flare = path === GREAT || i === 0 ? 1 : path === OUTER ? .83 : .94;
+    const wide = az * flare * (1 + (room.window - 1) * Math.max(0, 1 - Math.abs(az) / 134));
+    return [wide, i === 0 ? sillAt(wide) : el + room.crown * i / 2];
+  }) : path;
+  const main = spread(GREAT), flank = spread(OUTER), aft = spread(BACK);
+  const armour = cls === C_BATTLECRUISER;
   for (const side of [-1, 1]) {
-    const great = side < 0 ? GREAT : mirror(GREAT), outer = side < 0 ? OUTER : mirror(OUTER);
-    const back = side < 0 ? BACK : mirror(BACK);
-    ommatidia(m, great, outer, 2.6, 0x4fb8a8, .04);
-    ommatidia(m, outer, back, 2.4, 0x469e94, .055, false);
+    const great = side < 0 ? main : mirror(main), outer = side < 0 ? flank : mirror(flank);
+    const back = side < 0 ? aft : mirror(aft);
+    ommatidia(m, surface, great, outer, room ? 2.2 : 2.6, 0x4fb8a8, .04, !room);
+    ommatidia(m, surface, outer, back, room ? 1.5 : 2.4, 0x469e94, .055, false);
     // The great cell's frame: heavy pearl chitin inlaid with hive gold; the bands' ribs slate with a cyan line.
-    beam(m, ribLine(great, 5), .15, .16, PEARL, GOLD, [BEVEL, SLATE]);
-    beam(m, ribLine(outer, 5), .11, .13, ENAMEL, CYAN, [PEARL, SLATE]);
-    beam(m, ribLine(back, 3), .075, .095, SLATE, CYAN, [ENAMEL, IRON]);
+    beam(m, ribLine(surface, great, 5), .15 * (armour ? 2.35 : 1), armour ? .29 : .16, PEARL, GOLD, [BEVEL, SLATE]);
+    beam(m, ribLine(surface, outer, 5), .11, .13, ENAMEL, CYAN, [PEARL, SLATE]);
+    beam(m, ribLine(surface, back, 3), .075, .095, SLATE, CYAN, [ENAMEL, IRON]);
+    if (armour) {
+      // Twin tracks follow the sweep of the glass. The dark channel is where the shutter travels.
+      const track = great.map(([az, el]): Bearing => [az + side * 3.6, el]);
+      const slide = ribLine(surface, track, 5);
+      beam(m, slide, .20, .21, IRON, 0xb75447, [SLATE, ABYSS]);
+      for (const p of slide.slice(1, -1)) hexFace(m, [p[0] * .96, p[1] * .96, p[2] * .96], .095, GOLD);
+    }
     // Machined hexagon nodes where the great cell's sides turn, and gold feet where they meet the coaming.
     for (const [b, r, top, core] of [[great[1], .085, PEARL, GOLD_LT], [great[0], .11, SLATE, GOLD], [outer[0], .11, SLATE, CYAN],
       [outer[1], .07, ENAMEL, CYAN]] as const) {
-      const [x, y, z] = egg(...b);
+      const [x, y, z] = surface(...b);
       hexBoss(m, [x * .98, y * .98, z * .98], r, .07, top, TEAL_DK, core);
     }
   }
   // The great cell's glass, faintly tinted: one fan from the middle of its foot.
-  const g = [...GREAT, ...mirror(GREAT).reverse()];
-  const cell = [egg(...g[0]), ...[0, 1, 2].map(i => egg(...along(GREAT, .5 + i / 4))), ...[2, 1, 0].map(i => egg(...along(mirror(GREAT), .5 + i / 4))), egg(...g[5])];
-  const foot = egg(0, sillEl(0));
+  const g = [...main, ...mirror(main).reverse()];
+  const cell = [surface(...g[0]), ...[0, 1, 2].map(i => surface(...along(main, .5 + i / 4))), ...[2, 1, 0].map(i => surface(...along(mirror(main), .5 + i / 4))), surface(...g[5])];
+  const foot = surface(0, sillAt(0));
   for (let i = 0; i + 1 < cell.length; i++) pane(m, [foot, cell[i], cell[i + 1]], 0x62d4be, .028);
   // The brow over the head, out of sight but closing the frame.
-  beam(m, [egg(-6, 37), egg(0, 39), egg(6, 37)], .1, .12, PEARL, GOLD, [BEVEL, SLATE]);
-  for (const s of [-1, 1]) chitin(m, egg(s * 21, 52), egg(s * 6, 37), .07, .09);
+  const [az, el] = main[2];
+  beam(m, [surface(az, el), surface(0, el + 2), surface(-az, el)], .1, .12, PEARL, GOLD, [BEVEL, SLATE]);
+  for (const s of [-1, 1]) chitin(m, surface(-s * flank[2][0], flank[2][1]), surface(-s * az, el), .07, .09);
 
   // The coaming: a chitin lip along the egg's waist, and the hull wall under it down past the pit floor.
   const sill = Array.from({ length: 11 }, (_, i) => -108 + i * 216 / 10);
   for (let i = 1; i < sill.length; i++) {
-    const a = egg(sill[i - 1], sillEl(sill[i - 1])), b = egg(sill[i], sillEl(sill[i]));
+    const a = surface(sill[i - 1], sillAt(sill[i - 1])), b = surface(sill[i], sillAt(sill[i]));
     beam(m, [a, b], .07, .09, SLATE, i % 2 ? CYAN : GOLD, [PEARL, IRON]);
     const down = (p: Vec, k: number): Vec => {
       // (Straight down in the hull's frame: along her up, tipped into the view.)
       const s = Math.sin(TIP), c = Math.cos(TIP);
       return [p[0], p[1] - k * c, p[2] + k * s];
     };
-    face(m, [a, b, down(b, DECK_LOW - SILL + .6), down(a, DECK_LOW - SILL + .6)], i % 2 ? SLATE : TEAL_DK);
+    const wall = room ? Math.max(waist(sill[i - 1]), waist(sill[i])) - room.floor + 2.5 : DECK_LOW - SILL + .6;
+    face(m, [a, b, down(b, wall), down(a, wall)], i % 2 ? SLATE : TEAL_DK);
   }
 }
 
@@ -273,7 +305,18 @@ interface Tier { bays: number; width: number; front: number; sweep: number; high
 const FAR: Tier = { bays: 12, width: 11.4, front: 9.55, sweep: 4.6, high: -3.62, rise: 1.15, deck: .62, drop: .40 };
 const NEAR: Tier = { bays: 8, width: 4.9, front: 5.75, sweep: 2.15, high: -3.12, rise: .25, deck: .86, drop: .52 };
 
-function tier(m: Model, c: Tier, far: boolean): void {
+function carrierLamps(m: Model, q: readonly Vec[]): void {
+  strip(m, q, .025, .975, .10, .92, ABYSS, .011);
+  strip(m, q, .03, .97, .49, .53, SLATE, .014);
+  for (let i = 0; i < 5; i++) {
+    const u = .12 + i * .19;
+    hexOn(m, q, u, .31, .065, .14, .018, i === 3 ? GOLD : GOLD_LT);
+    hexOn(m, q, u, .72, .065, .14, .018, i === 1 || i === 4 ? DIM : MINT);
+  }
+}
+
+const COMBAT_RED = 0xff5141;
+function tier(m: Model, c: Tier, far: boolean, cls = C_DESTROYER, floor = DECK_LOW): void {
   const point = (i: number, z: number, h: number): Vec => {
     const t = i * 2 / c.bays - 1;
     return H(t * c.width, c.front - t * t * c.sweep + z, h + c.rise * Math.abs(t) ** 1.25);
@@ -281,11 +324,14 @@ function tier(m: Model, c: Tier, far: boolean): void {
   const glow = [CYAN, MINT, GOLD_LT, DIM, CYAN, ABYSS];
   for (let i = 0; i < c.bays; i++) {
     const top = c.high, back = c.deck + .2;
+    const centre = !far && Math.abs(i + .5 - c.bays / 2) < 1;
+    // The helm end of the bridge has a suspended band over the pit's central aisle.
+    const base = centre && cls !== C_DESTROYER ? c.high - c.drop - .29 : floor;
     // The hexagonal profile: a lip, the raked display deck, a chamfered nose and a riser drawn in under it.
     const lip = [point(i, back + .22, top), point(i + 1, back + .22, top), point(i + 1, back, top), point(i, back, top)];
     const deck = [point(i, back, top), point(i + 1, back, top), point(i + 1, .1, top - c.drop), point(i, .1, top - c.drop)];
     const nose = [point(i, .1, top - c.drop), point(i + 1, .1, top - c.drop), point(i + 1, 0, top - c.drop - .2), point(i, 0, top - c.drop - .2)];
-    const riser = [point(i, 0, top - c.drop - .2), point(i + 1, 0, top - c.drop - .2), point(i + 1, .32, DECK_LOW), point(i, .32, DECK_LOW)];
+    const riser = [point(i, 0, top - c.drop - .2), point(i + 1, 0, top - c.drop - .2), point(i + 1, .32, base), point(i, .32, base)];
     face(m, lip, PEARL);
     face(m, deck, i % 2 ? 0x4f6a6c : 0x5f7a7b);
     face(m, nose, ENAMEL);
@@ -296,20 +342,28 @@ function tier(m: Model, c: Tier, far: boolean): void {
     strip(m, riser, .06, .94, .12, .2, SEAM);
     if (!far) strip(m, riser, .08, .92, .3, .36, CYAN, .008);
     // (The near tier's middle two bays carry the speed tape instead.)
-    if (!far && Math.abs(i + .5 - c.bays / 2) < 1) continue;
+    if (centre) continue;
+    if (cls === C_CARRIER && far) {
+      carrierLamps(m, deck);
+      continue;
+    }
+    if (cls === C_BATTLECRUISER) {
+      strip(m, nose, .12, .88, .05, .33, 0x6d2f31, .009);
+      for (const u of [.23, .5, .77]) hexOn(m, deck, u, .29, .067, .17, .014, COMBAT_RED);
+    }
     // A honeycomb display: a dark well and its cells in two staggered rows.
     strip(m, deck, .07, .93, .14, .88, ABYSS);
     const cells: [number, number][] = far ? [[.24, .38], [.5, .38], [.76, .38], [.37, .7], [.63, .7]]
       : [[.2, .34], [.4, .34], [.6, .34], [.8, .34], [.3, .68], [.5, .68], [.7, .68]];
     const ru = far ? .085 : .065, rv = far ? .2 : .17;
-    cells.forEach(([u, v], k) => hexOn(m, deck, u, v, ru, rv, .009, glow[(i * 3 + k * 5) % glow.length]));
+    cells.forEach(([u, v], k) => hexOn(m, deck, u, v, ru, rv, .009, cls === C_BATTLECRUISER && k % 3 === 1 ? COMBAT_RED : glow[(i * 3 + k * 5) % glow.length]));
   }
   if (!far) for (let i = 1; i < c.bays; i++) {
     // Gold machined hexagons on the noses where the segments meet.
     const [x, y, z] = point(i, .04, c.high - c.drop - .1);
     hexBoss(m, [x, y, z - .02], .06, .04, GOLD, GOLD_DK);
   }
-  if (far) {
+  if (far && cls === C_DESTROYER) {
     // The two crew stations' boards: a lit screen in the bays in front of each empty chair.
     for (const i of [3, 8]) {
       const q = [point(i, c.deck + .2, c.high), point(i + 1, c.deck + .2, c.high), point(i + 1, .1, c.high - c.drop), point(i, .1, c.high - c.drop)];
@@ -393,11 +447,11 @@ function deck(m: Model): void {
 }
 
 /** An empty crew chair: a hexagonal pedestal and seat, a tall carapace back with two feelers, angled toward the bow. */
-function crewChair(m: Model, side: number): void {
-  const yaw = side * 20 * D, cx = side * 6.2, cf = 6.0;
+function crewChair(m: Model, side: number, x = 6.2, cf = 6, angle = 20, floor = DECK_LOW, full = true): void {
+  const yaw = side * angle * D, cx = side * x;
   const P = (x: number, z: number, y: number): Vec => {
     const X = side * x, c = Math.cos(yaw), s = Math.sin(yaw);
-    return flat(cx + X * c - z * s, cf + X * s + z * c, DECK_LOW + y);
+    return flat(cx + X * c - z * s, cf + X * s + z * c, floor + y);
   };
   const prism = (rx: number, rz: number, z: number, y0: number, y1: number, top: number, sides: number[]): void => {
     const ring = (y: number): Vec[] => Array.from({ length: 6 }, (_, i) => {
@@ -410,8 +464,12 @@ function crewChair(m: Model, side: number): void {
     face(m, b, IRON);
     solid(m, from, P(0, z, (y0 + y1) / 2));
   };
-  prism(.42, .4, 0, 0, .1, SLATE, [IRON, SLATE, TEAL_DK]);
-  prism(.13, .13, 0, .1, .78, IRON, [SLATE, IRON, TEAL_DK]);
+  if (full) {
+    prism(.42, .4, 0, 0, .1, SLATE, [IRON, SLATE, TEAL_DK]);
+    prism(.13, .13, 0, .1, .78, IRON, [SLATE, IRON, TEAL_DK]);
+  } else {
+    bar(m, P(0, 0, .05), P(0, 0, .78), .23, IRON);
+  }
   prism(.5, .46, .02, .78, .96, PAD, [PEARL, ENAMEL, SLATE, ENAMEL, PEARL, CHITIN]);
   // The back: an elongated hexagon of pearl chitin, raked, with a dark padded inlay.
   const backAt = (x: number, y: number, lift = 0): Vec => P(x, -.46 - (y - .95) * .2 - lift, y);
@@ -436,14 +494,24 @@ function crewChair(m: Model, side: number): void {
   // Two feelers off the crown, lit at their tips.
   for (const s of [-1, 1]) {
     const a = backAt(s * .2, 2.3, .03), b = backAt(s * .42, 2.72, .1);
-    chitin(m, a, b, .018, .02, SLATE, 0);
-    const [x, y, z] = b;
-    hexBoss(m, [x, y, z], .035, .03, CYAN, SLATE);
+    if (full) {
+      chitin(m, a, b, .018, .02, SLATE, 0);
+      const [x, y, z] = b;
+      hexBoss(m, [x, y, z], .035, .03, CYAN, SLATE);
+    } else {
+      bar(m, a, b, .047, SLATE);
+      hexFace(m, b, .041, CYAN);
+    }
   }
   // Arms: slim chitin rails on hexagonal posts.
   for (const x of [-.5, .5]) {
-    chitin(m, P(x, -.05, .96), P(x, -.05, 1.22), .022, .026, SLATE, 0);
-    chitin(m, P(x, -.38, 1.22), P(x, .42, 1.22), .04, .045, ENAMEL, CYAN);
+    if (full) {
+      chitin(m, P(x, -.05, .96), P(x, -.05, 1.22), .022, .026, SLATE, 0);
+      chitin(m, P(x, -.38, 1.22), P(x, .42, 1.22), .04, .045, ENAMEL, CYAN);
+    } else {
+      bar(m, P(x, -.05, .96), P(x, -.05, 1.22), .045, SLATE);
+      bar(m, P(x, -.38, 1.22), P(x, .42, 1.22), .08, ENAMEL);
+    }
   }
 }
 
@@ -661,6 +729,172 @@ function fineBow(): Model {
   return m;
 }
 
+// ---- the larger bridges -----------------------------------------------------------------------------------------
+
+const ROOMS: Partial<Record<number, Room>> = {
+  [C_CRUISER]: {
+    lens: { fwd: 12.8, back: 5.4, side: 12.1, up: 11.4 }, window: 1.23, crown: 4, floor: -5.05,
+    upper: { ...FAR, width: 13.6, front: 11.5, sweep: 5, high: -4.25, rise: 1.4 },
+    lower: { ...NEAR, width: 6.0, sweep: 2, rise: .42 },
+  },
+  [C_BATTLECRUISER]: {
+    lens: { fwd: 13.7, back: 5.8, side: 12.9, up: 12 }, window: 1.34, crown: 6, floor: -6.25,
+    upper: { ...FAR, width: 14.4, front: 12.5, sweep: 5.3, high: -4.62, rise: 1.48 },
+    lower: { ...NEAR, width: 6.4, sweep: 1.8, rise: .44 },
+  },
+  [C_CARRIER]: {
+    lens: { fwd: 15.1, back: 6.3, side: 14.5, up: 12.5 }, window: 1.48, crown: 8, floor: -6,
+    upper: { ...FAR, width: 15.5, front: 13.1, sweep: 6, high: -4.88, rise: .48, deck: 1.26, drop: .61 },
+    lower: { ...NEAR, width: 6.8, sweep: 1.7, rise: .32 },
+  },
+  [C_DREADNOUGHT]: {
+    lens: { fwd: 18.2, back: 7.5, side: 16.2, up: 14.8 }, window: 1.61, crown: 11, floor: -7.3,
+    upper: { ...FAR, width: 16.8, front: 14, sweep: 6.1, high: -5.25, rise: 1.45, deck: .9 },
+    lower: { ...NEAR, width: 7.3, sweep: 1.6, rise: .5 },
+  },
+};
+const COMMAND: Tier = { ...FAR, bays: 8, width: 17, front: 16, sweep: 5.6, high: -6.2, rise: 3.4, deck: .86 };
+
+function fleetDeck(m: Model, room: Room, cls: number): void {
+  const { floor, upper } = room;
+  const flag = cls === C_DREADNOUGHT;
+  const reach = upper.front - .6, width = upper.width - 1;
+  const outline = (z: number): Vec[] => [
+    H(-width, 2, z), H(-width, reach * .66, z), H(-width * .48, reach, z),
+    H(width * .48, reach, z), H(width, reach * .66, z), H(width, 2, z),
+  ];
+  face(m, outline(floor), DECK);
+  // Large hexagonal access plates on the pit floor keep its joints readable from the helm.
+  for (let col = -3; col <= 3; col++) for (let row = 0; row < 4; row++) {
+    const x = col * 2.55, f = 3 + row * 2.65 + (col & 1 ? 1.32 : 0);
+    if (f > reach - Math.abs(x) * .28 - .65) continue;
+    face(m, Array.from({ length: 6 }, (_, i) => {
+      const a = -i * Math.PI / 3;
+      return H(x + 1.64 * Math.cos(a), f + 1.46 * Math.sin(a), floor + .013);
+    }), (col + row) % 3 ? TEAL_DK : DECK_LT);
+  }
+
+  const tip = flag ? 2.46 : 1.96;
+  const podium = [[-.9, .2], [-1.12, tip - .54], [-.48, tip], [.48, tip], [1.12, tip - .54], [.9, .2]];
+  const rim = podium.map(([x, f]) => H(x, f, DECK_HIGH));
+  const base = podium.map(([x, f]) => H(x, f, floor));
+  face(m, rim, flag ? TEAL_DK : DECK_LT);
+  join(m, rim, base, [IRON, SLATE, IRON, SLATE, IRON, IRON]);
+  for (let i = 0; i < 5; i++) bar(m, rim[i], rim[i + 1], flag ? .07 : .044, flag ? GOLD : CYAN, .004);
+
+  for (const s of [-1, 1]) {
+    const p = (x: number, f: number, u: number): Vec => H(s * x, f, u);
+    // An outboard catwalk joins the feet of the station platforms and closes the hull below the glass.
+    const walk = cls === C_CARRIER ? -5.18 : flag ? -5.48 : -4.96;
+    const outer = [p(5.2, 5.1, walk), p(width, 5.1, walk), p(width, reach * .77, walk), p(5.2, reach * .93, walk)];
+    face(m, outer, TEAL_DK);
+    const edge = [outer[0], outer[3], p(5.2, reach * .93, walk - .26), p(5.2, 5.1, walk - .26)];
+    face(m, edge, SLATE);
+    strip(m, edge, .04, .96, .14, .30, flag ? GOLD_DK : DIM, .006);
+    const start = flag ? 2.25 : 1.95, end = flag ? 6.6 : 5.8;
+    const steps = flag ? 6 : 4;
+    const alongDeck = (i: number): number => start + (end - start) * i / steps;
+    const high = (i: number): number => DECK_HIGH + (floor - DECK_HIGH) * i / steps;
+    for (let i = 0; i < steps; i++) {
+      const f = alongDeck(i), next = alongDeck(i + 1), u = high(i + 1);
+      const left = flag ? .72 : .82, right = flag ? 1.47 : 1.52;
+      const rise = [p(left, f, high(i)), p(right, f + .19, high(i)), p(right, f + .19, u), p(left, f, u)];
+      const tread = [rise[3], rise[2], p(right, next + .19, u), p(left, next, u)];
+      face(m, tread, i % 2 ? DECK : DECK_LT);
+      face(m, rise, ABYSS);
+      strip(m, rise, .04, .96, .1, .24, flag ? GOLD_LT : CYAN, .009);
+    }
+    // The handrail carries on alongside the pit after the stairs reach the deck.
+    const rail = [[1.57, start, DECK_HIGH], [1.57, end, floor], [2.07, end + 1.4, floor],
+      [3.15, upper.front - 2, floor]];
+    const tops = rail.map(([x, f, u]) => p(x, f, u + .69));
+    for (let i = 0; i < rail.length; i++) {
+      bar(m, p(rail[i][0], rail[i][1], rail[i][2]), tops[i], .07, SLATE);
+      if (i) {
+        bar(m, tops[i - 1], tops[i], .092, PEARL, .002);
+        bar(m, tops[i - 1], tops[i], .032, flag ? GOLD : CYAN, .005);
+      }
+      hexFace(m, tops[i], .069, GOLD);
+    }
+  }
+}
+
+function station(m: Model, x: number, f: number, angle: number, floor: number, cls: number, tactical = false): Vec {
+  const a = angle * D, c = Math.cos(a), s = Math.sin(a);
+  const p = (u: number, v: number, y: number): Vec => H(x + u * c - v * s, f + u * s + v * c, floor + y);
+  const w = tactical ? 1.29 : .72;
+  const q = [p(-w, 1.45, 2.18), p(w, 1.45, 2.18), p(w, .83, 1.61), p(-w, .83, 1.61)];
+  const nose = [q[3], q[2], p(w * .8, .93, 1.34), p(-w * .8, .93, 1.34)];
+  face(m, [nose[3], nose[2], p(w * .44, 1.18, 0), p(-w * .44, 1.18, 0)], IRON);
+  const shell = [p(-w * .8, 1.58, 2.30), p(w * .8, 1.58, 2.30), q[1], q[2], q[3], q[0]];
+  face(m, shell, PEARL);
+  face(m, nose, cls === C_BATTLECRUISER ? 0xa34a41 : ENAMEL);
+  strip(m, q, .045, .955, .09, .94, ABYSS, .015);
+  if (tactical) {
+    for (const v of [.32, .65]) strip(m, q, .16, .84, v, v + .027, DIM, .022);
+    for (const u of [.27, .5, .73]) strip(m, q, u, u + .015, .17, .85, DIM, .022);
+    for (const [u, v] of [[.22, .62], [.44, .35], [.64, .54], [.78, .33]]) hexOn(m, q, u, v, .045, .105, .03, u < .5 ? COMBAT_RED : CYAN);
+  } else {
+    for (const u of [.23, .5, .77]) hexOn(m, q, u, .5, .10, .25, .022, cls === C_BATTLECRUISER ? COMBAT_RED : CYAN);
+  }
+  if (cls === C_CARRIER) {
+    // The headset hangs from the raised hook beside the deck controller's board.
+    const hooks = [p(w, 1.1, 1.65), p(w, 1.1, 2.34), p(w - .22, 1.1, 2.4)];
+    beam(m, hooks, .033, .028, SLATE, 0, [PEARL, IRON]);
+    hexFace(m, p(w - .18, 1.04, 2.24), .13, GOLD_LT);
+    hexFace(m, p(w - .18, 1.02, 2.19), .09, ABYSS);
+  }
+  return p(0, .79, 1.53);
+}
+
+function fleetStations(m: Model, room: Room, cls: number): { at: Vec; text: string }[] {
+  const labels: { at: Vec; text: string }[] = [];
+  const flag = cls === C_DREADNOUGHT, carrier = cls === C_CARRIER;
+  const positions = flag ? [[8.65, 9.8, 13], [9.65, 9.05, 26], [10.9, 8.7, 39]]
+    : carrier ? [[7.7, 8.55, 17], [9.5, 8.25, 39]]
+      : [[6.95, 7.75, 12], [8.15, 7.05, 35]];
+  const stationDeck = flag ? -5.22 : carrier ? -5.12 : -4.9;
+
+  for (const s of [-1, 1]) {
+    for (const [x, f, yaw] of positions) {
+      const floor = stationDeck + (f === positions[0][1] ? 0 : .3);
+      if (floor > room.floor) {
+        const r = 1.1;
+        const top = Array.from({ length: 6 }, (_, i) => H(s * x + r * Math.cos(i * D * 60), f + .2 + r * Math.sin(i * D * 60), floor));
+        face(m, top, DECK_LT);
+        join(m, top, top.map(([px, y, z]) => [px, y - (floor - room.floor) * Math.cos(TIP), z + (floor - room.floor) * Math.sin(TIP)]),
+          [SLATE, IRON, TEAL_DK]);
+      }
+      crewChair(m, s, x, f, yaw, floor, false);
+      station(m, s * x, f, s * yaw, floor, cls);
+    }
+    if (flag) labels.push(flagPlate(m, s));
+  }
+
+  if (cls === C_BATTLECRUISER) {
+    // Offset the chair from the sight's projector so its carapace and the plot are both visible.
+    const f = 9.5, floor = room.floor + .12;
+    crewChair(m, 1, 2.19, f + .15, 7, floor);
+    labels.push({ at: station(m, 1.7, f, 0, floor, cls, true), text: 'WEAPONS' });
+  }
+  return labels;
+}
+
+/** The flagship's crest is enamel and inlay on a swept chitin pennant. */
+function flagPlate(m: Model, s: number): { at: Vec; text: string } {
+  const p = (x: number, y: number): Vec => H(s * (x + 2.5), 13.5 - .39 * (x - 10) + .27 * (y + 3), y + .64);
+  const q = [p(9.8, -2), p(12.0, -1.75), p(12.2, -3.09), p(10, -3.34)];
+  const end = p(11.2, -3.95);
+  beam(m, [H(s * 14, 12, -4.6), end], .065, .08, SLATE, GOLD, [PEARL, IRON]);
+  face(m, [q[0], q[1], q[2], end, q[3]], GOLD);
+  const inside = [onQuad(q, .04, .08, .02), onQuad(q, .96, .08, .02), onQuad(q, .96, .97, .02), onQuad(q, .51, 1.44, .02), onQuad(q, .04, .97, .02)];
+  face(m, inside, 0x174d4d);
+  hexOn(m, q, .5, .47, .178, .31, .034, GOLD_LT);
+  hexOn(m, q, .5, .47, .11, .20, .042, TEAL_DK);
+  for (const u of [.27, .73]) hexOn(m, q, u, .66, .061, .105, .037, CYAN);
+  return { at: onQuad(q, .5, 1.05, .04), text: s < 0 ? 'HIVE' : 'COMMAND' };
+}
+
 // ---- the design ---------------------------------------------------------------------------------------------------
 
 const STATUS_LAMPS: CockpitGeometry['statusLamps'] = [
@@ -670,43 +904,56 @@ const STATUS_LAMPS: CockpitGeometry['statusLamps'] = [
   [hex(0x2c4a58), hex(0x9ae8ff)],
 ];
 
-export const ixaraDestroyer: CockpitDesign = {
-  style: IXARA_STYLE,
-  pictureSize: [80, 42],
-  headReach: 1.35,
-  bowCut: BOW_CUT,
-  build() {
-    const cabin: Model = [];
-    canopy(cabin);
-    tier(cabin, FAR, true);
-    tier(cabin, NEAR, false);
-    deck(cabin);
-    for (const side of [-1, 1]) crewChair(cabin, side);
-    const screenLights = armConsoles(cabin);
-    const { jewels, radarLight, lampLights } = helmInstruments(cabin);
-    helmSight(cabin);
-    const nose = (i: number, t: Tier): Vec => {
-      const u = i * 2 / t.bays - 1;
-      return H(u * t.width, t.front - u * u * t.sweep + .05, t.high - t.drop - .1 + t.rise * Math.abs(u) ** 1.25);
-    };
-    const placards = [
-      { at: nose(NEAR.bays / 2, NEAR), text: 'IXARA' },
-    ].map(p => ({ ...p, ink: hex(0x14282a), bevel: hex(0xffe8a0) }));
-    return {
-      cabin, instruments: INSTRUMENTS, controls: buildControls(STICK, THROTTLE, ixaraHardware),
-      combiner: COMBINER, projector: PROJECTOR, placards, jewels,
-      screenLights: [...screenLights, radarLight], lampLights,
-      statusLamps: STATUS_LAMPS,
-      displayOff: hex(ABYSS),
-      radar: { diameter: 41, ground: hex(0x071a18), grid: hex(0x2e7d74), mark: hex(0x7affdf), glass: hex(0x09221f) },
-      light: { shade: shadeTable(ixaraShade), spill: hex(0x66ecd2), sunRim: hex(0xfff6dc) },
-      bow: fineBow(), bowNear: 9,
-    };
-  },
-};
+function bridge(cls: number): CockpitDesign {
+  return {
+    style: IXARA_STYLE,
+    pictureSize: [80, 42],
+    headReach: 1.35,
+    bowCut: BOW_CUT,
+    build() {
+      const cabin: Model = [];
+      const room = ROOMS[cls];
+      canopy(cabin, cls, room);
+      tier(cabin, room?.upper ?? FAR, true, cls, room?.floor);
+      tier(cabin, room?.lower ?? NEAR, false, cls, room?.floor);
+      let crewPlacards: { at: Vec; text: string }[] = [];
+      if (room) {
+        if (cls === C_DREADNOUGHT) tier(cabin, COMMAND, true, cls, room.floor);
+        fleetDeck(cabin, room, cls);
+        crewPlacards = fleetStations(cabin, room, cls);
+      } else {
+        deck(cabin);
+        for (const side of [-1, 1]) crewChair(cabin, side);
+      }
+      const screenLights = armConsoles(cabin);
+      const { jewels, radarLight, lampLights } = helmInstruments(cabin);
+      helmSight(cabin);
+      const nose = (i: number, t: Tier): Vec => {
+        const u = i * 2 / t.bays - 1;
+        return H(u * t.width, t.front - u * u * t.sweep + .05, t.high - t.drop - .1 + t.rise * Math.abs(u) ** 1.25);
+      };
+      // Painting the near metal first saves writes where the stations and tiers overlap.
+      if (room) cabin.sort((a, b) => a.center[2] - b.center[2]);
+      const placards = [
+        { at: nose(NEAR.bays / 2, room?.lower ?? NEAR), text: cls === C_CARRIER ? 'FLIGHT OPS' : 'IXARA' },
+        ...crewPlacards,
+      ].map(p => ({ ...p, ink: hex(0x14282a), bevel: hex(0xffe8a0) }));
+      return {
+        cabin, instruments: INSTRUMENTS, controls: buildControls(STICK, THROTTLE, ixaraHardware),
+        combiner: COMBINER, projector: PROJECTOR, placards, jewels,
+        screenLights: [...screenLights, radarLight], lampLights,
+        statusLamps: STATUS_LAMPS,
+        displayOff: hex(ABYSS),
+        radar: { diameter: 41, ground: hex(0x071a18), grid: hex(0x2e7d74), mark: hex(0x7affdf), glass: hex(0x09221f) },
+        light: { shade: shadeTable(ixaraShade), spill: hex(0x66ecd2), sunRim: hex(0xfff6dc) },
+        bow: fineBow(), bowNear: 9,
+      };
+    },
+  };
+}
 
-// Bigger ships fly from the destroyer bridge until each gets its own grander room.
-export const ixaraCruiser: CockpitDesign = ixaraDestroyer;
-export const ixaraBattlecruiser: CockpitDesign = ixaraDestroyer;
-export const ixaraCarrier: CockpitDesign = ixaraDestroyer;
-export const ixaraDreadnought: CockpitDesign = ixaraDestroyer;
+export const ixaraDestroyer = bridge(C_DESTROYER);
+export const ixaraCruiser = bridge(C_CRUISER);
+export const ixaraBattlecruiser = bridge(C_BATTLECRUISER);
+export const ixaraCarrier = bridge(C_CARRIER);
+export const ixaraDreadnought = bridge(C_DREADNOUGHT);
