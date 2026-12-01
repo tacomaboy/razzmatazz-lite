@@ -309,8 +309,10 @@ async function boot(): Promise<void> {
       if (padRumble && d < 40 + s.length) R.kick(KICKS.missile, t);
       return;
     }
-    if (name === 'shieldDown') buzz.pulse(BUZZES.shieldDown, t);
-    if (name === 'dockClamp') { juice.shake.add(0.3); buzz.pulse(BUZZES.landing, t); }
+    // (Only her own: another ship's Null Pulse or tether across the sector plays here too, with its place.)
+    const mine = d < 40 + s.length;
+    if (name === 'shieldDown' && mine) buzz.pulse(BUZZES.shieldDown, t);
+    if (name === 'dockClamp' && mine) { juice.shake.add(0.3); buzz.pulse(BUZZES.landing, t); }
     if (!padRumble) return;
     if (name === 'laser' || name === 'cannon') { if (o.x !== undefined && d < 30 + s.length) R.kick(o.at !== undefined ? KICKS.shotBeat : KICKS.shot, t); }
     else if (name === 'boost') R.kick(KICKS.boost, t);

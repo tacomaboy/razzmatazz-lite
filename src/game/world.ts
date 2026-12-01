@@ -2791,7 +2791,8 @@ export class World implements StoryHost {
    * titan six. A pilot's carrier launches hers on command instead (launchWing).
    */
   private carrierWing(s: Ship, dt: number): void {
-    if (s.captured || s.down.includes('weapons')) return;
+    // (A burning capital is silent: no more wings.)
+    if (s.captured || s.overloadT >= 0 || s.down.includes('weapons')) return;
     s.launchCd -= dt;
     if (s.launchCd > 0) return;
     s.launchCd = (s.titan ? 4 : 6) + this.rnd() * 3;
@@ -6835,6 +6836,8 @@ export class World implements StoryHost {
         if (s.alive) this.fly(s, pilot.steerCmd.steer, pilot.steerCmd.thrust, dt);
       } else if (s.visit) {
         // Putting in at a station or lifting off: flown in updateVisits, below.
+        // (Shot down at her berth: she still burns and goes up, rather than waiting out her stay at 0 hull.)
+        if (s.overloadT >= 0) this.overload(s, dt);
         if (s.visit.phase === 4) continue;
       } else {
         // (The flight sim's drone just hangs there: no AI, no guns.)
