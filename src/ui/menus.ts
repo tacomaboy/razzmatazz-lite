@@ -24,6 +24,7 @@ import type { Input } from '../core/input';
 import { sfx } from '../audio/sound';
 import type { Pilot, Ship, Station, World } from '../game/world';
 import { storyMark } from '../game/world';
+import type { Shout } from '../game/juice';
 import { GOODS, STATION_TYPE_NAMES, ST_MILITARY } from '../game/economy';
 import { CLASSES, RACES, modelId, topSpeed } from '../game/races';
 import { ARMORY_MAX, MAX_TIER, SIZE_NAMES, W_RAIL, fits, gunLine, gunName, gunPrice, paintPrice, resale, stockAt, type Fit } from '../game/outfit';
@@ -1371,9 +1372,10 @@ export class DockMenu {
  * gap the dash's screens leave between them (where they were last drawn: cockpit/pages.ts dash.rects); where that
  * gap is too narrow for it, as wide as before but above the screens' tops.
  */
-export function commsRect(fb: FrameBuffer, world: World, cockpit = false): { x: number; y: number; w: number; h: number; lines: string[]; tx: number; textTop: number } | null {
+export function commsRect(fb: FrameBuffer, world: World, cockpit = false, shout: Shout | null = null): { x: number; y: number; w: number; h: number; lines: string[]; tx: number; textTop: number } | null {
   const story = world.story;
-  if (!CONTACTS[story.speaker] || story.line < 0) return null;
+  // (An enemy pilot's shout takes the same place, one line, no replies: game/juice.ts.)
+  if (!shout && (!CONTACTS[story.speaker] || story.line < 0)) return null;
   const W = fb.width, H = fb.height;
   let x0 = 4, x1 = W - 4, top = H;
   if (cockpit) {
@@ -1388,10 +1390,10 @@ export function commsRect(fb: FrameBuffer, world: World, cockpit = false): { x: 
   const inGap = cockpit && x1 - x0 >= COMMS_MIN;
   const pw = !cockpit ? Math.min(W - 8, 340) : inGap ? Math.min(340, x1 - x0) : Math.min(W - 8, Math.max(COMMS_MIN, Math.round(W * 0.44)));
   const tx = cockpit ? 5 : PW + 10;
-  const lines = wrap(story.text, pw - tx - 6);
-  const opts = story.choosing ? story.choices : [];
+  const lines = wrap(shout ? shout.text : story.text, pw - tx - 6);
+  const opts = !shout && story.choosing ? story.choices : [];
   // What the pilot just said goes above the contact's answer.
-  const textTop = 12 + (story.replying && story.said ? 7 : 0);
+  const textTop = 12 + (!shout && story.replying && story.said ? 7 : 0);
   const h = Math.max(cockpit ? 20 : PH + 8, textTop + lines.length * 7 + 11 + (opts.length ? opts.length * 9 + 5 : 0));
   const x = inGap ? x0 + Math.floor((x1 - x0 - pw) / 2) : Math.floor((W - pw) / 2);
   const y = cockpit && !inGap && top < H ? Math.max(2, top - h - 2) : H - h - 3;
@@ -1418,6 +1420,27 @@ export function coopStatus(readyCheck: boolean, c: CoopVotes): string {
     return `READY CHECK - ${c.votes.filter((v) => v[1] === 0).length}/${c.party} READY${clock}`;
   }
   return `PARTY VOTE - ${c.votes.length}/${c.party}${clock}`;
+}
+
+/**
+ * An enemy pilot's shout (game/juice.ts) on the comms panel, where a story contact's words go: her race's face
+ * and colour, the line typed out. (In a cockpit the face is on the dash's COM screen, and this is the words alone.)
+ * `now`: performance.now() in ms. Never drawn while a story contact speaks: the caller asks Shouts, which says no then.
+ */
+export function drawShout(fb: FrameBuffer, world: World, sh: Shout, now: number, dt: number, cockpit = false): void {
+  const rect = commsRect(fb, world, cockpit, sh);
+  if (!rect) return;
+  const { lines, tx, textTop } = rect, col = hex(sh.color);
+  const chars = Math.max(0, (now - sh.born) / 1000) * 60;
+  fillRect(fb, rect.x, rect.y, rect.w, rect.h, hex(0x0c0e18));
+  border(fb, rect.x, rect.y, rect.w, rect.h, col);
+  if (!cockpit) contactPortrait(`race${sh.race}`).draw(fb, rect.x + 4, rect.y + 4, col, dt, now / 1000, sh.text, chars);
+  text(fb, sh.name, rect.x + tx, rect.y + 4, col);
+  let left = Math.floor(chars);
+  lines.forEach((l, i) => {
+    text(fb, l.slice(0, Math.max(0, left)), rect.x + tx, rect.y + textTop + i * 7, WHITE);
+    left -= l.length + 1;
+  });
 }
 
 export function drawComms(fb: FrameBuffer, world: World, time: number, dt: number, cockpit = false): void {

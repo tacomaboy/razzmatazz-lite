@@ -410,6 +410,9 @@ export class Cockpit3d {
    * pipper (it closes as the lock builds and burns red with the lock held in the guns' arc), clipped to the glass.
    * The projector's face under it shows the beat strip.
    */
+  /** The sight's flash on a kill of the pilot's own, 1 fading to 0 (game/juice.ts; main.ts sets it). */
+  killFlash = 0;
+
   private sight(v: CockpitView, ship: Ship, stacks: StackRenderer): void {
     const fb = this.fb, W = fb.width, H = fb.height, n = W * H, R = this.raster;
     if (this.stamp.length !== n) { this.stamp = new Uint16Array(n); this.stampN = 0; }
@@ -468,6 +471,21 @@ export class Cockpit3d {
     };
     for (let k = 0; k < 72; k++) { const a = k / 72 * Math.PI * 2; if (k % 6 < 4) put(bx + Math.cos(a) * r, by + Math.sin(a) * r, k % 6 < 2 ? .6 : .38); }
     for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) for (let d = r + 2; d < r + 6; d++) put(bx + dx * d, by + dy * d, .55);
+    // A kill of the pilot's own: the ring blazes white on the glass and a second one flies out of it.
+    if (this.killFlash > 0.02) {
+      const hot = hex(0xffffff), f = this.killFlash;
+      // (A thick white ring where the sight's own is, a second flying out of it, and four sparks inside.)
+      for (const [rr, a] of [[r, Math.min(1, f * 1.5)], [r + 1, Math.min(1, f * 1.5)], [r + 2 + Math.round((1 - f) * 12), f * .9]]) {
+        for (let k = 0; k < 160; k++) {
+          const t = k / 160 * Math.PI * 2, x = Math.round(bx + Math.cos(t) * rr), y = Math.round(by + Math.sin(t) * rr);
+          if (x >= 0 && y >= 0 && x < W && y < H && st[y * W + x] === mark) color[y * W + x] = mix(color[y * W + x], hot, a);
+        }
+      }
+      for (const [dx, dy] of [[1, 1], [-1, 1], [1, -1], [-1, -1]]) for (let d = 2; d < r * 0.7; d++) {
+        const x = Math.round(bx + dx * d), y = Math.round(by + dy * d);
+        if (x >= 0 && y >= 0 && x < W && y < H && st[y * W + x] === mark) color[y * W + x] = mix(color[y * W + x], hot, f * .9);
+      }
+    }
     // The pipper (the live sight widget), kept to the glass: what it drew off the glass is put back.
     const pr = Math.max(3, Math.round(H * .018)), box = pr + 7;
     const kx0 = Math.max(0, Math.round(bx) - box), ky0 = Math.max(0, Math.round(by) - box);

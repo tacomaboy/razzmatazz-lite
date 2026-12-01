@@ -115,6 +115,11 @@ export interface MenuOptions {
   dofToggle(): void;
   worldPulse(): boolean;
   worldPulseToggle(): void;
+  /** SCREEN SHAKE (off unless asked for) and, on a touch screen, VIBRATION. */
+  shake?(): boolean;
+  shakeToggle?(): void;
+  vibrate?(): boolean;
+  vibrateToggle?(): void;
   /** OPTIONS > DISPLAY > COCKPIT SCREENS: they turn only by hand (docs/dashboards.md). */
   dashManual?(): boolean;
   dashManualToggle?(): void;
@@ -389,6 +394,9 @@ export class GameMenu {
         { id: 'outlines', label: 'SHIP OUTLINES', value: this.opts.outlines() ? 'ON' : 'OFF' },
         { id: 'dof', label: 'DEPTH OF FIELD', value: this.opts.dof() ? 'ON' : 'OFF', detail: 'BLURS WHAT IS NEARER OR FARTHER THAN YOUR SHIP WHEN ZOOMED IN' },
         { id: 'worldpulse', label: 'WORLD PULSE', value: this.opts.worldPulse() ? 'ON' : 'OFF', detail: 'LIGHTS AND HUD ACCENTS FOLLOW THE BEAT' },
+        { id: 'shake', label: 'SCREEN SHAKE', value: this.opts.shake?.() ? 'ON' : 'OFF', detail: 'THE VIEW JOLTS ON HITS, BLASTS AND LAUNCHES (CAMERA ONLY)' },
+        // (Phones and tablets: the buzz in the hand. Others have no motor to ask.)
+        ...(this.touch ? [{ id: 'vibrate', label: 'VIBRATION', value: this.opts.vibrate?.() !== false ? 'ON' : 'OFF', detail: 'SHORT BUZZES ON HITS, KILLS AND LANDINGS' }] : []),
         { id: 'dashpages', label: 'COCKPIT SCREENS', value: this.opts.dashManual?.() ? 'MANUAL' : 'AUTO', detail: this.opts.dashManual?.() ? 'THE SCREENS TURN ONLY BY HAND: Q AND E, A RIGHT CLICK OR A TAP' : 'THE SCREENS TURN BY THEMSELVES TO A LOCK, A HARD HIT OR A CALL' },
         // (A mouse's: on a touch screen two fingers already turn the view.)
         ...(this.touch ? [] : [{ id: 'freecam', label: 'FREE CAMERA', value: this.opts.freeCam() ? 'ON' : 'OFF', detail: 'RIGHT MOUSE DRAG SWINGS THE VIEW - MIDDLE BUTTON TARGETS' }]),
@@ -640,6 +648,8 @@ export class GameMenu {
         else if (it.id === 'outlines') this.opts.outlinesToggle();
         else if (it.id === 'dof') this.opts.dofToggle();
         else if (it.id === 'worldpulse') this.opts.worldPulseToggle();
+        else if (it.id === 'shake') this.opts.shakeToggle?.();
+        else if (it.id === 'vibrate') this.opts.vibrateToggle?.();
         else if (it.id === 'dashpages') this.opts.dashManualToggle?.();
         else if (it.id === 'freecam') this.opts.freeCamToggle();
         else if (it.id === 'controls') this.opts.controlsStep(d);

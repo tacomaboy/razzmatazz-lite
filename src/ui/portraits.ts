@@ -289,7 +289,8 @@ const contactPortraits = new Map<string, Portrait>();
 export function contactPortrait(key: string): Portrait {
   let p = contactPortraits.get(key);
   if (!p) {
-    p = new Portrait(CONTACT_LOOKS[key] ?? CONTACT_LOOKS.mara);
+    // ("race3": an enemy pilot of that race shouting at Razz, game/juice.ts.)
+    p = new Portrait(CONTACT_LOOKS[key] ?? (key.startsWith('race') ? RACE_LOOKS[Number(key.slice(4))] : undefined) ?? CONTACT_LOOKS.mara);
     contactPortraits.set(key, p);
   }
   return p;

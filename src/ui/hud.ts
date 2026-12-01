@@ -73,6 +73,8 @@ export interface HudState {
   showHelp: boolean;
   time: number;
   mouseX: number; mouseY: number;
+  /** The sight's flash on a kill of the pilot's own, 1 fading to 0 (game/juice.ts). */
+  killFlash?: number;
   locked: boolean; lockX: number; lockY: number;
   /** 0..1 while the missile lock builds; 1 = locked. */
   lockProgress: number;
@@ -304,13 +306,8 @@ export function drawHud(fb: FrameBuffer, s: HudState): void {
     textShadow(fb, t, Math.round(s.lockX) - textWidth(t) / 2, y1 + 3, base);
   }
 
-  // 8. Crosshair: four 3px arms with a 2px gap, ink-capped, gold centre.
-  const cx = Math.floor(s.mouseX), cy = Math.floor(s.mouseY);
-  for (const [ux, uy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
-    put(fb, cx + ux * 6, cy + uy * 6, INK);
-    for (let r = 3; r <= 5; r++) put(fb, cx + ux * r, cy + uy * r, WHITE);
-  }
-  put(fb, cx, cy, mix(GOLD, WHITE, worldBeat.kick * 0.24));
+  // 8. Crosshair.
+  drawCrosshair(fb, Math.floor(s.mouseX), Math.floor(s.mouseY), s.killFlash ?? 0);
 
   // 9. Debug overlay.
   if (s.debug) for (let i = 0; i < s.debug.length; i++) textShadow(fb, s.debug[i], 4, 32 + i * 7, WHITE);
@@ -319,6 +316,24 @@ export function drawHud(fb: FrameBuffer, s: HudState): void {
   if (!s.showHelp) {
     const t = padPrompts() ? `HOLD ${gl(G.BACK)} HELP` : 'H - HELP';
     drawText(fb, t, Math.floor((W - textWidth(t)) / 2), H - 7, DIM);
+  }
+}
+
+/**
+ * The crosshair: four 3px arms with a 2px gap, ink-capped, gold centre. `kill` (1 fading to 0): a kill of the pilot's
+ * own, the sight blazes white and a ring flies out of it.
+ */
+export function drawCrosshair(fb: FrameBuffer, cx: number, cy: number, kill = 0): void {
+  for (const [ux, uy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+    put(fb, cx + ux * 6, cy + uy * 6, INK);
+    for (let r = 3; r <= 5; r++) put(fb, cx + ux * r, cy + uy * r, WHITE);
+  }
+  put(fb, cx, cy, mix(GOLD, WHITE, worldBeat.kick * 0.24));
+  if (kill > 0.02 && cx > -50) {
+    // (Two rings of white, flying out and fading to gold, over four fat arms.)
+    const rr = 9 + Math.round((1 - kill) * 12), col = mix(GOLD, WHITE, Math.min(1, kill * 1.3));
+    for (let k = 0; k < 120; k++) { const a = (k / 120) * Math.PI * 2; for (const d of [0, 1]) put(fb, Math.round(cx + Math.cos(a) * (rr + d)), Math.round(cy + Math.sin(a) * (rr + d)), col); }
+    for (const [ux, uy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) for (let r = 2; r <= 7; r++) for (const o of [-1, 0, 1]) put(fb, cx + ux * r + (uy ? o : 0), cy + uy * r + (ux ? o : 0), mix(GOLD, WHITE, kill));
   }
 }
 

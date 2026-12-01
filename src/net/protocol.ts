@@ -129,6 +129,8 @@ export const SF_FINISH = 12;
 export const SF_DOCK_Z = 16384;
 export const SF_MANEUVER = 32768;
 export const SF_FAUNA = 65536;
+/** Her reactor is going (a capital shot to zero or sabotaged): she burns until the host's word that she is gone. */
+export const SF_OVERLOAD = 131072;
 
 /**
  * The guest's own ship in a snapshot: [ack, held ms, x*100, y*100, vx*10, vy*10, heading*10000,

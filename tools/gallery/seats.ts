@@ -90,6 +90,8 @@ export interface Scene {
   /** Let the camera arrive in the seat first (the pose waits), then call `settled` and play the scripted frames (tools/gallery/dash.ts). */
   settle?: boolean;
   settled?: () => void;
+  /** The boost's push on the field of view (radians), as main.ts adds it. */
+  fovKick?: number;
 }
 
 export const helm = { crewOf: null, battery: 0 } as unknown as Pilot;
@@ -130,6 +132,7 @@ function render(sc: Scene, W: number, H: number, seat: SeatView, rig: CameraRig,
     }
   } else rig.seat = null;
   cam.set(rig.update(1 / 60, ship, H));
+  if (sc.fovKick) cam.widen(sc.fovKick, H, sc.mode === VIEW_FIRST);
   cam.update(W, H);
   fb.beginFrame();
   sky.begin(cam);
@@ -255,7 +258,7 @@ export function warpSeat(kind: 'cockpit' | 'bridge' | 'turret', overlay: WarpOve
   return fb;
 }
 
-export { fb as seatFb };
+export { fb as seatFb, cam as seatCam, cockpit as seatCockpit };
 
 /** Whether a scene's seat is a gunner's turret (no dash there to pose). */
 const seatKind = (sc: Scene): string => (SeatView.mountOf(sc.ship, sc.me) ? 'turret' : 'helm');

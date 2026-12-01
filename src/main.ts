@@ -77,6 +77,8 @@ import { PadLayer } from './ui/padLayer';
 import { keys, setMenuExtras, setPromptDevice } from './ui/prompts';
 import { landPrompt } from './ui/landPrompt';
 import { KICKS } from './core/rumble';
+import { BUZZES, Buzz } from './core/vibrate';
+import { Juice, storyBusy } from './game/juice';
 import { PREF_NAMES, PREF_ORDER, askToTurn, assistAim, assistCone, classicStick, cleanPad, fitScale, flickManeuver, loadPrefs, noseError, padFlick, pointToFly, savePrefs } from './core/controls';
 import { fullscreenOnce, lockLandscape, safeInsets } from './core/screen';
 import { drawTouchHud } from './ui/touchHud';
@@ -86,7 +88,7 @@ import { feedbackOpen, feedbackPad, feedbackType, feedbackTyping, openFeedback }
 import { chatVisible, drawChat } from './ui/chat';
 import { drawCommandConfirm } from './ui/commandConfirm';
 import {
-  DockMenu, dockPadExtras, dockPointer, beginUi, drawComms, drawCursor, drawJumpCharge, drawJumpMenu, drawObjective, drawPrompt,
+  DockMenu, dockPadExtras, dockPointer, beginUi, drawComms, drawShout, drawCursor, drawJumpCharge, drawJumpMenu, drawObjective, drawPrompt,
   drawSectorTitle, drawShipBars, drawTarget, drawTeammates, drawWarpStatus, hitAt, hitRects, commsRect, setHitSlop, type Pointer,
 } from './ui/menus';
 import { PAL, hex, mix } from './render/color';
@@ -251,6 +253,7 @@ async function boot(): Promise<void> {
   sectorGfx(world.sectorIndex);
   // Sparse drifting dust (a fifth of the original 420 motes) for a sense of speed.
   const dust = new SpaceDust(77, 84);
+  const streaks = new SpaceDust(91, 150);
   const rig = new CameraRig(world.local.ship);
   // The first-person seat (docs/views-3d.md): the helm's station on the real hull, or a gunner's turret.
   const seat = new SeatView();
@@ -264,13 +267,21 @@ async function boot(): Promise<void> {
   const prefs = loadPrefs();
   pads.settings = cleanPad(prefs.pad);
   padL.rumble.strength = pads.settings.rumble;
+  // The flight's juice (game/juice.ts): the optional shake (off unless OPTIONS says), the hit-stop, the sight's kill flash,
+  // the boost's push, the enemy pilots' shouts; and the phone's buzz (core/vibrate.ts), which a browser allows only after a touch.
+  const juice = new Juice();
+  juice.shake.on = prefs.shake === true;
+  const buzz = new Buzz();
+  buzz.on = prefs.vibrate !== false;
+  for (const ev of ['pointerdown', 'touchend', 'keydown']) window.addEventListener(ev, () => buzz.arm(), { passive: true });
+  /** The shake's push on the camera's screen centre as drawn last frame (taken back first thing, so the aim never sees it). */
+  const shaken = { x: 0, y: 0 };
   /** What the rumble saw last frame (main loop: hits, the ship lost, landing, the warp's beat). */
   const rumbleWas = { ship: null as Ship | null, hp: 0, alive: false, landed: false, beat: 0 };
   // The rumble that follows the sounds: the pilot's own shots (stronger on the beat), missiles, boost, the
   // shield going down, explosions near by (by how near), the warp and gate drives, docking clamps.
   sound.watch = (name, o) => {
     const padRumble = input.source === 'pad' && padL.rumble.motor;
-    if (!padRumble && name !== 'explode') return;
     const me = world.local, s = me.crewOf ?? me.ship, t = performance.now();
     const d = o.x === undefined || o.y === undefined ? 0 : Math.hypot(o.x - s.x, o.y - s.y);
     if (name === 'explode') {
@@ -278,14 +289,30 @@ async function boot(): Promise<void> {
       if (d < reach) {
         const power = 1 - d / reach;
         if (padRumble) padL.rumble.kick(KICKS.blast(power), t);
+        // (The view's jolt, if she wants it: a capital's blast is a bigger one.)
+        juice.shake.add(power * (0.15 + Math.min(1, (o.size ?? 20) / 300) * 0.55));
         if (hasCockpitMesh(s.race, s.cls) && o.x !== undefined && o.y !== undefined)
           cockpitMesh.explosion(o.x, o.y, 0, world.time, power);
       }
       return;
     }
     const R = padL.rumble;
+    // The pilot's own kill (the sound is hers alone: World.kill): the sight flashes, a held frame for the small ones, a kick in the hand.
+    if (name === 'killConfirm' || name === 'killBig') {
+      juice.kill(t, name === 'killBig');
+      if (padRumble) R.kick(KICKS.kill, t);
+      buzz.pulse(BUZZES.kill, t);
+      return;
+    }
+    if (name === 'missile') {
+      if (d < 40 + s.length) { juice.shake.add(0.12); buzz.pulse(BUZZES.missile, t); }
+      if (padRumble && d < 40 + s.length) R.kick(KICKS.missile, t);
+      return;
+    }
+    if (name === 'shieldDown') buzz.pulse(BUZZES.shieldDown, t);
+    if (name === 'dockClamp') { juice.shake.add(0.3); buzz.pulse(BUZZES.landing, t); }
+    if (!padRumble) return;
     if (name === 'laser' || name === 'cannon') { if (o.x !== undefined && d < 30 + s.length) R.kick(o.at !== undefined ? KICKS.shotBeat : KICKS.shot, t); }
-    else if (name === 'missile') { if (d < 40 + s.length) R.kick(KICKS.missile, t); }
     else if (name === 'boost') R.kick(KICKS.boost, t);
     else if (name === 'shieldDown') R.kick(KICKS.shieldDown, t);
     else if (name === 'warpJump' || name === 'warpArrive' || name === 'gateJump') R.kick(KICKS.warpPulse, t);
@@ -356,6 +383,10 @@ async function boot(): Promise<void> {
     dof: () => prefs.dof ?? !touchUi, dofToggle: () => { prefs.dof = !(prefs.dof ?? !touchUi); savePrefs(prefs); },
     worldPulse: () => prefs.worldPulse !== false,
     worldPulseToggle: () => { prefs.worldPulse = prefs.worldPulse === false; savePrefs(prefs); },
+    shake: () => prefs.shake === true,
+    shakeToggle: () => { prefs.shake = prefs.shake !== true; juice.shake.on = prefs.shake; savePrefs(prefs); },
+    vibrate: () => prefs.vibrate !== false,
+    vibrateToggle: () => { prefs.vibrate = prefs.vibrate === false; buzz.on = prefs.vibrate; savePrefs(prefs); },
     dashManual: () => prefs.dashManual === true,
     dashManualToggle: () => { prefs.dashManual = prefs.dashManual !== true; savePrefs(prefs); },
     controls: () => PREF_NAMES[prefs.controls],
@@ -902,6 +933,8 @@ async function boot(): Promise<void> {
     }
     // (An autopilot has the helm: docking, boarding, the drives, the hive, a descent or climb.)
     const auto = me.dockSeq.phase !== 0 || me.boardSeq.phase !== 0 || me.hiveSeq.phase !== 0 || me.warp.phase > 0 || world.jump.phase > 0 || world.descent.phase !== 0;
+    const sh = me.docked ? null : juice.shouts.get(performance.now(), storyBusy(world));
+    feed.shout = sh; feed.shoutAge = sh ? (performance.now() - sh.born) / 1000 : 0;
     const v = feed.fill(world, me, pl, time, dt, beat, prefs.worldPulse !== false, auto, blipColor, special, cockpitMap, head, world.time - missionFrom);
     // The missile warning sounds as the first one comes in.
     const inc = v.incoming?.n ?? 0;
@@ -918,6 +951,8 @@ async function boot(): Promise<void> {
     if (dtRaw > 0) frameAhead = Math.min(0.04, frameAhead * 0.9 + dtRaw * 0.1);
     last = now;
     const tFrame = performance.now();
+    cam.cx -= shaken.x; cam.cy -= shaken.y; shaken.x = shaken.y = 0;
+    buzz.touch = touchUi;
     tickNo++;
     // Docked, the pilot is inside the station (the port, the walks): the fighting outside is not heard.
     // (Set first, before any screen below returns early.)
@@ -1607,7 +1642,18 @@ async function boot(): Promise<void> {
     } else rig.seat = null;
     const params = rig.update(dtRaw, p, fb.height);
     cam.set(params);
+    // The boost widens the view a little (about 9 degrees from behind, 3 from the seat, where the eye stays put), eased in
+    // and out: not in the flat top-down views (no field of view there) and not in a warp or on the ground.
+    juice.update(dtRaw, p.alive && p.boosting && !me.landed && !me.docked && drive.phase === 0 && jump.phase === 0);
+    cam.widen(juice.boost * rig.weight[VIEW_THIRD] * 0.16, fb.height, false);
+    cam.widen(juice.boost * rig.weight[VIEW_FIRST] * 0.05, fb.height, true);
     cam.update(fb.width, fb.height);
+    // The optional shake: the screen centre only, in the chase and cockpit views (taken back at the next frame's start).
+    juice.shake.update(dtRaw, now / 1000);
+    if (rig.weight[VIEW_THIRD] + rig.weight[VIEW_FIRST] > 0.5 && (juice.shake.x || juice.shake.y)) {
+      shaken.x = juice.shake.x; shaken.y = juice.shake.y;
+      cam.cx += shaken.x; cam.cy += shaken.y;
+    }
     const thirdWeight = rig.weight[VIEW_THIRD];
 
     // ---- sound ---------------------------------------------------------------------------
@@ -1632,16 +1678,26 @@ async function boot(): Promise<void> {
       music.muffle(paused || journal.open || warp.menu);
     }
     if (journal.open !== heard.journal) { if (journal.open) sfx('journalOpen'); heard.journal = journal.open; }
-    // The pad's rumble from what happens to the ship (the rest follows the sounds: sound.watch, set up above):
-    // hits by their weight, the ship lost, a landing, and the warp's (or a gate jump's) pulses on the beat.
-    if (input.source === 'pad') {
-      const tNow = performance.now(), hp = p.hull + p.shield;
-      if (p === rumbleWas.ship && p.alive && hp < rumbleWas.hp - 0.5) padL.rumble.kick(KICKS.hit(Math.min(1, ((rumbleWas.hp - hp) / Math.max(1, p.hullMax + p.shieldMax)) * 6)), tNow);
-      if (p === rumbleWas.ship && rumbleWas.alive && !p.alive) padL.rumble.kick(KICKS.death, tNow);
-      if (me.landed && !rumbleWas.landed) padL.rumble.kick(KICKS.landing, tNow);
-      const beat = Math.floor(beatsNow);
-      if ((drive.phase > 0 || jump.phase > 0) && beat !== rumbleWas.beat) padL.rumble.kick(KICKS.warpPulse, tNow);
-      rumbleWas.beat = beat;
+    // What happens to the ship, in the hand and the view (the rest follows the sounds: sound.watch, set up above):
+    // hits by their weight (the pad's rumble, the phone's buzz, the optional shake), the ship lost, a landing,
+    // and the warp's (or a gate jump's) pulses on the beat.
+    {
+      const tNow = performance.now(), hp = p.hull + p.shield, pad = input.source === 'pad';
+      if (p === rumbleWas.ship && p.alive && hp < rumbleWas.hp - 0.5) {
+        const w = Math.min(1, ((rumbleWas.hp - hp) / Math.max(1, p.hullMax + p.shieldMax)) * 6);
+        if (pad) padL.rumble.kick(KICKS.hit(w), tNow);
+        juice.shake.add(0.04 + 0.6 * w);
+        buzz.pulse(BUZZES.hit(w), tNow);
+      }
+      if (p === rumbleWas.ship && rumbleWas.alive && !p.alive) { if (pad) padL.rumble.kick(KICKS.death, tNow); buzz.pulse(BUZZES.death, tNow); }
+      if (me.landed && !rumbleWas.landed) { if (pad) padL.rumble.kick(KICKS.landing, tNow); juice.shake.add(0.3); buzz.pulse(BUZZES.landing, tNow); }
+      if (pad) {
+        const beat = Math.floor(beatsNow);
+        if ((drive.phase > 0 || jump.phase > 0) && beat !== rumbleWas.beat) padL.rumble.kick(KICKS.warpPulse, tNow);
+        rumbleWas.beat = beat;
+      }
+      // The enemy pilots: who has picked her out, who is hurt, who is going (their shouts: game/juice.ts).
+      if (p.alive && !me.docked && !me.boarding && !me.landed) juice.scan(world, p, tNow);
     }
     rumbleWas.ship = p; rumbleWas.hp = p.hull + p.shield; rumbleWas.alive = p.alive; rumbleWas.landed = me.landed;
     if (me.warp.menu !== heard.map) { if (me.warp.menu) sfx('mapOpen'); heard.map = me.warp.menu; }
@@ -1676,6 +1732,9 @@ async function boot(): Promise<void> {
     };
 
     // ---- render --------------------------------------------------------------------------
+    // The hit-stop: after a kill of her own the PICTURE holds for a few frames (the canvas keeps the last one). Only the
+    // picture: the world, the session and the sound have all been stepped above, and go on.
+    if (juice.stop.held(performance.now())) { input.endFrame(); return; }
     fb.beginFrame();
     sharpTextBegin(fb);
     // Aboard a boarded warship: the interior is the whole picture.
@@ -1810,7 +1869,9 @@ async function boot(): Promise<void> {
       gfx.planets.draw(fb, cam);
       // Keep a clear window in the gas around the player's ship.
       gfx.nebula.draw(fb, cam, lerp(0.62, 0.7, thirdWeight), fpw > 0.5 ? 0 : Math.min(200, Math.max(40, shipPx * 0.7)), hx, hy);
-      dust.draw(fb, cam);
+      // (The boost's speed lines: every speck trails back along her course, with more of them while it lasts.)
+      dust.draw(fb, cam, juice.boost, p.vx, p.vy);
+      if (juice.boost > 0.02) streaks.draw(fb, cam, juice.boost, p.vx, p.vy);
     }
     if (outlines) outlinePass(fb, cam);
 
@@ -2024,7 +2085,9 @@ async function boot(): Promise<void> {
     }
     // (In a cockpit the speaker's face is on its COM screen: the panel is the words alone, between the screens.)
     const commsCockpit = dash.rects[6] > 0;
-    const comms = commsRect(fb, world, commsCockpit);
+    // (An enemy pilot's shout sits where the story's words do, and never while they are up: Shouts.get.)
+    const shoutNow = me.docked ? null : juice.shouts.get(performance.now(), storyBusy(world));
+    const comms = commsRect(fb, world, commsCockpit, shoutNow);
     /** By touch the context button does the prompt: its line names the action without the key. */
     // (By touch the context button says it; by pad the prompt's button is drawn: ui/prompts.ts.)
     const say = (line: string): string => (touchLive ? line.replace(/^ENTER - /, '') : keys(line, 'flight'));
@@ -2155,6 +2218,7 @@ async function boot(): Promise<void> {
       dead: !p.alive, respawnIn: me.deadTimer,
       showHelp: showHelp && chat === null,
       time: t,
+      killFlash: juice.flash,
       mouseX: me.docked || jump.menu || warp.menu || world.storyPicking(me) || journal.open || !aimOn ? -100 : aimSx,
       mouseY: me.docked || jump.menu || warp.menu || world.storyPicking(me) || journal.open || !aimOn ? -100 : aimSy,
       locked, lockX, lockY, lockProgress: me.lock === lockShip ? me.lockT : Math.min(0.99, me.lockT),
@@ -2191,6 +2255,7 @@ async function boot(): Promise<void> {
         const fade = Math.min(1, (fpw - 0.55) / 0.35);
         const design = cockpitDesign(pl.race, pl.cls);
         if (design) {
+          cockpitMesh.killFlash = juice.flash;
           if (rig.seat) cockpitMesh.draw(design, view, seat, pl, stacks, world.shields, world.time, fade);
           else clearScreens();
         } else drawCockpit(fb, view, fade);
@@ -2210,6 +2275,7 @@ async function boot(): Promise<void> {
       if (!world.combatTest) drawObjective(fb, world, cam, t);
       if (world.multiplayer && flightPanels) drawTeammates(fb, world, cam);
       drawComms(fb, world, t, dtRaw, dash.rects[6] > 0);
+      if (shoutNow) drawShout(fb, world, shoutNow, performance.now(), dtRaw, dash.rects[6] > 0);
       if (sim) drawSimHud(fb, sim, t, !pausedMenu, touchLive ? 12 : 0);
       drawJumpMenu(fb, world);
       if (warp.menu) map.draw(fb, world, t);
