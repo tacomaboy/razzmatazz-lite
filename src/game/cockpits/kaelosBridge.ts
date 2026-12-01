@@ -2,7 +2,7 @@ import { hex, mix } from '../../render/color';
 import type { Vec } from '../../render/mesh';
 import { horizon } from '../../ui/cockpit/design';
 import { S_ENG, S_JAM, S_PWR } from '../../ui/cockpit/sig';
-import { C_DESTROYER } from '../races';
+import { C_BATTLECRUISER, C_CARRIER, C_CRUISER, C_DESTROYER, C_DREADNOUGHT } from '../races';
 import { warmShade } from './helios';
 import { block, bowTransform, buildControls, combinerFrame, face, FIRST_INSTRUMENT, F_REF,
   instrumentWindow, jewelLamp, join, lamp, onPlane, onQuad, pane, plane, radarDish, rib,
@@ -78,34 +78,156 @@ function canopy(m: Model): void {
   block(m, notch[0], notch[1], notch[2] - .14, .1, .07, .03, STEEL, IRON);
 }
 
+type BridgeSize = typeof C_DESTROYER | typeof C_CRUISER | typeof C_BATTLECRUISER
+  | typeof C_CARRIER | typeof C_DREADNOUGHT;
+
+interface Room {
+  width: number;
+  depth: number;
+  floor: number;
+  crown: number;
+  sill: number;
+}
+
+const ROOMS: Readonly<Partial<Record<BridgeSize, Room>>> = {
+  [C_CRUISER]: { width: 1.20, depth: 1.24, floor: -4.55, crown: 123, sill: 145 },
+  [C_BATTLECRUISER]: { width: 1.29, depth: 1.34, floor: -4.95, crown: 130, sill: 145 },
+  [C_CARRIER]: { width: 1.43, depth: 1.49, floor: -5.45, crown: 141, sill: 172 },
+  [C_DREADNOUGHT]: { width: 1.62, depth: 1.68, floor: -6.2, crown: 153, sill: 138 },
+};
+
+const RED = 0xff634f;
+
+// A folded rail only needs the two faces turned toward the helm.
+function pitRail(m: Model, a: Vec, b: Vec, w: number): void {
+  const dx = b[0] - a[0], dy = b[1] - a[1], length = Math.hypot(dx, dy) || 1;
+  const edge = ([x, y, z]: Vec, offset: number, depth: number): Vec =>
+    [x - dy * offset / length, y + dx * offset / length, z + depth];
+  const aa = edge(a, 0, -w), bb = edge(b, 0, -w);
+  face(m, [edge(a, -w, 0), edge(b, -w, 0), bb, aa], STEEL);
+  face(m, [aa, bb, edge(b, w, 0), edge(a, w, 0)], ALLOY);
+}
+
+function grandCanopy(m: Model, room: Room, size: BridgeSize): void {
+  // The crown is overhead and aft of the sill. The side mullions sweep toward
+  // the bow as they descend, then the glass folds back round the outer decks.
+  const armoured = size === C_BATTLECRUISER, flagship = size === C_DREADNOUGHT;
+  const notch = p(0, 8, 5.6), roof = p(0, -96, 2.35);
+  for (const side of [-1, 1]) {
+    const P = (x: number, y: number, z: number): Vec => p(side * x, y, z);
+    const crown = P(room.crown, -20, 4.0), temple = P(room.crown + 78, 17, 3.3);
+    const eave = P(303, 69, 2.2), sill = P(room.crown + 4, room.sill, 10.1 * room.depth);
+    const wing = P(277, room.sill + 24, 5.9 * room.depth);
+    const shoulder = P(175, -105, 1.85);
+    // Keep the clear forward view open between the tinted side facets.
+    pane(m, [crown, temple, sill], 0x6eade9, .042);
+    pane(m, [temple, wing, sill], 0x83c0f3, .048);
+    pane(m, [temple, eave, wing], 0x6b9fd2, .052);
+    face(m, [notch, roof, crown], IRON);
+    face(m, [roof, shoulder, crown], BLUE);
+    face(m, [crown, shoulder, temple], IRON);
+    face(m, [temple, shoulder, eave], DARK);
+    face(m, [eave, wing, P(330, 260, 2.2)], IRON);
+    frame(m, notch, crown, armoured ? .15 : .095, .15, STEEL);
+    frame(m, crown, temple, armoured ? .18 : .11, .17, BLUE);
+    frame(m, temple, eave, .16, .17, IRON);
+    frame(m, temple, sill, armoured ? .22 : .115, .19, BLUE, 0);
+    const sillDepth = 10.1 * room.depth - .21;
+    // The bright cut edge keeps the folded mullion legible in shadow.
+    face(m, [P(room.crown + 78, 17, 3.09), P(room.crown + 80, 17, 3.09),
+      P(room.crown + 5, room.sill, sillDepth), P(room.crown + 3, room.sill, sillDepth)], ALLOY);
+    frame(m, sill, wing, armoured ? .19 : .09, .15, IRON);
+    crystal(m, P(room.crown + 78, 17, 3.06), .08, .12);
+
+    if (armoured) {
+      const a = P(room.crown + 64, 23, 3.45), b = P(room.crown - 8, room.sill - 12, 12);
+      frame(m, a, b, .10, .095, DARK, STEEL);
+      for (const t of [.16, .35, .56, .78]) {
+        const [x, y, z] = a.map((v, i) => v + (b[i] - v) * t) as [number, number, number];
+        block(m, x, y, z - .1, .15, .078, .075, IRON, ALLOY);
+      }
+    }
+    if (flagship) {
+      // Enamelled metal standards follow the rake of the shoulder.
+      const banner = [P(172, 2, 3.72), P(194, 12, 3.6), P(177, 72, 6.2),
+        P(161, 82, 7), P(153, 66, 6.2)];
+      const inset = [P(174, 9, 3.9), P(189, 16, 3.8), P(174, 68, 6.13),
+        P(163, 76, 6.65), P(157, 64, 6.04)];
+      join(m, banner, inset, [EDGE, ALLOY, STEEL, EDGE, STEEL]);
+      face(m, inset, 0x28477f);
+      face(m, [P(174, 22, 4.15), P(181, 36, 4.55), P(167, 55, 5.25), P(164, 38, 4.63)], EDGE);
+      frame(m, banner[0], banner[1], .045, .075, STEEL);
+    }
+  }
+  crystal(m, p(0, 7, 5.39), .083, .1);
+}
+
 type Shape = (i: number, d: number, h: number) => Vec;
 
 /** One faceted console tier: a sloped desk up to a lit crest, a back facet, a chamfered nose and a riser to the deck. */
-function tier(m: Model, far: boolean): Shape {
-  const bays = far ? 10 : 8, width = far ? 11.4 : 7.2, front = far ? 10.7 : 7.3, sweep = far ? 4.4 : 3.7;
-  const high = far ? -1.95 : -2.9, deep = far ? .5 : .72, gap = far ? [4, 5] : [3, 4];
+function tier(m: Model, far: boolean, room?: Room, size: BridgeSize = C_DESTROYER, third = false): void {
+  const bays = third ? 8 : far ? 10 : 8;
+  const width = (third ? 12.9 : far ? 11.4 : 7.2) * (room?.width ?? 1);
+  const front = (third ? 15.3 : far ? 10.7 : 7.3) * (room?.depth ?? 1);
+  const sweep = (third ? 4.7 : far ? 4.4 : 3.7) * (room?.depth ?? 1);
+  const high = third ? -.27 : far ? -1.95 : -2.9;
+  const deep = third ? .7 : far ? .5 : .72, gap = far && !third ? [4, 5] : third ? [2, 3, 4, 5] : [3, 4];
+  const carrier = size === C_CARRIER, martial = size === C_BATTLECRUISER;
   const point: Shape = (i, d, h) => {
     const t = i * 2 / bays - 1, a = Math.abs(t);
     // A V at the prow, bending back round to the stations at either end.
-    return H(t * width, front - sweep * (.55 * a + .45 * t * t) + d, high + h + .12 * a);
+    const drop = room ? (carrier && far ? 1.12 : far ? .32 : .38) * a * a : 0;
+    return H(t * width, front - sweep * (.55 * a + .45 * t * t) + d, high + h + .12 * a - drop);
   };
+  const base = room ? (third ? -2.86 : far ? -2.24 : -1.05) : LOW - high;
   const ring = (i: number): Vec[] => [point(i, deep, -.12), point(i, deep * .7, .06), point(i, 0, -.2),
-    point(i, -.1, -.42), point(i, .1, LOW - high), point(i, deep, LOW - high)];
+    point(i, -.1, -.42), point(i, .1, base), point(i, deep, base)];
   for (let i = 0; i < bays; i++) {
     // The middle is open: the stairs and the bow are seen through it.
     if (gap.includes(i)) continue;
-    const [back, crest, lip, nose, foot] = [0, 1, 2, 3, 4].map(k => [ring(i)[k], ring(i + 1)[k]]);
+    const a = ring(i), b = ring(i + 1);
+    const [back, crest, lip, nose, foot] = [0, 1, 2, 3, 4].map(k => [a[k], b[k]]);
     const desk = [crest[0], crest[1], lip[1], lip[0]];
     const chamfer = [lip[0], lip[1], nose[1], nose[0]];
     face(m, desk, i % 2 ? BLUE : 0x34558f);
     face(m, [back[0], back[1], crest[1], crest[0]], IRON);
     face(m, chamfer, STEEL);
-    face(m, [nose[0], nose[1], foot[1], foot[0]], far ? DARK : IRON);
+    const riser = [nose[0], nose[1], foot[1], foot[0]];
+    face(m, riser, far ? DARK : IRON);
+    if (room && i % 2 === 0) {
+      const panel = [onQuad(riser, .13, .26, .012), onQuad(riser, .89, .26, .012),
+        onQuad(riser, .83, .73, .012), onQuad(riser, .07, .73, .012)];
+      face(m, panel, third ? BLUE : far ? IRON : SEAM);
+      strip(m, panel, .04, .96, .06, .2, third ? ALLOY : STEEL, .02);
+      if (!far) stud(m, riser, .94, .3, .033, EDGE);
+    }
     strip(m, desk, 0, 1, 0, .07, EDGE);
     strip(m, chamfer, 0, 1, 0, .2, ALLOY);
     strip(m, desk, .012, .024, .08, .98, SEAM);
+    if (far && carrier) {
+      // The launch and recovery lanes share one continuous board on each wing.
+      const board = [point(i, .48, .56), point(i + 1, .48, .56), lip[1], lip[0]];
+      face(m, board, DARK);
+      strip(m, board, 0, 1, 0, .12, STEEL);
+      strip(m, board, 0, 1, .87, 1, ALLOY);
+      for (const u of [.1, .33, .56, .79]) {
+        strip(m, board, u, u + .13, .25, .42, ICE, .024);
+        strip(m, board, u, u + .13, .56, .73, i % 2 ? AMBER : 0x79f3be, .024);
+      }
+      continue;
+    }
+    if (martial) {
+      strip(m, chamfer, .09, .91, .47, .86, SEAM);
+      for (const u of [.13, .39, .65]) strip(m, chamfer, u, u + .18, .56, .76, RED, .022);
+    }
+    if (third) {
+      strip(m, desk, .06, .94, .23, .7, DARK);
+      strip(m, desk, .13, .87, .37, .45, ICE, .018);
+      continue;
+    }
     // Two cut-cornered screens and a diamond lamp on each bay.
-    for (const [u, glow] of [[.08, far ? 0x5e9fc2 : CYAN], [.52, i < gap[0] ? CYAN : AMBER]] as const) {
+    const displays = [[.08, far ? 0x5e9fc2 : CYAN], [.52, i < gap[0] ? CYAN : AMBER]];
+    for (const [u, glow] of room && far ? displays.slice(0, 1) : displays) {
       const hexa = (a: number, b: number, v0: number, v1: number, lift: number): Vec[] => {
         const c = (b - a) * .14, mid = (v0 + v1) / 2;
         return [onQuad(desk, a + c, v0, lift), onQuad(desk, b - c, v0, lift), onQuad(desk, b, mid, lift),
@@ -122,38 +244,44 @@ function tier(m: Model, far: boolean): Shape {
   }
   // Cap the open ends with faceted plates.
   for (const i of [gap[0], gap[gap.length - 1] + 1]) face(m, ring(i), STEEL);
-  if (far) for (const i of [2, 8]) {
+  if (far && !third && !carrier) for (const i of [2, 8]) {
     // Ice crystals stand on the far tier like the crown's points.
     const [x, y, z] = point(i, deep * .7, .06);
     frame(m, [x, y, z], [x, y + .3, z], .025, .03, IRON, STEEL);
     crystal(m, [x, y + .5, z], .14, .3);
   }
-  return point;
 }
 
-function floor(m: Model): void {
+function floor(m: Model, room?: Room, flagship = false): void {
+  const low = room?.floor ?? LOW, depth = room?.depth ?? 1;
   // The pit's deck is cut in diamonds: each plate split on alternate diagonals in two tones.
-  const lines = [-13, -8.6, -5.6, -3.4, -1.15, 1.15, 3.4, 5.6, 8.6, 13];
+  const lines = room ? [-13, -1.4, 1.4, 13] : [-13, -8.6, -5.6, -3.4, -1.15, 1.15, 3.4, 5.6, 8.6, 13];
   const rows = [[1.2, 13], [3.4, 13], [5.0, 13], [6.6, 12.5], [8.2, 11], [9.4, 9], [10.2, 6.5]];
   for (let r = 1; r < rows.length; r++) for (let i = 1; i < lines.length; i++) {
     const at = (x: number, k: number): Vec => {
       const [z, w] = rows[k];
-      return H(Math.max(-w, Math.min(w, x)), z, LOW);
+      return H(Math.max(-w, Math.min(w, x)) * (room?.width ?? 1), k > 2 ? z * depth : z, low);
     };
     const a = at(lines[i - 1], r), b = at(lines[i], r), c = at(lines[i], r - 1), d = at(lines[i - 1], r - 1);
     const flip = (r + i) % 2 === 0;
-    face(m, flip ? [a, b, c] : [a, b, d], DECK);
-    face(m, flip ? [a, c, d] : [b, c, d], DECK2);
-    strip(m, [a, b, c, d], 0, 1, 0, .03, r % 2 ? 0x5b86b8 : SEAM, .008);
+    if (room) {
+      const panel = [a, b, c, d];
+      face(m, panel, flip ? 0x355580 : 0x2f4a73);
+      if (i === 2) strip(m, panel, .04, .96, 0, .045, STEEL, .009);
+    } else {
+      face(m, flip ? [a, b, c] : [a, b, d], DECK);
+      face(m, flip ? [a, c, d] : [b, c, d], DECK2);
+      strip(m, [a, b, c, d], 0, 1, 0, .03, r % 2 ? 0x5b86b8 : SEAM, .008);
+    }
   }
   // The dais the captain's chair stands on, its edge raked back from the stairs in a V.
   for (const side of [-1, 1]) {
     const P = (x: number, z: number, y = HIGH): Vec => H(side * x, z, y);
     const top = [P(.72, .1), P(9, .1), P(9, 1.7), P(3.4, 2.25), P(.72, 2.55)];
     face(m, top, DECK);
-    const edge = [P(.72, 2.55), P(3.4, 2.25), P(3.4, 2.25, LOW), P(.72, 2.55, LOW)];
+    const edge = [P(.72, 2.55), P(3.4, 2.25), P(3.4, 2.25, low), P(.72, 2.55, low)];
     face(m, edge, IRON);
-    face(m, [P(3.4, 2.25), P(9, 1.7), P(9, 1.7, LOW), P(3.4, 2.25, LOW)], DARK);
+    face(m, [P(3.4, 2.25), P(9, 1.7), P(9, 1.7, low), P(3.4, 2.25, low)], DARK);
     strip(m, edge, 0, 1, 0, .06, EDGE);
     strip(m, edge, .04, .96, .1, .13, CYAN, .01);
     // A railing along the dais edge and down the stairs: posts with crystal finials, a handrail, and
@@ -162,6 +290,11 @@ function floor(m: Model): void {
     const tops = rail.map(([x, z]) => P(x, z, HIGH + .34));
     tops.forEach((top, i) => {
       const [x, z] = rail[i], foot = P(x, z);
+      if (room) {
+        pitRail(m, foot, top, .036);
+        if (i) pitRail(m, tops[i - 1], top, .049);
+        return;
+      }
       frame(m, foot, top, .032, .045, STEEL, EDGE);
       crystal(m, [top[0], top[1] + .04, top[2]], .045, .07);
       if (!i) return;
@@ -174,10 +307,15 @@ function floor(m: Model): void {
   strip(m, landing, .06, .09, 0, 1, CYAN, .008);
   strip(m, landing, .91, .94, 0, 1, CYAN, .008);
   // Four steps down to the pit, each tread cut to a point at its nose.
-  const drop = (HIGH - LOW) / 4;
+  const drop = (HIGH - low) / 4, run = .85 * depth;
   for (let i = 0; i < 4; i++) {
-    const z = 2.55 + i * .85, y = HIGH - (i + 1) * drop, w = .72 + i * .07, d = .85, tip = .24;
+    const z = 2.55 + i * run, y = HIGH - (i + 1) * drop, w = .72 + i * .07, d = run, tip = .24;
     const tread = [H(-w, z, y), H(w, z, y), H(w, z + d, y), H(0, z + d + tip, y), H(-w, z + d, y)];
+    if (room) {
+      // The low tread lights are visible on descent even as the deck falls out of sight.
+      const step = [H(-w, z, y + drop), H(w, z, y + drop), H(w, z, y), H(-w, z, y)];
+      strip(m, step, .11, .89, .4, .47, ALLOY);
+    }
     face(m, tread, i % 2 ? DECK2 : DECK);
     // The riser under the previous tread's point, in two facets.
     const top = (x: number, k: number): Vec => H(x, z + (x ? 0 : tip), y + drop * k);
@@ -199,32 +337,72 @@ function floor(m: Model): void {
   // Handrails down both sides of the stairs, a post on every tread.
   for (const side of [-1, 1]) {
     const posts = [0, 1, 2, 3].map(i => {
-      const x = side * (.8 + i * .07), z = 2.85 + i * .85, y = HIGH - (i + 1) * drop;
+      const x = side * (.8 + i * .07), z = 2.85 + i * run, y = HIGH - (i + 1) * drop;
       const foot = H(x, z, y), top = H(x, z, y + .78);
-      frame(m, foot, top, .026, .035, STEEL, EDGE);
+      if (room) pitRail(m, foot, top, .03);
+      else frame(m, foot, top, .026, .035, STEEL, EDGE);
       return top;
     });
-    posts.forEach((top, i) => { if (i) frame(m, posts[i - 1], top, .032, .042, BLUE, EDGE); });
+    for (let i = 1; i < posts.length; i++) {
+      if (room) pitRail(m, posts[i - 1], posts[i], .043);
+      else frame(m, posts[i - 1], posts[i], .032, .042, BLUE, EDGE);
+    }
     for (const at of [posts[0], posts[3]]) crystal(m, [at[0], at[1] + .04, at[2]], .045, .07);
+    if (room) {
+      // The stair rail continues on the pit deck, leaving the foredeck sightline open.
+      const rails = [6, 7.65, 9.1].map((z, i) => {
+        const x = side * (1.13 + i * .74), at = z * depth;
+        const foot = H(x, at, low), top = H(x, at, low + .8);
+        pitRail(m, foot, top, .055);
+        return top;
+      });
+      pitRail(m, posts[3], rails[0], .048);
+      for (let i = 1; i < rails.length; i++) pitRail(m, rails[i - 1], rails[i], .068);
+    }
+    if (flagship) {
+      // Two short side flights from the high captain's landing to the crew aisles.
+      for (let i = 0; i < 5; i++) {
+        const z = 2.49 + i * 1.28, y = HIGH - (i + 1) * (HIGH - low) / 5;
+        const x = 1.33 + .04 * i, w = .37;
+        const tread = [H(side * (x - w), z, y), H(side * (x + w), z, y),
+          H(side * (x + w), z + 1.28, y), H(side * (x - w), z + 1.28, y)];
+        face(m, tread, BLUE);
+        strip(m, tread, 0, 1, .86, 1, EDGE);
+        face(m, [tread[2], tread[3], H(side * (x - w), z + 1.28, y - .83),
+          H(side * (x + w), z + 1.28, y - .83)], IRON);
+      }
+    }
   }
 }
 
-function crewStation(m: Model, side: number): void {
+interface Station {
+  x: number;
+  z: number;
+  yaw: number;
+  scale: number;
+}
+
+function crewStation(m: Model, side: number, low = LOW,
+  station?: Station, detail?: 'flight' | 'tactical'): void {
   // A shard-backed chair: one pressed shell cut to a point, a separate blue seat and a crystal head boss.
+  const sin = station ? Math.sin(station.yaw) : .43, cos = station ? Math.cos(station.yaw) : .9;
+  const scale = station?.scale ?? 1.15, ox = station?.x ?? 7, oz = station?.z ?? 6.4;
   const P = (x: number, z: number, y: number): Vec =>
-    H(side * (7.0 + 1.15 * (x * .9 - z * .43)), 6.4 + 1.15 * (z * .9 + x * .43), LOW + 1.15 * y);
+    H(side * (ox + scale * (x * cos - z * sin)), oz + scale * (z * cos + x * sin), low + scale * y);
   const back = (w: number, height: number, depth: number): Vec[] =>
     [[0, 1.85], [.34, 1.62], [.53, 1.29], [.38, .72], [-.38, .72], [-.53, 1.29], [-.34, 1.62]]
       .map(([x, y]) => P(x * w, -.38 - (y - .72) * .27 + depth, .72 + (y - .72) * height));
-  const outer = back(1, 1, 0), inlay = back(.75, .84, -.026), inner = back(.88, .92, .12);
+  const height = detail === 'tactical' ? .68 : 1;
+  const outer = back(1, height, 0), inlay = back(.75, height * .84, -.026);
+  const inner = back(.88, height * .92, .12);
   join(m, outer, inner, [STEEL, EDGE, BLUE, IRON, IRON, BLUE, STEEL]);
   join(m, outer, inlay, [EDGE, STEEL, BLUE, IRON, BLUE, STEEL, EDGE]);
-  face(m, inlay, STEEL);
+  face(m, inlay, station ? IRON : STEEL);
   // A diamond inlaid in the back of the shell, toward the helm.
   face(m, [[0, 1.5], [.15, 1.22], [0, .94], [-.15, 1.22]].map(([x, y]) =>
-    P(x, -.43 - (y - .72) * .27, .72 + (y - .72) * .84)), EDGE);
+    P(x, -.43 - (y - .72) * .27, .72 + (y - .72) * .84 * height)), station ? ALLOY : EDGE);
   face(m, inner, DECK);
-  crystal(m, P(0, -.7, 1.5), .07, .1);
+  crystal(m, P(0, -.7, detail === 'tactical' ? 1.25 : 1.5), .07, .1);
   block(m, ...P(0, .07, .27), .17, .23, .18, IRON, STEEL);
   const cushion = (w: number, y: number): Vec[] =>
     [[-w, -.33], [w, -.33], [w, .31], [w * .67, .53], [-w * .67, .53], [-w, .31]]
@@ -233,22 +411,77 @@ function crewStation(m: Model, side: number): void {
   face(m, seat, BLUE);
   join(m, seat, base, [IRON, BLUE, STEEL, BLUE, STEEL, BLUE]);
   for (const x of [-.50, .50]) {
-    frame(m, P(x, .15, .63), P(x, -.04, 1.03), .04, .045, BLUE);
-    frame(m, P(x, -.20, 1.03), P(x, .43, 1.03), .057, .066, STEEL, EDGE);
+    if (station) {
+      const arm = [P(x, -.2, 1.04), P(x, .43, 1.04), P(x, .31, .89), P(x, -.12, .67)];
+      face(m, arm, BLUE);
+      strip(m, arm, 0, 1, 0, .12, EDGE);
+    } else {
+      frame(m, P(x, .15, .63), P(x, -.04, 1.03), .04, .045, BLUE);
+      frame(m, P(x, -.20, 1.03), P(x, .43, 1.03), .057, .066, STEEL, EDGE);
+    }
   }
   // The station's own desk in front of the chair: a cut-cornered pedestal with its top sloped to the seat.
   const desk = (w: number, y0: number, y1: number): Vec[] =>
     [[-w, .95], [w, .95], [w * 1.1, 1.25], [w * .8, 1.55], [-w * .8, 1.55], [-w * 1.1, 1.25]]
       .map(([x, z]) => P(x, z, y0 + (z - .95) / .6 * (y1 - y0)));
-  const top = desk(.62, 1.02, 1.3), from = m.length;
+  const top = detail === 'tactical' ? desk(.75, 1.04, 1.52) : desk(.62, 1.02, 1.3);
+  const from = m.length;
   join(m, top, desk(.5, 0, 0), [STEEL, IRON, DARK, DARK, DARK, IRON]);
   solid(m, from, P(0, 1.25, .5));
   face(m, top, BLUE);
   const q = [top[5], top[2], top[1], top[0]];
   face(m, [onQuad(q, .12, .15, .01), onQuad(q, .88, .15, .01), onQuad(q, .94, .5, .01),
     onQuad(q, .88, .85, .01), onQuad(q, .12, .85, .01), onQuad(q, .06, .5, .01)], DARK);
-  strip(m, q, .2, .8, .4, .5, CYAN, .016);
-  strip(m, q, .2, .45, .62, .7, AMBER, .016);
+  if (detail !== 'tactical') {
+    strip(m, q, .2, .8, .4, .5, CYAN, .016);
+    strip(m, q, .2, .45, .62, .7, AMBER, .016);
+  }
+  if (detail === 'flight') {
+    // The headset hangs from a bright hook beside the deck controller's display.
+    const a = P(.65, 1.16, 1.01), b = P(.65, 1.16, 1.48), c = P(.84, 1.16, 1.48);
+    frame(m, a, b, .023, .035, IRON);
+    frame(m, b, c, .024, .034, ALLOY);
+    block(m, ...P(.82, 1.16, 1.4), .065, .07, .04, DARK, ICE);
+  }
+  if (detail === 'tactical') {
+    for (const u of [.34, .51, .68]) strip(m, q, u, u + .025, .24, .79, STEEL, .018);
+    for (const v of [.31, .72]) strip(m, q, .19, .81, v, v + .05, CYAN, .018);
+    face(m, [onQuad(q, .57, .45, .023), onQuad(q, .63, .53, .023),
+      onQuad(q, .57, .61, .023), onQuad(q, .52, .53, .023)], RED);
+  }
+}
+
+function grandRoom(m: Model, room: Room, size: BridgeSize, placards: Placard[]): void {
+  const flagship = size === C_DREADNOUGHT, carrier = size === C_CARRIER;
+  grandCanopy(m, room, size);
+  tier(m, false, room, size);
+  const d = room.depth;
+  for (const side of [-1, 1]) {
+    const stations = [
+      { x: 6.7 * d, z: 8.05 * d, yaw: .16, scale: 1.51 * d },
+      { x: 7.28 * d, z: 6.65 * d, yaw: .54, scale: 1.37 * d },
+    ];
+    if (flagship) {
+      stations.push({ x: 5.93 * d, z: 9.5 * d, yaw: .26, scale: 1.63 * d });
+      // A folded toe plate closes the underside of the deck at the wraparound.
+      const a = H(side * 8.8, 10.25, -3.05), b = H(side * 13.3, 10.8, -3.48);
+      const c = H(side * 13.3, 11.2, room.floor), e = H(side * 8.8, 10.65, room.floor);
+      face(m, [a, b, c], IRON);
+      face(m, [a, c, e], DARK);
+      strip(m, [a, b, c, e], 0, 1, 0, .07, STEEL, .015);
+    }
+    for (const station of stations) crewStation(m, side, room.floor, station, carrier ? 'flight' : undefined);
+    if (carrier) placards.push({ at: H(side * 7.75, 12.64, -2.24),
+      text: side < 0 ? 'LAUNCH' : 'RECOVERY', ink: hex(ICE), bevel: hex(SEAM) });
+    if (flagship) placards.push({ at: H(side * 13, 21.95, -.95),
+      text: side < 0 ? 'KAELOS' : 'FLAG DECK', ink: hex(EDGE), bevel: hex(SEAM) });
+  }
+  if (size === C_BATTLECRUISER) {
+    crewStation(m, 1, room.floor, { x: 1.24, z: 9.8, yaw: -.08, scale: 1.44 }, 'tactical');
+  }
+  tier(m, true, room, size);
+  if (flagship) tier(m, true, room, size, true);
+  floor(m, room, flagship);
 }
 
 function gemstone(P: Plane, x: number, y: number, w: number, h: number, cut: number, lift: number): Vec[] {
@@ -400,7 +633,7 @@ function fineBow(): Model {
   return m;
 }
 
-export const kaelosDestroyer: CockpitDesign = {
+const design = (size: BridgeSize): CockpitDesign => ({
   style: {
     ramp: [0x142240, 0x23406e, 0x3e64a6, 0x7eaaf4], trim: 0xd8ecff,
     glow: 0x6ff3ff, screen: 0x061226, motif: 'facet', head: 'diamond',
@@ -410,16 +643,21 @@ export const kaelosDestroyer: CockpitDesign = {
   bowCut: BOW_CUT,
   build() {
     const cabin: Model = [];
-    canopy(cabin);
-    floor(cabin);
-    tier(cabin, true);
-    tier(cabin, false);
-    for (const side of [-1, 1]) crewStation(cabin, side);
+    // The race's name is engraved on the dais's riser at the head of the stairs.
+    const placards: Placard[] = [{ at: H(-.2, 2.53, HIGH - .1), text: 'KAELOS', ink: hex(EDGE), bevel: hex(SEAM) }];
+    const room = ROOMS[size];
+    if (!room) {
+      canopy(cabin);
+      floor(cabin);
+      tier(cabin, true);
+      tier(cabin, false);
+      for (const side of [-1, 1]) crewStation(cabin, side);
+    }
     const screenLights = captain(cabin);
     const { jewels, radarLight, lampLights } = instruments(cabin);
     const { combiner, projector } = gunsight(cabin);
-    // The race's name engraved on the dais's riser at the head of the stairs.
-    const placards: Placard[] = [{ at: H(-.2, 2.53, HIGH - .1), text: 'KAELOS', ink: hex(EDGE), bevel: hex(SEAM) }];
+    // Put the close opaque furniture in depth before drawing the larger deck behind it.
+    if (room) grandRoom(cabin, room, size, placards);
     return {
       cabin, instruments: READOUTS, jewels, combiner, projector, placards,
       controls: buildControls(STICK, THROTTLE, c => hardware[c] ?? c),
@@ -434,10 +672,10 @@ export const kaelosDestroyer: CockpitDesign = {
       bow: fineBow(), bowNear: 12,
     };
   },
-};
+});
 
-// Bigger ships fly from the destroyer bridge until each gets its own grander room.
-export const kaelosCruiser: CockpitDesign = kaelosDestroyer;
-export const kaelosBattlecruiser: CockpitDesign = kaelosDestroyer;
-export const kaelosCarrier: CockpitDesign = kaelosDestroyer;
-export const kaelosDreadnought: CockpitDesign = kaelosDestroyer;
+export const kaelosDestroyer = design(C_DESTROYER);
+export const kaelosCruiser = design(C_CRUISER);
+export const kaelosBattlecruiser = design(C_BATTLECRUISER);
+export const kaelosCarrier = design(C_CARRIER);
+export const kaelosDreadnought = design(C_DREADNOUGHT);
