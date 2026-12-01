@@ -33,6 +33,7 @@ export const CHANGELOG: ChangelogEntry[] = [
     added: [
       'Every race\'s destroyer now flies from its own real 3D bridge, like the Helios one.',
       'Cruisers, battlecruisers, carriers and dreadnoughts fly from their race\'s bridge too.',
+      'Helios, Nadir and Vex big ships get grander rooms: more crew, a war room, flight ops, a flagship dais.',
     ],
   },
   {
