@@ -376,3 +376,9 @@ export const nadirDestroyer: CockpitDesign = {
     };
   },
 };
+
+// Bigger ships fly from the destroyer bridge until each gets its own grander room.
+export const nadirCruiser: CockpitDesign = nadirDestroyer;
+export const nadirBattlecruiser: CockpitDesign = nadirDestroyer;
+export const nadirCarrier: CockpitDesign = nadirDestroyer;
+export const nadirDreadnought: CockpitDesign = nadirDestroyer;

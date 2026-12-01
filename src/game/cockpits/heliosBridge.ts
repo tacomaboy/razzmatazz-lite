@@ -335,3 +335,9 @@ export const heliosDestroyer: CockpitDesign = {
     };
   },
 };
+
+// Bigger ships fly from the destroyer bridge until each gets its own grander room.
+export const heliosCruiser: CockpitDesign = heliosDestroyer;
+export const heliosBattlecruiser: CockpitDesign = heliosDestroyer;
+export const heliosCarrier: CockpitDesign = heliosDestroyer;
+export const heliosDreadnought: CockpitDesign = heliosDestroyer;

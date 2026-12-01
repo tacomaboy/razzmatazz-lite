@@ -704,3 +704,9 @@ export const ixaraDestroyer: CockpitDesign = {
     };
   },
 };
+
+// Bigger ships fly from the destroyer bridge until each gets its own grander room.
+export const ixaraCruiser: CockpitDesign = ixaraDestroyer;
+export const ixaraBattlecruiser: CockpitDesign = ixaraDestroyer;
+export const ixaraCarrier: CockpitDesign = ixaraDestroyer;
+export const ixaraDreadnought: CockpitDesign = ixaraDestroyer;

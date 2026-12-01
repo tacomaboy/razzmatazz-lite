@@ -382,3 +382,9 @@ export const thyrenDestroyer: CockpitDesign = {
     };
   },
 };
+
+// Bigger ships fly from the destroyer bridge until each gets its own grander room.
+export const thyrenCruiser: CockpitDesign = thyrenDestroyer;
+export const thyrenBattlecruiser: CockpitDesign = thyrenDestroyer;
+export const thyrenCarrier: CockpitDesign = thyrenDestroyer;
+export const thyrenDreadnought: CockpitDesign = thyrenDestroyer;

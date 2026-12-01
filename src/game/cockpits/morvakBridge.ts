@@ -590,3 +590,9 @@ function salvageHardware(c: number): number {
   if (c === 0x2e2531) return GUNMETAL;
   return c;
 }
+
+// Bigger ships fly from the destroyer bridge until each gets its own grander room.
+export const morvakCruiser: CockpitDesign = morvakDestroyer;
+export const morvakBattlecruiser: CockpitDesign = morvakDestroyer;
+export const morvakCarrier: CockpitDesign = morvakDestroyer;
+export const morvakDreadnought: CockpitDesign = morvakDestroyer;

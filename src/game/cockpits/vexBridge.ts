@@ -239,7 +239,7 @@ function chairArms(m: Model): Vec[] {
 }
 
 const instruments: readonly Instrument[] = [
-  { kind: 'ann', w: 50, h: 15, x: px(103), y: py(124) },
+  { kind: 'ann', w: 50, h: 15, x: px(103), y: py(122.5) },
   { kind: 'arm', w: 40, h: 15, x: px(155), y: py(151), ground: 0x1e1018 },
   { kind: 'nav', w: 30, h: 30, x: px(446), y: py(112) },
   { kind: 'strip', w: 52, h: 5, x: px(349), y: py(174) },
@@ -247,13 +247,13 @@ const instruments: readonly Instrument[] = [
 
 function liveStations(m: Model) {
   const planes = [
-    displayPlane(103, 124, 4.78, .21, .40),
+    displayPlane(103, 122.5, 4.78, .21, .40),
     displayPlane(155, 151, 4.96, .19, .43),
     displayPlane(446, 112, 3.13, -.17, .20),
     displayPlane(349, 174, 2.93, -.16, .29),
   ];
   const shapes = [
-    [[68, 113], [128, 110], [137, 116], [137, 133], [121, 141], [65, 140], [61, 123]],
+    [[68, 111.5], [128, 108.5], [137, 114.5], [137, 131.5], [121, 139.5], [65, 138.5], [61, 121.5]],
     [[123, 140], [173, 137], [188, 145], [186, 173], [169, 183], [124, 181], [118, 151]],
     [[424, 85], [460, 91], [467, 99], [468, 126], [457, 136], [424, 135], [419, 101]],
     [[315, 169], [328, 165], [379, 167], [386, 173], [376, 183], [315, 180]],
@@ -354,7 +354,7 @@ export const vexDestroyer: CockpitDesign = {
     consoleArc(cabin, true);
     canopy(cabin);
     const placards = [
-      { at: onPlane(displayPlane(103, 124, 4.78, .21, .40), px(92), py(135), -.022), text: 'VEX' },
+      { at: onPlane(displayPlane(103, 122.5, 4.78, .21, .40), px(92), py(133.5), -.022), text: 'VEX' },
       { at: atEye(348, 185, 2.07), text: 'HELM' },
     ].map(p => ({ ...p, ink: hex(AMBER), bevel: hex(INK) }));
     return {
@@ -372,3 +372,9 @@ export const vexDestroyer: CockpitDesign = {
     };
   },
 };
+
+// Bigger ships fly from the destroyer bridge until each gets its own grander room.
+export const vexCruiser: CockpitDesign = vexDestroyer;
+export const vexBattlecruiser: CockpitDesign = vexDestroyer;
+export const vexCarrier: CockpitDesign = vexDestroyer;
+export const vexDreadnought: CockpitDesign = vexDestroyer;

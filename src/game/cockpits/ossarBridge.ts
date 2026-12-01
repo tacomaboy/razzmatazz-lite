@@ -368,3 +368,9 @@ export const ossarDestroyer: CockpitDesign = {
     };
   },
 };
+
+// Bigger ships fly from the destroyer bridge until each gets its own grander room.
+export const ossarCruiser: CockpitDesign = ossarDestroyer;
+export const ossarBattlecruiser: CockpitDesign = ossarDestroyer;
+export const ossarCarrier: CockpitDesign = ossarDestroyer;
+export const ossarDreadnought: CockpitDesign = ossarDestroyer;

@@ -28,10 +28,11 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
-    date: '2026-11-30',
+    date: '2026-12-01',
     name: 'Bridges',
     added: [
-      'Every race\'s destroyer now flies from its own real 3D bridge: Nadir, Vex, Ossar, Thyren, Kaelos, Morvak, Dreyne and Ixara join Helios.',
+      'Every race\'s destroyer now flies from its own real 3D bridge, like the Helios one.',
+      'Cruisers, battlecruisers, carriers and dreadnoughts fly from their race\'s bridge too.',
     ],
   },
   {
@@ -39,7 +40,7 @@ export const CHANGELOG: ChangelogEntry[] = [
     name: 'Helios bridge',
     build: '1N0SnG2A',
     added: [
-      'The Helios destroyer now flies from a real 3D bridge: the captain\'s chair, curved console tiers, crew stations and a wide sweeping canopy.',
+      'The Helios destroyer now flies from a real 3D bridge: captain\'s chair, console tiers, crew posts, sweeping canopy.',
     ],
   },
   {
