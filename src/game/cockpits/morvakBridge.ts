@@ -75,13 +75,18 @@ const BROW: Vec[] = [[-9.4, .70, 2.95], [-2.86, 3.20, 3.62], [-1.36, 3.98, 4.08]
 /** Each wing bay's transom (how far up from the coaming at its port and starboard edges): no two match, one crooked. */
 const TRANSOM = [[.36, .44], [.58, .47], [0, 0], [0, 0], [.50, .50], [.40, .40]];
 
-function canopy(m: Model): void {
-  const sill = FEET.map(([x, z, y]) => H(x, z, y));
-  const roof = BROW.map(([x, y, z]): Vec => [x, y + .40, z - 1.30]);
+function canopy(m: Model, room?: Room): void {
+  const feet = room ? FEET.map(([x, z, y], i) =>
+    [x * room.width, z * room.depth, y * room.depth - (room.flight && (i < 3 || i > 3) ? 1.1 : 0)]) : FEET;
+  // The sill moves farther ahead than the brow, so the new glass still sweeps overhead.
+  const brow = room ? BROW.map(([x, y, z], i): Vec =>
+    [x * room.width, y * room.height, z * (i === 0 || i === 6 ? 1.25 : 1.38) * room.depth]) : BROW;
+  const sill = feet.map(([x, z, y]) => H(x, z, y));
+  const roof = brow.map(([x, y, z]): Vec => [x, y + .40, z - (room ? 2.5 : 1.30)]);
   for (let i = 1; i < FEET.length; i++) {
-    const a = sill[i - 1], b = sill[i], c = BROW[i], d = BROW[i - 1];
+    const a = sill[i - 1], b = sill[i], c = brow[i], d = brow[i - 1];
     const [t0, t1] = TRANSOM[i - 1], tint = i < 3 ? TINT_SMOKE : TINT_TEAL;
-    if (i === 5) plated(m, a, b, c, d, t0, tint);
+    if (i === 5) plated(m, a, b, c, d, t0, tint, !!room);
     else if (t0) {
       const p = at(a, d, t0), q = at(b, c, t1);
       pane(m, [a, b, q], tint, .05); pane(m, [a, q, p], tint, .05);
@@ -93,40 +98,54 @@ function canopy(m: Model): void {
       pane(m, [a, b, c], TINT_TEAL, .025); pane(m, [a, c, d], TINT_TEAL, .025);
     }
     // The coaming: a riveted sill girder, and the plating under it down to the deck.
-    bar(m, a, b, .085, .10, i < 4 ? RUST_DARK : TEAL_DARK, i < 4 ? COPPER : ORANGE);
-    const skirt = [a, b, H(FEET[i][0], FEET[i][1], DECK_LOW - .55), H(FEET[i - 1][0], FEET[i - 1][1], DECK_LOW - .55)];
+    bar(m, a, b, .085 * (room?.armor || 1), .10, i < 4 ? RUST_DARK : TEAL_DARK, i < 4 ? COPPER : ORANGE);
+    const skirt = [a, b, H(feet[i][0], feet[i][1], (DECK_LOW - .55) * (room?.depth ?? 1) - (room?.flight ? 1.1 : 0)), H(feet[i - 1][0], feet[i - 1][1], (DECK_LOW - .55) * (room?.depth ?? 1) - (room?.flight ? 1.1 : 0))];
     face(m, skirt, i < 4 ? RUST : TEAL_DARK);
     strip(m, skirt, 0, 1, .03, .12, i % 2 ? HAZ_YEL : COPPER);
     // The brow: a riveted iron girder, the roof plating behind it.
-    bar(m, d, c, .10, .14, IRON, HAZ_YEL);
+    bar(m, d, c, .10 * (room?.armor || 1), .14, IRON, HAZ_YEL);
     const top = [d, c, roof[i], roof[i - 1]];
     face(m, top, i % 2 ? IRON : GUNMETAL);
     for (const u of [.2, .5, .8]) stud(m, top, u, .2, .045, BRASS);
+    if (room?.combat && i > 1 && i < FEET.length - 1) {
+      strip(m, top, .21, .79, .38, .71, SOOT);
+      for (const u of [.3, .47, .65]) strip(m, top, u, u + .06, .49, .62, 0xea4832, .012);
+    }
   }
   // The ribs rake from the coaming out wide and forward up to the brow over the head. Port: heavy riveted iron
   // with weld collars; starboard: slimmer gunmetal.
   for (const i of [1, 2, 4, 5]) {
-    const port = i < 3, w = port ? .095 : .07;
-    bar(m, sill[i], BROW[i], w, port ? .11 : .085, port ? IRON : GUNMETAL, port ? COPPER : ORANGE);
+    const port = i < 3, w = (port ? .095 : .07) * (room?.armor || 1);
+    bar(m, sill[i], brow[i], w, port ? .11 : .085, port ? IRON : GUNMETAL, port ? COPPER : ORANGE);
+    if (room?.combat) {
+      // The armored shutters travel along a second track welded inside the frame.
+      const inward = (p: Vec): Vec => [p[0] + (port ? .23 : -.23), p[1], p[2] - .08];
+      const a = inward(sill[i]), b = inward(brow[i]);
+      const edge = (p: Vec, x: number, z = 0): Vec => [p[0] + x, p[1], p[2] + z];
+      const track = [edge(a, -.065), edge(a, .065), edge(b, .065, -.04), edge(b, -.065, -.04)];
+      face(m, track, GUNMETAL);
+      strip(m, track, .12, .30, 0, 1, STEEL);
+      for (const t of [.19, .47, .70, .88]) strip(m, track, .17, .88, t, t + .028, COPPER, .012);
+    }
     if (port) for (const t of [.25, .62]) {
-      const [x, y, z] = at(sill[i], BROW[i], t);
+      const [x, y, z] = at(sill[i], brow[i], t);
       block(m, x, y, z + .03, .12, .1, .09, RUST, COPPER);
     }
   }
   // A brace welded across the port wing, a weld collar at each end.
-  const a = at(sill[0], BROW[0], .12), b = at(sill[1], BROW[1], .30);
+  const a = at(sill[0], brow[0], .12), b = at(sill[1], brow[1], .30);
   bar(m, a, b, .05, .05, RUST, PATCH);
   for (const e of [a, b]) block(m, e[0], e[1], e[2] + .02, .08, .08, .07, IRON, COPPER);
 }
 
 /** The starboard wing: glass up to a heavy transom, hull plate welded over the rest with a porthole cut in it. */
-function plated(m: Model, a: Vec, b: Vec, c: Vec, d: Vec, t: number, tint: number): void {
+function plated(m: Model, a: Vec, b: Vec, c: Vec, d: Vec, t: number, tint: number, distant: boolean): void {
   const p = at(a, d, t), q = at(b, c, t);
   pane(m, [a, b, q], tint, .05); pane(m, [a, q, p], tint, .05);
   bar(m, p, q, .08, .08, GUNMETAL, HAZ_YEL);
   const up = [p, q, c, d];
   for (const u of [.12, .3, .5, .7, .88]) stud(m, up, u, .05, .05, BRASS);
-  // The plate round the porthole: sixteen pieces from the bay's edges in to the round hole.
+  // The plate runs from the bay's edges to the ring around the hole.
   const N = 16, cu = .5, cv = .45, ru = .25, rv = .27;
   const ring = (k: number, r: number): Vec => {
     const ang = k * 2 * Math.PI / N, x = Math.cos(ang), y = Math.sin(ang);
@@ -139,8 +158,13 @@ function plated(m: Model, a: Vec, b: Vec, c: Vec, d: Vec, t: number, tint: numbe
   for (let k = 0; k < N; k++) face(m, [ring(k, 2), ring(k + 1, 2), ring(k + 1, 1), ring(k, 1)], k % 4 ? TEAL_DARK : PLATE);
   pane(m, Array.from({ length: N }, (_, k) => ring(k, 1)), TINT_TEAL, .04);
   for (let k = 0; k < N; k++) {
-    rib(m, ring(k, 1), ring(k + 1, 1), .045, .06, COPPER, 0, [BRASS, RUST_DARK, COPPER], BRASS);
-    if (k % 2 === 0) { const [x, y, z] = ring(k, 1.22); block(m, x, y, z - .02, .04, .04, .03, BRASS, COPPER); }
+    if (!distant) {
+      rib(m, ring(k, 1), ring(k + 1, 1), .045, .06, COPPER, 0, [BRASS, RUST_DARK, COPPER], BRASS);
+    } else {
+      face(m, [ring(k, 1), ring(k + 1, 1), ring(k + 1, 1.10), ring(k, 1.10)].map(([x, y, z]): Vec =>
+        [x, y, z - .025]), k % 3 ? COPPER : BRASS);
+    }
+    if (k % (distant ? 4 : 2) === 0) { const [x, y, z] = ring(k, 1.22); block(m, x, y, z - .02, .04, .04, .03, BRASS, COPPER); }
   }
 }
 
@@ -154,22 +178,25 @@ const BOXES = [[RUST, RUST_DARK], [TEAL_MID, TEAL_DARK], [GUNMETAL, IRON], [OXID
  * A ring of separate console boxes round the room, every box its own height, depth and metal. The far tier is
  * slimmer and stands higher on an iron girder; it leaves the ship's spine clear ahead.
  */
-function consoles(m: Model, far: boolean): void {
-  const bays = far ? 12 : 8, width = far ? 11.6 : 7.1;
-  const front = far ? 10.0 : 6.3, sweep = far ? 4.4 : 2.8;
+function consoles(m: Model, far: boolean, room?: Room): void {
+  const bays = far ? 12 : 8, width = (far ? 11.6 : 7.1) * (room?.width ?? 1);
+  const depth = room?.depth ?? 1;
+  const front = (far ? 10.0 : 6.3) * depth + (room && !far ? 1.0 : 0), sweep = (far ? 4.4 : 2.8) * depth;
   const point = (t: number, z: number, h: number): Vec =>
     H(t * width, front - t * t * sweep + z, h + (far ? .04 : .25) * Math.abs(t));
   for (let i = 0; i < bays; i++) {
-    if (far && (i === 5 || i === 6)) continue;
+    if ((far || room) && (i === bays / 2 - 1 || i === bays / 2)) continue;
+    if (room && !far && (i === 1 || i === 6)) continue;
     // Each box: a gap either side, its own lift and setback.
     const t0 = i * 2 / bays - 1 + .018, t1 = (i + 1) * 2 / bays - 1 - .018;
     const mid = !far && (i === 3 || i === 4);
     const lift = mid ? -.16 : (((i * 7 + 3) % 5) - 2) * (far ? .07 : .06), back = (((i * 5 + 1) % 3) - 1) * .14;
-    const high = (far ? -2.08 : -3.10) + lift, low = high - (far ? .38 : .50);
+    const high = (far ? -2.08 : -3.10) + lift - (room?.pit ?? 0) * .40 - (room?.flight ? .55 : 0);
+    const low = high - (far ? .38 : .50);
     const [top, side] = BOXES[(i * 5 + (far ? 2 : 0)) % BOXES.length];
     const a = point(t0, .62 + back, high), b = point(t1, .62 + back, high);
     const c = point(t1, back, low), d = point(t0, back, low);
-    const desk = [a, b, c, d], base = far ? -4.38 : DECK_LOW;
+    const desk = [a, b, c, d], base = (far ? -4.38 : DECK_LOW) - (room?.pit ?? 0);
     const riser = [d, c, point(t1, back + .2, base), point(t0, back + .2, base)];
     const from = m.length;
     face(m, desk, top);
@@ -182,14 +209,26 @@ function consoles(m: Model, far: boolean): void {
     solid(m, from, point((t0 + t1) / 2, .5 + back, (high + base) / 2));
     // The lip: a copper or orange edge, rivets along the riser's top.
     strip(m, desk, 0, 1, .90, 1, i % 2 ? ORANGE : COPPER);
-    for (const u of [.1, .37, .63, .9]) stud(m, riser, u, .1, .03, BRASS);
+    for (const u of room ? [.1, .9] : [.1, .37, .63, .9]) stud(m, riser, u, .1, .03, BRASS);
     strip(m, riser, .48, .51, .2, .95, SOOT);
+    if (room?.combat) {
+      strip(m, riser, .10, .90, .16, .29, SOOT, .012);
+      for (const u of [.19, .39, .59, .79]) strip(m, riser, u, u + .09, .19, .26, 0xff513c, .016);
+    }
     const kind = (i + (far ? 1 : 0)) % 4;
-    if (kind === 0) {
+    if (room && far) {
+      strip(m, desk, .10, .88, .18, .77, SOOT);
+      strip(m, desk, .17, .60, .30, .42, kind % 2 ? TEAL_HI : ORANGE, .009);
+      strip(m, desk, .17, .40, .53, .64, kind % 2 ? TEAL_MID : BRASS, .009);
+    } else if (kind === 0) {
       // A small CRT, its picture bars green or amber.
       strip(m, desk, .12, .62, .18, .78, SOOT, .01);
       for (let k = 0; k < 3; k++) strip(m, desk, .17, .35 + k * .08, .28 + k * .17, .36 + k * .17, i % 2 ? 0x7af090 : 0xffb050, .014);
       vent(m, desk, .7, .9, .22, 3, .17, .07, SOOT, .01);
+    } else if (kind === 1 && room) {
+      // Distant toggle banks read as bright tabs on a recessed bus.
+      strip(m, desk, .08, .92, .25, .58, SOOT);
+      for (const u of [.16, .38, .60, .82]) strip(m, desk, u, u + .06, .29, .52, BRASS, .014);
     } else if (kind === 1) {
       // A row of toggles over a caution stripe.
       for (let k = 0; k < 4; k++) {
@@ -219,7 +258,7 @@ function consoles(m: Model, far: boolean): void {
       block(m, ...head, .07, .05, .05, 0xffb050, COPPER);
     }
     // Join the two wings below the bow's line of sight.
-    face(m, [point(-1 / 6, .3, -4.05), point(1 / 6, .3, -4.05), point(1 / 6, .3, -4.38), point(-1 / 6, .3, -4.38)], IRON);
+    if (!room) face(m, [point(-1 / 6, .3, -4.05), point(1 / 6, .3, -4.05), point(1 / 6, .3, -4.38), point(-1 / 6, .3, -4.38)], IRON);
   }
 }
 
@@ -287,12 +326,19 @@ function floor(m: Model): void {
 
 // ---- the crew stations: two chairs that were never a pair ---------------------------------------------------------
 
-function crewChair(m: Model, side: number): void {
+function crewChair(m: Model, side: number, room?: Room, station = 0): void {
+  const tactical = side === 0;
   const port = side < 0;
-  const cx = port ? 4.75 : 4.30, cz = port ? 4.95 : 4.15, turn = port ? .50 : .36;
+  const cx = room ? [2.51, 5.52, 4.65][station] * (room.flagship ? 1.11 : 1) + (port ? .14 : 0) : port ? 4.75 : 4.30;
+  const cz = room ? tactical ? 7.15 : [7.30, 5.65, 8.4][station] + (room.depth - 1.23) * 2 + (port ? .20 : 0)
+    : port ? 4.95 : 4.15;
+  const turn = room ? tactical ? 0 : [.22, .69, .46][station] : port ? .50 : .36;
+  const plinth = room && !tactical ? .48 + (room.flagship ? .55 : 0) : 0;
+  const base = DECK_LOW - (room?.pit ?? 0) + plinth;
   const ca = Math.cos(turn), sa = Math.sin(turn);
   const P = (x: number, z: number, y: number): Vec =>
-    H(side * (cx + x * ca - z * sa), cz + z * ca + x * sa, DECK_LOW + y * 1.48);
+    H(tactical ? x - .67 : side * (cx + x * ca - z * sa), cz + z * ca + x * sa,
+      base + y * (tactical ? 1.11 : 1.48));
   const box = (w: number, z0: number, z1: number, y0: number, y1: number, color: number, edge = IRON): void => {
     const run = (y: number): Vec[] => [P(-w, z0, y), P(w, z0, y), P(w, z1, y), P(-w, z1, y)];
     const a = run(y1), b = run(y0), from = m.length;
@@ -301,7 +347,19 @@ function crewChair(m: Model, side: number): void {
     face(m, b, IRON);
     solid(m, from, P(0, (z0 + z1) / 2, (y0 + y1) / 2));
   };
-  if (port) {
+  if (plinth) {
+    const q = deckPlate(m, side * cx - .83, side * cx + .83, cz - .63, cz + 1.52, base, port ? PLATE : TEAL_DARK);
+    const foot = q.map(([x, y, z]): Vec => [x, y - plinth * Math.cos(TIP), z + plinth * Math.sin(TIP)]);
+    join(m, q, foot, [IRON, RUST_DARK, GUNMETAL, TEAL_DARK]);
+    strip(m, q, .05, .95, .94, 1, HAZ_YEL);
+  }
+  if (room) crewDesk(m, P, port, !!room.flight, tactical);
+  if (tactical || station === 2) {
+    box(.14, -.20, .21, .02, .63, STEEL);
+    box(.49, -.30, .47, .62, .76, RUST, COPPER);
+    box(.47, -.45, -.28, .73, 1.39, OXIDE, GUNMETAL);
+    box(.28, -.50, -.25, 1.40, 1.58, tactical ? COPPER : TEAL_MID, IRON);
+  } else if (port) {
     // A bucket seat off a gunship: a caution-striped pedestal, a teal cushion, a tall back, a crooked headrest.
     box(.34, -.30, .36, .02, .10, HAZ_BLK, HAZ_YEL);
     box(.13, -.12, .18, .10, .58, STEEL, IRON);
@@ -324,6 +382,142 @@ function crewChair(m: Model, side: number): void {
     hazard(m, band, 7, .01);
     bar(m, P(.58, -.2, .74), P(.58, .45, .74), .05, .06, COPPER, 0);
   }
+}
+
+
+type Room = {
+  width: number; depth: number; height: number; pit: number;
+  stations: number; armor: number; combat?: true; flight?: true; flagship?: true;
+};
+
+const CRUISER: Room = { width: 1.20, depth: 1.23, height: 1.13, pit: .34, stations: 2, armor: 0 };
+const BATTLECRUISER: Room = { ...CRUISER, width: 1.24, depth: 1.29, height: 1.19, pit: .50, armor: 1.8, combat: true };
+const CARRIER: Room = { ...CRUISER, width: 1.44, depth: 1.34, height: 1.21, pit: .62, flight: true };
+const DREADNOUGHT: Room = { width: 1.52, depth: 1.59, height: 1.51, pit: 1.15, stations: 3, armor: 1.3, flagship: true };
+
+/** A longer catwalk and lower working deck give the crew room to pass behind their consoles. */
+function grandFloor(m: Model, room: Room): void {
+  const low = DECK_LOW - room.pit, high = DECK_HIGH, end = 10.6 * room.depth;
+  const colors = [RUST_DARK, PLATE, GUNMETAL, TEAL_DARK, IRON];
+  for (let i = 0; i < colors.length; i++) {
+    const a = 2.6 + i * (end - 2.6) / colors.length, b = 2.6 + (i + 1) * (end - 2.6) / colors.length;
+    for (const [x0, x1, c] of [[-13, -2.2, i], [-2.2, 2.2, i + 2], [2.2, 13, i + 3]]) {
+      // Dip the foredeck with the sill to keep the ship's prow in view across the longer room.
+      const ya = Math.min(low, -.51 * a), yb = Math.min(low, -.51 * b);
+      const q = [H(x0, b, yb), H(x1, b, yb), H(x1, a, ya), H(x0, a, ya)];
+      face(m, q, colors[c % colors.length]);
+      strip(m, q, 0, 1, 0, .035, SOOT);
+      if (x0 === -2.2) strip(m, q, .48, .52, .08, .85, i % 2 ? BRASS : HAZ_BLK);
+    }
+  }
+  const steps = room.flagship ? 6 : 5, run = .74 * room.depth, rise = (high - low) / steps;
+  const start = 1.72, landing = start + steps * run;
+  const tread = (w: number, z: number, y: number, run: number, rise: number, x = 0): void => {
+    const q = deckPlate(m, x - w, x + w, z, z + run, y, GUNMETAL);
+    face(m, [q[0], q[1], H(x + w, z + run, y - rise), H(x - w, z + run, y - rise)], RUST_DARK);
+    hazard(m, [q[0], q[1], onQuad(q, 1, .17, 0), onQuad(q, 0, .17, 0)], 7);
+    strip(m, q, .08, .92, .44, .49, SOOT);
+  };
+  for (let i = 0; i < steps; i++) tread(1.30, start + i * run, high - i * rise, run, rise);
+  deckPlate(m, -1.30, 1.30, .12, start, high, IRON);
+  for (const side of [-1, 1]) {
+    const balcony = deckPlate(m, Math.min(side * 1.3, side * 12), Math.max(side * 1.3, side * 12), .12, 2.75, high, GUNMETAL);
+    strip(m, balcony, 0, 1, 0, .07, COPPER);
+    const x = (t: number): number => side * (1.37 + .12 * t);
+    const z = (t: number): number => 2.65 + t * (landing - 2.65);
+    const y = (t: number): number => high - .12 + (low - high + .12) * t;
+    const rail = (t: number, h: number): Vec => H(x(t), z(t), y(t) + h);
+    bar(m, rail(0, .82), rail(1, .82), .051, .052, COPPER, BRASS);
+    bar(m, rail(0, .41), rail(1, .41), .026, .035, STEEL, 0);
+    for (const t of [0, .25, .52, .76, 1]) bar(m, rail(t, 0), rail(t, .82), .042, .05, IRON, HAZ_YEL);
+    bar(m, rail(1, .82), H(side * 4.4, landing + 1.1, low + .69), .04, .045, COPPER, BRASS);
+    bar(m, H(side * 4.4, landing + 1.1, low), H(side * 4.4, landing + 1.1, low + .69), .04, .05, IRON, HAZ_YEL);
+  }
+  if (room.flagship) {
+    // Three short side steps meet the dais under the unchanged captain's controls.
+    const dais = deckPlate(m, -1.18, 1.18, .12, 2.56, -1.84, IRON);
+    strip(m, dais, 0, 1, 0, .11, BRASS);
+    for (const side of [-1, 1]) for (let i = 0; i < 3; i++)
+      tread(.40, 1.28 + i * .40, high - i * .20, .40, .20, side * 1.60);
+  }
+}
+
+/** A console follows the seat's angle so the outer stations look in toward the bridge. */
+function crewDesk(m: Model, p: (x: number, z: number, y: number) => Vec, port: boolean, flight: boolean,
+  tactical = false): void {
+  const w = tactical ? .86 : .57;
+  const top = [p(-w, 1.24, 1.41), p(w, 1.24, 1.41), p(w, .68, 1.14), p(-w, .68, 1.14)];
+  const foot = [p(-w, 1.29, 1.20), p(w, 1.29, 1.20), p(w, .83, .16), p(-w, .83, .16)];
+  face(m, top, port ? TEAL_MID : RUST);
+  join(m, top, foot, [IRON, RUST_DARK, GUNMETAL, TEAL_DARK]);
+  strip(m, top, 0, 1, .90, 1, COPPER);
+  strip(m, top, .10, .80, .15, .80, MONO_DARK, .01);
+  for (const v of [.29, .48, .67]) strip(m, top, .18, v + .07, v, v + .05, tactical ? 0xff6c48 : TEAL_HI, .014);
+  if (tactical) {
+    const plot = [p(-.69, 1.24, 1.79), p(.69, 1.24, 1.79), p(.69, 1.18, 1.34), p(-.69, 1.18, 1.34)];
+    face(m, plot, OXIDE);
+    strip(m, plot, .04, .96, .09, .89, MONO_DARK);
+    for (const u of [.19, .38, .60, .79]) strip(m, plot, u, u + .015, .15, .83, TEAL_DARK, .012);
+    for (const v of [.25, .48, .72]) strip(m, plot, .09, .91, v, v + .02, TEAL_MID, .014);
+    strip(m, plot, .25, .46, .36, .43, ORANGE, .016);
+    strip(m, plot, .56, .68, .56, .63, TEAL_HI, .016);
+  }
+  if (flight) {
+    const a = p(w, 1.08, 1.37), b = p(w, 1.08, 1.69), c = p(w - .18, 1.08, 1.69);
+    bar(m, a, b, .033, .03, COPPER, BRASS);
+    bar(m, b, c, .032, .028, COPPER, BRASS);
+    bar(m, c, p(w - .18, 1.08, 1.49), .045, .045, GUNMETAL, ORANGE);
+  }
+}
+
+function operations(m: Model, room: Room): { at: Vec; text: string }[] {
+  const signs: { at: Vec; text: string }[] = [];
+  if (!room.flight && !room.flagship) return signs;
+  for (const side of [-1, 1]) {
+    const flight = room.flight, z = flight ? 12.5 : 15.1;
+    // A shallow raised band behind the upper row. Its wings leave the sight and the bow opening clear.
+    const inner = side * (flight ? 5.3 : 5.7), outer = side * (flight ? 13.8 : 16.8);
+    const p = (t: number, h: number, back = 0): Vec =>
+      H(inner + (outer - inner) * t, z - t * 4.1 + back, h);
+    for (let i = 0; i < 4; i++) {
+      const a = i / 4 + .008, b = (i + 1) / 4 - .008, hi = (flight ? -1.45 : -.80) + (i % 2) * .11;
+      const q = [p(a, hi, .37), p(b, hi, .37), p(b, hi - .79), p(a, hi - .79)];
+      face(m, q, i % 2 ? RUST : TEAL_DARK);
+      const skirt = [q[3], q[2], p(b, hi - 1.80), p(a, hi - 1.80)];
+      face(m, skirt, i % 2 ? RUST_DARK : TEAL_DARK);
+      strip(m, skirt, .02, .07, 0, .95, PLATE);
+      face(m, [q[0], q[1], p(b, hi, .91), p(a, hi, .91)], i % 2 ? OXIDE : TEAL_MID);
+      strip(m, q, 0, 1, .83, .96, COPPER);
+      strip(m, q, .04, .96, .12, .80, SOOT);
+      if (flight) for (const v of [.28, .57]) for (let k = 0; k < 6; k++) {
+        const u = .10 + k * .14;
+        const lit = (k + i + (v > .5 ? 2 : 0)) % 4;
+        strip(m, q, u, u + .085, v, v + .12, lit === 0 ? OXIDE : lit === 1 ? ORANGE : TEAL_HI, .015);
+      } else {
+        strip(m, q, .09, .59, .26, .68, MONO_DARK, .012);
+        for (const v of [.34, .51]) strip(m, q, .14, .49, v, v + .06, TEAL, .018);
+        vent(m, q, .68, .91, .2, 2, .17, .08, PLATE, .015);
+      }
+      for (const u of [.02, .98]) stud(m, q, u, .89, .035, BRASS);
+    }
+    if (flight) {
+      const q = [p(.46, -1.04), p(.66, -1.04), p(.66, -1.47), p(.46, -1.47)];
+      face(m, q, side < 0 ? RUST_DARK : TEAL_DARK);
+      strip(m, q, 0, 1, 0, .16, COPPER);
+      signs.push({ at: onQuad(q, .5, .52, .02), text: side < 0 ? 'LAUNCH' : 'RECOVER' });
+    } else {
+      // The flagship carries its pennants on salvaged metal tabs hung from the raking roof.
+      const p = (x: number, y: number, z: number): Vec => [side * x, y, z];
+      const q = [p(2.73, 3.96, 6.5), p(5.0, 3.52, 6.2), p(5.0, 2.30, 6.66), p(2.73, 2.58, 6.97)];
+      face(m, q, side < 0 ? OXIDE : TEAL_DARK);
+      bar(m, q[0], q[1], .095, .08, RUST_DARK, BRASS);
+      strip(m, q, .06, .94, .08, .15, ORANGE);
+      strip(m, q, .06, .94, .85, .92, COPPER);
+      for (const u of [.05, .95]) stud(m, q, u, .50, .068, BRASS);
+      signs.push({ at: onQuad(q, .5, .52, .02), text: side < 0 ? 'WAR DECK' : 'FLAG BRIDGE' });
+    }
+  }
+  return signs;
 }
 
 // ---- the helm: arm consoles and their screens, the instruments, the scope ----------------------------------------
@@ -543,44 +737,52 @@ function salvageShade(c: number, f: number): number {
   return (0xff000000 | (b << 16) | (g << 8) | r) >>> 0;
 }
 
-export const morvakDestroyer: CockpitDesign = {
-  style: MORVAK_STYLE,
-  pictureSize: [78, 40],
-  headReach: 1.35,
-  bowCut: BOW_CUT,
-  build() {
-    const cabin: Model = [];
-    canopy(cabin);
-    consoles(cabin, true);
-    consoles(cabin, false);
-    floor(cabin);
-    for (const side of [-1, 1]) crewChair(cabin, side);
-    const screenLights = armConsoles(cabin);
-    const { jewels, radarLight, lampLights } = helmInstruments(cabin);
-    helmSight(cabin);
-    // The ship's name on a riveted plate bolted under the far consoles' gap, clear of the boxes either side.
-    const nameP = plane(H(-1, 9.6, -4.0), H(1, 9.6, -4.0), H(0, 9.0, -4.5));
-    const nameplate = rect(nameP, -9, 23, 25, 33, .006);
-    face(cabin, nameplate, IRON);
-    strip(cabin, nameplate, 0, 1, 0, .14, HAZ_YEL);
-    for (const u of [.04, .96]) stud(cabin, nameplate, u, .55, .03, BRASS);
-    const placards = [{ at: onPlane(nameP, 7, 28.5, .012), text: 'MORVAK' }]
-      .map(p => ({ ...p, ink: hex(HAZ_YEL), bevel: hex(SOOT) }));
-    return {
-      cabin, instruments: INSTRUMENTS, controls: buildControls(STICK, THROTTLE, salvageHardware),
-      combiner: COMBINER, projector: PROJECTOR, placards, jewels,
-      screenLights: [...screenLights, radarLight], lampLights,
-      statusLamps: [
-        [hex(0x1a282c), hex(0x64eaec)], [hex(0x2a1c10), hex(0xffb444)],
-        [hex(0x2c1212), hex(0xf05242)], [hex(0x142622), hex(0x7af090)],
-      ],
-      displayOff: hex(SOOT),
-      radar: { diameter: 39, ground: hex(MONO_DARK), grid: hex(0x3c7e68), mark: hex(ORANGE), glass: hex(0x08130e) },
-      light: { shade: shadeTable(salvageShade), spill: hex(0xffb070), sunRim: hex(0xffe6ba) },
-      bow: fineBow(), bowNear: 13,
-    };
-  },
-};
+function morvakBridge(room?: Room): CockpitDesign {
+  return {
+    style: MORVAK_STYLE,
+    pictureSize: [78, 40],
+    headReach: 1.35,
+    bowCut: BOW_CUT,
+    build() {
+      const cabin: Model = [];
+      canopy(cabin, room);
+      consoles(cabin, true, room);
+      consoles(cabin, false, room);
+      if (room) grandFloor(cabin, room);
+      else floor(cabin);
+      for (const side of [-1, 1]) for (let i = 0; i < (room?.stations ?? 1); i++) crewChair(cabin, side, room, i);
+      if (room?.combat) crewChair(cabin, 0, room);
+      const signs = room ? operations(cabin, room) : [];
+      const screenLights = armConsoles(cabin);
+      const { jewels, radarLight, lampLights } = helmInstruments(cabin);
+      helmSight(cabin);
+      // The ship's name on a riveted plate bolted under the far consoles' gap, clear of the boxes either side.
+      const nameP = room?.combat ? plane(H(-1, 6.7, -4.28), H(1, 6.7, -4.28), H(0, 6.2, -4.7))
+        : plane(H(-1, 9.6, -4.0), H(1, 9.6, -4.0), H(0, 9.0, -4.5));
+      const nameplate = rect(nameP, -9, 23, 25, 33, .006);
+      face(cabin, nameplate, IRON);
+      strip(cabin, nameplate, 0, 1, 0, .14, HAZ_YEL);
+      for (const u of [.04, .96]) stud(cabin, nameplate, u, .55, .03, BRASS);
+      const placards = [{ at: onPlane(nameP, 7, 28.5, .012), text: 'MORVAK' }, ...signs]
+        .map(p => ({ ...p, ink: hex(HAZ_YEL), bevel: hex(SOOT) }));
+      // Set depth with the near furniture first so the far banks have less overdraw.
+      if (room) cabin.sort((a, b) => a.center[2] - b.center[2]);
+      return {
+        cabin, instruments: INSTRUMENTS, controls: buildControls(STICK, THROTTLE, salvageHardware),
+        combiner: COMBINER, projector: PROJECTOR, placards, jewels,
+        screenLights: [...screenLights, radarLight], lampLights,
+        statusLamps: [
+          [hex(0x1a282c), hex(0x64eaec)], [hex(0x2a1c10), hex(0xffb444)],
+          [hex(0x2c1212), hex(0xf05242)], [hex(0x142622), hex(0x7af090)],
+        ],
+        displayOff: hex(SOOT),
+        radar: { diameter: 39, ground: hex(MONO_DARK), grid: hex(0x3c7e68), mark: hex(ORANGE), glass: hex(0x08130e) },
+        light: { shade: shadeTable(salvageShade), spill: hex(0xffb070), sunRim: hex(0xffe6ba) },
+        bow: fineBow(), bowNear: 13,
+      };
+    },
+  };
+}
 
 /** The stick's and throttle's hardware in salvage metal (the gloves and sleeves are left as they are). */
 function salvageHardware(c: number): number {
@@ -591,8 +793,8 @@ function salvageHardware(c: number): number {
   return c;
 }
 
-// Bigger ships fly from the destroyer bridge until each gets its own grander room.
-export const morvakCruiser: CockpitDesign = morvakDestroyer;
-export const morvakBattlecruiser: CockpitDesign = morvakDestroyer;
-export const morvakCarrier: CockpitDesign = morvakDestroyer;
-export const morvakDreadnought: CockpitDesign = morvakDestroyer;
+export const morvakDestroyer = morvakBridge();
+export const morvakCruiser = morvakBridge(CRUISER);
+export const morvakBattlecruiser = morvakBridge(BATTLECRUISER);
+export const morvakCarrier = morvakBridge(CARRIER);
+export const morvakDreadnought = morvakBridge(DREADNOUGHT);
