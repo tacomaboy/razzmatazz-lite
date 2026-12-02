@@ -428,8 +428,11 @@ function capitalDeck(m: Model, room: Room): void {
 /** A wing workstation. The plot is visible from the helm over the streamlined chair's shoulder. */
 function station(m: Model, room: Room, x: number, f: number, turn: number, tactical = false): void {
   const ops = room === CARRIER;
-  const walk = tactical ? room.floor : room === DREADNOUGHT ? -3.65 : -3.4;
+  const walk = tactical ? room.floor + 1.6 : room === DREADNOUGHT ? -3.65 : -3.4;
   const side = Math.sign(x), c = Math.cos(turn), s = Math.sin(turn);
+  // The tactical desk stands on a plinth so it clears the helm and reads from the eye.
+  if (tactical) block(m, x, f + .9, room.floor + .8, 1.15, 1.2, .8, WINE, GOLD);
+  if (tactical) block(m, x, f + .9, walk + 2.3, .12, .12, .12, 0xff3b30, 0xff6757);
   const P = (u: number, z: number, h: number): Vec => H(x + c * u - side * s * z, f + side * s * u + c * z, walk + h);
   const w = tactical ? 1.04 : .98, rise = tactical ? 1.1 : 1.3;
   const chair = (u: number, z: number, h: number): Vec =>
@@ -482,8 +485,8 @@ function upperFittings(m: Model, room: Room): { at: Vec; text: string }[] {
       [shoe(b, side * a, d + .1, h), shoe(b, side * e, d + .1, h),
         shoe(b, side * e, d, b.hi), shoe(b, side * a, d, b.hi)];
     if (room === BATTLECRUISER) {
-      for (const t of [.32, .47, .62, .77, .92]) {
-        const q = ledge(t, t + .047, b.deep * .8, b.hi + .25);
+      for (const t of [.32, .395, .47, .545, .62, .695, .77, .845, .92]) {
+        const q = ledge(t, t + .04, b.deep * .8, b.hi + .25);
         face(m, q, DARK);
         strip(m, q, .1, .9, .11, .76, 0xff504f, .012);
         strip(m, q, .16, .84, .17, .31, 0xffa16b, .02);
@@ -500,8 +503,9 @@ function upperFittings(m: Model, room: Room): { at: Vec; text: string }[] {
           const color = [0x82e5c3, 0xf7ce72, 0x529fbe][(row + Number((i + col) % 5 === 0)) % 3];
           strip(m, q, u, u + .20, v, v + .12, color, .014);
         }
-        if (i === 2) labels.push({ at: onQuad(q, .51, .11, .012),
-          text: side < 0 ? 'LAUNCH' : 'RECOVER' });
+        if (i === 2) {
+          labels.push({ at: onQuad(q, .12, 2.3, .012), text: side < 0 ? 'LAUNCH' : 'RECOVER' });
+        }
       }
     } else {
       const crown = { ...b, front: b.front + 1.25, w: b.w * 1.08, hi: b.hi + 1.18, deep: .82, gap: 4 };
@@ -535,7 +539,7 @@ function capitalRoom(m: Model, room: Room): { at: Vec; text: string }[] {
   band(m, room.lower, false, room.lower.hi - 1.08, true);
   capitalDeck(m, room);
   for (const side of [-1, 1]) for (const [x, f, turn] of room.stations) station(m, room, side * x, f, turn);
-  if (room === BATTLECRUISER) station(m, room, -2.23, 8.08, .12, true);
+  if (room === BATTLECRUISER) station(m, room, -2.5, 9, .95, true);
   const placards = upperFittings(m, room);
   // Draw the near metalwork first so it can mask pixels behind it.
   m.sort((a, b) => a.center[2] - b.center[2]);
