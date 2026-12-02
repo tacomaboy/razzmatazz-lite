@@ -121,8 +121,11 @@ function canopy(m: Model, size: BridgeSize, placards: { at: Vec; text: string }[
   const p = plane(visor(0, 15, 4.65), visor(40, 15, 4.7), visor(0, 31, 4.9));
   plate(m, p, 0, 16, room ? 25 * frame : 25, room ? 9 + frame : 9, 6, .18);
   placards.push({ at: visor(0, 16, 4.60), text: size === 'dreadnought' ? 'OSSAR FLEET' : 'OSSAR' });
-  for (const x of [-17, -9, 9, 17]) block(m, ...onPlane(p, ref(x), ref(-120), .023), .039, .035, .026, EDGE, DARK);
-  face(m, rect(p, ref(-4), ref(-121), ref(4), ref(-116), .008), OCHRE);
+  const bolts = size === 'dreadnought' ? [-29, 29] : [-17, -9, 9, 17];
+  for (const x of bolts) block(m, ...onPlane(p, ref(x), ref(-120), .023), .039, .035, .026, EDGE, DARK);
+  // Big-ship plates sit lower; keep the trim clear of the lettering (the destroyer's stays put).
+  const trim = size === 'destroyer' ? -121 : -114;
+  face(m, rect(p, ref(-4), ref(trim), ref(4), ref(trim + 5), .008), OCHRE);
 }
 
 function consoles(m: Model, upper: boolean, size: BridgeSize): void {
@@ -317,7 +320,8 @@ function crew(m: Model, size: Capital): void {
 
 function tactical(m: Model): void {
   const floor = DECK_LOW - rooms.battlecruiser.pit;
-  const z = 7.92, offset = -.43;
+  // Set the station to port so the pilot can see the bow over the stairs.
+  const z = 7.92, offset = -2.85;
   const p = (x: number, d: number, y: number): Vec => H(x + offset, z + d, floor + y - .19);
   const q = [p(-1.13, 1.16, 2.51), p(1.13, 1.16, 2.51), p(.97, .17, 1.82), p(-.97, .17, 1.82)];
   face(m, q, IRON);
@@ -327,7 +331,7 @@ function tactical(m: Model): void {
   strip(m, q, .17, .83, .32, .38, 0x7dbbaf, .041);
   strip(m, q, .48, .52, .16, .53, 0x7dbbaf, .041);
   for (const u of [.11, .22, .67, .78]) strip(m, q, u, u + .08, .65, .73, 0xff694b, .035);
-  crewChair(m, -1, { x: .52, z, floor, yaw: .08, scale: .76 });
+  crewChair(m, -1, { x: .09 - offset, z, floor, yaw: .08, scale: .76 });
 }
 
 function flightBoard(m: Model, placards: { at: Vec; text: string }[]): void {
