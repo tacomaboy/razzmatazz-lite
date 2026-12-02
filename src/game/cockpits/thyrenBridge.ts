@@ -40,7 +40,7 @@ const rooms = {
 type Room = (typeof rooms)[keyof typeof rooms];
 const CORAL = 0xff555d, AMBER = 0xf4bf64;
 
-function lens(m: Model, cls: BridgeClass): void {
+function lens(m: Model, cls: BridgeClass, sign?: Placard[]): void {
   // The four courses of glass roll from the coaming into the brow. The
   // outer stations turn aft around the crew pods and close the side panes.
   const tracks = [
@@ -85,10 +85,8 @@ function lens(m: Model, cls: BridgeClass): void {
     }
 
     // Uneven thickness and a continuous inset vein make these ribs read as part of the lens.
-    // On the larger lens the ribs sweep inboard towards their forward roots.
-    // Each one curls into the shoulder overhead as it comes back towards the eye.
-    const sweep = cls === C_CARRIER ? [202, 211, 229, 249, 259] :
-      cls === C_DREADNOUGHT ? [166, 180, 207, 233, 246] : [169, 184, 211, 232, 242];
+    // Follow the destroyer's inward sweep while seating the ribs on the deeper glass.
+    const sweep = [181, 155, 114, 82, 57];
     const marks = tracks.map((row, i) => {
       if (!room) return row[2];
       const x = sweep[i], k = row.findIndex(([edge]) => edge > x);
@@ -112,6 +110,10 @@ function lens(m: Model, cls: BridgeClass): void {
         strip(m,rail,.03,.97,.23,.65,INK,.012);
         strip(m,rail,.06,.17,.31,.61,CORAL,.021);
       }
+    }
+    if (cls === C_DREADNOUGHT && sign) {
+      const [x, y, z] = marks[2];
+      crestPlate(m, sign, s, s*x, y, z);
     }
     const sill = rings[0];
     if (cls === C_BATTLECRUISER) {
@@ -139,15 +141,15 @@ function lens(m: Model, cls: BridgeClass): void {
   }
 }
 
-function bands(m: Model, upper: boolean, room?: Room, combat = false, crown = false): void {
+function bands(m: Model, upper: boolean, room?: Room, combat = false): void {
   const stations = room ? 5 : 7;
   const arc = (t: number, z: number, h: number): Vec => {
     const a = t * 1.05, bulge = Math.sin(Math.PI * Math.abs(t)) ** 2;
     if (room) {
-      const r = crown ? 15.0 : upper ? 13.4 : 8.9;
-      const d = (crown ? 12.20 : upper ? 10.35 : 5.95) - (upper ? 9.2 : 7.2) * (1-Math.cos(a));
-      const h0 = crown ? -.46 : upper ? -2.63 : -3.13;
-      const shoulder = upper && !crown ? Math.sin(Math.PI*Math.abs(t))*.64 : 0;
+      const r = upper ? 13.4 : 8.9;
+      const d = (upper ? 10.35 : 5.95) - (upper ? 9.2 : 7.2) * (1-Math.cos(a));
+      const h0 = upper ? -2.63 : -3.13;
+      const shoulder = upper ? Math.sin(Math.PI*Math.abs(t))*.64 : 0;
       return H(r * room.width * Math.sin(a), d * room.depth + z,
         h0 * room.depth + bulge*.40 + shoulder + h);
     }
@@ -156,34 +158,28 @@ function bands(m: Model, upper: boolean, room?: Room, combat = false, crown = fa
       (upper ? -2.63 : -3.13) + bulge * .40 + h);
   };
   // Sections round over from the broad crown into a recessed belly.
-  const section = crown
-    ? [[.89, -.03], [.33, .12], [-.29, -.12], [-.61, -.74], [-.37, -1.01], [.27, -1.15]]
-    : upper
+  const section = upper
     ? [[.50, -.13], [.10, 0], [-.24, -.12], [-.43, -.34], [-.30, -.50], [.10, -.55]]
     : [[.63, -.23], [.16, 0], [-.19, -.05], [-.52, -.30], [-.54, -.62], [-.16, -.85]];
   const tones = [ALLOY, LILAC, PLUM, ALLOY, SEAM];
   for (const s of [-1, 1]) for (let i = 0; i < stations; i++) {
     // The middle is the attack console above and the pit entrance below.
-    const start = crown ? .30 : upper ? .19 : .27;
+    const start = upper ? .19 : .27;
     const a = s * (start + (1 - start) * i / stations), b = s * (start + (1 - start) * (i + 1) / stations);
     for (let j = 1; j < section.length; j++) {
       const [z0, h0] = section[j - 1], [z1, h1] = section[j];
       const q = [arc(a, z0, h0), arc(b, z0, h0), arc(b, z1, h1), arc(a, z1, h1)];
       face(m, q, tones[j - 1]);
       if (j === 3) {
-        strip(m, q, 0, 1, crown ? .58 : .79, crown ? .88 : .87, crown ? MINT : JADE, .013);
+        strip(m, q, 0, 1, .79, .87, JADE, .013);
         if (i % 3 === 1) {
           strip(m, q, .10, .77, .16, .61, INK, .011);
           strip(m, q, .17, .49, .27, combat ? .46 : .38, combat ? CORAL : MINT, .016);
           strip(m, q, .53, .65, .27, combat ? .46 : .38, combat ? CORAL : 0xadb88f, .016);
         }
       }
-      if (upper && !crown && j === 5) {
+      if (upper && j === 5) {
         face(m, [q[3], q[2], arc(b,.52,-1.88), arc(a,.52,-1.88)], PLUM);
-      }
-      if (crown && j === 5 && (i === 1 || i === 3)) {
-        const t = a + (b-a)*.36, u = a+(b-a)*.17;
-        face(m,[q[0],arc(t,z0,h0),arc(t+u-a,.66,-3.52),arc(u,.66,-3.52)],PLUM);
       }
       if (j === 1 && i % 2 === 0) {
         strip(m, q, .035, .055, .13, .91, SEAM, .012);
@@ -380,7 +376,7 @@ function tactical(m: Model, sign: Placard[]): void {
   sign.push({ at:on(p,64,129,.032),text:'TACT',ink:hex(0xffd3d9),bevel:hex(INK) });
 }
 
-function flagship(m: Model, sign: Placard[]): void {
+function flagship(m: Model): void {
   const rim = [[-1.18,1.25],[-1.03,2.24],[-.79,2.68],[.79,2.68],[1.03,2.24],[1.18,1.25]];
   const top = rim.map(([x,z]) => H(x,z,-2.18));
   const base = rim.map(([x,z]) => H(x*1.12,z+.11,-2.48));
@@ -396,21 +392,22 @@ function flagship(m: Model, sign: Placard[]): void {
       face(m,[q[3],q[2],H(s*(x+.62),z+.37,h-.19),H(s*x,z+.37,h-.19)],PLUM);
       strip(m,q,.08,.95,.13,.30,JADE,.016);
     }
-    // Metal standards follow the sloped shoulder of the canopy.
-    const x = s*207, y = 70, p = sheet(x,y,6.9,-s*.47,-.32);
-    const leaf = (w: number, h: number, lift: number) =>
-      [[-w,-h*.76],[0,-h],[w,-h*.76],[w*.73,h*.48],[0,h],[-w*.73,h*.48]]
-        .map(([u,v]) => on(p,x+u,y+v,lift));
-    ribPath(m,[eye(s*234,21,3.8),eye(s*223,37,5.0),on(p,x+s*5,y-20,-.16)],.11,.10,PLUM,JADE,
-      [ALLOY,PLUM,SEAM],PLUM);
-    join(m,leaf(13,25,.03),leaf(15,27,-.13),[LILAC,ALLOY,PLUM]);
-    face(m,leaf(13,25,.03),PLUM);
-    const crest = (u: number,v: number) => on(p,x+u,y+v,.058);
-    face(m,[crest(0,-17),crest(4,-5),crest(0,4),crest(-4,-5)],MINT);
-    for (const t of [-1,1])
-      face(m,[crest(t*2,5),crest(t*4,-5),crest(t*9,-10),crest(t*7,0)],JADE);
-    sign.push({ at:on(p,x,y+12,.058),text:s < 0 ? 'VINE' : 'ROOT',ink:hex(0xded3ed),bevel:hex(INK) });
   }
+}
+
+function crestPlate(m: Model, sign: Placard[], s: number, x: number, y: number, z: number): void {
+  // Raise the insignia above the rib so its vein cannot cross the lettering.
+  const p = sheet(x,y,z-1.35,-s*.34,-1.15);
+  const leaf = (w: number, h: number, lift: number) =>
+    [[-w,-h*.76],[0,-h],[w,-h*.76],[w*.73,h*.48],[0,h],[-w*.73,h*.48]]
+      .map(([u,v]) => on(p,x+u+s*v*.58,y+v,lift));
+  join(m,leaf(13,17,.03),leaf(15,19,-.34),[LILAC,ALLOY,PLUM]);
+  face(m,leaf(13,17,.03),PLUM);
+  const crest = (u: number,v: number) => on(p,x+u+s*v*.58,y+v,.058);
+  face(m,[crest(0,-12),crest(3,-5),crest(0,2),crest(-3,-5)],MINT);
+  for (const t of [-1,1])
+    face(m,[crest(t*2,2),crest(t*3,-5),crest(t*7,-8),crest(t*5,0)],JADE);
+  sign.push({ at:crest(0,6),text:s < 0 ? 'VINE' : 'ROOT',ink:hex(0xded3ed),bevel:hex(INK) });
 }
 
 function fitRoom(m: Model, sign: Placard[], cls: Exclude<BridgeClass, typeof C_DESTROYER>): void {
@@ -427,11 +424,8 @@ function fitRoom(m: Model, sign: Placard[], cls: Exclude<BridgeClass, typeof C_D
   bands(m,true,room,combat);
   if (combat) tactical(m,sign);
   if (deck) for (const s of [-1,1]) flightBoard(m,sign,s);
-  if (cls === C_DREADNOUGHT) {
-    bands(m,true,room,false,true);
-    flagship(m,sign);
-  }
-  lens(m,cls);
+  if (cls === C_DREADNOUGHT) flagship(m);
+  lens(m,cls,sign);
 }
 
 const STICK: Vec = [1.33, -.88, 1.31], THROTTLE: Vec = [-1.33, -.89, 1.31];
