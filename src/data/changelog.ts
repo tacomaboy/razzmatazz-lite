@@ -29,7 +29,16 @@ export interface ChangelogEntry {
 export const CHANGELOG: ChangelogEntry[] = [
   {
     date: '2026-12-01',
+    name: 'Grand bridges',
+    added: [
+      'Ossar, Thyren, Kaelos, Morvak, Dreyne and Ixara big ships get their own grander bridges too.',
+      'Each class its own room: wider cruisers, martial battlecruisers, carrier flight ops, a dreadnought\'s dais.',
+    ],
+  },
+  {
+    date: '2026-12-01',
     name: 'Juice',
+    build: 'C7XPYc35',
     added: [
       'Enemy pilots shout at you on the comms, each race in its own voice. Story calls always come first.',
       'Kills land harder: a confirm sound, a flash of the gunsight, a kick in the pad, a split-second hold.',
