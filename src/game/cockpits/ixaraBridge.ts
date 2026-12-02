@@ -259,6 +259,12 @@ function canopy(m: Model, cls: number, room?: Room): void {
     beam(m, ribLine(surface, great, 5), .15 * (armour ? 2.35 : 1), armour ? .29 : .16, PEARL, GOLD, [BEVEL, SLATE]);
     beam(m, ribLine(surface, outer, 5), .11, .13, ENAMEL, CYAN, [PEARL, SLATE]);
     beam(m, ribLine(surface, back, 3), .075, .095, SLATE, CYAN, [ENAMEL, IRON]);
+    if (cls === C_CRUISER) {
+      // A bigger room, more ribs: one between the great cell and the first band, one between the bands.
+      const between = (a: readonly Bearing[], b: readonly Bearing[]): Bearing[] => a.map(([az, el], i): Bearing => [(az + b[i][0]) / 2, (el + b[i][1]) / 2]);
+      beam(m, ribLine(surface, between(great, outer), 5), .09, .11, ENAMEL, CYAN, [PEARL, SLATE]);
+      beam(m, ribLine(surface, between(outer, back), 4), .09, .11, ENAMEL, CYAN, [PEARL, SLATE]);
+    }
     if (armour) {
       // Twin tracks follow the sweep of the glass. The dark channel is where the shutter travels.
       const track = great.map(([az, el]): Bearing => [az + side * 3.6, el]);
@@ -733,9 +739,9 @@ function fineBow(): Model {
 
 const ROOMS: Partial<Record<number, Room>> = {
   [C_CRUISER]: {
-    lens: { fwd: 12.8, back: 5.4, side: 12.1, up: 11.4 }, window: 1.23, crown: 4, floor: -5.05,
-    upper: { ...FAR, width: 13.6, front: 11.5, sweep: 5, high: -4.25, rise: 1.4 },
-    lower: { ...NEAR, width: 6.0, sweep: 2, rise: .42 },
+    lens: { fwd: 13.6, back: 5.8, side: 14.2, up: 11.8 }, window: 1.42, crown: 4, floor: -5.05,
+    upper: { ...FAR, bays: 14, width: 15.6, front: 12.6, sweep: 5.6, high: -4.25, rise: 1.4 },
+    lower: { ...NEAR, bays: 10, width: 7.4, sweep: 2, rise: .42 },
   },
   [C_BATTLECRUISER]: {
     lens: { fwd: 13.7, back: 5.8, side: 12.9, up: 12 }, window: 1.34, crown: 6, floor: -6.25,
@@ -805,8 +811,9 @@ function fleetDeck(m: Model, room: Room, cls: number): void {
       strip(m, rise, .04, .96, .1, .24, flag ? GOLD_LT : CYAN, .009);
     }
     // The handrail carries on alongside the pit after the stairs reach the deck.
-    const rail = [[1.57, start, DECK_HIGH], [1.57, end, floor], [2.07, end + 1.4, floor],
-      [3.15, upper.front - 2, floor]];
+    const bare = cls === C_BATTLECRUISER || cls === C_CARRIER;
+    const rail: [number, number, number][] = bare ? [] : [[1.57, start, DECK_HIGH], [1.57, end, floor], [2.07, end + 1.4, floor],
+      [3.15, upper.front - 2, floor], ...(cls === C_CRUISER ? [[4.6, upper.front - 1.1, floor], [6.4, upper.front - .5, floor]] as [number, number, number][] : [])];
     const tops = rail.map(([x, f, u]) => p(x, f, u + .69));
     for (let i = 0; i < rail.length; i++) {
       bar(m, p(rail[i][0], rail[i][1], rail[i][2]), tops[i], .07, SLATE);
@@ -852,8 +859,8 @@ function fleetStations(m: Model, room: Room, cls: number): { at: Vec; text: stri
   const flag = cls === C_DREADNOUGHT, carrier = cls === C_CARRIER;
   const positions = flag ? [[8.65, 9.8, 13], [9.65, 9.05, 26], [10.9, 8.7, 39]]
     : carrier ? [[7.7, 8.55, 17], [9.5, 8.25, 39]]
-      : [[6.95, 7.75, 12], [8.15, 7.05, 35]];
-  const stationDeck = flag ? -5.22 : carrier ? -5.12 : -4.9;
+      : cls === C_CRUISER ? [[5.9, 9.6, 10], [8.1, 8.4, 30]] : [[6.95, 7.75, 12], [8.15, 7.05, 35]];
+  const stationDeck = flag ? -5.22 : carrier ? -5.12 : cls === C_CRUISER ? -4.15 : -4.9;
 
   for (const s of [-1, 1]) {
     for (const [x, f, yaw] of positions) {
@@ -935,7 +942,7 @@ function bridge(cls: number): CockpitDesign {
       // Painting the near metal first saves writes where the stations and tiers overlap.
       if (room) cabin.sort((a, b) => a.center[2] - b.center[2]);
       const placards = [
-        { at: nose(NEAR.bays / 2, room?.lower ?? NEAR), text: cls === C_CARRIER ? 'FLIGHT OPS' : 'IXARA' },
+        { at: nose((room?.lower ?? NEAR).bays / 2, room?.lower ?? NEAR), text: cls === C_CARRIER ? 'FLIGHT OPS' : 'IXARA' },
         ...crewPlacards,
       ].map(p => ({ ...p, ink: hex(0x14282a), bevel: hex(0xffe8a0) }));
       return {
