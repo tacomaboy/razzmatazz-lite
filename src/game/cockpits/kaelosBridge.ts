@@ -97,6 +97,7 @@ const ROOMS: Readonly<Partial<Record<BridgeSize, Room>>> = {
 };
 
 const RED = 0xff634f;
+const FLAG_DECK = -1.55;
 
 // A folded rail only needs the two faces turned toward the helm.
 function pitRail(m: Model, a: Vec, b: Vec, w: number): void {
@@ -109,53 +110,50 @@ function pitRail(m: Model, a: Vec, b: Vec, w: number): void {
 }
 
 function grandCanopy(m: Model, room: Room, size: BridgeSize): void {
-  // The crown is overhead and aft of the sill. The side mullions sweep toward
-  // the bow as they descend, then the glass folds back round the outer decks.
   const armoured = size === C_BATTLECRUISER, flagship = size === C_DREADNOUGHT;
-  const notch = p(0, 8, 5.6), roof = p(0, -96, 2.35);
+  const notch = p(0, 8, 5.6), roof = p(0, -150, 2.8);
+  const sillDepth = 10.1 * room.depth;
+  pane(m, [p(-room.crown, room.sill, sillDepth), p(room.crown, room.sill, sillDepth), notch], 0x97cdff, .02);
   for (const side of [-1, 1]) {
     const P = (x: number, y: number, z: number): Vec => p(side * x, y, z);
-    const crown = P(room.crown, -20, 4.0), temple = P(room.crown + 78, 17, 3.3);
-    const eave = P(303, 69, 2.2), sill = P(room.crown + 4, room.sill, 10.1 * room.depth);
-    const wing = P(277, room.sill + 24, 5.9 * room.depth);
-    const shoulder = P(175, -105, 1.85);
-    // Keep the clear forward view open between the tinted side facets.
-    pane(m, [crown, temple, sill], 0x6eade9, .042);
-    pane(m, [temple, wing, sill], 0x83c0f3, .048);
-    pane(m, [temple, eave, wing], 0x6b9fd2, .052);
-    face(m, [notch, roof, crown], IRON);
-    face(m, [roof, shoulder, crown], BLUE);
-    face(m, [crown, shoulder, temple], IRON);
-    face(m, [temple, shoulder, eave], DARK);
-    face(m, [eave, wing, P(330, 260, 2.2)], IRON);
-    frame(m, notch, crown, armoured ? .15 : .095, .15, STEEL);
-    frame(m, crown, temple, armoured ? .18 : .11, .17, BLUE);
-    frame(m, temple, eave, .16, .17, IRON);
-    frame(m, temple, sill, armoured ? .22 : .115, .19, BLUE, 0);
-    const sillDepth = 10.1 * room.depth - .21;
-    // The bright cut edge keeps the folded mullion legible in shadow.
-    face(m, [P(room.crown + 78, 17, 3.09), P(room.crown + 80, 17, 3.09),
-      P(room.crown + 5, room.sill, sillDepth), P(room.crown + 3, room.sill, sillDepth)], ALLOY);
-    frame(m, sill, wing, armoured ? .19 : .09, .15, IRON);
-    crystal(m, P(room.crown + 78, 17, 3.06), .08, .12);
+    const sill = P(room.crown, room.sill, sillDepth), outer = P(room.crown + 91, room.sill + 4, 7.1 * room.depth);
+    const wing = P(302, room.sill - 14, 5.2), eave = P(336, 40, 1.9);
+    const crown = P(room.crown * .67, -24, 4.2), temple = P(room.crown + 70, -52, 2.8);
+    const shoulder = P(180, -180, 1.85);
+    // The ribs climb inward from the forward coaming to the crown over the helm.
+    pane(m, [sill, crown, outer], 0x6eade9, .042);
+    pane(m, [outer, crown, temple], 0x83c0f3, .048);
+    pane(m, [outer, temple, wing], 0x6b9fd2, .052);
+    face(m, [crown, temple, shoulder, roof], IRON);
+    face(m, [temple, eave, P(300, -120, 1.4), shoulder], DARK);
+    face(m, [wing, temple, eave], BLUE);
+    face(m, [wing, eave, P(336, 260, 1.9), P(302, 260, 5.2)], IRON);
+    frame(m, notch, crown, armoured ? .11 : .075, .14, STEEL);
+    frame(m, crown, temple, armoured ? .14 : .095, .16, BLUE);
+    frame(m, temple, eave, .13, .15, IRON);
+    frame(m, sill, notch, armoured ? .13 : .085, .15, STEEL);
+    frame(m, outer, crown, armoured ? .19 : .13, .18);
+    frame(m, wing, temple, .12, .16, BLUE);
+    crystal(m, P(room.crown * .67, -24, 4.01), .075, .1);
 
     if (armoured) {
-      const a = P(room.crown + 64, 23, 3.45), b = P(room.crown - 8, room.sill - 12, 12);
-      frame(m, a, b, .10, .095, DARK, STEEL);
+      // Reinforce the outer ribs on the same rake, leaving the middle pane clear.
+      const a = P(room.crown * .67 + 13, -23, 4.2), b = P(room.crown + 103, room.sill + 3, 7.1 * room.depth);
+      frame(m, a, b, .095, .095, DARK, STEEL);
       for (const t of [.16, .35, .56, .78]) {
         const [x, y, z] = a.map((v, i) => v + (b[i] - v) * t) as [number, number, number];
         block(m, x, y, z - .1, .15, .078, .075, IRON, ALLOY);
       }
     }
     if (flagship) {
-      // Enamelled metal standards follow the rake of the shoulder.
-      const banner = [P(172, 2, 3.72), P(194, 12, 3.6), P(177, 72, 6.2),
-        P(161, 82, 7), P(153, 66, 6.2)];
-      const inset = [P(174, 9, 3.9), P(189, 16, 3.8), P(174, 68, 6.13),
-        P(163, 76, 6.65), P(157, 64, 6.04)];
+      // Enamelled metal standards follow the rake of the outer ribs.
+      const banner = [P(171, 2, 3.72), P(193, 2, 3.6), P(239, 65, 6.2),
+        P(231, 77, 7), P(211, 65, 6.2)];
+      const inset = [P(178, 8, 3.9), P(191, 8, 3.8), P(233, 63, 6.13),
+        P(228, 70, 6.65), P(215, 63, 6.04)];
       join(m, banner, inset, [EDGE, ALLOY, STEEL, EDGE, STEEL]);
       face(m, inset, 0x28477f);
-      face(m, [P(174, 22, 4.15), P(181, 36, 4.55), P(167, 55, 5.25), P(164, 38, 4.63)], EDGE);
+      face(m, [P(192, 20, 4.15), P(207, 33, 4.55), P(214, 51, 5.25), P(200, 39, 4.63)], EDGE);
       frame(m, banner[0], banner[1], .045, .075, STEEL);
     }
   }
@@ -170,7 +168,7 @@ function tier(m: Model, far: boolean, room?: Room, size: BridgeSize = C_DESTROYE
   const width = (third ? 12.9 : far ? 11.4 : 7.2) * (room?.width ?? 1);
   const front = (third ? 15.3 : far ? 10.7 : 7.3) * (room?.depth ?? 1);
   const sweep = (third ? 4.7 : far ? 4.4 : 3.7) * (room?.depth ?? 1);
-  const high = third ? -.27 : far ? -1.95 : -2.9;
+  const high = third ? FLAG_DECK : far ? -1.95 : -2.9;
   const deep = third ? .7 : far ? .5 : .72, gap = far && !third ? [4, 5] : third ? [2, 3, 4, 5] : [3, 4];
   const carrier = size === C_CARRIER, martial = size === C_BATTLECRUISER;
   const point: Shape = (i, d, h) => {
@@ -179,7 +177,7 @@ function tier(m: Model, far: boolean, room?: Room, size: BridgeSize = C_DESTROYE
     const drop = room ? (carrier && far ? 1.12 : far ? .32 : .38) * a * a : 0;
     return H(t * width, front - sweep * (.55 * a + .45 * t * t) + d, high + h + .12 * a - drop);
   };
-  const base = room ? (third ? -2.86 : far ? -2.24 : -1.05) : LOW - high;
+  const base = room ? (third ? -3.13 - high : far ? -2.24 : -1.05) : LOW - high;
   const ring = (i: number): Vec[] => [point(i, deep, -.12), point(i, deep * .7, .06), point(i, 0, -.2),
     point(i, -.1, -.42), point(i, .1, base), point(i, deep, base)];
   for (let i = 0; i < bays; i++) {
@@ -471,9 +469,9 @@ function grandRoom(m: Model, room: Room, size: BridgeSize, placards: Placard[]):
       strip(m, [a, b, c, e], 0, 1, 0, .07, STEEL, .015);
     }
     for (const station of stations) crewStation(m, side, room.floor, station, carrier ? 'flight' : undefined);
-    if (carrier) placards.push({ at: H(side * 7.75, 12.64, -2.24),
+    if (carrier) placards.push({ at: H(side * 10.95, 12.64, -2.49),
       text: side < 0 ? 'LAUNCH' : 'RECOVERY', ink: hex(ICE), bevel: hex(SEAM) });
-    if (flagship) placards.push({ at: H(side * 13, 21.95, -.95),
+    if (flagship) placards.push({ at: H(side * 18.1, 21.95, FLAG_DECK - .7),
       text: side < 0 ? 'KAELOS' : 'FLAG DECK', ink: hex(EDGE), bevel: hex(SEAM) });
   }
   if (size === C_BATTLECRUISER) {
