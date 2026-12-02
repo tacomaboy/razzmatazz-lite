@@ -14,6 +14,8 @@ export const KICKS = {
   /** A shot on the beat: a touch more. */
   shotBeat: { weak: 0.32, strong: 0.08, ms: 60 },
   missile: { weak: 0.3, strong: 0.25, ms: 110 },
+  /** A kill of the pilot's own: a short firm thump. */
+  kill: { weak: 0.3, strong: 0.4, ms: 80 },
   boost: { weak: 0.25, strong: 0.12, ms: 140 },
   /** A hit taken, by its weight (0..1 of the hull's points). */
   hit: (w: number): Kick => ({ weak: 0.25 + 0.5 * w, strong: 0.15 + 0.85 * w, ms: 90 + 260 * w }),

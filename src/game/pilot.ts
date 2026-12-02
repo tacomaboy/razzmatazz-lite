@@ -104,6 +104,8 @@ export class Pilot {
   lockTickLine = -1;
 
   /** The boost ran dry and has not recovered enough to fire again. */
+  /** World time of the last hit tick sent to this pilot (a few a second at most: world.ts damage). */
+  tickAt = -9;
   boostSpent = false;
   /** The beat line the boost refill was last paid on (one pulse a beat). */
   boostPaidLine = -1;

@@ -31,6 +31,8 @@ export type SfxName =
   | 'dockStart' | 'dockClamp' | 'launch' | 'reentry' | 'boardCut' | 'castOff'
   // story, contracts and money
   | 'comm' | 'objective' | 'missionAccept' | 'missionDone' | 'missionFail' | 'credits' | 'scan' | 'distress'
+  // the pilot's own shots: a hit landing on an enemy, and a kill of hers (a ship of a capital's size, or smaller)
+  | 'hitTick' | 'killConfirm' | 'killBig'
   // interface
   | 'uiMove' | 'uiSelect' | 'uiBack' | 'uiError' | 'uiTab' | 'buy' | 'sell' | 'repair' | 'refuel' | 'door' | 'mapOpen' | 'journalOpen'
   // aboard a boarded ship
@@ -219,6 +221,10 @@ const RECIPES: Record<SfxName, (v: Voice) => void> = {
   missionFail: (v) => notes(v, 'triangle', [392, 311, 233], 0.16, 0.3, 0.1),
   credits: (v) => notes(v, 'sine', [1568, 2093], 0.06, 0.28, 0.08),
   scan: (v) => { tone(v, 'sine', 420, 1700, 0.3, 0.09, 0, 0.05); tone(v, 'square', 1700, 1700, 0.05, 0.05, 0.32); },
+  // (A quiet tick, apart from every sound of being hit; the kill's two rising notes over a thump, not the credits chime.)
+  hitTick: (v) => tone(v, 'square', 2600, 2100, 0.018, 0.035),
+  killConfirm: (v) => { tone(v, 'triangle', 220, 80, 0.14, 0.16); notes(v, 'square', [1047, 1568], 0.05, 0.08, 0.05, 0.02); },
+  killBig: (v) => { tone(v, 'triangle', 150, 55, 0.3, 0.2); notes(v, 'square', [523, 784, 1047], 0.07, 0.12, 0.05, 0.03); },
   distress: (v) => notes(v, 'square', [740, 932, 740, 932, 740, 932], 0.14, 0.1, 0.09),
 
   // ---- interface ----
@@ -260,7 +266,7 @@ const RECIPES: Record<SfxName, (v: Voice) => void> = {
 const GAP: Partial<Record<SfxName, number>> = {
   screech: 0.25, spit: 0.08, splat: 0.06, squish: 0.05,
   laser: 0.05, cannon: 0.07, shieldHit: 0.06, hullHit: 0.06, explode: 0.08, rockHit: 0.08, mine: 0.1, uiMove: 0.03,
-  comm: 0.3, lockTick: 0.12, boost: 1.2, shieldDown: 1, shieldUp: 1, warpFail: 0.5, hullAlarm: 1.2, missileWarn: 1.5, bCountdown: 0.5, bGun: 0.05, bGunEnemy: 0.06, credits: 0.2, pickup: 0.08, bHurt: 0.12,
+  comm: 0.3, lockTick: 0.12, boost: 1.2, shieldDown: 1, shieldUp: 1, warpFail: 0.5, hullAlarm: 1.2, missileWarn: 1.5, bCountdown: 0.5, bGun: 0.05, bGunEnemy: 0.06, credits: 0.2, pickup: 0.08, bHurt: 0.12, hitTick: 0.05, killConfirm: 0.15, killBig: 0.4,
 };
 /** Where each effect sits in the mix (the samples are all levelled to the same loudness). */
 const MIX: Partial<Record<SfxName, number>> = {
@@ -268,7 +274,7 @@ const MIX: Partial<Record<SfxName, number>> = {
   laser: 0.42, cannon: 0.6, missile: 0.6, shieldHit: 0.55, hullHit: 0.65, explode: 1, rockHit: 0.45, rockBreak: 0.7, pickup: 0.55, mine: 0.45,
   lockTick: 0.28, lockOn: 0.4, lockLost: 0.35, boost: 0.45, shieldDown: 0.6, shieldUp: 0.5, hullAlarm: 0.42, missileWarn: 0.4,
   warpCharge: 0.6, warpJump: 0.8, warpArrive: 0.75, warpFail: 0.55, gateJump: 0.8, dockStart: 0.4, dockClamp: 0.7, launch: 0.6, reentry: 0.65,
-  boardCut: 0.7, castOff: 0.6, comm: 0.4, objective: 0.55, missionAccept: 0.5, missionDone: 0.55, missionFail: 0.5, credits: 0.45, scan: 0.45, distress: 0.45,
+  boardCut: 0.7, castOff: 0.6, comm: 0.4, objective: 0.55, missionAccept: 0.5, missionDone: 0.55, missionFail: 0.5, credits: 0.45, scan: 0.45, distress: 0.45, hitTick: 0.2, killConfirm: 0.5, killBig: 0.6,
   uiMove: 0.22, uiSelect: 0.32, uiBack: 0.3, uiError: 0.38, uiTab: 0.28, buy: 0.42, sell: 0.42, repair: 0.5, refuel: 0.5, door: 0.45, mapOpen: 0.35, journalOpen: 0.35,
   bGun: 0.5, bGunEnemy: 0.48, bHurt: 0.55, bKill: 0.55, bDoor: 0.5, hackKey: 0.3, hackFail: 0.45, hackOk: 0.45, bAlarm: 0.45, bLoot: 0.5, bMedkit: 0.45, bBreak: 0.8, bCountdown: 0.4, bCharge: 0.35,
 };

@@ -131,6 +131,9 @@ console.log('Titans:');
   const before = me.credits;
   t.shield = 0;
   hid(w).damage(t, (t.hull + 10) / w.diff.armour, t.x, t.y, 0, me.ship);
+  // (A capital shot to zero burns for a few seconds first: World.shotDown.)
+  check(t.alive && t.overloadT > 3, 'a titan shot to zero burns first, as every capital does');
+  for (let i = 0; i < 30 * 8 && t.alive; i++) { w.control(me, IDLE); w.update(1 / 30); me.ship.hull = me.ship.hullMax; }
   check(!t.alive && me.credits - before >= TITAN.bounty && !w.titanHere(), `she pays a big bounty (+${me.credits - before} CR) and leaves the chart`);
 }
 

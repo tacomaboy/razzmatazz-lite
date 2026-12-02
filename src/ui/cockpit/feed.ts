@@ -42,6 +42,9 @@ export class CockpitFeed {
   private mounts: { battery: number; reload: number; colour: number; down: boolean }[] = [];
   private wing = { out: 0, size: 0, cd: 0, down: false };
   private comm = { face: '', name: '', color: 0, text: '', chars: 0 };
+  /** The enemy pilot shouting now (main.ts sets both each frame; null: none) and how long ago it began (s). */
+  shout: { text: string; name: string; color: number; race: number } | null = null;
+  shoutAge = 0;
   private cargo = { units: [] as readonly number[], cap: 0, dest: '' };
   private fuel = { n: 0, max: 0 };
   private warp = { phase: 0, f: 0, massLock: false };
@@ -258,6 +261,12 @@ export class CockpitFeed {
     const c = this.comm, story = world.story, who = CONTACTS[story.speaker];
     if (who && story.line >= 0 && story.text) {
       c.face = story.speaker; c.name = who.name; c.color = hex(who.color); c.text = story.text; c.chars = story.chars;
+      return c;
+    }
+    // An enemy pilot's shout (game/juice.ts): the speaker's race face on the COM screen. Story is above it, chat and calls below.
+    const sh = this.shout;
+    if (sh) {
+      c.face = `race${sh.race}`; c.name = sh.name; c.color = hex(sh.color); c.text = sh.text; c.chars = Math.max(0, this.shoutAge) * 60;
       return c;
     }
     const last = world.chatLog.at(-1);

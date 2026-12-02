@@ -311,11 +311,18 @@ export class SpaceDust {
     }
   }
 
-  draw(fb: FrameBuffer, cam: Camera): void {
+  /**
+   * `streak` (0..1) and the ship's velocity (world units a second) draw each speck as a short line trailing back
+   * along the motion: the boost's speed lines (main.ts). 0 draws plain specks, exactly as before.
+   */
+  draw(fb: FrameBuffer, cam: Camera, streak = 0, vx = 0, vy = 0): void {
     const W = fb.width, H = fb.height;
     const color = fb.color, depth = fb.depth;
     const { bx, by, bz } = this;
-    const c0 = hex(0x8a93b8), c1 = hex(0x4a5070);
+    const lines = streak > 0.02;
+    const c0 = lines ? mix(hex(0x8a93b8), hex(0xffffff), 0.5 * streak) : hex(0x8a93b8), c1 = hex(0x4a5070);
+    // (How far back a trail reaches: a fraction of a second of the ship's own travel, in world units.)
+    const tx = -vx * 0.075 * streak, ty = -vy * 0.075 * streak;
     const ox = cam.tx - bx / 2, oy = cam.ty - by / 2, oz = -bz / 2;
     for (let i = 0; i < this.pts.length; i += 3) {
       const x = ox + ((((this.pts[i] - ox) % bx) + bx) % bx);
@@ -333,6 +340,21 @@ export class SpaceDust {
       if (zc < depth[idx]) {
         color[idx] = iw > 1.4 ? c0 : c1;
         depth[idx] = zc;
+      }
+      if (!lines) continue;
+      // The trail: the speck's place a moment ago, joined to it, dimming toward the tail.
+      const w2 = 1 + cam.k * (zc + tx * cam.fx + ty * cam.fy);
+      if (w2 < cam.nearW * 4) continue;
+      const i2 = 1 / w2;
+      const qx = cam.cx + cam.zoom * ((dx + tx) * cam.rx + (dy + ty) * cam.ry + dz * cam.rz) * i2;
+      const qy = cam.cy - cam.zoom * ((dx + tx) * cam.ux + (dy + ty) * cam.uy + dz * cam.uz) * i2;
+      const hx = cam.cx + cam.zoom * (dx * cam.rx + dy * cam.ry + dz * cam.rz) * iw, hy = cam.cy - cam.zoom * (dx * cam.ux + dy * cam.uy + dz * cam.uz) * iw;
+      const n = Math.min(16, Math.ceil(Math.max(Math.abs(qx - hx), Math.abs(qy - hy))));
+      for (let k = 1; k <= n; k++) {
+        const f = k / n, lx = Math.floor(hx + (qx - hx) * f), ly = Math.floor(hy + (qy - hy) * f);
+        if (lx < 0 || ly < 0 || lx >= W || ly >= H) break;
+        const li = ly * W + lx;
+        if (zc < depth[li]) { color[li] = mix(c0, c1, f); depth[li] = zc; }
       }
     }
   }

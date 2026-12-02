@@ -116,6 +116,24 @@ export class Camera implements CamParams {
     copyParams(p, this);
   }
 
+  /**
+   * Widen the field of view by `kick` radians (after set(), before update(); none in a flat top-down view, which has no
+   * field of view). `keepEye`: the eye stays where it is (a seat's: the cabin is built round it), the target plane
+   * moving instead; else the target plane keeps its size and the eye pulls back (the chase view's dolly-zoom).
+   */
+  widen(kick: number, H: number, keepEye: boolean): void {
+    if (!(kick > 0) || this.fov <= 1e-4) return;
+    const f1 = Math.min(2.6, this.fov + kick);
+    if (keepEye) {
+      const k0 = (2 * this.zoom * Math.tan(this.fov / 2)) / H, k1 = (2 * this.zoom * Math.tan(f1 / 2)) / H;
+      const d = 1 / k1 - 1 / k0, cp = Math.cos(this.pitch);
+      this.tx += cp * Math.sin(this.yaw) * d;
+      this.ty += cp * Math.cos(this.yaw) * d;
+      this.tz -= Math.sin(this.pitch) * d;
+    }
+    this.fov = f1;
+  }
+
   /** Recompute the basis and projection constants for a W x H framebuffer. */
   update(W: number, H: number): void {
     this.W = W;

@@ -29,7 +29,21 @@ export interface ChangelogEntry {
 export const CHANGELOG: ChangelogEntry[] = [
   {
     date: '2026-12-01',
+    name: 'Juice',
+    added: [
+      'Enemy pilots shout at you on the comms, each race in its own voice. Story calls always come first.',
+      'Kills land harder: a confirm sound, a flash of the gunsight, a kick in the pad, a split-second hold.',
+      'A quiet tick when your shots hit home.',
+      'Boosting widens the view and the stars stream past as speed lines.',
+      'Capital ships shot down now burn and drift for a few seconds before their reactor goes up.',
+      'Phones buzz on hits, kills, missiles, shield loss and landing. Turn it off in OPTIONS: VIBRATION.',
+      'OPTIONS: SCREEN SHAKE, off unless you want it, jolts the view on hits and blasts near you.',
+    ],
+  },
+  {
+    date: '2026-12-01',
     name: 'Bridges',
+    build: 'DfGx_0Ks',
     added: [
       'Every race\'s destroyer now flies from its own real 3D bridge, like the Helios one.',
       'Cruisers, battlecruisers, carriers and dreadnoughts fly from their race\'s bridge too.',

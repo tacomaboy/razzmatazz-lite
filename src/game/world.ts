@@ -265,6 +265,9 @@ export class Ship {
   /** Seconds until a breached reactor takes the ship apart (-1 = it is sound), and whose boarding party breached it. */
   overloadT = -1;
   saboteur: Pilot | null = null;
+  /** A capital shot to zero hull goes up after her countdown (overload): whose shot it was (the kill and the bounty are theirs). */
+  sunkBy: Ship | null = null;
+  sunkGun: Pilot | null = null;
   /**
    * In a session: her interior while a boarding party is aboard, one for everyone who boards her
    * (the host's world steps it; space does not stop). Null in single player, where the interior is
@@ -2788,7 +2791,8 @@ export class World implements StoryHost {
    * titan six. A pilot's carrier launches hers on command instead (launchWing).
    */
   private carrierWing(s: Ship, dt: number): void {
-    if (s.captured || s.down.includes('weapons')) return;
+    // (A burning capital is silent: no more wings.)
+    if (s.captured || s.overloadT >= 0 || s.down.includes('weapons')) return;
     s.launchCd -= dt;
     if (s.launchCd > 0) return;
     s.launchCd = (s.titan ? 4 : 6) + this.rnd() * 3;
@@ -5114,19 +5118,24 @@ export class World implements StoryHost {
     for (const o of this.ships) if (o.mother === s) o.mother = null;
   }
 
-  /** A breached reactor: fires break out along the hull, then she goes up. */
-  private overload(s: Ship, dt: number): void {
-    s.overloadT -= dt;
-    if (this.rnd() < dt * 5) {
+  /** Fires breaking out along a dying ship's hull (a big ship burns in more places at once). */
+  private burn(s: Ship, dt: number): void {
+    if (this.rnd() < dt * (5 + s.cls * 1.5)) {
       const m = s.inst.model;
       const vi = Math.floor(this.rnd() * m.count);
       this.stacks.localToWorld(s.inst, m.vx[vi], m.vy[vi], m.vz[vi], this.tmp);
       this.booms.push({ x: this.tmp.x, y: this.tmp.y, z: this.tmp.z, t: 0.02, size: 0.5 + this.rnd() * 0.7 });
     }
+  }
+
+  /** A breached reactor: fires break out along the hull, then she goes up. */
+  private overload(s: Ship, dt: number): void {
+    s.overloadT -= dt;
+    this.burn(s, dt);
     if (s.overloadT <= 0) {
       s.overloadT = -1;
       // The kill is the boarders'.
-      this.kill(s, s.saboteur ? s.saboteur.ship : null);
+      this.kill(s, s.saboteur ? s.saboteur.ship : s.sunkBy, s.saboteur ? null : s.sunkGun);
     }
   }
 
@@ -6827,6 +6836,8 @@ export class World implements StoryHost {
         if (s.alive) this.fly(s, pilot.steerCmd.steer, pilot.steerCmd.thrust, dt);
       } else if (s.visit) {
         // Putting in at a station or lifting off: flown in updateVisits, below.
+        // (Shot down at her berth: she still burns and goes up, rather than waiting out her stay at 0 hull.)
+        if (s.overloadT >= 0) this.overload(s, dt);
         if (s.visit.phase === 4) continue;
       } else {
         // (The flight sim's drone just hangs there: no AI, no guns.)
@@ -8160,6 +8171,8 @@ export class World implements StoryHost {
     this.sparks(x, y, z, rest > 0 ? 8 : 4, rest > 0 ? SPARK : SHIELD_SPARK);
     // Shooting lawful ships has consequences.
     if (by) this.grief(s, by, dmg);
+    // The pilot's own shot landing on an enemy: a quiet tick in her ship, a few times a second at most (and not on a wreck already going up).
+    if (by && by.ship !== s && s.overloadT < 0 && this.time - by.tickAt > 0.07 && this.hostile(by.ship, s)) { by.tickAt = this.time; this.hear(by, 'hitTick'); }
     // A raider meeting something far stronger than her gang breaks off, and keeps away from it for a while.
     if (by && s.role === ROLE_PIRATE && !s.tag && !s.committed && !s.captured && s.fleeing <= 0 && !by.ship.cloaked && this.pilotPower(by) > 3 * this.gangPower(s)) {
       s.fleeing = 12;
@@ -8170,7 +8183,7 @@ export class World implements StoryHost {
     if (s.target === null && attacker && attacker !== s && !attacker.cloaked && s.role !== ROLE_PLAYER && this.hostile(s, attacker)) s.target = attacker;
     // (The broodmother cannot be shot through one of her phases.)
     if (s.fauna) this.bugs.guard(s);
-    if (s.hull <= 0 && s.alive) this.kill(s, attacker, gunner);
+    if (s.hull <= 0 && s.alive) this.shotDown(s, attacker, gunner);
   }
 
   /**
@@ -8214,8 +8227,26 @@ export class World implements StoryHost {
     const took = Math.max(0, Math.min(amount, s.hull - (s.raid ? 1 : 0)));
     s.hull -= took;
     s.hitT = 0;
-    if (s.hull <= 0 && s.alive) this.kill(s, by);
+    if (s.hull <= 0 && s.alive) this.shotDown(s, by, null);
     return took;
+  }
+
+  /**
+   * A ship's hull has reached zero. A fighter to a frigate goes up at once. A CAPITAL does not: she goes adrift
+   * with fires along her hull (overload, the breached reactor's death: silent, no longer a threat) and goes up
+   * with her secondary blasts a few seconds later, the kill and its bounty credited to whoever shot her down
+   * (as a boarder's sabotage is). A pilot's own ship, a swarm's drones and bugs die as before.
+   */
+  private shotDown(s: Ship, attacker: Ship | null, gunner: Pilot | null): void {
+    if (s.length < CAPITAL_LEN || s.pilot || s.fauna || s.drone || s.wing) { this.kill(s, attacker, gunner); return; }
+    // (Already going up, from the boarders' sabotage or an earlier shot: the countdown stands, and the first shot's credit.)
+    if (s.overloadT >= 0) return;
+    s.hull = 0;
+    s.overloadT = 3 + clamp((s.length - CAPITAL_LEN) / 240, 0, 1);
+    s.sunkBy = attacker;
+    s.sunkGun = gunner;
+    // She hunts no one while she burns.
+    s.target = null;
   }
 
   private kill(s: Ship, killer: Ship | null, gunner: Pilot | null = null): void {
@@ -8272,6 +8303,8 @@ export class World implements StoryHost {
     }
     if (s.job) this.jobShipLost(s, byPlayer);
     if (!pilot) return;
+    // Her own kill, in her own ears: the confirm cue (not the credits chime), a heavier one for a capital. Her sight flashes and her pad and phone kick on it (main.ts).
+    this.hear(pilot, s.length >= CAPITAL_LEN ? 'killBig' : 'killConfirm');
     if (hostileShip) {
       const bounty = (s.role === ROLE_BOSS ? 4000 : 30 + s.cls * 25 + (s.length >= CAPITAL_LEN ? Math.round(s.def.hull * s.def.repair * 0.15) : 0)) * (s.finish ? ELITE_BOUNTY : 1) + (s.titan ? TITAN.bounty : 0);
       pilot.kills++;
@@ -9137,6 +9170,11 @@ export class World implements StoryHost {
     this.specials.show(kind, args);
   }
 
+  /** Whether the host says a ship's reactor is going (she burns here; the host's word ends her). */
+  mirrorOverload(s: Ship, on: boolean): void {
+    if (on !== s.overloadT >= 0) s.overloadT = on ? 1 : -1;
+  }
+
   /** Whether the host has a ship's special in use, and charging or winding up (the mirror counts the charge on from there). */
   mirrorSpecial(s: Ship, on: boolean, charging: boolean): void {
     if (on !== s.spT > 0) s.spT = on ? 1 : 0;
@@ -9219,6 +9257,8 @@ export class World implements StoryHost {
     while (me.messages.length && me.messages[0].age > 4) me.messages.shift();
     for (const st of this.stations) if (!st.city) st.inst.yaw += (st.def.type === ST_DEN ? 0.01 : 0.03) * dt;
     this.rebuildGrid();
+    // A capital the host has set burning (shot to zero, or sabotaged) burns here too, until the host's word that she is gone.
+    for (const s of this.ships) if (s.alive && s.overloadT >= 0) this.burn(s, dt);
     // (The host's story ships, by the tags its channel gave: a ship that came after the channel has its tag too.)
     if (this.story.active) this.mirrorStoryTags();
     this.updatePrompts(me, dt);
