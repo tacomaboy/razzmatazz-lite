@@ -76,8 +76,9 @@ const BROW: Vec[] = [[-9.4, .70, 2.95], [-2.86, 3.20, 3.62], [-1.36, 3.98, 4.08]
 const TRANSOM = [[.36, .44], [.58, .47], [0, 0], [0, 0], [.50, .50], [.40, .40]];
 
 function canopy(m: Model, room?: Room): void {
-  const feet = room ? FEET.map(([x, z, y], i) =>
-    [x * room.width, z * room.depth, y * room.depth - (room.flight && (i < 3 || i > 3) ? 1.1 : 0)]) : FEET;
+  // The carrier's and flagship's far sill sits lower still, so the ship's own bow shows over the coaming.
+  const drop = (i: number): number => room?.flight ? (i === 3 ? 1.9 : 1.1) : room?.flagship && i > 1 && i < 5 ? 1.6 : 0;
+  const feet = room ? FEET.map(([x, z, y], i) => [x * room.width, z * room.depth, y * room.depth - drop(i)]) : FEET;
   // The sill moves farther ahead than the brow, so the new glass still sweeps overhead.
   const brow = room ? BROW.map(([x, y, z], i): Vec =>
     [x * room.width, y * room.height, z * (i === 0 || i === 6 ? 1.25 : 1.38) * room.depth]) : BROW;
@@ -99,7 +100,10 @@ function canopy(m: Model, room?: Room): void {
     }
     // The coaming: a riveted sill girder, and the plating under it down to the deck.
     bar(m, a, b, .085 * (room?.armor || 1), .10, i < 4 ? RUST_DARK : TEAL_DARK, i < 4 ? COPPER : ORANGE);
-    const skirt = [a, b, H(feet[i][0], feet[i][1], (DECK_LOW - .55) * (room?.depth ?? 1) - (room?.flight ? 1.1 : 0)), H(feet[i - 1][0], feet[i - 1][1], (DECK_LOW - .55) * (room?.depth ?? 1) - (room?.flight ? 1.1 : 0))];
+    // The plating hangs to the deck, or a little below a sill that was dropped past it.
+    const deck = (DECK_LOW - .55) * (room?.depth ?? 1) - (room?.flight ? 1.1 : 0);
+    const under = (k: number): number => room && (room.flight || room.flagship) ? Math.min(deck, feet[k][2] - .6) : deck;
+    const skirt = [a, b, H(feet[i][0], feet[i][1], under(i)), H(feet[i - 1][0], feet[i - 1][1], under(i - 1))];
     face(m, skirt, i < 4 ? RUST : TEAL_DARK);
     strip(m, skirt, 0, 1, .03, .12, i % 2 ? HAZ_YEL : COPPER);
     // The brow: a riveted iron girder, the roof plating behind it.
@@ -337,7 +341,7 @@ function crewChair(m: Model, side: number, room?: Room, station = 0): void {
   const base = DECK_LOW - (room?.pit ?? 0) + plinth;
   const ca = Math.cos(turn), sa = Math.sin(turn);
   const P = (x: number, z: number, y: number): Vec =>
-    H(tactical ? x - .67 : side * (cx + x * ca - z * sa), cz + z * ca + x * sa,
+    H(tactical ? x - 2.05 : side * (cx + x * ca - z * sa), cz + z * ca + x * sa,
       base + y * (tactical ? 1.11 : 1.48));
   const box = (w: number, z0: number, z1: number, y0: number, y1: number, color: number, edge = IRON): void => {
     const run = (y: number): Vec[] => [P(-w, z0, y), P(w, z0, y), P(w, z1, y), P(-w, z1, y)];
@@ -397,13 +401,13 @@ const DREADNOUGHT: Room = { width: 1.52, depth: 1.59, height: 1.51, pit: 1.15, s
 
 /** A longer catwalk and lower working deck give the crew room to pass behind their consoles. */
 function grandFloor(m: Model, room: Room): void {
-  const low = DECK_LOW - room.pit, high = DECK_HIGH, end = 10.6 * room.depth;
+  const low = DECK_LOW - room.pit, high = DECK_HIGH, end = 10.6 * room.depth, dip = room.flight || room.flagship ? .66 : .51;
   const colors = [RUST_DARK, PLATE, GUNMETAL, TEAL_DARK, IRON];
   for (let i = 0; i < colors.length; i++) {
     const a = 2.6 + i * (end - 2.6) / colors.length, b = 2.6 + (i + 1) * (end - 2.6) / colors.length;
     for (const [x0, x1, c] of [[-13, -2.2, i], [-2.2, 2.2, i + 2], [2.2, 13, i + 3]]) {
       // Dip the foredeck with the sill to keep the ship's prow in view across the longer room.
-      const ya = Math.min(low, -.51 * a), yb = Math.min(low, -.51 * b);
+      const ya = Math.min(low, -dip * a), yb = Math.min(low, -dip * b);
       const q = [H(x0, b, yb), H(x1, b, yb), H(x1, a, ya), H(x0, a, ya)];
       face(m, q, colors[c % colors.length]);
       strip(m, q, 0, 1, 0, .035, SOOT);
